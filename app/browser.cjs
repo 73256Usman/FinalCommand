@@ -44,7 +44,7 @@ const VISIT = /^(?:(?:\w+[-_])?(?:csrf|xsrf|access|auth|security|edge|cf_chl\w*)
 const PERHAPS = /^(?:\w*session\w*|s?sid|state|expires|policy|credential)$/i
 const SIGN = /^(?:[0-9a-f-]{24,}|[^]*[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[^]*|(?=[^]*[a-z])(?=[^]*[A-Z])(?=[^]*\d)(?:[\w.~=/-]|%(?:2[BF]|3D)){24,})$/
 // A page that stands in front of the real one and wants to see a person.
-const GATE = /verify(?:ing)? (?:that )?you(?:'re| are) (?:a )?human|are you (?:a )?(?:human|robot)|i'?m not a robot|checking (?:your browser|if the site connection is secure)|just a moment\.\.\.|unusual traffic|press (?:&|and) hold|solve the challenge|client challenge|human verification|performing security verification|security checkpoint|(?:prove|confirm) (?:that )?you(?:'re| are) (?:not a (?:ro)?bot|(?:a )?human)|you have been blocked|pardon our interruption|enable javascript and cookies to continue|complete the (?:security check|captcha)/i
+const GATE = /verify(?:ing)? (?:that )?you(?:'re| are) (?:a )?human|are you (?:a )?(?:human|robot)|i'?m not a robot|checking (?:your browser|if the site connection is secure)|just a moment\.\.\.|unusual traffic|press (?:&|and) hold\b[^]{0,80}\b(?:human|robot|bot|verif\w+)|solve the challenge|client challenge|human verification|performing security verification|security checkpoint|(?:prove|confirm) (?:that )?you(?:'re| are) (?:not a (?:ro)?bot|(?:a )?human)|you have been blocked|pardon our interruption|enable javascript and cookies to continue|complete the (?:security check|captcha)/i
 // This PC, a device of the home network by its number, or one word with a port such as nas:5000.
 const NEAR = /^(?:(?:localhost|\d{1,3}(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?|(?!tel:|sms:)[a-z][\w-]*:(?:80|443|\d{4,5}))(?:[/?#]|$)/i
 const CRASHED = 'The page stopped working. Use action "reload" to load it again.'
@@ -575,8 +575,8 @@ class Browser {
       if (Date.now() > end) return
       if (waits() || this.arriving(t)) { while (waits() && Date.now() < end) await nap(60); continue }
       // A wheel turns where the content comes in a moment. The person would wait for it as well.
-      const busy = (enough) => this.run(t, `fcPage.busy(${!!enough})`).catch(() => 0), most = Math.min(end, Date.now() + 4000)
-      if (!(await busy())) return
+      const busy = (enough) => this.run(t, `fcPage.busy(${!!enough})`).catch(() => 0), wheel = await busy(), most = Math.min(end, Date.now() + (wheel > 1 ? 7000 : 4000))
+      if (!wheel) return
       while (Date.now() < most && !this.arriving(t) && (await busy())) await nap(120)
       if (Date.now() >= most) return void (await busy(true))
     }
@@ -681,7 +681,7 @@ class Browser {
   // may: asks the person before something is pressed that does more than choose.
   async pick(t, n, want, { first = false, open = false, may } = {}) {
     const offers = () => this.run(t, `fcPage.offers(${n}, ${JSON.stringify(want)}, ${first})`).catch(() => ({ all: [] })), at = (k) => this.run(t, `fcPage.at(${k})`)
-    let o = await offers(), said = ''
+    let o = await offers(), said = '', typed = false
     if (o.error) return o
     // Some lists drop what is chosen when it is clicked once more.
     if (want && !open && !o.open && o.now?.toLowerCase() === want.toLowerCase()) return { chosen: o.now, all: [], fits: 1, said, same: true }
@@ -700,10 +700,13 @@ class Browser {
     // A long list shows what fits as soon as something is typed.
     if (!o.n && want && !open && (await this.run(t, 'fcPage.types()').catch(() => false))) {
       const all = o.all
+      // Many ask their server for it, and only once nothing more is typed for a moment.
+      t.step = Date.now()
+      typed = true
       await t.view.webContents.insertText(want)
       await nap(500)
       await this.settled(t, 6000)
-      o = await offers()
+      for (let i = 0; i < 10 && !(o = await offers()).all.length; i++) await nap(150)
       if (!o.all.length) o.all = all
     }
     if (!o.n || o.off || o.on) {
@@ -717,7 +720,7 @@ class Browser {
         else await this.run(t, 'fcPage.blur()').catch(() => {})
       } else await this.key(t, 'Escape')
       await this.settled(t, 2000)
-      return { all: o.all, fits: o.fits, chosen: o.n ? o.name : '', off: o.off, said }
+      return { all: o.all, fits: o.fits, chosen: o.n ? o.name : '', off: o.off, said, typed }
     }
     const r = await at(o.n)
     if (r.error || r.covered) return r
@@ -877,7 +880,9 @@ class Browser {
     const told = same ? t.told || new Set() : new Set(), fresh = t.trouble.filter((x) => !told.has(x))
     t.told = new Set([...told, ...t.trouble])
     if (fresh.length) await this.explain(t, fresh)
-    const broken = (always) => fresh.length && (always || local({ hostname: new URL(p.url).hostname })) ? '\nErrors on the page:\n' + fresh.slice(-4).join('\n') : ''
+    // There only what the site itself could not do explains why a step did nothing, and not that a counter of visitors failed.
+    const mine = local({ hostname: new URL(p.url).hostname }), wrong = mine ? fresh.slice(-4) : fresh.filter((x) => { const u = /https?:\/\/[^\s"')]+/.exec(x)?.[0]; try { return !u || siteOf(u) === siteOf(p.url) } catch { return false } }).slice(-2)
+    const broken = (always) => wrong.length && (always || mine) ? '\nErrors on the page:\n' + wrong.join('\n') : ''
     t.seen = p.url.split('#')[0]
     t.lines = p.lines
     t.over = !!p.over
@@ -1644,7 +1649,7 @@ class Browser {
           lost(p, n)
           if (p.covered) throw Error(`${p.say} is behind something else: "${p.covered}". Close or answer that first.`)
           if (p.off) throw Error(`"${p.chosen}" is greyed out and cannot be chosen.`)
-          if (!p.chosen) throw Error(!p.all?.length ? 'The list did not open. Click it, then click the choice.' : (text ? (p.fits > 1 ? 'More than one choice fits, so none was taken. It offers: ' : 'There is no such choice. It offers: ') : `This is a list, and the call did not say what to choose. Use action "choose" again with ref ${n} and text set to one of these: `) + p.all.join(' | '))
+          if (!p.chosen) throw Error(!p.all?.length ? (p.typed ? `The site suggests nothing for "${short(text, 100)}", so nothing was chosen. Try fewer letters or other words.` : 'The list did not open. Click it, then click the choice.') : (text ? (p.fits > 1 ? 'More than one choice fits, so none was taken. It offers: ' : 'There is no such choice. It offers: ') : `This is a list, and the call did not say what to choose. Use action "choose" again with ref ${n} and text set to one of these: `) + p.all.join(' | '))
           return args.quiet ? '' : `${p.said || ''}${p.same ? `"${p.chosen}" was chosen already, so nothing changed.` : `Chose "${p.chosen}".`}\n` + (await waits(n)) + (await shown(t))
         }
         if (r.press !== undefined) {
@@ -1654,7 +1659,7 @@ class Browser {
         if (args.quiet) return ''
         await this.settled(t)
         if (r.press === 0) return `${r.chosen}: it was like that already, nothing changed. To turn a box off, use text "off".\n` + (await waits(n)) + (await shown(t))
-        return `Chose "${r.chosen}".\n` + (await waits(n)) + (await shown(t))
+        return `Chose "${r.chosen}".${r.now ? ` Chosen now: ${r.now}. To leave one out, choose again and give all the others, with commas between them.` : ''}\n` + (await waits(n)) + (await shown(t))
       }
       if (action === 'press' || action === 'key') {
         const key = String(args.key || args.text || '').trim()

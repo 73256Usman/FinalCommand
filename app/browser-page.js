@@ -107,7 +107,7 @@
   const acts = new WeakSet()
   const waits = (e) => acts.has(e) && !/^(?:LABEL|UL|OL|DL|TABLE|TBODY|FORM|MAIN|BODY|HTML)$/.test(e.tagName) && !e.querySelector(PARTS) && !e.closest('a[href],button,[role=button],[role=link],[role=option],[role=tab],[role=menuitem]') && clean(e.innerText).length < 400 && tall(e) < innerHeight * 0.7
   // Everything of a kind, also in the parts that a page keeps in boxes with a root of their own.
-  const framed = (e) => { try { return e?.tagName === 'IFRAME' ? e.contentDocument : null } catch { return null } }
+  const framed = (e) => { try { return /^I?FRAME$/.test(e?.tagName) ? e.contentDocument : null } catch { return null } }
   const every = (what, from = document) => { const all = [...from.querySelectorAll(what)]; for (const e of from.querySelectorAll('*')) { const more = e.shadowRoot || (framed(e)?.body && seen(e) && framed(e)); if (more) all.push(...every(what, more)) } return all }
   // The part that takes the keys, wherever it is.
   const used = () => { let e = document.activeElement; for (let x; (x = e?.shadowRoot?.activeElement || framed(e)?.activeElement); ) e = x; return e }
@@ -129,8 +129,14 @@
   // An area that only takes clicks, with no word, sign or picture in it, tells nobody anything.
   const blank = (e) => {
     if (name(e) || e.querySelector('svg,img,canvas,video,picture')) return false
-    const b = e.getBoundingClientRect(), draws = (x) => { const s = getComputedStyle(e, x); return (s.backgroundImage !== 'none' || (s.maskImage || 'none') !== 'none' || !/^rgba\(.*, 0\)$|^transparent$/.test(s.backgroundColor)) && (!x || !/^(?:none|normal)$/.test(s.content)) || (!!x && /[^"'\s]/.test(s.content.replace(/^(?:none|normal)$/, ''))) }
+    // A sheet of colour over the whole window is only the shade behind another one.
+    const b = e.getBoundingClientRect(), shade = b.width > innerWidth * 0.9 && b.height > innerHeight * 0.9, draws = (x) => { const s = getComputedStyle(e, x); return (s.backgroundImage !== 'none' || (s.maskImage || 'none') !== 'none' || (!shade && !/^rgba\(.*, 0\)$|^transparent$/.test(s.backgroundColor))) && (!x || !/^(?:none|normal)$/.test(s.content)) || (!!x && /[^"'\s]/.test(s.content.replace(/^(?:none|normal)$/, ''))) }
     return b.width < 1 || b.height < 1 || ![undefined, '::before', '::after'].some(draws)
+  }
+  // Of several boxes around the same words, each with something waiting for a click, the innermost is enough: a click on it reaches the others as well. And a small window that catches the clicks inside of it is no button for that.
+  const shell = (e) => {
+    const t = clean(e.innerText), all = t ? [...e.querySelectorAll('*')].filter((x) => acts.has(x) || pointer(x)) : [], s = all.length && getComputedStyle(e)
+    return all.some((x) => clean(x.innerText) === t) || (!!s && /absolute|fixed/.test(s.position) && +s.zIndex > 0 && s.cursor !== 'pointer')
   }
   // What only holds other parts together. A window that catches the clicks inside of it is no button for that.
   const HOLDS = /^(?:dialog|alertdialog|document|application|radiogroup|group|menu|menubar|listbox|tablist|tabpanel|toolbar|grid|treegrid|table|rowgroup|list|region|main|navigation|banner|contentinfo|complementary|form|search|tree|feed)$/
@@ -149,9 +155,10 @@
     if (ROLE[e.tagName] && !(e.tagName === 'A' && !e.hasAttribute('href') && !e.onclick && !acts.has(e))) return ROLE[e.tagName]
     if (e.isContentEditable && !e.parentElement?.isContentEditable) return 'field'
     // A box around half of the page is no button, whatever hangs on it.
-    if (e.hasAttribute('onclick') || (e.tabIndex >= 0 && e.hasAttribute('tabindex') && getComputedStyle(e).cursor === 'pointer')) { const n = e.querySelector(PARTS) ? within(e).length : 0; return n > 6 || (n && tall(e) > innerHeight * 0.8) ? '' : 'button' }
-    return (hand(e) || waits(e) || card(e)) && !blank(e) ? 'button' : ''
+    if (e.hasAttribute('onclick') || (e.tabIndex >= 0 && e.hasAttribute('tabindex') && getComputedStyle(e).cursor === 'pointer')) { const n = e.querySelector(PARTS) ? within(e).length : 0; return n > 6 || (n ? tall(e) > innerHeight * 0.8 : tall(e) > innerHeight * 0.9 && blank(e)) ? '' : 'button' }
+    return (hand(e) || waits(e) || card(e)) && !blank(e) && !shell(e) ? 'button' : ''
   }
+  const chosen = (e) => [...e.selectedOptions].map((o) => clean(o.text)).join(', ')
   // The text of a label without the choices of a list that stands inside it.
   const label = (l) => {
     if (!l.querySelector('select,textarea')) return l.innerText
@@ -253,7 +260,7 @@
   const beside = (e, back) => {
     let t = ''
     for (let s = back ? e.previousSibling : e.nextSibling; s && t.length < 120; s = back ? s.previousSibling : s.nextSibling) {
-      if (s.nodeType === 1 && (BLOCK.test(s.tagName) || s.matches('input,select,textarea,button') || s.querySelector('input,select,textarea,button'))) break
+      if (s.nodeType === 1 && (BLOCK.test(s.tagName) || s.matches('input,select,textarea,button') || (s.control && s.control !== e) || s.querySelector('input,select,textarea,button'))) break
       const w = s.nodeType === 3 ? s.data : s.nodeType === 1 && !SKIP.test(s.tagName) && seen(s) ? ` ${s.innerText} ` : ''
       t = back ? w + t : t + w
     }
@@ -269,12 +276,14 @@
   let taken = null
   addEventListener('input', (ev) => { const e = ev.composedPath()[0], holds = () => clean(e.isContentEditable ? e.innerText : e.value); if (holds()) setTimeout(() => { if (!holds()) taken = e }) }, true)
   // What the page itself calls a part.
+  // The entries of a branch or of a menu often stand inside of the entry that opens them. They are no part of its name.
+  const nested = (e) => (/^(?:treeitem|menuitem)/.test(e.getAttribute('role') || '') && e.firstElementChild ? [...e.querySelectorAll('[role=group],[role=menu],[role=tree]')] : [])
   const given = (e) => {
     const by = e.getAttribute('aria-labelledby')
     const said = by ? by.split(/\s+/).filter((k) => k !== e.id || !drawn(e)).map((k) => e.getRootNode().getElementById?.(k)?.innerText || '').join(' ') : ''
     const own = (filled(e)
       ? [[...new Set([...(e.labels || [])].map(label))].join(' '), e.placeholder, e.getAttribute('data-placeholder'), /^(?:submit|button|reset)$/.test(e.type) ? e.value : '']
-      : [e.innerText, e.querySelector('img[alt]:not([alt=""])')?.alt, e.querySelector(e.tagName === 'svg' ? 'title' : 'svg title')?.textContent]).map(clean).find(Boolean) || ''
+      : [nested(e).length ? less(clean(e.innerText), nested(e)) : e.innerText, e.querySelector('img[alt]:not([alt=""])')?.alt, e.querySelector(e.tagName === 'svg' ? 'title' : 'svg title')?.textContent]).map(clean).find(Boolean) || ''
     // A star or a cross alone says nothing. The note that a person sees over it does.
     return [e.getAttribute('aria-label') || said, /[\p{L}\p{N}]/u.test(own) ? '' : e.title, own, e.title, e.alt].map(clean).find(Boolean) || ''
   }
@@ -351,7 +360,7 @@
     if (k === 'field' && !e.value && SHAPE[e.type]) s += ` (written like ${SHAPE[e.type]})`
     const g = gauge(e)
     if (g) s += (k !== 'field' && g.say ? ` = "${cut(g.say, 60)}"` : '') + (g.goes ? ` (${g.goes})` : '')
-    if (k === 'choice' && e.options) s += ` = "${clean(e.selectedOptions[0]?.text)}" of ${e.options.length}: ${cut([...e.options].slice(0, 60).map(option).join(' | '), 900)}`
+    if (k === 'choice' && e.options) s += ` = "${chosen(e)}"${e.multiple ? ' (several can be chosen)' : ''} of ${e.options.length}: ${cut([...e.options].slice(0, 60).map(option).join(' | '), 900)}`
     else if (k === 'choice' && secret(e)) s += e.value ? ' (private, filled in)' : ' (private, only the person fills this in)'
     else if (k === 'choice') { const v = clean(e.tagName === 'INPUT' ? e.value : e.innerText); if (v && v !== name(e)) s += ` = "${cut(v, 90)}"` }
     if (['checkbox', 'radio', 'switch'].includes(k)) s += (e.checked ?? e.getAttribute('aria-checked') === 'true') ? ' (on)' : ' (off)'
@@ -371,9 +380,9 @@
   const inside = (e, k) => {
     if (!/^(?:link|button|treeitem|tab|option|menuitem)$/.test(k) || !e.firstElementChild) return []
     const b = e.getBoundingClientRect(), room = b.width * b.height
-    const all = [...e.querySelectorAll('a[href],button,input,select,textarea,[role=button],[role=link],[role=checkbox],[role=radio],[role=switch],[role=slider],[role=tab],[role=treeitem],[contenteditable=true],[onclick]')].filter((x) => {
+    const all = [...e.querySelectorAll('a[href],button,input,select,textarea,[role=button],[role=link],[role=checkbox],[role=radio],[role=switch],[role=slider],[role=tab],[role=treeitem],[role^=menuitem],[contenteditable=true],[onclick]')].filter((x) => {
       const m = seen(x) && kind(x), r = m && x.getBoundingClientRect()
-      return m && (/^(?:field|file|treeitem|radio|slider)$/.test(m) || (m === 'choice' && x.options) || (/^(?:button|link|switch|checkbox|tab)$/.test(m) && !/^(?:option|menuitem)$/.test(k) && r.width * r.height < room * 0.6 && name(x) !== name(e)))
+      return m && (/^(?:field|file|treeitem|radio|slider)$|^menuitem/.test(m) || (m === 'choice' && x.options) || (/^(?:button|link|switch|checkbox|tab)$/.test(m) && !/^(?:option|menuitem)$/.test(k) && r.width * r.height < room * 0.6 && name(x) !== name(e)))
     })
     return all.filter((x) => !all.some((y) => y !== x && y.contains(x)))
   }
@@ -407,6 +416,16 @@
       if (not && p.contains(not)) break
       const s = getComputedStyle(p)
       if (/fixed|sticky/.test(s.position) || (s.position === 'absolute' && +s.zIndex > 0) || p.matches('dialog,[role=dialog],[role=alertdialog],[popover]')) l = p
+    }
+    return l
+  }
+  // Of a window and the shade behind it, the window has the words and the way out. Both often stand side by side.
+  const front = (over, e) => {
+    const l = layer(over, e) || over, free = (x) => /fixed|absolute/.test(getComputedStyle(x).position) && clean(x.innerText) && seen(x) && ((r) => r.width > 0 && r.bottom > 0 && r.top < innerHeight)(x.getBoundingClientRect())
+    if (clean(l.innerText) || l.querySelector('iframe,video,img')) return l
+    for (let p = l, i = 0; p && p !== document.body && i < 3; p = up(p), i++) for (const x of up(p)?.children || []) {
+      const w = x !== p && !x.contains(e) && !e.contains(x) && [x, ...[...x.querySelectorAll('*')].slice(0, 40)].find(free)
+      if (w) return w
     }
     return l
   }
@@ -530,7 +549,7 @@
       if (n.tagName === 'LI') line += '- '
       if (n.tagName === 'IMG' && clean(n.alt)) line += ` (picture: ${cut(clean(n.alt), 120)}) `
       if (n.tagName === 'VIDEO' || n.tagName === 'AUDIO') line += ` (${n.tagName.toLowerCase()}${n.paused ? ', paused' : ', playing'}) `
-      if (n.tagName === 'IFRAME') {
+      if (/^I?FRAME$/.test(n.tagName)) {
         let inner = null
         try { inner = n.contentDocument?.body } catch {}
         if (inner) walk(inner)
@@ -628,6 +647,7 @@
     return o
   }
   const idle = new WeakSet()
+  const WAITS = /^\s*(?:loading|searching|processing|please wait|one moment|just a moment|hold on|laden|lädt|wird geladen|bitte warten|chargement|cargando|caricamento)(?:,? [\p{L}' ]{1,40})?\s*(?:\.{2,}|…)\s*$|^\s*(?:loading|please wait)\s*$/iu
   globalThis.fcPage = {
     // The page's own scripts know which boxes wait for a click. They are pointed out with an event of this name.
     hear(name) {
@@ -649,13 +669,17 @@
     stirs: (most) => new Promise((done) => { const end = (yes) => { clearTimeout(a); o.disconnect(); done(yes) }, a = setTimeout(end, most, false), o = news(() => end(true)) }),
     // Something turns or shimmers where the content is going to stand. What does so for ever is no sign of anything.
     busy(enough) {
-      const all = [...document.querySelectorAll('[aria-busy=true],[role=progressbar]:not([aria-valuenow]),[class*="spin" i],[class*="skeleton" i],[class*="shimmer" i],[class*="load" i]')].filter((e) => {
-        if (idle.has(e) || !(e.matches('[aria-busy=true],[role=progressbar]') || /(?:^|[-_ ])(?:loading|loader|spinner|spin|skeleton|shimmer)(?![a-z])/i.test(e.getAttribute('class') || '')) || /lazy|complete|done|finished|loaded/i.test(e.getAttribute('class') || '') || e.closest(AD) || !seen(e)) return false
+      const signs = (e) => `${e.getAttribute('class') || ''} ${e.id}`, here = (e) => {
+        if (idle.has(e) || e.closest(AD) || !seen(e)) return false
         const r = e.getBoundingClientRect()
         return r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth && +getComputedStyle(e).opacity > 0.02
-      })
-      if (enough) all.forEach((e) => idle.add(e))
-      return all.length
+      }
+      const all = [...document.querySelectorAll('[aria-busy=true],[role=progressbar]:not([aria-valuenow]),[class*="spin" i],[class*="skeleton" i],[class*="shimmer" i],[class*="load" i],[id*="spin" i],[id*="load" i]')].filter((e) => (e.matches('[aria-busy=true],[role=progressbar]') || /(?:^|[-_ ])(?:loading|loader|spinner|spin|skeleton|shimmer)(?![a-z])/i.test(signs(e))) && !/lazy|complete|done|finished|loaded/i.test(signs(e)) && here(e))
+      // "Loading..." says it in words.
+      const said = []
+      for (let w = document.createTreeWalker(document.body || document.documentElement, 4), n; (n = w.nextNode()); ) if (n.data.length < 60 && WAITS.test(n.data) && here(n.parentElement)) said.push(n.parentElement)
+      if (enough) [...all, ...said].forEach((e) => idle.add(e))
+      return said.length ? 2 : all.length ? 1 : 0
     },
     // Where to click. Something lying on top of it is reported instead of being clicked by mistake.
     async at(n) {
@@ -663,7 +687,7 @@
       if (!e) return { error: 'gone' }
       const say = about(e, kind(e) || 'part')
       if (e.disabled || e.getAttribute('aria-disabled') === 'true') return { error: 'disabled', say }
-      if (e.tagName === 'IFRAME') return { say, name: name(e), frame: elsewhere(e)?.href || '' }
+      if (/^I?FRAME$/.test(e.tagName)) return { say, name: name(e), frame: elsewhere(e)?.href || '' }
       const big = (x) => seen(x) && [...x.getClientRects()].some((r) => r.width > 3 && r.height > 3)
       // What a person presses is the drawn box, the label or the frame around it when the part itself is only a dot.
       let spot = big(e) ? e : [...(e.labels || [])].find(big) || e
@@ -695,7 +719,7 @@
       }
       let way = [], leave = 0
       if (over) {
-        const l = layer(over, e) || over, all = [...l.querySelectorAll('a,button,input,select,textarea,[role=button],[onclick],[tabindex],i,span,div,svg')].filter((x) => seen(x) && kind(x))
+        const l = front(over, e), all = [...l.querySelectorAll('a,button,input,select,textarea,[role=button],[onclick],[tabindex],i,b,p,li,img,span,div,svg')].filter((x) => seen(x) && kind(x))
         way = all.slice(0, 8).map((x) => about(x, kind(x)))
         // What somebody has filled in is not thrown away with its window.
         const full = all.some((x) => kind(x) === 'field' && (x.isContentEditable ? clean(x.innerText) : x.value))
@@ -708,7 +732,7 @@
         const f = w.frameElement.getBoundingClientRect()
         x += f.left; y += f.top
       }
-      return { ...what, x, y, press, covered: over ? cut(clean((layer(over, e) || over).innerText || over.getAttribute('aria-label') || over.title || (over.tagName === 'IFRAME' && elsewhere(over)?.host) || over.tagName.toLowerCase()), 80) : '', way, leave }
+      return { ...what, x, y, press, covered: over ? cut(clean(front(over, e).innerText || over.getAttribute('aria-label') || over.title || (over.tagName === 'IFRAME' && elsewhere(over)?.host) || over.tagName.toLowerCase()), 80) : '', way, leave }
     },
     // A window that is hidden or minimised gets no mouse and no keys. So each one is watched for,
     // and done in the page itself when it did not arrive. A page can swallow the later signs of a click, so the first one counts.
@@ -798,15 +822,21 @@
         return { press: on === off ? id(hit) : 0, chosen: name(hit) + (off ? ' (off)' : ' (on)') }
       }
       if (!e?.options) return { error: e ? 'no list' : 'gone' }
-      const all = [...e.options]
-      const o = all.find((x) => clean(x.text).toLowerCase() === w || x.value.toLowerCase() === w) || all.filter((x) => clean(x.text).toLowerCase().includes(w))
-      const hit = Array.isArray(o) ? (o.length === 1 ? o[0] : null) : o
+      const all = [...e.options], one = (w) => { const o = all.find((x) => clean(x.text).toLowerCase() === w || x.value.toLowerCase() === w) || all.filter((x) => clean(x.text).toLowerCase().includes(w)); return Array.isArray(o) ? (o.length === 1 ? o[0] : null) : o }
+      const tell = () => ['input', 'change'].forEach((x) => e.dispatchEvent(new Event(x, { bubbles: true })))
+      // In a list that takes several, all of them can be given at once. Then the others are left out.
+      const parts = e.multiple && !one(w) ? w.split(/\s*(?:[,;|]|\b(?:and|und)\b)\s*/).filter(Boolean).map(one) : []
+      if (parts.length > 1 && parts.every((x) => x && !/greyed out/.test(option(x)))) {
+        for (const x of all) x.selected = parts.includes(x)
+        tell()
+        return { chosen: chosen(e).replaceAll(', ', '", "') }
+      }
+      const hit = one(w)
       if (!hit) return { error: 'no such choice', choices: all.slice(0, 40).map(option) }
       if (/greyed out/.test(option(hit))) return { error: 'greyed', say: clean(hit.text), choices: all.filter((x) => x.value && !/greyed out/.test(option(x))).slice(0, 40).map((x) => clean(x.text)) }
       hit.selected = true
-      e.dispatchEvent(new Event('input', { bubbles: true }))
-      e.dispatchEvent(new Event('change', { bubbles: true }))
-      return { chosen: clean(hit.text) }
+      tell()
+      return { chosen: clean(hit.text), now: e.selectedOptions.length > 1 ? chosen(e) : '' }
     },
     // The words that stand on the page before a list opens. What is new afterwards belongs to the list.
     mark: () => { globalThis.fcOld = new WeakSet(every('body *').filter((e) => !e.firstElementChild && seen(e))); return true },
@@ -945,7 +975,7 @@
     // Whether the keys go into a field right now, such as the one inside of an open list.
     types() { const e = used(); if (!e || !typing(e) || secret(e)) return false; if (e.select) try { e.select() } catch {} return true },
     what: (n) => { const e = find(n); return e && { kind: kind(e), name: name(e) || kind(e), typed: kind(e) === 'choice' && !e.options && e.isContentEditable, list: drawn(e) || kind(e) === 'field' || (kind(e) === 'button' && (e.hasAttribute('aria-haspopup') || e.hasAttribute('aria-expanded'))) } },
-    now: (n) => { const e = find(n), k = e && kind(e); return !e ? 'gone' : secret(e) ? '(private)' : k === 'radio' || k === 'checkbox' || k === 'switch' ? ((e.checked ?? e.getAttribute('aria-checked') === 'true') ? 'on' : 'off') : '"' + cut(clean(e.options ? e.selectedOptions[0]?.text : e.isContentEditable ? e.innerText : e.value ?? gauge(e)?.say), 90) + '"' },
+    now: (n) => { const e = find(n), k = e && kind(e); return !e ? 'gone' : secret(e) ? '(private)' : k === 'radio' || k === 'checkbox' || k === 'switch' ? ((e.checked ?? e.getAttribute('aria-checked') === 'true') ? 'on' : 'off') : '"' + cut(clean(e.options ? chosen(e) : e.isContentEditable ? e.innerText : e.value ?? gauge(e)?.say), 90) + '"' },
     // A handle on a line, with the place where a mouse takes hold of it and the line that it goes along.
     slides(n, take) {
       const e = find(n)
@@ -990,7 +1020,7 @@
       const f = find(n)?.form
       const all = f ? [...f.elements].filter((e) => kind(e) && kind(e) !== 'button' && !e.disabled && (e.type !== 'radio' || e.checked)) : []
       return all.slice(0, 20).map((e) => {
-        const k = kind(e), v = k === 'checkbox' ? (e.checked ? 'on' : 'off') : secret(e) ? (e.value ? '(private)' : '') : k === 'choice' ? (e.value ? clean(e.options ? e.selectedOptions[0]?.text : e.value) : '') : clean(e.value)
+        const k = kind(e), v = k === 'checkbox' ? (e.checked ? 'on' : 'off') : secret(e) ? (e.value ? '(private)' : '') : k === 'choice' ? (e.value ? clean(e.options ? chosen(e) : e.value) : '') : clean(e.value)
         return { name: name(e) || k, value: cut(v, 120), empty: !v }
       })
     },
@@ -1012,7 +1042,7 @@
           rows.push(`${clean(e.closest('fieldset')?.querySelector('legend')?.innerText) || e.name}: ${on ? name(on) : 'NOTHING CHOSEN' + need + ', possible: ' + g.map((x) => `[${id(x)}] ${name(x)}`).join(' | ')}`)
         } else if (k === 'checkbox' || k === 'switch') { open++; rows.push(`[${id(e)}] ${name(e)}: ${(e.checked ?? e.getAttribute('aria-checked') === 'true') ? 'on' + (e.checked && e.defaultChecked ? ' (the page had ticked this by itself; if the person does not want it, choose it with text "off")' : '') : 'off'}`) }
         else {
-          const v = k === 'choice' ? (e.value ? clean(e.options ? e.selectedOptions[0]?.text : e.value) : '') : k === 'file' ? [...e.files].map((x) => x.name).join(', ') : clean(e.isContentEditable ? e.innerText : e.value)
+          const v = k === 'choice' ? (e.value ? clean(e.options ? chosen(e) : e.value) : '') : k === 'file' ? [...e.files].map((x) => x.name).join(', ') : clean(e.isContentEditable ? e.innerText : e.value)
           if (!v) open++
           rows.push(`[${id(e)}] ${name(e) || k}: ${v ? '"' + cut(v, 90) + '"' : 'EMPTY' + need}`)
         }

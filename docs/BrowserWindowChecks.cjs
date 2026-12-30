@@ -157,6 +157,22 @@ const PAGES = {
   // A shop with words that are only read out loud, prices that are struck through, and a field that has the same label twice.
   '/lampshop': `<title>Lamps</title><style>.r{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0,0,0,0)}.old{text-decoration:line-through}</style><p>Desk lamp <span class=r>Sale price</span>$15<span class=r>Regular price</span><s>$20</s></p><p>4.5<span class=r>out of 5 stars</span> (120<span class=r>reviews</span>)</p>
     <div><span class=old>$24.99</span><span>$12.49</span></div><p>Was <del>30 euros</del>, now 25 euros.</p><ul><li class=old><input type=checkbox id=a checked><label for=a>Walk the dog</label><li>Milk</ul><label for=q>Find a lamp</label> <label for=q class=r>Find a lamp</label><input id=q>`,
+  // Lists that ask a slow server, one that takes several choices, and words that say that something is on its way.
+  '/harbors': `<title>Harbors</title><div id=c role=combobox aria-expanded=false aria-haspopup=listbox tabindex=0 aria-label=Harbor style="border:1px solid;width:200px">Choose</div><div id=p hidden><input id=i aria-label=Filter><ul role=listbox id=l></ul></div>
+    <script>let w;c.onclick=()=>{p.hidden=false;c.setAttribute('aria-expanded',true);i.focus()};i.oninput=()=>{clearTimeout(w);l.innerHTML='';w=setTimeout(()=>{l.innerHTML=['Porto','Portland'].filter((x)=>x.startsWith(i.value)).map((x)=>'<li role=option>'+x).join('')},1700)};l.onclick=(e)=>{c.textContent=e.target.textContent;p.hidden=true;c.setAttribute('aria-expanded',false)}</script>`,
+  '/toppings': `<title>Toppings</title><label for=s>Toppings</label><select id=s multiple><option>Olives<option>Basil<option>Corn<option disabled>Ham</select><p id=o></p><script>s.onchange=()=>o.textContent='On it: '+[...s.selectedOptions].map((x)=>x.text).join(' + ')</script>`,
+  '/parcel': `<title>Parcel</title><button onclick="o.textContent='Loading...';setTimeout(()=>o.textContent='Your parcel arrives on Friday',4800)">Track it</button><p id=o></p>`,
+  // Every box of this window waits for a click, and so does the shade behind it.
+  '/stall': `<title>Fruit stall</title><style>.s,.w{position:fixed;z-index:5}.s{inset:0;background:#000a}.w{left:200px;top:100px;width:300px;background:#fff}.c{cursor:pointer}</style><h1>Fruit stall</h1><button onclick="o.textContent='Plums are in the bag'">Take plums</button><p id=o></p>
+    <div id=m><div class=s></div><div class=w id=w><h3>Our letter</h3><p>Fresh fruit every week.</p><div class=c id=f><p>Close</p></div></div></div><script>const shut=()=>m.remove();document.querySelector('.s').onclick=f.onclick=shut;w.onclick=(e)=>e.stopPropagation()</script>`,
+  '/counter': `<title>Weather</title><h1>Weather</h1><button onclick="fetch('http://count.example:'+location.port+'/visitor');fetch('/weekahead')">Show the week</button>`,
+  '/orchard': `<title>Orchard</title><ul role=tree><li role=treeitem aria-expanded=true tabindex=0><span>Projects</span><ul role=group><li role=treeitem>Reports<li role=treeitem>Letters</ul></ul><ul role=menubar><li role=menuitem tabindex=0>File<ul role=menu><li role=menuitem tabindex=0>Open<li role=menuitem tabindex=0>Save</ul></ul><p id=o></p>
+    <script>onclick=(e)=>{const x=e.target.closest('[role$=item]');if(x)o.textContent='Pressed '+x.firstChild.textContent}</script>`,
+  // The way pages were built long ago: a page of frames.
+  '/oldsite': `<title>Choir</title><frameset cols="40%,60%"><frame src=/oldleft><frame src=/oldright name=r></frameset>`,
+  '/oldleft': `<title>Left</title><a href=/oldsongs target=r>Songs</a>`, '/oldright': `<title>Right</title><h1>Choir of the harbour</h1>`, '/oldsongs': `<title>Songs</title><p>The heron and the pike</p>`,
+  '/doorbell': `<title>Doorbell</title><p>A long press rings twice.</p><button>Press and hold</button><hr><p>Interests</p><input type=checkbox> Cooking <input type=checkbox> Sailing <label for=y>Years at sea: 5</label> <input id=y type=range min=0 max=30 value=5>`,
+  '/bouncer': `<title>One moment</title><p>Press &amp; Hold to confirm you are a human (and not a bot).</p>`,
   // Answers that come late and always into the same spot, and a site that has one address for everything, quick or slow.
   '/program': `<title>Program</title><button>Monday</button><button>Tuesday</button><button>Wednesday</button><button>Thursday</button><ul id=l><li>Choose a day</ul><script>onclick=(e)=>{const d=e.target.textContent;if(e.target.tagName==='BUTTON')setTimeout(()=>l.innerHTML='<li>Films of '+d+'<li>Doors at 18:00',700)}</script>`,
   '/office': `<title>Office</title><p id=o>Choose something</p><button>Orders</button><button>Report</button><button>Stock</button><script>onclick=async(e)=>{if(e.target.tagName==='BUTTON')o.textContent=await(await fetch('/inquire?'+e.target.textContent)).text()}</script>`,
@@ -368,6 +384,33 @@ app.whenReady().then(async () => {
     assert.match(await act({ action: 'type', ref: n, text: 'atlas' }), new RegExp(`\\[${n}\\] field "Search the shelf" = "atlas"`))
     // The one in the next row is not meant.
     t = await go('/pantry'); assert.match(await act({ action: 'type', ref: ref(t, 'Amount'), text: '5' }), /the field is not on the page any more/); assert.equal(await b.inPage(b.current, 'y.value'), '')
+  })
+  await check('A list that asks a slow server is waited for, and one without a suggestion says so', async () => {
+    assert.match(await act({ action: 'choose', ref: ref(await go('/harbors'), 'Harbor'), text: 'Portl' }), /Chose "Portland"/)
+    await assert.rejects(act({ action: 'choose', ref: ref(await go('/harbors?2'), 'Harbor'), text: 'Xanadu' }), /The site suggests nothing for "Xanadu", so nothing was chosen/)
+  })
+  await check('A list that takes several choices gets all of them', async () => {
+    const t = await go('/toppings'), n = ref(t, 'Toppings'); assert.match(t, /choice "Toppings" = "" \(several can be chosen\) of 4: Olives \| Basil \| Corn \| Ham \(greyed out\)/)
+    assert.match(await act({ action: 'choose', ref: n, text: 'Olives' }), /Chose "Olives"\.\n[^]*On it: Olives$/m)
+    assert.match(await act({ action: 'choose', ref: n, text: 'corn' }), /Chosen now: Olives, Corn\.[^]*= "Olives, Corn"/)
+    assert.match(await act({ action: 'choose', ref: n, text: 'Basil and Corn' }), /Chose "Basil", "Corn"\.[^]*On it: Basil \+ Corn/)
+    await assert.rejects(act({ action: 'choose', ref: n, text: 'Basil, Ham' }), /There is no such choice/)
+  })
+  await check('Words that say that something is on its way are waited for', async () => { const t = await go('/parcel'); assert.match(await act({ action: 'click', ref: ref(t, 'Track it') }), /arrives on Friday/) })
+  await check('Of boxes in boxes only one is a button, and the shade behind a window is none', async () => {
+    const t = await go('/stall'); assert.deepEqual(t.match(/Close.*/g), ['Close[2]']); assert.equal(t.match(/\[\d+\]/g).length, 2)
+    assert.match(await act({ action: 'click', ref: ref(t, 'Take plums') }), /Plums are in the bag/)
+  })
+  await check('On a public site only its own errors are told', async () => {
+    const t = await act({ action: 'open', url: (base + '/counter').replace('127.0.0.1', 'bare.example') }), r = await act({ action: 'click', ref: ref(t, 'Show the week') }); assert.match(r, /Errors on the page:\n[^\n]*weekahead/); assert.doesNotMatch(r, /count\.example/)
+  })
+  await check('Branches and menus have names of their own, without those of their entries', async () => {
+    const t = await go('/orchard'); for (const l of ['treeitem "Projects" (open)', 'treeitem "Reports"', 'treeitem "Letters"', 'menuitem "File"', 'menuitem "Open"', 'menuitem "Save"']) assert(t.split('\n').some((x) => x.endsWith('] ' + l)), `${l} is missing in\n${t}`)
+    for (const x of ['Reports', 'Projects', 'Save']) assert.match(await act({ action: 'click', ref: ref(t, x) }), new RegExp('Pressed ' + x))
+  })
+  await check('An old page made of frames is read and used', async () => { const t = await go('/oldsite'); assert.match(t, /Choir of the harbour/); assert.match(await act({ action: 'click', ref: ref(t, 'Songs') }), /The heron and the pike/) })
+  await check('A button for a long press is no check for robots, and a label belongs to its own field', async () => {
+    const t = await go('/doorbell'); assert.doesNotMatch(t, /whether a person is there/); assert.match(t, /checkbox "Cooking"[^]*checkbox "Sailing" \(off\)[^]*"Years at sea: 5" = "5" \(0 to 30\)/); assert.match(await go('/bouncer'), /whether a person is there/)
   })
   await check('What a page shows late belongs to the click that asked for it', async () => {
     let t = await go('/program')
