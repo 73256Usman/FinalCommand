@@ -55,8 +55,8 @@ def answers(url: str) -> bool:
 NOTHING = "No page of somebody who answers for these steps could be read. "
 NO_STEP = "Say that you could not check them, and whom to ask. Give no step from your own mind that could hurt somebody."
 # Who needs help now is not left without any. The first aid that everybody learns is better than nothing, also without the internet.
-HURRY = ("In the first paragraph say to call emergency services, and right behind it the first steps themselves that everybody learns, what to do with the hands and how often. "
-         "Below it list only those few steps of first aid, and say that they come from memory and could not be checked.")
+HURRY = ("Behind the call to emergency services give only the few steps of first aid that everybody learns, with what to do with the hands and how often. "
+         "Then say that they come from memory and could not be checked.")
 ABROAD = "This page is from another country. Do not name its emergency number, say: your local emergency number."
 # Two tables for two kinds of canners became one sentence, with a pressure that was too low for one of them.
 TABLE = "The table of this page belongs to the steps. Copy it as it stands, because its numbers hold only in their own row and column."

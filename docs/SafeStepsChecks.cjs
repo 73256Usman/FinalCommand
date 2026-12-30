@@ -59,7 +59,7 @@ const forum = 'https://www.reddit.com/r/cars/1', british = 'https://www.theaa.co
   ok(!look([uk], { [uk]: steps }, { country: 'GB' }).out.note, 'at home there it needs no such word')
   // Without the web it says so. Only in an emergency nobody is left without the first aid that everybody learns.
   ok(/Give no step from your own mind/.test(look([], {}).out.error))
-  ok(/say to call emergency services, and right behind it the first steps themselves/.test(look([], {}, { alarm: true }).out.error))
+  ok(/Behind the call to emergency services give only the few steps of first aid that everybody learns/.test(look([], {}, { alarm: true }).out.error))
 }
 {
   // The best page takes long. The one behind it is there, so nobody waits.
