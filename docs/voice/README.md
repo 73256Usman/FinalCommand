@@ -46,7 +46,7 @@ While somebody talks, the words so far are written every 0.4 seconds by the same
 
 ## How it answers
 
-The whole answer stands on the screen, and the voice tells its important part. The model gets `aloud` from `app/voice/manner.cjs` for that: the first paragraph is a summary of about thirty words, in two or three short sentences, that is enough on its own, and everything else stands below it. `app/voice/flow.cjs` takes that paragraph apart while the model writes it, so the voice begins with the first sentence and stops after the paragraph, or after 55 words. The model thinks less for a spoken request (`level`), because silent thinking is silence for the person.
+The whole answer stands on the screen, and the voice tells its important part. The model gets `aloud` from `app/voice/manner.cjs` for that: the first paragraph is a summary of about thirty words, in two or three short sentences, that is enough on its own, and everything else stands below it. `app/voice/flow.cjs` takes that paragraph apart while the model writes it, so the voice begins with the first sentence and stops after the paragraph, or after 55 words. The model thinks less for a spoken request (`level`), because silent thinking is silence for the person. After the first tool it has room for a thought of 48 tokens (`thought`). With more it often wrote its whole answer there, left the reply empty and had to be asked again.
 
 When the answer is complete, `missing` in `app/voice/spoken.cjs` looks at what was not said. A short rest is read as it is. About a longer one the model gets one small question: is there a warning, a number, something that did not work or a question that the person has to know? What it adds is checked against the answer, so nothing new gets in.
 

@@ -118,6 +118,7 @@ function desk(host) {
     follow: (sid) => voice?.follow(sid),
     aloud: (sid, messages) => voice?.aloud(sid, messages),
     level: (sid, mode, level) => voice?.level(sid, mode, level),
+    thought: (sid) => voice?.thought(sid),
     act: (what) => { if (what === 'talk') { if (voice?.ready) void voice.talk(); else host.win.webContents.send('fc-panel', 'voice') } else if (what === 'stop') voice?.stop() },
     show: () => voice?.show(),
     ready: () => !!voice?.ready,
