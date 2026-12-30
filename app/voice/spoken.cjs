@@ -284,29 +284,43 @@ function near(a, b) {
   return row[b.length] <= long * 0.34
 }
 // How many of the first words are the voice's own. They have to stand in a row in what it said, but one may be missing or written badly.
+// A single word that fits behind one that does not is only chance: "and make it short" is not "and carries it into the house".
 // "No" and "stop" that it did not say come from the person.
 const THEIRS = /^(?:no|nope|yes|yeah|yep|stop|wait|not|dont|never)$/
 function own(all, his) {
-  let row = Array(his.length + 1).fill(0).map(() => ({ score: 0, same: 0 })), best = { score: 0, n: 0 }
+  let row = Array(his.length + 1).fill(0).map((_, at) => ({ score: 0, same: 0, run: 0, at })), best = { score: 0, n: 0 }
   for (let i = 1; i <= all.length; i++) {
-    const next = [{ score: i > 1 || THEIRS.test(all[0]) ? -Infinity : -1, same: 0 }]
+    const next = [{ score: i > 1 || THEIRS.test(all[0]) ? -Infinity : -1, same: 0, run: 0 }]
     for (let j = 1; j <= his.length; j++) {
-      const same = near(all[i - 1], his[j - 1]), bad = THEIRS.test(all[i - 1]) ? 9 : 1, step = [{ score: row[j - 1].score + (same ? 1 : -bad), same: row[j - 1].same + same, hit: same }, { score: row[j].score - bad, same: row[j].same }, { score: next[j - 1].score - 0.6, same: next[j - 1].same }]
-      next[j] = step.reduce((a, b) => (b.score > a.score ? b : a))
-      if (next[j].score < -1) next[j] = { score: -Infinity, same: 0 }
-      if (next[j].hit && (next[j].same >= 3 || (next[j].same === 2 && i === 2 && (all[0] + all[1]).length >= 14)) && next[j].same / i >= 0.6 && next[j].score >= best.score) best = { score: next[j].score, n: i }
+      const hit = near(all[i - 1], his[j - 1]), bad = THEIRS.test(all[i - 1]) ? 9 : 1, a = row[j - 1], b = row[j], c = next[j - 1]
+      next[j] = [{ score: a.score + (hit ? 1 : -bad), same: a.same + hit, run: hit ? a.run + 1 : 0, at: a.at, hit }, { score: b.score - bad, same: b.same, run: 0, at: b.at }, { score: c.score - 0.6, same: c.same, run: c.run, at: c.at }].reduce((x, y) => (y.score > x.score ? y : x))
+      const x = next[j]
+      if (x.score < -1) next[j] = { score: -Infinity, same: 0, run: 0 }
+      else if (x.hit && x.run > 1 && (x.same >= 3 || (x.same === 2 && i === 2 && (all[0] + all[1]).length >= 14)) && x.same / i >= 0.6 && x.score >= best.score) best = { score: x.score, n: i, same: x.same, at: x.at }
     }
     row = next
   }
-  return best.n
+  return best
 }
+// "214" may be heard as "two hundred five", so a number is one word, and every number is like every other.
+const COUNTS = /^[^\p{L}\p{N}]*(?:\d[\d.,:]*|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|(?:twen|thir|for|fif|six|seven|eigh|nine)ty(?:-\w+)?|hundred|thousand|million)\b[^\p{L}\p{N}]*(?: |$)/iu
+const counts = (t) => t.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).reduce((all, w) => (COUNTS.test(w) && all.length && COUNTS.test(all.at(-1)) && !/[.!?,]$/.test(all.at(-1)) ? all.with(-1, all.at(-1) + ' ' + w) : [...all, w]), [])
 // What the person said, without the words of the voice that the microphone caught before it. "Back": also those behind it.
 // "I apologize, sir, after the extensive. Alright, let's do it." is "Alright, let's do it." when the voice was just saying the first part.
+// The person may take up its words too: "The air outside is too cold for that." So its own words are taken out where there is a sentence
+// end between them and the rest, where they are the beginning of one of its sentences, or where they are many.
 function person(text, said, back = false) {
-  const all = String(text).trim().split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)), key = (w) => w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''), his = aloud(said).split(/\s+/).map(key).filter(Boolean), from = own(all.map(key), his), rest = all.slice(from)
-  if (back) rest.length -= own(rest.map(key).reverse(), [...his].reverse())
+  const key = (w) => (COUNTS.test(w) ? '#' : w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')), ends = (w) => /[.!?]$/.test(w), theirs = (w) => THEIRS.test(key(w)), all = counts(String(text)), spoken = counts(aloud(said)), his = spoken.map(key)
+  const { n, same, at } = own(all.map(key), his)
+  let rest = all.slice(n)
+  // The end of its sentence, written badly.
+  const end = n ? rest.slice(0, 2).findIndex(ends) : -1, cut = end >= 0 && end < rest.length - 1 && !rest.slice(0, end + 1).some(theirs)
+  if (cut) rest.splice(0, end + 1)
+  const sure = !n || cut || ends(all[n - 1]) || same >= 5 || [0, 1].some((k) => at === k || (at > k && ends(spoken[at - k - 1])))
+  if (back) { const tail = own(rest.map(key).reverse(), his.toReversed()).n; if (tail === rest.length || ends(rest.at(-tail - 1))) rest.length -= tail }
   // Written so badly that a few words are left over: that is still only the voice.
-  return all.length > 2 && rest.length < 4 && !rest.some((w) => THEIRS.test(key(w))) && echo(text, said) ? '' : rest.join(' ')
+  if (!rest.length || (all.length > 2 && rest.length < 4 && !rest.some(theirs) && echo(text, said))) return ''
+  return (sure ? rest : all).join(' ')
 }
 // Two parts of one request with a pause between them. The dot behind the first one was only the pause, and so was the "um".
 function glue(a, b) {

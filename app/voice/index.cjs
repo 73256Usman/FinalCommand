@@ -202,7 +202,12 @@ class Voice {
   }
   // The microphone hears the speaker too. What the voice itself has just said is no part of the request, wherever the person came in.
   without(text, cuts = 0) {
-    return cuts || !this.spoke ? text : speech.person(text, this.spoke.said, this.spoke.back)
+    const { spoke } = this
+    if (cuts || !spoke) return text
+    const more = speech.person(text, spoke.said, spoke.back)
+    if (!spoke.mixed) return more
+    // The sound only gets longer. When most of the words are gone again, the voice was louder in it, and what was understood before is right.
+    return speech.count(more) < speech.count(spoke.more) * 0.6 ? spoke.more : (spoke.more = more)
   }
   // How it sounds, from 0, it goes on, to 1, it is over.
   tone(sound) {
@@ -420,7 +425,7 @@ class Voice {
       if (this.first) this.sure = [this.first]
       // Who calls by name or presses the button is the person from now on. After an answer it has to be the same voice.
       if (why === 'name' || why === 'button') this.caller = undefined
-      this.known = why !== 'again'
+      this.known = why !== 'again' || !!this.spoke?.mixed
       if (why !== 'more') this.diary.begin(why, { fed: this.fed, ...(this.first && { joined: 1 }) })
       this.first = ''
       if (why === 'name' || why === 'button') this.sheet?.send({ do: 'tone' })
@@ -442,10 +447,11 @@ class Voice {
       // Talking over the answer. What the microphone hears of the voice itself, and a "yeah" of somebody who listens, do not count.
       if (!this.flows || !this.now || speech.nod(more) || speech.hesitates(more) || speech.count(more) < (live ? 3 : 2)) return
       // It is looked at again when the sentence is longer.
-      if ((await this.his(sound)) === false || turn !== this.turn || this.phase !== 'speaking') return
+      // Where the voice can be heard in it as well, the sound is not like the person, and the words have to do.
+      if ((more === all.trim() && (await this.his(sound)) === false) || turn !== this.turn || this.phase !== 'speaking') return
       // Into the first words of the answer: the person was not done yet, so both parts are one request. When something was already done, they are not.
       const s = this.now
-      return this.wake(more, from, 'again', s.heard && Date.now() - s.heard < EARLY && !this.live.get(s.sid)?.tool ? s.question : '', { said: told, back: !all.endsWith(more) })
+      return this.wake(more, from, 'again', s.heard && Date.now() - s.heard < EARLY && !this.live.get(s.sid)?.tool ? s.question : '', { said: told, back: !all.endsWith(more), more, mixed: more !== all.trim() })
     }
     if (this.phase !== 'listening') return
     if (what === 'sofar') {
