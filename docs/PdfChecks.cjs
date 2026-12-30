@@ -214,6 +214,44 @@ function described() {
   const sent = (more) => { const c = { id: 'a', type: 'function', function: { name: tool.name, arguments: JSON.stringify({ action: 'change_pdf', file: 'a.pdf', ...more }) } }, no = validate(c, list); return no || JSON.parse(c.function.arguments) }
   check(sent({ pages: 3 }).pages === '3' && sent({ degrees: '90' }).degrees === 90 && sent({ values: '{"Name": "Anna Berg"}' }).values?.Name === 'Anna Berg' && sent({ texts: '["Anna Berg", "Bergen"]' }).texts?.length === 2, 'small slips in a call are put right')
 }
+// "keep_pages: 2,4" as the change failed three times in a row, and the full path of the result stood in the answer (290).
+async function told() {
+  for (const [more, want] of [
+    [{ change: 'keep_pages: 2,4' }, '2,4'], [{ change: 'keep_pages: [2, 4]' }, '2,4'], [{ change: 'extract pages 3 and 1' }, '3,1'], [{ change: 'keep_pages(pages: 2-3)' }, '2,3'], [{ change: 'keep_pages: 2,4', pages: '2, 4' }, '2,4'],
+    [{ change: 'remove_pages: last 2' }, '1,2,3,4'], [{ change: 'keep_pages', pages: [2, 4] }, '2,4'],
+  ]) {
+    const r = await pdf(undefined, 'six.pdf', { ...more, outputPath: 'joined.pdf' }), got = r.created && look('joined.pdf').text.map(words).join()
+    check(got === want, 'pages inside the change ' + JSON.stringify(more), [r, got])
+    fs.rmSync(at('joined.pdf'), { force: true })
+  }
+  const { lacks, near } = app('pro-workbench.cjs'), lack = (more) => lacks({ action: 'change_pdf', file: 'six.pdf', ...more })
+  // Two different wishes in one call, or words that name no pages, are never guessed at.
+  for (const more of [{ change: 'keep_pages: 2,4', pages: '1' }, { change: 'keep_pages: all but 2' }, { change: 'rotate: 90' }, { change: 'black_out: 4711' }, { pages: '2,4' }]) check(/has to be one of/.test(lack(more)), 'still sent back ' + JSON.stringify(more), lack(more))
+  const like = (more) => JSON.parse(/Example: (\{.*?\})/.exec(lack(more))?.[1] || '{}')
+  check(like({ pages: '1, 3' }).change === 'keep_pages' && like({ pages: '1, 3' }).pages === '1, 3' && like({ pages: '1, 3' }).outputPath === 'six_pages.pdf' && like({ outputPath: 'b.pdf' }).outputPath === 'b.pdf' && like({ change: 'remove_pages' }).change === 'remove_pages' && !lack(like({ change: 'remove_pages' })), 'the message shows a call that works', lack({ pages: '1, 3' }))
+
+  // Through the tool itself, as the engine runs it.
+  const tools = []
+  app('work-connectors.cjs').register({ tools: { register: (t) => tools.push(t) }, on() {}, get() {}, effect() {} }, (t) => t)
+  const run = (args) => tools.find((t) => t.name === 'doc_analytics').execute(args, { agent: { session: { id: 'paths', header: { cwd: dir } } } })
+  let r = await run({ action: 'change_pdf', change: 'keep_pages', file: at('six.pdf'), pages: '2', outputPath: at('sub/two.pdf') })
+  check(r.created === 'sub/two.pdf' && has('sub/two.pdf'), 'a result in the project has its short name', r)
+  r = await run({ action: 'change_pdf', change: 'rotate', degrees: 90, file: r.created, outputPath: 'turned.pdf' })
+  check(r.created === 'turned.pdf' && look('turned.pdf').turn[0] === 90, 'and the next step finds it by that name', r)
+  r = await run({ action: 'change_pdf', change: 'split', file: 'six.pdf', outputPath: 'cut' })
+  check(r.created?.length === 6 && r.created.every((f) => /^cut\/[^\\/]+\.pdf$/.test(f) && has(f)), 'so do the parts of a split', r)
+  const outside = path.join(temp, 'elsewhere.pdf')
+  r = await run({ action: 'change_pdf', change: 'keep_pages', file: 'six.pdf', pages: '1', outputPath: outside })
+  check(r.created === outside && fs.existsSync(outside), 'a file outside the project keeps its full path', r)
+  r = await run({ action: 'extract_doc', file: 'no such.pdf' })
+  check(r.error && !r.error.includes(dir) && /no such\.pdf/.test(r.error), 'an error names no folder of this PC either', r)
+  // The same as Windows writes it.
+  const home = 'C:\\Users\\me\\Final (1)\\General', win = (x) => near(x, home, path.win32)
+  check(win({ created: home + '\\sub\\a.pdf' }).created === 'sub/a.pdf' && win({ converted: 'c:\\users\\ME\\final (1)\\general\\a.pdf' }).converted === 'a.pdf', 'Windows paths in the project')
+  for (const f of ['D:\\a.pdf', 'C:\\Users\\me\\Final (1)\\General 2\\a.pdf', 'C:\\Users\\me\\a.pdf', '\\\\nas\\share\\a.pdf']) check(win({ created: f }).created === f && win({ error: `Not found: ${f}` }).error === `Not found: ${f}`, 'Windows paths outside stay whole: ' + f, win({ created: f }))
+  check(win({ created: home + '\\..a.pdf' }).created === '..a.pdf', 'a name that starts with two dots')
+  check(win({ error: `No such file: '${(home + '\\sub\\a.pdf').replaceAll('\\', '\\\\')}'` }).error === "No such file: 'sub\\\\a.pdf'", 'a path as Python prints it', win({ error: `No such file: '${(home + '\\sub\\a.pdf').replaceAll('\\', '\\\\')}'` }))
+}
 // Another PDF that was there before the chat keeps its place, also with full access.
 function kept() {
   process.env.FINALCOMMAND_KEY = 'x'
@@ -242,7 +280,7 @@ function asking() {
   py(MAKE, dir)
   names()
   described()
-  await pages(), await forms(), await rest()
+  await pages(), await forms(), await rest(), await told()
   kept()
   asking()
   fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
