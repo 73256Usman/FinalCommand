@@ -22,7 +22,9 @@ const T = require('../app/open-thing.cjs'), pass = (t) => console.log('PASS ' + 
   for (const text of ['Open it', 'open the file', 'Open a new issue', 'How do I open Chrome?', 'Do not open Chrome', 'The page does not open', 'Is Chrome open?', 'Write "open Chrome"', 'open your settings', 'Open source models are good', 'Open Chrome\nand then write a report', 'Can you open that?', 'Opening hours of the shop'])
     assert.ok(!T.wants(text) || !(await T.sure(text, { cwd: project })), text)
   pass('only a plain request to open something counts')
-  const at = async (n) => { const x = await T.find(n, { cwd: project }); return x.none ? 'none' : x.several ? x.several.join('|') : `${x.kind}:${x.at.replace(home, '~').replace(project, '.')}` }
+  // Windows writes its folders with the other slash.
+  const slashes = (t) => t.replaceAll('\\', '/')
+  const at = async (n) => { const x = await T.find(n, { cwd: project }); return x.none ? 'none' : x.several ? x.several.join('|') : `${x.kind}:${/^(?:folder|file)$/.test(x.kind) ? slashes(x.at.replace(home, '~').replace(project, '.')) : x.at}` }
   for (const [name, want] of [
     ['Chrome', 'program:Chrome'], ['google chrome', 'program:Chrome'], ['Valo rant', 'program:riot\\valorant.exe'], ['Spotfy', 'program:SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify'], ['VS Code', 'program:Microsoft.VisualStudioCode'], ['OBS', 'program:obs'], ['word', 'program:word'], ['microsoft word', 'program:word'],
     ['Photoshop', 'Adobe Photoshop 2025|Adobe Photoshop 2026'], ['Counter Strike 2', 'program:steam://rungameid/730'], ['the calculator app', 'exe:calc.exe'], ['YouTube', 'page:https://www.youtube.com/'], ['spotify website', 'page:https://open.spotify.com/'], ['youtube.com', 'page:https://youtube.com'], ['github dot com', 'page:https://github.com'],
@@ -37,7 +39,7 @@ const T = require('../app/open-thing.cjs'), pass = (t) => console.log('PASS ' + 
     assert.deepEqual(await go('Spotify'), { opened: ['Spotify'], text: 'Opened Spotify.', ran: [['explorer.exe', '"shell:AppsFolder\\SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"', true]] })
     assert.deepEqual((await go('youtube.com/watch?v=a&b=c')).ran, [['rundll32.exe', 'url.dll,FileProtocolHandler https://youtube.com/watch?v=a&b=c', false]])
     assert.deepEqual((await go('Counter Strike 2')).ran, [['rundll32.exe', 'url.dll,FileProtocolHandler steam://rungameid/730', false]])
-    assert.deepEqual((await go('Taxes, 2025')).ran, [['explorer.exe', '"~/Documents/Taxes, 2025"', true]])
+    assert.deepEqual((await go('Taxes, 2025')).ran.map(([exe, words, exact]) => [exe, slashes(words), exact]), [['explorer.exe', '"~/Documents/Taxes, 2025"', true]])
     assert.deepEqual((await go('Chrome and Spotify')).opened, ['Google Chrome', 'Spotify'])
     assert.deepEqual((await go('Command and Conquer')).opened, ['Command and Conquer'])
     const half = await go('Chrome and Zorblax')

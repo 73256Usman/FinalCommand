@@ -300,7 +300,7 @@ const me = require('../app/about-me.cjs')
     check(rows.map((r) => (r.has.has('data-fc-said') ? 'x' : '-')).join('') === '--x-x---', 'Answers that say the same again are hidden, news stays: ' + rows.map((r) => [...r.has].length)) }
   // The chat page has no codes for programmers either.
   const cards = fs.readFileSync(path.join(__dirname, '../runtime/harness/node_modules/@deepseek-ai/dsh-client-ui-primitives/lib/client.js'), 'utf8')
-  const pagePlain = new Function(cards.slice(cards.indexOf('const fcPlain='), cards.indexOf('exports.fcIcon=')) + 'return fcPlain')()
+  const pagePlain = new Function(cards.slice(cards.indexOf('const fcPlain='), cards.indexOf('const FC_SEEN=')) + 'return fcPlain')()
   check(/^The drive is full/.test(pagePlain('session/workspace-attach-failed: session "x": Error: ENOSPC: no space left on device, write')) && pagePlain('The model stopped. Send it again.') === 'The model stopped. Send it again.', 'A full drive is said in plain words on the page')
   // Finished work stays as it is.
   const { enough } = require('../app/enough.cjs'), page = (more = '') => [U('make a page'), { role: 'assistant', content: '', tool_calls: [] }, T('Running at http://localhost:4310/.\n\nWhat the check found:\n- No errors while loading.\n- Button "Add": works, the page changed' + more + '\n- On a phone: Nothing is wider than the screen.')]
