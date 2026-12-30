@@ -442,7 +442,13 @@ class Voice {
       if (this.phase !== 'speaking' || (live && this.pen?.open.size)) return
       const turn = this.turn, text = await this.write(sound), all = words.withoutName(text, this.name, this.also), told = this.now?.told || '', more = speech.person(all, told, true)
       if (turn !== this.turn || this.phase !== 'speaking') return
-      if (speech.enough(more)) return this.stop()
+      if (speech.enough(more)) {
+        if (!this.flows || !this.now) return this.stop()
+        // Silent at once. The ear stays open for the rest of the breath: "Stop. How many files were clean?"
+        const list = this.asked.get(this.now.sid)
+        if (list) list[0] = null
+        return this.wake(more, from, 'again', '', { said: told, back: !all.endsWith(more), more, mixed: more !== all.trim() })
+      }
       if (this.options.voiceWake && words.called(text, this.name, this.also) === 2) return this.wake(text, from)
       // Talking over the answer. What the microphone hears of the voice itself, and a "yeah" of somebody who listens, do not count.
       if (!this.flows || !this.now || speech.nod(more) || speech.hesitates(more) || speech.count(more) < (live ? 3 : 2)) return
@@ -516,7 +522,7 @@ class Voice {
     // The talk is over: nothing of this is a question to the chat.
     if (speech.enough(text) || (speech.hesitates(text) && !speech.nod(text)) || (why === 'again' && (speech.bye(text) || (speech.nod(text) && !asks)))) { this.diary.end('no request'); return this.quiet() }
     void this.learnVoice(sound, why)
-    return this.send(text)
+    return this.send(why === 'again' ? speech.onward(text) : text)
   }
   other() { this.tellEar({ shut: true }); this.diary.end('somebody else'); return this.quiet() }
   // Into the chat with it. The answer is told from its first sentence on.
@@ -622,7 +628,8 @@ class Voice {
     this.hush()
     this.spoke = spoke
     // Whoever wants to hear all of an answer wants it written to its end as well.
-    if (this.over && why === 'again' && !speech.reads(more)) this.end(this.over)
+    // Stop is said to the voice. The chat still writes its answer to the end.
+    if (this.over && why === 'again' && !speech.reads(more) && !speech.enough(more)) this.end(this.over)
     this.problem = ''
     this.go('listening', '')
     this.first = first

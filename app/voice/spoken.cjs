@@ -215,6 +215,8 @@ const READ = /^(?:(?:please|okay|ok|and|now|yes|can you|could you|would you|will
 const reads = (text) => { const m = AGAIN.exec(text.trim()); return m ? (m[2] ? 'rest' : 'all') : READ.test(text.trim()) ? 'all' : '' }
 // Said instead of a request: it ends the talk and is not sent.
 const enough = (text) => /^(?:please )?(?:stop|be quiet|quiet|shut up|enough|never ?mind|cancel|that's all|that is all|nothing|forget it)(?: please)?$/i.test(String(text).replace(/[.!?,\u2026]+/g, ' ').replace(/\s+/g, ' ').trim())
+// "Stop. How many files were clean?" The first part was for the voice, and only the rest is a request.
+function onward(text) { const [, first, rest] = /^([^.!?]{2,24}[.!?]+)\s+(.+)$/s.exec(String(text).trim()) || []; return first && enough(first) ? rest : text }
 // Said when the talk is over. In the middle of a talk nobody expects an answer to it.
 const bye = (text) => enough(text) || /^(?:(?:okay|ok|alright|all right|great|good|perfect|cool|nice|no|yes|yeah|got it|well|very good)[\s,.!]+)*(?:thanks?(?: you)?(?: (?:so much|very much|a lot|a bunch|again))?|(?:good ?)?bye(?: bye)?|see you(?: later)?|good ?night|that(?:'s| is| was| will be|'ll be) (?:it|all|everything|enough)(?: for (?:now|today))?|i'm (?:good|done|fine))(?:[\s,.!]+(?:sir|buddy|man|bye|for (?:now|today|that)|that(?:'s| is) all))*[\s,.!]*$/i.test(String(text).trim())
 // Short sounds of somebody who listens. They are no wish to talk.
@@ -331,4 +333,4 @@ function glue(a, b) {
   if (!unfinished(a) && !bare(a) && !ONLY.test(a)) return (a + ' ' + b).trim()
   return (a.replace(/[\s,.!?\u2026-]+$/, '') + ' ' + b.replace(/^(?:To|The|A|An|And|Or|But|How|What|Where|When|Why|Who|If|In|On|At|For|From|With|My|Your|Some|About|It|That|This|Which|Of)\b/, (w) => w.toLowerCase())).trim()
 }
-module.exports = { patience, STYLE, units, system, plain, sayable, sentences, numbers, opened, lead, heard, recital, missing, wantsAll, reads, checked, opening, spoken, aloud, LONG, size, pieces, enough, unfinished, bare, hesitates, nod, bye, echo, person, glue, count }
+module.exports = { patience, STYLE, units, system, plain, sayable, sentences, numbers, opened, lead, heard, recital, missing, wantsAll, reads, checked, opening, spoken, aloud, LONG, size, pieces, enough, onward, unfinished, bare, hesitates, nod, bye, echo, person, glue, count }
