@@ -159,24 +159,31 @@ function heard(sentence, said) {
   const list = (t) => fold(t).split(' ').filter((w) => w.length > 3 || /\d/.test(w)), stem = (w) => w.slice(0, 5), his = new Set(list(said).map(stem)), all = list(sentence)
   return all.length ? all.filter((w) => his.has(stem(w))).length / all.length : 1
 }
+// What somebody has to be warned of, or has to do in time.
+const CARE = /\b(?:never|not|cannot|avoid|careful|caution|warning|danger\w*|risk\w*|harm\w*|injur\w*|poison\w*|toxic|burns?|fire|shock|unplug|doctor|medical|emergency|illegal|before|until|unless|make sure|first)\b|n['\u2019]t\b/i
+// "If it was not you, call them" stands below a charge of a shop, and them is the bank. Whoever is to be called or paid has to be named so in the answer.
+const TOWARD = /\b([Cc]all|[Cc]ontact|[Pp]hone|[Pp]ay|[Ee]mail|[Aa]sk|[Tt]ell|[Nn]otify|[Ii]nform|[Ww]rite to|[Ss]end \w+ to)\s+(?:the\s+)?(\p{Lu}[\p{L}\p{N}]*)/gu
+const meant = (s, answer) => [...s.matchAll(TOWARD)].every(([, verb, who]) => new RegExp(`\\b${verb}[^.!?\\n]{0,40}\\b${who}\\b`, 'iu').test(answer))
 // The rest of an answer as it is told: read as it is when it is short, otherwise its important parts. An open question always comes last.
+// "Looked": a tool was used, so the answer is about the things of the person. What the model knows by itself needs no more than a warning.
 // Gives '' when nothing is missing.
-async function missing({ question, answer, said, name, style, call = '', ask }) {
+async function missing({ question, answer, said, looked = true, name, style, call = '', ask }) {
   const first = lead(answer), shown = plain(answer), whole = sentences(sayable(answer)), known = fold(said)
   const left = whole.filter((s) => !known.includes(fold(s)) && !idle(s))
   if (!left.length) return ''
   const last = /\?["'*_)\u201d]*$/.test(whole.at(-1)) && left.includes(whole.at(-1)) && !idle(whole.at(-1)) ? whole.at(-1) : ''
   const tidy = (t) => (last && !t.includes('?') ? `${t} ${last}`.trim() : t)
   // Only prose is read as it is. A list below its own summary says the same again.
-  const prose = !/^\s*(?:[-*\u2022+]|\d+[.)])\s|^\s*\||```|^\s*#/m.test(answer)
+  const prose = !/^\s*(?:[-*\u2022+]|\d+[.)])\s|^\s*\||```|^\s*#|\d = \d/m.test(answer)
   if (prose && count(left.join(' ')) <= 12) return left.filter((s) => heard(s, said) < 0.7).join(' ')
+  if (!looked && !left.some((s) => CARE.test(s))) return last
   const text = shown.length > 7000 ? shown.slice(0, 4500) + '\n(\u2026)\n' + shown.slice(-2300) : shown
   const pair = (q, s, a) => `The person said: ${q}\n\nThe answer on the screen:\n${a}\n\nYou have already said: ${s}`
   let more = ''
   try {
     const got = sayable(await ask([{ role: 'system', content: LATER(name, style, call) }, ...MISSED.flatMap(([q, s, a, m]) => [{ role: 'user', content: pair(q, s, a) }, { role: 'assistant', content: m }]), { role: 'user', content: pair(String(question).slice(0, 1200), said || first, text) }], 110)).replace(/^["\u201c]([\s\S]*)["\u201d]$/, '$1').replace(/\n/g, ' ')
     if (/^\W*nothing\b/i.test(got)) return last
-    more = sentences(checked(got, question, answer, `${name} ${call}`).text).filter((s) => heard(s, said) < 0.7).join(' ')
+    more = sentences(checked(got, question, answer, `${name} ${call}`).text).filter((s) => heard(s, said) < 0.7 && !idle(s) && meant(s, answer) && (looked || CARE.test(s))).join(' ')
     if (count(more) > 30) more = ''
   } catch (e) { if (e.name === 'AbortError') throw e; return tidy(manner.line('more', { style })) }
   return tidy(more)

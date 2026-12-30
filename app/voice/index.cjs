@@ -716,7 +716,7 @@ class Voice {
       // Nothing of the answer came along the way, so it is taken from the chat. Otherwise what was said may lack something that matters.
       const answer = (before && flow.text) || await this.answer(s.sid)
       if (!mine()) return
-      let text = before ? (flow.all ? '' : await this.lacking(s.question, answer, before)) : await this.brief(s.question, answer)
+      let text = before ? (flow.all ? '' : await this.lacking(s.question, answer, before, !!this.live.get(s.sid)?.used)) : await this.brief(s.question, answer)
       if (!mine()) return
       // The summary was over long before the whole answer was written. Out of the silence, a sentence needs a word ahead of it.
       if (text && before && Date.now() - (this.till || Infinity) > PAUSE) text = `${this.line('also')} ${text}`
@@ -747,7 +747,7 @@ class Voice {
   who() { return { name: this.name, style: this.options.voiceStyle, call: this.call, ask: (m, max) => this.short(m, max) } }
   // A finished answer in a few sentences, or all of it when the person asked for a story.
   async brief(question, answer) { return (speech.wantsAll(question) ? speech.recital(answer) : await speech.spoken({ question, answer, ...this.who() })) || this.line('done') }
-  lacking(question, answer, said) { return speech.missing({ question, answer, said, ...this.who() }) }
+  lacking(question, answer, said, looked) { return speech.missing({ question, answer, said, looked, ...this.who() }) }
   // "Read me all of it." The answer stands in the chat already, so it is read from there, and the model has nothing to do.
   async recite(which) {
     const last = this.last, times = this.diary.x
