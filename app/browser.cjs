@@ -39,7 +39,9 @@ const MONEY = /\b(?:pay|buy|purchase|place (?:your )?order|order now|complete (?
 const SEEK = /^\(?(?:(?:click|press|tap|hit|start|run|submit|begin|enter|site|quick) (?:\w+ ){0,2}?)?(?:search|find|look ?up|suchen?|finden|buscar|rechercher|cerca|zoeken)\b|^\(?(?:go|ok|show|submit|apply|filter)\b/i
 // Parts of an address that count visitors, and the long signs of a visit that only machines read. What names a thing, such as an id, stays: without it an address leads somewhere else.
 const COUNTS = /^(?:utm_\w+|fbclid|gclid|gbraid|wbraid|msclkid|dclid|yclid|mc_[ce]id|igshid?|sca_esv|sxsrf|ei|ved|uact|oq|gs_lp|gs_lcrp|sclient|cvid|_ga|_gl|spm|rlz|iflsig|biw|bih|dpr)$/i
-const VISIT = /^(?:(?:\w+[-_])?(?:csrf|xsrf|access|auth|security|edge|cf_chl\w*)[-_]?(?:token|tk)|\w*session\w*|\w*sid|sig|signature|\w*auth|jwt|state|nonce|expires|policy|credential|x-\w+-\w+|__\w+|srsltid)$/i
+const VISIT = /^(?:(?:\w+[-_])?(?:csrf|xsrf|access|auth|security|edge|cf_chl\w*)[-_]?(?:token|tk)|(?:php|j|asp)sess(?:ion)?id\w*|sig|signature|o?auth|jwt|nonce|x-\w+-\w+|__\w+|srsltid)$/i
+// These belong to a visit as well, but on other sites they name a thing, such as a talk of a conference.
+const PERHAPS = /^(?:\w*session\w*|s?sid|state|expires|policy|credential)$/i
 const SIGN = /^(?:[0-9a-f-]{24,}|[^]*[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[^]*|(?=[^]*[a-z])(?=[^]*[A-Z])(?=[^]*\d)(?:[\w.~=/-]|%(?:2[BF]|3D)){24,})$/
 // A page that stands in front of the real one and wants to see a person.
 const GATE = /verify(?:ing)? (?:that )?you(?:'re| are) (?:a )?human|are you (?:a )?(?:human|robot)|i'?m not a robot|checking (?:your browser|if the site connection is secure)|just a moment\.\.\.|unusual traffic|press (?:&|and) hold|solve the challenge|client challenge|human verification|performing security verification|security checkpoint|(?:prove|confirm) (?:that )?you(?:'re| are) (?:not a (?:ro)?bot|(?:a )?human)|you have been blocked|pardon our interruption|enable javascript and cookies to continue|complete the (?:security check|captcha)/i
@@ -673,6 +675,8 @@ class Browser {
     const offers = () => this.run(t, `fcPage.offers(${n}, ${JSON.stringify(want)}, ${first})`).catch(() => ({ all: [] })), at = (k) => this.run(t, `fcPage.at(${k})`)
     let o = await offers(), said = ''
     if (o.error) return o
+    // Some lists drop what is chosen when it is clicked once more.
+    if (want && !open && !o.open && o.now?.toLowerCase() === want.toLowerCase()) return { chosen: o.now, all: [], fits: 1, said, same: true }
     if (open) { for (let i = 0; i < 15 && !o.n; i++) { await nap(150); o = await offers() } }
     else if (!o.open || !o.all.length) {
       const r = await this.reach(t, n)
@@ -697,8 +701,11 @@ class Browser {
     if (!o.n || o.off || o.on) {
       // Escape can close the whole window in which the list stands, with all that was filled in there. A second click on the list closes it as well.
       if (await this.run(t, `fcPage.boxed(${n})`).catch(() => false)) {
-        const r = o.open && (await at(n).catch(() => null))
+        const r = o.open && (await at(n).catch(() => null)), beside = r?.covered && (await this.run(t, `fcPage.aside(${n})`).catch(() => null))
         if (r && !r.error && !r.covered && r.kind !== 'field') await this.tap(t, n, r)
+        // Many lay a sheet that nobody sees over the whole window as long as the list is open. A click on that closes the list, and Escape does if the list itself has the keys.
+        else if (beside?.x) for (const type of ['mouseMove', 'mouseDown', 'mouseUp']) t.view.webContents.sendInputEvent({ type, x: beside.x, y: beside.y, button: 'left', clickCount: 1 })
+        else if (beside?.keys) await this.key(t, 'Escape')
         else await this.run(t, 'fcPage.blur()').catch(() => {})
       } else await this.key(t, 'Escape')
       await this.settled(t, 2000)
@@ -774,13 +781,18 @@ class Browser {
   brief(url) {
     if (url.length < 120 || !url.includes('?')) return url
     const [, page, asks, rest] = /^([^?]*)\?([^#]*)(#.*)?$/.exec(url)
-    let cut = false, kept = asks.split('&').map((x) => { const [k, ...v] = x.split('='); return COUNTS.test(k) ? '' : VISIT.test(k) && SIGN.test(v.join('=')) ? ((cut = true), '') : x }).filter(Boolean)
+    const signs = (x, names) => { const [k, ...v] = x.split('='); return names.test(k) && SIGN.test(v.join('=')) }
+    let kept = asks.split('&').filter((x) => x && !COUNTS.test(x.split('=')[0])), cut = kept.some((x) => signs(x, VISIT))
+    kept = kept.filter((x) => !signs(x, VISIT))
     const all = (this.longer ||= new Map()), whole = (list) => page + (list.length ? '?' + list.join('&') : '') + (rest || '')
-    // Some sites hang on everything they know. Then the longest parts go as well, as long as no other address looks the same without them.
+    // What may name a thing only goes as long as no other address looks the same without it.
+    const without = (less) => { if (less.length < kept.length && (!all.has(whole(less)) || all.get(whole(less)) === url)) { kept = less; cut = true } }
+    without(kept.filter((x) => !signs(x, PERHAPS)))
+    // Some sites hang on everything they know. Then the longest parts go as well.
     if (whole(kept).length > 400) {
       const less = [...kept]
       while (less.length && whole(less).length > 250) less.splice(less.indexOf(less.reduce((a, b) => (b.length > a.length ? b : a))), 1)
-      if (!all.has(whole(less)) || all.get(whole(less)) === url) { kept = less; cut = true }
+      without(less)
     }
     const short = whole(kept)
     if (short !== url) { all.set(short, url); if (all.size > 300) all.delete(all.keys().next().value) }
@@ -1624,7 +1636,7 @@ class Browser {
           if (p.covered) throw Error(`${p.say} is behind something else: "${p.covered}". Close or answer that first.`)
           if (p.off) throw Error(`"${p.chosen}" is greyed out and cannot be chosen.`)
           if (!p.chosen) throw Error(!p.all?.length ? 'The list did not open. Click it, then click the choice.' : (text ? (p.fits > 1 ? 'More than one choice fits, so none was taken. It offers: ' : 'There is no such choice. It offers: ') : `This is a list, and the call did not say what to choose. Use action "choose" again with ref ${n} and text set to one of these: `) + p.all.join(' | '))
-          return args.quiet ? '' : `${p.said || ''}Chose "${p.chosen}".\n` + (await waits(n)) + (await shown(t))
+          return args.quiet ? '' : `${p.said || ''}${p.same ? `"${p.chosen}" was chosen already, so nothing changed.` : `Chose "${p.chosen}".`}\n` + (await waits(n)) + (await shown(t))
         }
         if (r.press !== undefined) {
           if (r.press) await this.run(t, `fcPage.press(${r.press})`)

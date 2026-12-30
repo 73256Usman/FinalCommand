@@ -6,6 +6,8 @@
   let next = 1
   const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim()
   const cut = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s)
+  // Finds these words as whole ones: "1" is not in "12".
+  const wordsOf = (s) => new RegExp('(?<![\\p{L}\\p{N}])' + s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\p{L}\\p{N}])', 'iu')
   // What a part is and is called is worked out once for each look at the page. Nothing on it changes before the look is over.
   let look = null
   const once = () => { if (!look) { look = { kinds: new WeakMap(), names: new WeakMap(), ways: new WeakMap(), rows: new WeakMap() }; queueMicrotask(() => (look = null)) } return look }
@@ -763,7 +765,7 @@
       if (e && ['radio', 'checkbox', 'switch'].includes(kind(e))) {
         const group = e.type === 'radio' && e.name ? [...(e.form || document).querySelectorAll('input[type=radio]')].filter((x) => x.name === e.name) : [e]
         // "10" means "10 pieces" and not "100 pieces". Of several that fit, only the one with the given number is taken.
-        const whole = new RegExp('(?<![\\p{L}\\p{N}])' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\p{L}\\p{N}])', 'u')
+        const whole = wordsOf(w)
         const fits = (f) => { const all = w ? group.filter((x) => f(name(x).toLowerCase())) : []; return all.includes(e) ? e : all.length > 1 ? 'several' : all[0] }
         const hit = fits((x) => x === w) || fits((x) => whole.test(x)) || fits((x) => x.includes(w)) || (group.length === 1 || !w || /^(?:on|yes|true|1|x|checked)$/.test(w) ? e : null)
         if (!hit || hit === 'several') return { error: 'no such choice', choices: group.map(name) }
@@ -788,6 +790,15 @@
     // Whether a part stands in a window that Escape would close.
     boxed: (n) => !!find(n)?.closest('dialog,[role=dialog],[role=alertdialog]'),
     // What an open list offers, and the one that was asked for. Many mark the entry that Enter would take as selected, so only the field itself says what was chosen.
+    // How to close a list that lies over the part that opened it: { x, y } a place on the empty sheet below the list, or { keys } if the keys go to the list.
+    aside(n) {
+      const e = find(n), r = e?.getBoundingClientRect()
+      if (!r?.width) return null
+      const all = document.elementsFromPoint(r.left + r.width / 2, r.top + r.height / 2), own = all.findIndex((x) => x.contains(e) || e.contains(x))
+      const sheet = all.slice(0, Math.max(own, 0)).find((x) => { const b = x.getBoundingClientRect(); return !clean(x.innerText) && b.width >= innerWidth * 0.9 && b.height >= innerHeight * 0.9 })
+      const [x, y] = [[4, 4], [innerWidth - 20, 4], [4, innerHeight - 20], [innerWidth - 20, innerHeight - 20]].find(([x, y]) => sheet && document.elementFromPoint(x, y) === sheet) || []
+      return x ? { x: Math.round(x), y: Math.round(y) } : { keys: !!layer(used(), e) }
+    },
     offers(n, want, first) {
       const e = find(n)
       if (!e) return { error: 'gone' }
@@ -799,10 +810,12 @@
       const bare = !all.length && globalThis.fcOld
       if (bare) all = every('body *').filter((x) => !x.firstElementChild && !globalThis.fcOld.has(x) && !SKIP.test(x.tagName) && plain(x).length > 0 && plain(x).length < 80 && shows(x))
       const rows = all.map((x) => ({ x, t: clean(bare ? plain(x) : name(x) || plain(x)) })).filter((r) => r.t), w = clean(want).toLowerCase()
-      const whole = new RegExp('(?<![\\p{L}\\p{N}])' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\p{L}\\p{N}])', 'u')
+      const whole = wordsOf(w)
       const one = (f) => { const l = w ? rows.filter((r) => f(r.t.toLowerCase())) : []; return l.length === 1 ? l[0] : null }
       const same = w && rows.find((r) => r.t.toLowerCase() === w), got = same || one((t) => t.startsWith(w)) || one((t) => whole.test(t)) || one((t) => t.includes(w)) || (first && w && !this.whom(n) && !rows.some((r) => r.t.includes('@')) && (rows.find((r) => r.t.toLowerCase().startsWith(w)) || rows.find((r) => whole.test(r.t.toLowerCase()))))
-      return { n: got ? id(got.x) : 0, name: got?.t || '', acts: kind(e) === 'button', off: got ? got.x.getAttribute('aria-disabled') === 'true' : false, on: !!got && (got.x.getAttribute('aria-checked') === 'true' || (got.x.getAttribute('aria-selected') === 'true' && (!!got.x.closest('[aria-multiselectable=true]') || clean(inner(e)?.value || e.value || e.innerText).toLowerCase().includes(got.t.toLowerCase())))), all: rows.map((r) => r.t).slice(0, 40), fits: w ? rows.filter((r) => r.t.toLowerCase().includes(w)).length : 0, open: e.getAttribute('aria-expanded') === 'true' || inner(e)?.getAttribute('aria-expanded') === 'true' || !!at }
+      // now: what a list that takes no typing shows as chosen while it is closed.
+      const now = kind(e) === 'choice' && ![e, inner(e)].some((x) => x && filled(x)) ? clean(e.innerText) : ''
+      return { now, n: got ? id(got.x) : 0, name: got?.t || '', acts: kind(e) === 'button', off: got ? got.x.getAttribute('aria-disabled') === 'true' : false, on: !!got && (got.x.getAttribute('aria-checked') === 'true' || (got.x.getAttribute('aria-selected') === 'true' && (!!got.x.closest('[aria-multiselectable=true]') || wordsOf(got.t).test(clean(inner(e)?.value || e.value || e.innerText))))), all: rows.map((r) => r.t).slice(0, 40), fits: w ? rows.filter((r) => r.t.toLowerCase().includes(w)).length : 0, open: e.getAttribute('aria-expanded') === 'true' || inner(e)?.getAttribute('aria-expanded') === 'true' || !!at }
     },
     // A field for people or an account. Which one of several is meant there, only the person can say.
     whom(n) {
@@ -900,7 +913,7 @@
     called(words) {
       const w = clean(words).toLowerCase(), all = w ? every('a,button,input,select,textarea,summary,[role],[onclick],[tabindex],label,li,td,div,span,svg').filter((e) => seen(e) && kind(e)) : []
       // "No" is not in "Publish now".
-      const whole = new RegExp('(?<![\\p{L}\\p{N}])' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\p{L}\\p{N}])', 'u')
+      const whole = wordsOf(w)
       const same = all.filter((e) => name(e).toLowerCase() === w), some = same.length ? same : all.filter((e) => whole.test(name(e).toLowerCase()))
       return { n: some.length === 1 ? id(some[0]) : 0, all: some.slice(0, 8).map((e) => about(e, kind(e))) }
     },

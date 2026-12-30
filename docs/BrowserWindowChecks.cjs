@@ -169,7 +169,11 @@ const PAGES = {
     <div style="width:210px">${[...Array(31).keys()].map((i) => `<i class=${i < 3 ? 'n' : 'y'} aria-label="July ${i + 1}, 2027">${i + 1}</i>`).join('')}</div>`,
   // Rows and cards that have a line in common, and a list that only gets shorter when it is searched.
   '/chores': `<title>Chores</title><style>.t{display:flex}</style><input id=q placeholder="New chore" onkeydown="if(event.key==='Enter'){d.prepend(el(q.value));q.value=''}"><div id=d></div><button onclick="d.append(...[...d.children].reverse())">Turn around</button><script>const el=(n)=>{const e=document.createElement('div');e.className='t';e.innerHTML='<div>'+n+'</div><div>Today</div><button>Done</button>';e.lastChild.onclick=()=>e.remove();return e};d.append(...['Buy milk','Call the bank','Water the plants','Pay the rent'].map(el))</script>`,
-  '/stock': `<title>Stock</title><form id=f role=search><input type=search name=q placeholder="Search products"><button>Search</button></form><p id=n></p><ul id=l></ul><script>let runs=0;const all=['Red plums','Yellow plums','Apples','Pears'],draw=(x)=>{n.textContent='Showing '+x.length+' of 4 products';l.innerHTML=x.map((y)=>'<li>'+y).join('')};f.onsubmit=(e)=>{e.preventDefault();runs++;draw(all.filter((x)=>x.includes(f.q.value)))};draw(all)</script>`,
+  '/plumlist': `<title>Stock</title><form id=f role=search><input type=search name=q placeholder="Search products"><button>Search</button></form><p id=n></p><ul id=l></ul><script>let runs=0;const all=['Red plums','Yellow plums','Apples','Pears'],draw=(x)=>{n.textContent='Showing '+x.length+' of 4 products';l.innerHTML=x.map((y)=>'<li>'+y).join('')};f.onsubmit=(e)=>{e.preventDefault();runs++;draw(all.filter((x)=>x.includes(f.q.value)))};draw(all)</script>`,
+  // A list in a window that lays an empty sheet over all of it while it is open, and drops nothing by itself. And one whose first entry is lit as soon as it opens.
+  '/neworder': `<title>New order</title><style>.r{position:fixed;inset:0}.p{position:absolute;left:30px;top:90px;background:#fff;width:200px}</style><button onclick="w.hidden=false">New order</button><div class=r id=w hidden><div class=p style="top:20px;height:300px;width:400px" role=dialog aria-modal=true><h2>New order</h2><div id=s role=combobox tabindex=0 aria-label=Size aria-expanded=false>Medium</div><br><button onclick="document.title='Saved '+s.textContent">Save</button></div></div>
+    <script>let m;const shut=()=>{m?.remove();m=0;s.setAttribute('aria-expanded','false')};s.onmousedown=()=>{m=document.createElement('div');m.className='r';m.innerHTML='<div class=r></div><ul class=p role=listbox>'+['Small','Medium size','Large'].map((x)=>'<li role=option aria-selected='+(x===s.textContent||s.textContent==='Medium')+'>'+x).join('')+'</ul>';m.firstChild.onclick=shut;m.onclick=(e)=>{if(e.target.role==='option'){s.textContent=e.target.textContent;shut()}};document.body.append(m);s.setAttribute('aria-expanded','true')};document.onkeydown=(e)=>{if(e.key==='Escape')w.hidden=true}</script>`,
+  '/tickets': `<title>Tickets</title><button role=combobox aria-expanded=false aria-controls=l id=c aria-label=Tickets>12</button><div id=p hidden><input placeholder=Find><div role=listbox id=l></div></div><script>l.innerHTML=[1,2,4,12].map((x,i)=>'<div role=option aria-selected='+!i+'>'+x+'</div>').join('');c.onclick=()=>{p.hidden=!p.hidden;c.setAttribute('aria-expanded',!p.hidden)};l.onclick=(e)=>{c.textContent=c.textContent===e.target.textContent?'none':e.target.textContent;c.click()}</script>`,
   '/drawn': `<title>Drawn</title><div style="position:fixed;bottom:0" id=k><p>We use cookies.</p><button onclick="p.hidden=false;k.remove()">Cookie settings</button></div><div style="position:fixed;inset:0" id=p hidden><p>Cookies</p><button role=checkbox aria-checked=true onclick="setTimeout(()=>this.setAttribute('aria-checked',this.ariaChecked!=='true'),300)">Sale of my data to 812 partners</button><button onclick="document.title='Sale '+document.querySelector('[role=checkbox]').ariaChecked;p.remove()">Save</button></div>`,
   '/bakery': `<title>Bakery</title><section id=cookies><div><h3>Box of 12 cookies</h3><p>24.00</p><button onclick="document.title='Pressed'">Customize</button></div></section>`,
   '/liar': `<title>Liar</title><p>We use cookies.</p><script>document.write('<iframe width=500 height=200 src="http://cmp.example:'+location.port+'/lies"></iframe>')</script>`,
@@ -286,6 +290,7 @@ app.whenReady().then(async () => {
     const from = Date.now()
     try { await Promise.race([run(), new Promise((_, n) => setTimeout(() => n(Error('took too long')), 20000))]); console.log('ok   ' + name + '  ' + (Date.now() - from) + ' ms') } catch (e) { failed.push(name); console.log('FAIL ' + name + '\n     ' + String(e.stack).slice(0, 900)) }
   }
+  await check('Every page of these checks has a name of its own', () => { const all = fs.readFileSync(__filename, 'utf8').match(/^  '\/[^']+'(?=: )/gm); assert.deepEqual(all.filter((x, i) => all.indexOf(x) !== i), []) })
   await check('Address bar tells an address from a search', () => {
     assert.equal(typed('github.com').href, 'https://github.com/')
     assert.equal(typed('localhost:3000/x').href, 'http://localhost:3000/x')
@@ -366,7 +371,14 @@ app.whenReady().then(async () => {
     const all = await act({ action: 'read' }), gone = await act({ action: 'click', ref: all.split('\n')[all.split('\n').indexOf('Call the bank') + 2].match(/\d+/)[0] })
     assert.match(gone, /No longer on the page:\nCall the bank\nToday\nbutton "Done"[^\n]*\nThe rest is as before\.$/)
     assert.match(await act({ action: 'click', ref: ref(t, 'Turn around') }), /These lines stand in this order now[^\n]*\n\nPay the rent\nToday\n[^\n]*\nWater the plants\nToday\n[^\n]*\nBuy milk\nToday\n[^\n]*\nWalk the dog\nToday\n[^\n]*$/)
-    await go('/stock'); const s = await act({ action: 'search', text: 'plums' }); assert.doesNotMatch(s, /did nothing/); assert.match(s, /No longer on the page:[^]*- Pears\n[^]*Showing 2 of 4/); assert.equal(await b.current.view.webContents.executeJavaScript('runs'), 1)
+    await go('/plumlist'); const s = await act({ action: 'search', text: 'plums' }); assert.doesNotMatch(s, /did nothing/); assert.match(s, /No longer on the page:[^]*- Pears\n[^]*Showing 2 of 4/); assert.equal(await b.current.view.webContents.executeJavaScript('runs'), 1)
+  })
+  await check('A list is closed again without the window around it, and only the right entry counts as chosen', async () => {
+    const t = await go('/neworder'), w = await act({ action: 'click', ref: ref(t, 'New order') }), n = ref(w, 'Size')
+    await assert.rejects(act({ action: 'choose', ref: n, text: 'Huge' }), /There is no such choice\. It offers: Small \| Medium size \| Large/)
+    await act({ action: 'click', ref: ref(w, 'Save') }); assert.equal(b.current.title, 'Saved Medium')
+    assert.match(await act({ action: 'choose', ref: n, text: 'Large' }), /choice "Size" = "Large"/); assert.match(await act({ action: 'choose', ref: n, text: 'large' }), /^"Large" was chosen already, so nothing changed\./)
+    const c = ref(await go('/tickets'), 'Tickets'); for (const x of ['1', '1', '4']) assert.match(await act({ action: 'choose', ref: c, text: x }), /^(?:Chose "|"1" was chosen already)/), assert.equal(await b.current.view.webContents.executeJavaScript('c.textContent'), x)
   })
   await check('A PDF of a website is read like a page, and its copy goes with it', async () => {
     const home = process.env.DSH_HOME; process.env.DSH_HOME = path.join(dir, 'home')
@@ -705,6 +717,11 @@ app.whenReady().then(async () => {
     const t = await act({ action: 'open', url: long('550e8400') }); assert.match(await act({ action: 'open', url: long('6ba7b810') }), /# Ticket 6ba7b810/)
     // An address that was shown short is opened in full.
     const short = /^http\S+(?: \(shortened\))?/m.exec(t)[0]; assert.match(await act({ action: 'open', url: short }), /# Ticket 550e8400/); assert.equal(b.current.view.webContents.getURL(), long('550e8400'))
+    // The number of a class, and one that can belong to a visit or name the talk of a conference.
+    for (const k of ['classId', 'sessionId']) {
+      const u = (n) => `${base}/tab?view=${'y'.repeat(90)}&${k}=${n}-e29b-41d4-a716-446655440000&day=2`, said = async (x) => /^http.*/m.exec(await act({ action: 'open', url: x }))[0], one = await said(u('550e8400')), two = await said(u('6ba7b810'))
+      assert.notEqual(one, two); for (const [x, n] of [[one, '550e8400'], [two, '6ba7b810']]) { await said(x); assert.equal(b.current.view.webContents.getURL(), u(n)) }
+    }
   })
   await check('A page that never rests holds up nothing', async () => {
     await go('/tab')
