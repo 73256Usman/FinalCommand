@@ -1442,21 +1442,12 @@ class Browser {
   }
   // Reads a list to its end: further pages, "load more", or more rows on scrolling down.
   async gather(t, first) {
-    const row = (l) => !/^\[\d+\] button "(?:(?:go to )?(?:prev|next|first|last|page)|back|load|show|(?:see|view) (?:more|all)|more|mehr|weiter|alle .*anzeigen|suivant|siguiente|\d+\b|[‹›«»<>]+)/i.test(l) && !/^(?:page|seite)\s*\d+/i.test(l)
-    // What stands over or under a list and only tells the part of it: "6-10 of 12 results", "1 2 3 Next".
-    const bar = (l) => {
-      const s = l.replace(/\[\d+\]/g, ''), own = s.replace(/\b(?:prev(?:ious)?|next|first|last|current|pages?|of|to|showing|results|items|entries|weiter|zurück|seite|von|bis)\b/gi, '')
-      // A row can hold such numbers as well, beside its name.
-      if (!row(l)) return true
-      if (s.length > 80 || (/ \| /.test(s) && /\p{L}/u.test(own))) return false
-      const n = (own.match(/\d+/g) || []).map(Number)
-      return !!this.page(s) || (/\d\s*(?:of|von|de|\/)\s*\d/i.test(s) && /\b(?:showing|shown|displaying|viewing|viewed|seen|results|items|products|entries|records|angezeigt|ergebnisse)\b/i.test(s)) || (/\[\d+\]/.test(l) && !/[^\s\d.…|‹›«»<>()]/.test(own) && (!n.length || (n.every((x, i) => !i || x > n[i - 1]) && n.some((x, i) => i && x === n[i - 1] + 1))))
-    }
     const all = [...first], end = Date.now() + 40000
     // A row of pictures starts again after its last one.
     const state = (lines) => lines.join('\n').replace(/\[\d+\]/g, ''), known = new Set([state(first)])
     // loose: from which line on the rows could not be read like those before them, so that they are missing from every comparison.
-    let last = first, pages = 1, stopped = '', at = -1, loose = -1
+    let last = first, pages = 1, stopped = '', at = -1, loose = -1, twice = false
+    const pressed = new Set()
     for (; pages < 40; ) {
       if (Date.now() > end) { stopped = 'time'; break }
       const more = await this.nextPart(t, last)
@@ -1466,16 +1457,30 @@ class Browser {
       else await this.run(t, "fcPage.scroll('bottom')").catch(() => {})
       await this.settled(t, 8000)
       if (looks.length) await this.run(t, `fcPage.looks(${JSON.stringify(looks)})`).catch(() => {})
-      const now = (await this.run(t, 'fcPage.read()').catch(() => null))?.lines
+      const got = await this.run(t, 'fcPage.read()').catch(() => null), now = got?.lines
       if (!now || t.view.webContents.getURL().split('/')[2] !== url.split('/')[2]) break
-      if (more && known.has(state(now))) break
+      if (more && known.has(state(now))) {
+        // From the address without a number, "Next" can lead to page 1 once more.
+        if (pages > 1 || twice || t.view.webContents.getURL() === url) break
+        twice = true; last = now
+        continue
+      }
       known.add(state(now))
       // What stands above and below the list is the same on every page, but for the numbers of the page. a, b: how much of it the old text has, c, d: how much the new one has. tail: where the rows end that both have.
-      let a = 0, b = 0, c = 0, d = 0, tail = 0
-      const same = (x, y) => unnumbered(x) === unnumbered(y)
-      for (;;) if (a < last.length && c < now.length && same(last[a], now[c])) { a++; c++; if (!bar(last[a - 1])) tail = a } else if (a < last.length && bar(last[a])) a++; else if (c < now.length && bar(now[c])) c++; else break
-      for (;;) if (b < last.length - a && d < now.length - c && same(last.at(-1 - b), now.at(-1 - d))) { b++; d++ } else if (b < last.length - a && bar(last.at(-1 - b))) b++; else if (d < now.length - c && bar(now.at(-1 - d))) d++; else break
-      const news = now.slice(c, now.length - d).filter((l) => !bar(l))
+      let a = 0, b = 0, c = 0, d = 0, tail = 0, top = 0, foot = 0
+      const old = this.bars(last), fresh = this.bars(now), same = (x, y) => unnumbered(x) === unnumbered(y)
+      // "More" is gone when nothing more follows.
+      if (more) { old[more.line] = true; pressed.add(unnumbered(last[more.line])) }
+      for (;;) if (a < last.length && c < now.length && same(last[a], now[c])) { a++; c++; top++; if (!old[a - 1]) tail = a } else if (a < last.length && old[a]) { a++; top = 0 } else if (c < now.length && fresh[c]) { c++; top = 0 } else break
+      for (;;) if (b < last.length - a && d < now.length - c && same(last.at(-1 - b), now.at(-1 - d))) { b++; d++; foot++ } else if (b < last.length - a && old.at(-1 - b)) { b++; foot = 0 } else if (d < now.length - c && fresh.at(-1 - d)) { d++; foot = 0 } else break
+      // What every entry begins or ends with, such as "In stock", is the same on every page as well, but belongs to the entries.
+      const bone = (l) => unnumbered(l).replace(/\d[\d.,]*/g, '#'), both = [...last.slice(a, last.length - b), ...now.slice(c, now.length - d)].map(bone), often = (l) => both.filter((x) => x === bone(l)).length > 2
+      if (a < last.length - b) {
+        for (let k = Math.min(top, 6); k; k--) if (often(now[c - k])) { a -= k; c -= k; break }
+        for (let k = Math.min(foot, 6); k; k--) if (often(now[now.length - d + k - 1])) { b -= k; d -= k; break }
+      }
+      // Some sites read out the title of every new page.
+      const news = now.slice(c, now.length - d).filter((l, i) => !fresh[c + i] && l !== got.title)
       if (!news.length) break
       // The new rows go right behind the others, so that it stays one list, and in front of what stands below it.
       if (at < 0) at = a < last.length - b ? last.length - b : tail
@@ -1486,8 +1491,31 @@ class Browser {
       pages++
     }
     if (pages >= 40) stopped = 'length'
-    const keep = (l) => row(l) && !(l.length < 60 && !l.includes(' | ') && this.page(l))
+    for (const l of last) pressed.delete(unnumbered(l))
+    const no = this.bars(all), keep = (l, i) => !no[i] && !pressed.has(unnumbered(l))
     return { lines: pages > 1 ? all.filter(keep) : first, pages, stopped, last, loose: loose < 0 ? loose : all.slice(0, loose).filter(keep).length }
+  }
+  // Which lines only tell or change the part of a list: "6-10 of 12 results", "1 2 3 Next", also with every number on a line of its own.
+  bars(lines) {
+    const turn = /\b(?:prev(?:ious)?|next|first|last|weiter|zurück|nächste|vorherige|erste|letzte|suivant|précédent|siguiente|anterior)\b|[‹›«»<>→←]/i
+    // How a line reads without its links, and which numbers it has.
+    const plain = (l) => l.replace(/^- /, '').replace(/^\[\d+\] (?:link|button) "([^"]*)"/, '$1').replace(/\[\d+\]| \((?:current|greyed out)\)/g, '').trim(), numbers = (s) => (s.match(/\d+/g) || []).map(Number), can = (l) => /\[\d+\]/.test(l)
+    const is = lines.map((l) => {
+      if (/^\[\d+\] button "(?:(?:go to )?(?:prev|next|first|last|page)|back|load|show|(?:see|view) (?:more|all)|more|mehr|weiter|alle .*anzeigen|suivant|siguiente|\d+\b|[‹›«»<>]+)/i.test(l)) return true
+      const s = plain(l), own = s.replace(new RegExp(turn.source + '|\\b(?:current|pages?|of|to|showing|results|items|entries|seite|von|bis)\\b', 'gi'), '')
+      // A row can hold such numbers as well, beside its name.
+      if (!s || s.length > 80 || (/ \| /.test(s) && /\p{L}/u.test(own))) return false
+      if (/^(?:page|seite)\s*\d+/i.test(s) || this.page(s) || (/\d\s*(?:of|von|de|\/)\s*\d/i.test(s) && /\b(?:showing|shown|displaying|viewing|viewed|seen|results|items|products|entries|records|angezeigt|ergebnisse)\b/i.test(s)) || /\b(?:showing|displaying|viewing)\b\D{0,20}\d+\s*(?:-|–|to|bis)\s*\d/i.test(s)) return true
+      const n = numbers(own)
+      return can(l) && !/[^\s\d.…|()]/.test(own) && n.every((x, i) => !i || x > n[i - 1]) && (turn.test(s) || n.some((x, i) => i && x === n[i - 1] + 1))
+    })
+    for (const way of [-1, 1]) for (let i = way < 0 ? lines.length - 1 : 0; lines[i] !== undefined; i += way) {
+      if (!is[i] || is[i + way] || !lines[i + way] || !/^\s*(?:\d{1,4}|\.{3}|…)?\s*$/.test(plain(lines[i + way]).replace(new RegExp(turn.source, 'gi'), ''))) continue
+      // One number more or less than the one beside it. A number that is no link and follows on nothing is the last line of an entry.
+      const l = lines[i + way], x = numbers(plain(l))[0], next = numbers(plain(lines[i])).at(way < 0 ? 0 : -1), far = next === undefined || x === undefined ? NaN : (next - x) * -way
+      if (x === undefined ? !can(l) || turn.test(plain(l)) : next === undefined ? can(l) : far === 1 || (far > 1 && can(l))) is[i + way] = true
+    }
+    return is
   }
   // The same for a long list that only draws its rows in view: the app goes through it from the first row to the last.
   async unroll(t, first) {
@@ -1547,7 +1575,7 @@ class Browser {
     // "More" beside every row, or one that has opened a menu, turns no page.
     const own = /\] button "more"(?: for "| \(open\))/i.test(all) || all.match(/\] button "more"/gi)?.length > 1
     // The next month or the next picture is no further page of a list.
-    const by = new RegExp(String.raw`\[(\d+)\] button "((?:go to )?(?:next(?! (?:month|week|year|day|slide|photo|image|picture|song|track|video|question|lesson|menu|tab)\b)|more${own ? '(?!")' : ''}|load more|show more|see more|view more|weiter|mehr (?:anzeigen|laden)|suivant|siguiente)\b[^"]{0,30}|[›»>]+)"(?!(?: for "[^"]*")?(?: \((?:open|current)\))* \((?:greyed out|menu)\))`, 'gi'), to = /((?:Next|Load more|Show more|More results)(?: page)?(?:\s*[›»→])?|(?:next|more|older|weiter|suivant|siguiente)\s*[›»→]|(?<=(?:^|[^\p{L}\s])[^\S\n]*)[›»]|(?<=^[^\S\n|]*\|?[^\S\n]*)More(?=\s?\[\d+\][\s|]*$)|(?:Load|Show|See|View) more\b[^[\]\n]{0,30}|Mehr (?:anzeigen|laden))\s?\[(\d+)\](?! \(greyed out\))/gmu
+    const by = new RegExp(String.raw`\[(\d+)\] button "((?:go to )?(?:next(?! (?:month|week|year|day|slide|photo|image|picture|song|track|video|question|lesson|menu|tab)\b)|more${own ? '(?!")' : ''}|load more|show more|see more|view more|weiter|mehr (?:anzeigen|laden)|suivant|siguiente)\b[^"]{0,30}|[›»>]+)"(?!(?: for "[^"]*")?(?: \((?:open|current)\))* \((?:greyed out|menu)\))`, 'gi'), to = /((?:Next|Load more|Show more|More results)(?: page)?(?:\s*[›»→])?|(?:next|more|older|weiter|suivant|siguiente)\s*[›»→]|(?<=(?:^|[^\p{L}\s])[^\S\n]*)[›»]|(?<=\d(?:\[\d+\])?(?: \(current\))?[^\S\n]+)>|(?<=^(?:- )?)next(?: page)?(?=\s?\[\d+\]\s*$)|(?<=^[^\S\n|]*\|?[^\S\n]*)More(?=\s?\[\d+\][\s|]*$)|(?:Load|Show|See|View) more\b[^[\]\n]{0,30}|Mehr (?:anzeigen|laden))\s?\[(\d+)\](?! \(greyed out\))/gmu
     // And neither do the arrows beside the days of a calendar. Where no month stands before them, only what counts on to the end of a month is one: "1 2 3 4 ›" under a list are its pages.
     const days = lines.map((l) => (/^(?:(?:(?:before|after) )?\p{L}+\.?(?: 20\d\d)?: |[|\d]|\[\d+\]\W)/iu.test(l) && !/\p{L}{4}/u.test(l.replace(/^[^:]*:|\([^()]*\)/g, '')) ? (l.match(/(?<![\d,.])\d{1,2}(?=(?: \([^()]*\))*\[\d+\])/g) || []).map(Number) : []))
     // The numbers of a whole month, which no list of pages has: also with most of its days taken already, and with a line for each of them.
@@ -1569,7 +1597,7 @@ class Browser {
     const words = lines.map((l) => /^#/.test(l) || (!/^\[\d+\] |^\((?:menu|behind)/.test(l) && (l.includes(' | ') || /[\p{L}\p{N}]/u.test(l.replace(/[^[\]]*\[\d+\]/g, ''))))), link = lines.map((l) => /^[^[\]]+\[\d+\]\s*$/.test(l))
     const top = (at) => { const n = (l) => l.slice(0, at).filter(Boolean).length; return !lines.slice(0, at).some((l) => /^#/.test(l)) && n(words) < 4 && n(link) < 6 }
     // "Show all 48", and the numbers of the pages where no "Next" stands beside them.
-    const rest = /\[(\d+)\] button "((?:view|show|see) all\b[^"]{0,30}|alle [^"]{0,20}anzeigen)"|((?:view|show|see) all\b[^[\]\n]{0,30}|alle [^[\]\n]{0,20}anzeigen)\s?\[(\d+)\]/gi, two = /^[^\S\n|]*\|?[^\S\n]*1(?:\[\d+\])?(?: \(current\))?\s+(2)\[(\d+)\]\s+3\[\d+\]|\[\d+\] button "1"[^\n]*\n\[(\d+)\] button "(2)"[^\n]*\n\[\d+\] button "3"/gm
+    const rest = /\[(\d+)\] button "((?:view|show|see) all\b[^"]{0,30}|alle [^"]{0,20}anzeigen)"|((?:view|show|see) all\b[^[\]\n]{0,30}|alle [^[\]\n]{0,20}anzeigen)\s?\[(\d+)\]/gi, two = /^(?:- )?[^\S\n|]*\|?[^\S\n]*(?:(?:[<‹«]|Prev(?:ious)?(?: page)?)(?:\[\d+\])?[^\S\n]+)?1(?:\[\d+\])?(?: \(current\))?\s+(?:- )?(2)\[(\d+)\]\s+(?:- )?3\[\d+\]|\[\d+\] button "1"[^\n]*\n\[(\d+)\] button "(2)"[^\n]*\n\[\d+\] button "3"/gm
     const found = [...[...all.matchAll(rest)].map((m) => ({ ref: +(m[1] || m[4]), name: m[2] || m[3], sure: false, m })), ...[...all.matchAll(two)].map((m) => ({ ref: +(m[2] || m[3]), name: m[1] || m[4], sure: false, m })), ...[...all.matchAll(by)].map((m) => ({ ref: +m[1], name: m[2], button: true, sure: true, m })), ...[...all.matchAll(to)].map((m) => ({ ref: +m[2], name: m[1], sure: !/^see|more\b\s*(?!results|page)[\p{L}\d+(]/iu.test(m[1]), m }))].map((x) => ({ ...x, line: all.slice(0, x.m.index).split('\n').length - 1 }))
     // One beside every entry shows the rest of that entry.
     const each = (x) => / for "/.test(lines[x.line]) && found.filter((y) => y.name === x.name && / for "/.test(lines[y.line])).length > 2
