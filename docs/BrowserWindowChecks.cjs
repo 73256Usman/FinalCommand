@@ -390,13 +390,14 @@ const PAGES = {
   // A board in the two ways in which such boards are built: with the means of the browser, or with a mouse that a script follows. ?stuck takes nothing, ?anew draws all of it once more after a pull, ?frame shows it inside of another page, ?low has the last column far down.
   '/planks': `<title>Planks</title><style>body{margin:8px}#b{display:flex;gap:20px}.c{width:170px;min-height:160px;border:1px solid}.l{min-height:90px}.k{padding:8px;border:1px solid;margin:4px;background:#ffd;user-select:none}h2{font-size:15px;margin:4px}</style><div id=b></div><p id=o></p><script>
 const how=location.search,down=how.includes('low')
+if(how.includes('counts'))onpointerdown=()=>how.includes('beacon')?navigator.sendBeacon('/act','x'):fetch('/act',{method:'POST',body:'x'})
 if(how.includes('frame')){b.innerHTML='<iframe src="/planks?'+how.replace(/[?&]frame/,'')+'" style="width:640px;height:420px;margin-top:60px"></iframe>'}else{
 b.innerHTML=[['To do',['Write the report','Call the plumber','Order paint']],['Doing',['Fix the lamp']],['Done',[]]].map(([h,all],i)=>'<div class=c'+(down&&i==2?' style="margin-top:1900px"':'')+'><h2>'+h+'</h2><div class=l>'+all.map((x)=>'<div class=k>'+(how.includes('link')?'<a href=/tab>'+x+'</a>':x)+'</div>').join('')+'</div></div>').join('')
 const cards=[...document.querySelectorAll('.k')],lists=[...document.querySelectorAll('.l')],say=(x)=>{o.textContent=x;fetch('/act',{method:'POST',body:x})}
 if(how.includes('native')){let held=null
 for(const k of cards){k.draggable=true;k.ondragstart=(e)=>{if(e.target!==k)return;held=k;e.dataTransfer.setData('text/plain',k.textContent);e.dataTransfer.effectAllowed='move'};k.ondragend=()=>{held=null;if(how.includes('anew'))b.innerHTML=b.innerHTML}}
-for(const l of lists){l.ondragover=(e)=>{if(held&&!how.includes('stuck'))e.preventDefault()};l.ondrop=(e)=>{e.preventDefault();const by=e.target.closest('.k');by&&by!==held?by.before(held):l.append(held);say(e.dataTransfer.getData('text/plain')+' moved')}}}
-else for(const k of cards)k.onpointerdown=(e)=>{if(e.button||!e.isPrimary)return;const from=[e.clientX,e.clientY];let on=false,to=null
+for(const l of lists){l.ondragover=(e)=>{if(held&&!how.includes('stuck'))e.preventDefault()};l.ondrop=(e)=>{e.preventDefault();window.real=e.isTrusted;const by=e.target.closest('.k');by&&by!==held?by.before(held):l.append(held);say(e.dataTransfer.getData('text/plain')+' moved')}}}
+else for(const k of cards)k.onpointerdown=(e)=>{if(e.button||!e.isPrimary)return;window.real=e.isTrusted;const from=[e.clientX,e.clientY];let on=false,to=null
 const move=(x)=>{const dx=x.clientX-from[0],dy=x.clientY-from[1];if(!on&&Math.hypot(dx,dy)<8)return;on=true;k.style.transform='translate('+dx+'px,'+dy+'px)';k.style.pointerEvents='none';requestAnimationFrame(()=>{to=document.elementFromPoint(x.clientX,x.clientY)?.closest('.l,.k')})}
 const up=()=>{removeEventListener('pointermove',move);removeEventListener('pointerup',up);k.style.transform=k.style.pointerEvents='';if(!on||!to||how.includes('stuck'))return;to.matches('.k')?to!==k&&to.before(k):to.append(k);say(k.textContent+' moved')}
 addEventListener('pointermove',move);addEventListener('pointerup',up)}}</script>`,
@@ -424,6 +425,31 @@ const sort=(l,what)=>l.onmousedown=(e)=>{if(e.target.matches('i'))return void(o.
   // A bar that lies over the lower end of the window, and under it a part in a frame.
   '/barred': `<title>Barred</title><body style="height:2200px"><iframe src=/inbar style="position:absolute;top:460px;width:500px;height:300px"></iframe><div id=bar style="position:fixed;bottom:0;left:0;right:0;height:180px;background:#ffc">Our newest offers</div><script>bar.onclick=()=>document.title='Bar'</script>`,
   '/inbar': `<title>Inner</title><button id=q style="margin-top:210px" onclick="top.document.title='Reached'">Look it up</button>`,
+  // The same, but the bar lies over it wherever the page is scrolled to.
+  '/underbar': `<title>Under the bar</title><body style="margin:0;height:1900px"><div id=bar style="position:fixed;top:0;left:0;right:0;height:90px;background:#ffc">Our newest offers</div><iframe src=/barbutton style="border:0;width:600px;height:400px;margin-top:20px"></iframe><script>bar.onclick=()=>document.title='Bar'</script>`,
+  '/barbutton': `<title>Inner</title><body style="margin:0"><button style="margin-top:20px;height:40px" onclick="top.document.title='Reached'">Add it</button>`,
+  // Boards whose columns are built in other ways: a count beside the name, boxes without a class, a name and a list of the same class, a name that is a button, no box around the name and its count, and columns that scroll above a bin.
+  '/boards': `<title>Boards</title><style>body{margin:8px}#b{display:flex;gap:12px}#b>div{width:190px}[draggable]{padding:8px;border:1px solid;margin:4px}.low{height:120px;overflow:auto;border:1px solid}#bin{height:460px;border:1px dashed;margin-top:6px}</style><div id=b></div><div id=bin>Trash</div><script>
+const how=location.search.slice(1),k=(all)=>all.map((x)=>'<div draggable=true>'+x+'</div>').join(''),many=how=='scroll'?Array.from({length:12},(_,i)=>'Old job '+i):['Buy a drill','Sell the bike']
+const make={count:(n,c)=>'<div class=c><div class=h><span>'+n+'</span><span>'+c.length+'</span></div><div class=l data-l>'+k(c)+'</div></div>',bare:(n,c)=>'<div><div>'+n+'</div><div data-l>'+k(c)+'</div></div>',wind:(n,c)=>'<div class="flex w-48"><div class="flex p-2">'+n+'</div><div class="flex grow" data-l>'+k(c)+'</div></div>',button:(n,c)=>'<div class=c><button>'+n+'</button><div class=l data-l>'+k(c)+'</div></div>',apart:(n,c)=>'<div class=c><span>'+n+'</span> <span>'+c.length+'</span><div class=l data-l>'+k(c)+'</div></div>',scroll:(n,c)=>'<div class="c low"><h3>'+n+'</h3><div class=l data-l>'+k(c)+'</div></div>'}
+b.innerHTML=[['To do',['Write the report','Call the plumber']],['Doing',['Paint the wall','Clean the car']],['Done',many]].map(([n,c])=>make[how](n,c)).join('')
+let held;document.ondragstart=(e)=>{held=e.target;e.dataTransfer.setData('text/plain','x')};for(const l of [...document.querySelectorAll('[data-l]'),bin]){l.ondragover=(e)=>e.preventDefault();l.ondrop=(e)=>{e.preventDefault();l===bin?held.remove():l.append(held)}}</script>`,
+  // Places whose names say what becomes of something there. The last one only comes up while something is pulled.
+  '/places': `<title>Places</title><style>.z{display:inline-block;width:150px;height:60px;border:1px dashed;margin:4px}.f{padding:8px;border:1px solid;width:200px;margin:6px}#late{visibility:hidden;margin-left:330px}.on #late{visibility:visible}</style><div>${['Delete forever', 'Pay now', 'Send to client', 'To buy'].map((x) => `<div class=z>${x}</div>`).join(' ')}</div><div><div class=f id=f draggable=true>Old invoice</div><div class=f draggable=true><b>Buy milk</b><br><small>Friday</small></div></div><div class=z id=late>Drop here to delete</div><p id=o></p><script>let held;document.ondragstart=(e)=>{held=e.target.innerText;e.dataTransfer.setData('text/plain','x');setTimeout(()=>document.body.className='on')};document.ondragend=()=>document.body.className='';for(const z of document.querySelectorAll('.z,.f')){z.ondragover=(e)=>e.preventDefault();z.ondrop=(e)=>{e.preventDefault();o.append(held+' to '+z.innerText.split('\\n')[0]+'. ')}}</script>`,
+  '/payrange': `<title>Pay</title><h2>Your order</h2><input id=r type=range min=0 max=100 value=0 aria-label="Slide to pay 49,00 €" onchange="document.title='Paid'">`,
+  // Photos that anybody may sort, although the words around them could stand over a check for people. The second page is one, and nothing in its code says so.
+  '/photos': `<title>Advert</title><p>Fotos zum Sortieren ziehen und danach bestätigen</p><div id=g style="display:flex;gap:9px">${['Front', 'Side', 'Seats'].map((x) => `<img draggable=true alt="${x}" width=110 height=80 style="background:#9bd" src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>">`).join('')}</div><script>let held;g.ondragstart=(e)=>{held=e.target;e.dataTransfer.setData('text/plain','x')};g.ondragover=(e)=>e.preventDefault();g.ondrop=(e)=>{e.preventDefault();const to=e.target.closest('img');if(to&&to!==held)to.after(held)}</script>`,
+  '/complete': `<title>One moment</title><div style="width:360px;height:44px;border:1px solid;position:relative"><div id=k role=button tabindex=0 aria-label=Handle style="width:44px;height:44px;background:#48f;cursor:grab"></div><span style="position:absolute;left:90px;top:12px">Slide to complete verification</span></div><script>k.onpointerdown=()=>document.title='Touched'</script>`,
+  // The handles of this list only come up while the mouse is on their line.
+  '/grips': `<title>Shopping</title><style>.r{position:relative;width:300px;padding:12px 12px 12px 40px;border:1px solid;margin:4px 0}.g{position:absolute;left:8px;top:10px;width:22px;height:22px;background:#ccc;cursor:grab;display:none}.r:hover .g{display:block}</style><div id=l>${['Milk', 'Bread', 'Eggs', 'Butter'].map((x) => `<div class=r><span class=g></span><span class=t>${x}</span></div>`).join('')}</div><script>let d=null;onmousedown=(e)=>{const g=e.target.closest('.g');if(g){d=g.parentNode;e.preventDefault()}};onmousemove=(e)=>{const r=d&&[...l.children].find((r)=>r!==d&&e.clientY>r.getBoundingClientRect().top&&e.clientY<r.getBoundingClientRect().bottom);if(r)l.insertBefore(d,e.clientY<r.getBoundingClientRect().top+r.offsetHeight/2?r:r.nextSibling)};onmouseup=()=>d=null</script>`,
+  // A map that stays where it is while its pictures move, and notes that the page draws anew after each pull.
+  '/chart': `<title>Chart</title><style>body{margin:0}#m{position:relative;width:420px;height:200px;overflow:hidden;cursor:grab;border:1px solid}#m img{position:absolute;width:200px;height:200px;pointer-events:none}#n{position:relative;height:300px}#n div{position:absolute;width:110px;padding:14px;background:#ffc;cursor:grab;user-select:none}</style><div id=m role=application aria-label="Map of Halden"><div id=t style="position:absolute;transform:translate3d(0px,0px,0px)">${[0, 1, 2].map((x) => `<img alt="" style="left:${x * 200}px" src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>">`).join('')}</div></div><div id=n></div><script>
+let at=0;m.onpointerdown=(d)=>{d.preventDefault();const was=at,move=(e)=>{at=was+e.clientX-d.clientX;t.style.transform='translate3d('+at+'px,0px,0px)'};addEventListener('pointermove',move);addEventListener('pointerup',()=>removeEventListener('pointermove',move),{once:true})}
+const notes=[['Idea one',20],['Idea two',260]],draw=()=>{n.innerHTML=notes.map(([w,x],i)=>'<div data-i='+i+' style="top:40px;left:'+x+'px">'+w+'</div>').join('')};draw()
+n.onpointerdown=(d)=>{const i=d.target.dataset.i;if(!i)return;addEventListener('pointerup',(e)=>{notes[i][1]+=e.clientX-d.clientX;draw()},{once:true})}</script>`,
+  // The days have no number of their own in the text, and one of them holds an entry.
+  '/monthplan': `<title>Month</title><style>td{width:90px;height:56px;border:1px solid;vertical-align:top}[draggable]{background:#cde}</style><table>${[0, 1, 2].map((w) => `<tr>${[1, 2, 3, 4, 5].map((d) => `<td data-d=${w * 5 + d}>${w * 5 + d}${w * 5 + d === 2 ? '<div draggable=true>Dentist</div>' : w * 5 + d === 9 ? '<div draggable=true>Swimming</div>' : ''}</td>`).join('')}</tr>`).join('')}</table><script>let held;document.ondragstart=(e)=>{held=e.target;e.dataTransfer.setData('text/plain','x')};for(const c of document.querySelectorAll('td')){c.ondragover=(e)=>e.preventDefault();c.ondrop=(e)=>{e.preventDefault();c.append(held)}}</script>`,
+  '/longlist': `<title>Orders</title><h1>Orders</h1><button onclick="this.after(' Counted')">Count</button><ul>${Array.from({ length: 5000 }, (_, i) => `<li>Order ${i} of the shop, ${(i * 37) % 900} pieces</li>`).join('')}</ul>`,
   '/worded': `<title>Worded</title><form onsubmit="document.title='Sent';return false"><button aria-label="Submit your order"><span>Continue</span></button></form>`,
 }
 const server = http.createServer((q, r) => {
@@ -1918,7 +1944,7 @@ app.whenReady().then(async () => {
   })
   for (const way of ['native', 'mouse']) await check(`A card is pulled to another column of a board: ${way}`, async () => {
     const cols = () => js(`[...document.querySelectorAll('.c')].map((c)=>[...c.querySelectorAll('.k')].map((k)=>k.textContent).join('+')).join(' | ')`)
-    await go('/planks?' + way); const said = await act({ action: 'drag', text: 'Call the plumber', to: 'Done' }); assert.equal(await cols(), 'Write the report+Order paint | Fix the lamp | Call the plumber', said); assert.match(said, /^Pulled "Call the plumber" to "Done"\.\n[^]*Call the plumber moved/)
+    await go('/planks?' + way); const said = await act({ action: 'drag', text: 'Call the plumber', to: 'Done' }); assert.equal(await cols(), 'Write the report+Order paint | Fix the lamp | Call the plumber', said); assert.match(said, /^Pulled "Call the plumber" to "Done"\.\n[^]*Call the plumber moved/); assert.equal(await js('real'), true)
     // Onto another card, with numbers, and with a link on the card.
     const t = await go(`/planks?${way}&link`); await act({ action: 'drag', ref: ref(t, 'Order paint'), to: ref(t, 'Fix the lamp') }); assert.equal(await cols(), 'Write the report+Call the plumber | Order paint+Fix the lamp | ')
   })
@@ -1987,9 +2013,12 @@ app.whenReady().then(async () => {
   await check('Something that swings back after it was taken is not put there twice', async () => {
     await go('/crate'); assert.match(await act({ action: 'drag', text: 'Apples', to: 'boxes' }), /^Pulled "Apples" to /); assert.equal(await js('n.textContent'), '1')
   })
-  await check('A handle is pulled by a distance, and the bin is asked about first', async () => {
+  await check('A handle is pulled by a distance', async () => {
     await go('/crate'); await act({ action: 'drag', text: 'Width of the side', to: '120 px to the right' }); assert.match(await js('w.textContent'), /^42\d wide$/); assert.match(await act({ action: 'drag', text: 'Width of the side', to: 'right 5000' }), /to right 5000 \(only \d{3} px, because the page ends there\)\./)
-    const said = []; await assert.rejects(act({ action: 'drag', text: 'Old notes', to: 'Trash' }, { full: false, ask: async (x) => { said.push(x); if (/^Pull/.test(x)) throw Error('Cancelled') } }), /Cancelled/); assert.equal(said.at(-1), 'Pull "Old notes" to "Trash"?'); assert.equal(await js("!!document.getElementById('j')"), true)
+    await assert.rejects(act({ action: 'drag', text: 'Apples', to: 'down 1' }), /A distance counts pixels, so "down 1" is next to nothing\. Give for example "down 120"/)
+  })
+  await check('The bin is asked about before something is pulled there', async () => {
+    await go('/crate'); const said = []; await assert.rejects(act({ action: 'drag', text: 'Old notes', to: 'Trash' }, { full: false, ask: async (x) => { said.push(x); if (/^Pull/.test(x)) throw Error('Cancelled') } }), /Cancelled/); assert.equal(said.at(-1), 'Pull "Old notes" to "Trash"?'); assert.equal(await js("!!document.getElementById('j')"), true)
     await act({ action: 'drag', text: 'Old notes', to: 'Trash' }); assert.equal(await js("!!document.getElementById('j')"), false); await assert.rejects(act({ action: 'drag', text: 'Apples' }), /Say with "to" where it goes/)
   })
   await check('What only goes a part of the way is told as such', async () => {
@@ -1999,6 +2028,46 @@ app.whenReady().then(async () => {
   await check('A handle that proves that a person is there is left to the person', async () => {
     const t = await go('/slidelock'); await assert.rejects(act({ action: 'drag', ref: ref(t, 'Handle'), to: 'right 250' }), /only meant for a person/); assert.equal(await js('document.title'), 'Check')
     const p = await go('/fitpiece'), h = ref(p, 'Handle'); for (const x of [{ action: 'drag', ref: h, to: 'right 100' }, { action: 'type', ref: h, text: '40' }]) await assert.rejects(act(x), /only meant for a person/); assert.equal(await js('document.title'), 'Check')
+  })
+  for (const how of ['count', 'bare', 'wind', 'button', 'apart', 'scroll']) await check(`A column is found by its name, however the board is built: ${how}`, async () => {
+    await go('/boards?' + how); const said = await act({ action: 'drag', text: 'Call the plumber', to: 'Done' }); assert.match(said, /^Pulled "Call the plumber" to "Done"\.\n/); assert.equal(await js(`[...document.querySelectorAll('[data-l]')].findIndex((l)=>l.innerText.includes('Call the plumber'))`), 2, said)
+  })
+  await check('A place of several words is asked about, and neither a list of what is still to do nor a card beside which something goes', async () => {
+    await go('/places'); for (const to of ['Delete forever', 'Send to client']) { await assert.rejects(act({ action: 'drag', text: 'Old invoice', to }, no), /Cancelled/); assert.equal(asks.at(-1), `Pull "Old invoice" to "${to}"?`) }
+    await assert.rejects(act({ action: 'drag', text: 'Old invoice', to: 'Pay now' }, { ...no, full: true }), /Cancelled/); assert.equal(await js('o.textContent'), ''); asks = []
+    for (const to of ['To buy', 'Buy milk']) await act({ action: 'drag', text: 'Old invoice', to }, no); assert.equal(await js('o.textContent'), 'Old invoice to To buy. Old invoice to Buy milk. '); assert.deepEqual(asks.filter((x) => /^Pull/.test(x)), [])
+  })
+  await check('A bin that only comes up on the way is asked about, and after a no nothing goes there', async () => {
+    await go('/places'); const [x, y] = await js('(()=>{const m=(e)=>{const r=e.getBoundingClientRect();return[r.left+r.width/2,r.top+r.height/2]},a=m(f),b=m(late);return[b[0]-a[0],b[1]-a[1]].map(Math.round)})()'), pull = (more) => act({ action: 'drag', text: 'Old invoice', to: `right ${x} and down ${y}` }, more)
+    await assert.rejects(pull(no), /Cancelled/); assert.equal(asks.at(-1), 'Pull "Old invoice" to "Drop here to delete"?'); assert.equal(await js('o.textContent'), ''); await pull({ full: false }); assert.equal(await js('o.textContent'), 'Old invoice to Drop here to delete. ')
+  })
+  await check('A handle that pays is asked about as well when it is set to a number', async () => {
+    const t = await go('/payrange'); await assert.rejects(act({ action: 'type', ref: ref(t, 'Slide to pay'), text: '100' }, { ...no, full: true }), /Cancelled/); assert.equal(asks.at(-1), 'Move "Slide to pay 49,00 €" to 100?'); assert.equal(await js('r.value+document.title'), '0Pay')
+  })
+  await check('Photos to sort are no check for people, and a slide to complete a verification is one', async () => {
+    await go('/photos'); await act({ action: 'drag', text: 'Front', to: 'Seats' }); assert.equal(await js('[...g.children].map((x)=>x.alt).join(" ")'), 'Side Seats Front')
+    const t = await go('/complete'); await assert.rejects(act({ action: 'drag', ref: ref(t, 'Handle'), to: 'right 310' }), /only meant for a person/); assert.equal(await js('document.title'), 'One moment')
+  })
+  await check('A list whose handles only show under the mouse is put into another order', async () => {
+    await go('/grips'); const list = () => js('l.innerText.replace(/\\s+/g," ")'); assert.match(await act({ action: 'drag', text: 'Milk', to: 'Eggs' }), /^Pulled "Milk" to "Eggs"\./); assert.equal(await list(), 'Bread Eggs Milk Butter')
+    await act({ action: 'drag', text: 'Butter', to: 'Bread' }); assert.equal((await list()).split(' ').indexOf('Butter') < 2, true)
+  })
+  await check('What moves in its own frame, or is drawn anew in another place, is told as pulled', async () => {
+    const t = await go('/chart'); assert.match(await act({ action: 'drag', ref: /\[(\d+)\] [^\n]*Map of Halden/.exec(t)?.[1], text: 'Map of Halden', to: 'left 200' }), /^Pulled "Map of Halden" to left 200\.\n/); assert.equal(await js('at'), -200)
+    assert.match(await act({ action: 'drag', text: 'Idea one', to: 'right 400' }), /^Pulled "Idea one" to right 400\.\n/); assert.equal(await js('notes[0][1]'), 420)
+  })
+  await check('A press that a page only counts is no pull that worked', async () => {
+    await go('/planks?mouse&stuck&counts'); assert.match(await act({ action: 'drag', text: 'Order paint', to: 'Done' }), /^"Order paint" was pulled to "Done" and stands where it was before, but the page sent something\. Do not pull it again/)
+    await go('/planks?mouse&stuck&counts&beacon'); assert.match(await act({ action: 'drag', text: 'Order paint', to: 'Done' }), /^"Order paint" was pulled to "Done", but it went back to where it was\./)
+  })
+  await check('A day of a month is named by its number', async () => {
+    await go('/monthplan'); assert.match(await act({ action: 'drag', text: 'Dentist', to: '13' }), /^Pulled "Dentist" to "13"\./); assert.equal(await js(`document.querySelector('[data-d="13"]').innerText.replace(/\\s+/g,' ')`), '13 Dentist')
+  })
+  await check('A long page is read in time, also with a long request', async () => {
+    const t = await go('/longlist'), from = Date.now(); await act({ action: 'click', ref: ref(t, 'Count') }, { want: 'Move the order 12 to Done, and use this key: ' + 'aB3dE5gH'.repeat(500) }); assert.equal(Date.now() - from < 9000, true, `${Date.now() - from} ms`)
+  })
+  await check('A button in a frame is pressed, although a bar of the page around it always lies over it', async () => {
+    const t = await go('/underbar'); await act({ action: 'click', ref: ref(t, 'Add it') }); assert.equal(await js('document.title'), 'Reached')
   })
   if (process.env.FC_LIVE) await check('Real pages', async () => {
     for (const u of process.env.FC_LIVE.split(' ')) { const at = Date.now(), t = await act({ action: 'open', url: u }); console.log('---', u, Date.now() - at, 'ms', t.length, 'characters\n' + t.slice(0, +process.env.FC_SHOW || 700)) }
