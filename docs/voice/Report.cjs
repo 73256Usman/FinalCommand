@@ -32,6 +32,7 @@ function report(talks, turns = [], most = 40) {
     if (x.others) out.push(`  another voice was left out ${x.others.length} times`)
     if (x.pauses?.length) out.push('  pauses: ' + x.pauses.map((p) => `after ${p.words} words, waits ${p.wait} s${p.over === undefined ? '' : ` (sounds ${Math.round(p.over * 100)}% done)`}, decided in ${sec(p.took)}`).join('; '))
     if (x.sent !== undefined) out.push('  ' + ['sent', 'put', 'start', 'word', 'sentence', 'tell', 'sound'].filter((k) => x[k] !== undefined).map((k) => `${{ put: 'in the chat', start: 'model starts', word: 'first word', sentence: 'first sentence', tell: 'voice starts', sound: 'heard' }[k] || k} ${sec(x[k])}`).join(', '))
+    if (x.of) out.push(`  told ${x.told} of the ${x.of} words on the screen${x.rest ? ', a part of them after the summary' : ''}`)
     // The steps of the model between sending and hearing.
     const from = at.getTime() + (x.talked || 0), steps = turns.filter((t) => { const end = Date.parse(t.ts); return t.kind === 'turn_step' && end >= from + (x.sent ?? Infinity) && end - t.durationMs <= from + (x.sound ?? x.sent ?? 0) + 200 })
     if (steps.length) out.push('  model: ' + steps.map((t) => `${t.mode} step ${sec(t.durationMs)}, read ${t.promptTokens - t.cachedTokens} new of ${t.promptTokens} tokens, wrote ${t.completionTokens}`).join('; '))

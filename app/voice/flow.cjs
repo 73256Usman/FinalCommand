@@ -1,15 +1,20 @@
 'use strict'
-// An answer is told while it is still being written. The first sentence can be spoken as soon as it is whole.
+// An answer is told while it is still being written, but not all of it. Its first paragraph holds what matters, because the model was
+// asked for that (aloud in manner.cjs), and it is spoken from its first sentence on. What stands below is for reading. When the answer
+// is whole, one more look decides whether something important is missing in what was said, see missing in spoken.cjs.
+// "all": the person wants to hear every word of it, such as a story. "rest" is said where a part of the first paragraph is not told.
 const S = require('./spoken.cjs')
-// So many words are told of an answer. The rest is for reading.
-const MOST = 75
+// So many words are told at once. It is enough for the steps to jump start a car or to tie a bow tie. A first paragraph that is longer was no summary.
+const MOST = 100
 class Flow {
-  constructor(most = MOST) { Object.assign(this, { most, text: '', given: 0, words: 0, full: false, more: false, last: '' }) }
+  constructor({ most = MOST, all = false, rest = '' } = {}) { Object.assign(this, { most, all, rest, text: '', given: 0, words: 0, told: [], full: false, cut: false }) }
   // Gives the sentences that became whole with these words.
   push(more) { this.text += more; return this.take(false) }
   end() { return this.take(true) }
   // The next step of the same answer begins. What the one before had left is not told any more.
-  step() { this.text = ''; this.given = 0 }
+  step() { this.text = ''; this.given = this.words = 0; this.told = []; this.full = this.cut = false }
+  // All of it from its beginning, because the person asked for that.
+  anew() { Object.assign(this, { all: true, given: 0, words: 0, told: [] }) }
   // Only up to the last place where a sentence or a line is over. A block of code that is still open is left alone.
   whole(end) {
     let t = this.text.replace(/<think>[\s\S]*?(?:<\/think>|$)/g, '')
@@ -18,20 +23,29 @@ class Flow {
     const line = t.lastIndexOf('\n') + 1, rest = t.slice(line)
     // "3." at the beginning of a line is a number of a list, and a table row is only known at its end.
     let at = line
-    if (!/^\s*(?:\||#|\d*[.)]?\s*$)/.test(rest)) for (const m of rest.matchAll(/[.!?\u2026]+["'*_)\u201d]*(?=\s)/g)) if (S.sentences(rest.slice(0, m.index + m[0].length) + ' x').length > S.sentences(rest.slice(0, m.index) + ' x').length) at = line + m.index + m[0].length
+    if (!/^\s*(?:\||#|\d*[.)]?\s*$)/.test(rest)) for (const m of rest.matchAll(/[.!?\u2026]+["'*_)\u201d]*(?=\s+\S)/g)) if (S.sentences(rest).length > S.sentences(rest.slice(0, m.index) + rest.slice(m.index + m[0].length)).length) at = line + m.index + m[0].length
     return t.slice(0, at)
   }
   take(end) {
-    const t = this.whole(end).replace(/^\s*#+ .*$/gm, ''), all = S.sentences(S.sayable(t)), out = []
+    const t = this.whole(end), first = this.all ? { text: t } : S.opened(t), all = S.sentences(S.sayable(first.text)), out = []
+    // "Full": no other sentence of this answer will be told. The empty line below the first paragraph shows it, before anything else is written.
+    this.full = !!(end || first.over || (!this.all && first.text && /\n[ \t]*\n\s*$/.test(t)))
     for (; this.given < all.length; this.given++) {
       const s = all[this.given]
       // The number of a list is not a sentence.
       if (/^\d{1,2}[.)]$/.test(s) && (!end || this.given)) continue
-      if (this.full || (this.words && this.words + S.count(s) > this.most)) { this.full = this.more = true; this.last = s; continue }
+      // An answer that is nothing but an offer is still an answer.
+      if (!this.all && this.words && S.idle(s)) continue
+      if (!this.all && this.words && this.words + S.count(s) > this.most) {
+        // It belongs to the summary as well, so nobody may think that this was all of it.
+        if (!this.cut && this.rest) out.push(this.rest)
+        this.cut = this.full = true
+        break
+      }
       this.words += S.count(s)
       out.push(s)
     }
-    if (/^\s*(?:```|\|)/m.test(t)) this.more = true
+    this.told.push(...out)
     return out
   }
 }

@@ -1251,7 +1251,7 @@ class Bridge {
       const isMidToolStep = mode === 'work' && body.messages.at(-1)?.role === 'tool' && !!body.tools?.length
       const adaptedThink = baseThink && isMidToolStep ? Math.max(256, Math.floor(baseThink * 0.65)) : baseThink
       body.reasoning_budget_tokens =
-        lookup || mode === 'internal' ? 0 : Math.min(adaptedThink, Math.floor(cap * 0.5))
+        lookup || mode === 'internal' ? 0 : Math.min(adaptedThink, Math.floor(cap * 0.5), o.thought ?? Infinity)
       body.temperature =
         focused ||
         (reviewing && evidence) ||

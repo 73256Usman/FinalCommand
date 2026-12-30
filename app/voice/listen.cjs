@@ -4,8 +4,9 @@ const fs = require('node:fs'), path = require('node:path'), words = require('./w
 const RATE = 16000, MOST = 120
 // So long nobody has to say anything. "on": the request is sent, and the person may go on with it. "again": the voice has spoken, and an answer to it needs no name.
 const WAITS = { on: 5, again: 8 }, WAIT = 6
-// Somebody talks while the voice does. OVER: so much of it is enough to see that it is meant.
-const OVER = [0.8, 1.3, 1.9]
+// Somebody talks while the voice does. OVER: so much of it is enough to see that it is meant. Where the microphone hears the voice all
+// the time, the sound has no pause before the person, so it is looked at again and again: every NEXT seconds, the last SPAN of them.
+const OVER = [0.8, 1.3, 1.9], NEXT = 0.8, SPAN = 3.4
 // The detector itself needs 0.1 s to notice a pause. LOOK: a pause this long is judged by its words and its tone (index.cjs), and the
 // answer says how long the silence has to be until the request is over. LONG counts until that answer is there.
 const LOOK = 0.1, LONG = 2
@@ -103,8 +104,8 @@ class Listener {
     while (!this.vad.isEmpty()) {
       const said = this.vad.front(false).samples
       this.vad.pop()
-      // While the voice talks, only a short call can be meant for him.
-      if (!open && this.watch && said.length < 2.5 * RATE) this.on('aside', { samples: said, from: this.clock - said.length / RATE - 0.2 })
+      // While the voice talks. Of a long sound the end is enough, the rest of it was looked at while it lasted.
+      if (!open && this.watch) { const part = said.slice(-SPAN * RATE); this.on('aside', { samples: part, from: this.clock - part.length / RATE - 0.2 }) }
     }
     if (!open) return this.watch ? this.over() : this.call()
     if (this.vad.isDetected()) {
@@ -127,9 +128,10 @@ class Listener {
     this.voiceAt = this.clock
     if (!this.overAt) { this.overAt = this.clock; this.overs = 0 }
     const long = this.clock - this.overAt
-    if (long < (OVER[this.overs] ?? Infinity)) return
+    if (long < (OVER[this.overs] ?? OVER.at(-1) + (this.overs + 1 - OVER.length) * NEXT)) return
     this.overs++
-    this.on('aside', { samples: this.recent(long + 0.4), from: this.overAt - 0.2, live: true })
+    const part = Math.min(long, SPAN)
+    this.on('aside', { samples: this.recent(part + 0.4), from: this.clock - part - 0.2, live: true })
   }
   // How loud the talking was, in decibels below the loudest sound there is.
   level() { return this.powered ? Math.round(10 * Math.log10(this.power / this.powered + 1e-10)) : undefined }
