@@ -10,14 +10,24 @@
   let look = null
   const once = () => { if (!look) { look = { kinds: new WeakMap(), names: new WeakMap(), ways: new WeakMap(), rows: new WeakMap() }; queueMicrotask(() => (look = null)) } return look }
   const nth = (e) => { const p = e.parentNode, all = once().rows; if (!p) return 0; let m = all.get(p); if (!m) { all.set(p, (m = new Map())); let i = 0; for (const x of p.children) m.set(x, i++) } return m.get(e) ?? 0 }
+  // Words that stand apart on the screen stay apart in the text, also where the page has nothing between them.
+  const rect = (x) => { if (x.nodeType === 1) return x.getBoundingClientRect(); const r = document.createRange(); r.selectNodeContents(x); return r.getBoundingClientRect() }
+  const apart = (e) => { const p = e.previousSibling; if (!p || p.nodeType > 3 || p.nodeType === 2) return false; const a = rect(p), b = rect(e); return a.width > 0 && (b.left - a.right > 2 || a.left - b.right > 2 || b.top > a.bottom - 2 || a.top > b.bottom - 2) }
   // The boxes around a part, without and with their places.
   const way = (e) => { if (!e || e === document.body) return ['', '']; const all = once().ways; let w = all.get(e); if (!w) { const [a, b] = way(up(e)); all.set(e, (w = [`${a}${e.tagName}/`, `${b}${e.tagName}${nth(e)}/`])) } return w }
+  // The first or the last words of a part, however long it is.
+  const edge = (s, back) => {
+    let t = ''
+    for (let w = document.createTreeWalker(s, 4), n = s.nodeType === 3 ? s : back ? w.lastChild() : w.nextNode(); n && t.length < 60; n = back ? w.previousNode() : w.nextNode()) t = clean(back ? n.data + ' ' + t : t + ' ' + n.data)
+    return back ? t.slice(-60) : t.slice(0, 60)
+  }
   // Of several parts with the same name, the words in the row, the card or the line tell which one it is.
   const beyond = (e, back) => {
     for (let p = e, i = 0; p && p !== document.body && i < 6; p = up(p), i++)
       for (let s = back ? p.previousSibling : p.nextSibling, j = 0; s && j < 12; s = back ? s.previousSibling : s.nextSibling, j++) {
-        const t = s.nodeType === 3 || (s.nodeType === 1 && !SKIP.test(s.tagName)) ? clean(s.textContent) : ''
-        if (/[\p{L}\p{N}]/u.test(t)) return { s, t: back ? t.slice(-60) : t.slice(0, 60) }
+        // The word on another button says nothing about this one.
+        const t = s.nodeType === 3 || (s.nodeType === 1 && !SKIP.test(s.tagName) && kind(s) !== 'button' && !filled(s)) ? edge(s, back) : ''
+        if (/[\p{L}\p{N}]/u.test(t)) return { s, t }
       }
     return { t: '' }
   }
@@ -26,7 +36,7 @@
     if (own?.all.length === 1) return ''
     let p = e
     const { all, i } = own || {}, other = (q, x) => x && q.contains(x)
-    if (own) for (let q = up(p); q && q !== document.body && !other(q, all[i - 1]) && !other(q, all[i + 1]) && q.textContent.length < 400; q = up(p)) p = q
+    if (own) for (let q = up(p); q && q !== document.body && !other(q, all[i - 1]) && !other(q, all[i + 1]); q = up(p)) { p = q; if (q.textContent.length > 400) break }
     const t = p === e ? '' : clean(p.textContent)
     return t && t !== clean(e.textContent) ? t.slice(0, 300) : beyond(e, true).t + '|' + beyond(e).t
   }
@@ -35,15 +45,18 @@
   const places = new Map()
   const id = (e) => {
     let n = ids.get(e)
+    // A part that was taken out for a while may find its number given away.
+    if (n && byId.get(n)?.deref() !== e) n = 0
     if (!n) {
-      const k = kind(e), [loose, exact] = way(e), words = ` ${k} ${name(e)} ${around(e)}`, gone = (m) => m > 0 && !byId.get(m)?.deref()?.isConnected
-      const free = places.get(loose + words), held = places.get(exact + words)
+      // With one more or one less of them, the same place is another one.
+      const k = kind(e), [loose, exact] = way(e), words = ` ${k} ${name(e)} ${around(e)}`, many = alike().get(e)?.all.length || 1, gone = (m) => m > 0 && !byId.get(m)?.deref()?.isConnected
+      const free = places.get(loose + words), held = places.get(exact + many + words)
       n = gone(free) ? free : gone(held) ? held : next++
       ids.set(e, n)
       byId.set(n, new WeakRef(e))
       if (places.size > 30000) places.clear()
       places.set(loose + words, free === undefined || free === n ? n : -1)
-      if (exact !== loose) places.set(exact + words, n)
+      if (exact !== loose) places.set(exact + many + words, n)
     }
     return n
   }
@@ -146,7 +159,7 @@
     'open outside': 'external-?link|arrow-up-right(?:-from-square)?|box-arrow-up-right|open-in-new|launch', 'add to cart': 'add-to-(?:cart|basket|bag)',
     search: 'search|magnif\\w*(?:-glass)?|loupe', close: 'close|dismiss|x|x-?mark|cross|times|clear', menu: 'hamburger|burger|menu|nav|navbar|(?:nav|navbar|menu)-?toggle\\w*|toggle-?(?:nav|menu)|bars',
     next: `next|${turned('right|forward|next')}|right-?(?:arrow|chevron)|arrow-?r`, back: `prev|previous|${turned('left|back|prev|previous')}|left-?(?:arrow|chevron)|arrow-?l|go-?back`,
-    cart: 'cart|basket|shopping-?(?:bag|cart|basket)|minicart', settings: 'settings|gear|cog|preferences', account: 'account|profile|avatar|user|person', 'delete': 'trash|trash-?can|delete|recycle-?bin|remove|bin',
+    cart: 'cart|basket|shopping-?(?:bag|cart|basket)|minicart', settings: 'settings|gear|cog|preferences', account: 'account|profile|avatar|user|person', 'delete': 'trash|trash-?can|delete|delete-bin|recycle-?bin|remove|bin',
     edit: 'pencil|edit|pen', like: 'heart|favou?rites?|wishlist|like|thumbs?-?up|up-?vote', dislike: 'dislike|thumbs?-?down|down-?vote', share: 'share|share-?nodes', pause: 'pause', play: 'play|play-?arrow', 'sound': 'volume|volume-\\w+|mute|unmute|speaker', 'full screen': 'full-?screen|maximi[sz]e',
     download: 'download', upload: 'upload', filter: 'filters?|funnel|sliders', sort: 'sort|sort-\\w+', send: 'send|paper-?plane|paper-airplane', add: 'plus|add', less: 'minus', hide: 'eye-(?:slash|off|closed)',
     open: `${turned('down')}|down-?(?:arrow|chevron)|arrow-?d|expand|expand-more|unfold-more|chevrons-up-down|drop-?down(?:-(?:toggle|arrow))?`, up: `${turned('up')}|up-?(?:arrow|chevron)|collapse|expand-less`,
@@ -155,12 +168,13 @@
   }).map(([word, all]) => [word, new RegExp(`^((?:[a-z\\d]+-)*?)(${all})$`)])
   // The names of the great sets of signs stand before the name of the sign, and what it looks like behind it.
   const SETS = /^(?:(?:fa|fas|far|fal|fab|bi|mdi|ri|ti|ph|la|las|bx|bxs|fi|ion|pi|ic|tabler|lucide|feather|octicon|glyphicons?|dashicons|heroicon|codicon|svg|icons?|ico)-)+/
-  const FRONT = /^(?:(?:btn|button|img|sprite|js|c|u|o|m|a|i|mui|ant|chakra)-)+/
+  const FRONT = /^(?:(?:btn|button|img|sprite|js|css|c|u|o|m|a|i|mui|ant|chakra)-)+/
   const LOOKS = /(?:-(?:icons?|svg|img|btn|button|toggler?|trigger|link|cta|submit|action|control|handle|solid|outlined?|line|fill(?:ed)?|alt|o|circle|square|light|regular|bold|thin|duotone|small|large|sharp|rounded?|root|inner|sm|md|lg|xs|xl|v|h|\d+))+$/
   const DULL = /^(?:only|primary|secondary|default|small|large|medium|lg|sm|md|xs|xl|round|rounded|outlined?|ghost|text|block|inline|left|right|center|wrapper|inner|outer|root|base|main|content|label|container|group|item|active|disabled|hover|focus|visible|hidden|light|dark|white|black|blue|red|green|gr[ea]y|transparent|fill|filled|contained|flat|raised|shadow|icons?|symbols|button|btn|svg|img|image|widget|component|module|element|control|action|custom|the|fa|bi|w|solid|regular|brands|sharp|thin|duotone|fw|spin|pulse|border|inverse|stack|rotate|flip|material|set|sprite|logo|header|footer|nav)$/
   // One word alone can be meant in many ways, as in "user-plus" or "cart-x". Behind other words it is no sign for the whole.
   const TINY = /^(?:x|plus|minus|add|times|cross|clear|star|eye|map|info|mail|user|person|bars|pen|bin|house|message|chat|remove|more|like|nav|rotate|filters?)$/
-  const tokens = (s) => String(s || '').replace(/([a-z\d])([A-Z])/g, '$1-$2').toLowerCase().replace(/__+/g, ' ').replace(/_/g, '-').split(/[\s.]+/).filter((t) => t && !/[^a-z\d-]/.test(t) && !/^(?:no|non|not|has|is|with|without|hide|hidden|d)-/.test(t)).map((t) => t.replace(/-{2,}/g, '-').replace(/^-+|-+$/g, ''))
+  // "trash2" is the second drawing of the same thing, and "delete-1a2b3c" has a number behind it that a program made.
+  const tokens = (s) => String(s || '').replace(/([a-z\d])([A-Z])/g, '$1-$2').toLowerCase().replace(/__+/g, ' ').replace(/_/g, '-').split(/[\s.]+/).filter((t) => t && !/[^a-z\d-]/.test(t) && !/^(?:no|non|not|has|is|with|without|hide|hidden|d)-/.test(t)).map((t) => t.replace(/([a-z]{3})\d{1,2}(?=-|$)/g, '$1').replace(/-(?=[a-z]*\d)(?=\d*[a-z])[a-z\d]{5,}$/, '').replace(/-{2,}/g, '-').replace(/^-+|-+$/g, ''))
   const signOf = (t) => {
     const set = SETS.test(t), rest = t.replace(FRONT, '').replace(SETS, '').replace(FRONT, ''), bare = SIGNS.some(([, is]) => { const m = is.exec(rest); return m && !m[1] }) ? rest : rest.replace(LOOKS, '')
     for (const [word, is] of SIGNS) { const m = is.exec(bare); if (m && (!m[1] || (!set && !TINY.test(m[2])))) return word }
@@ -168,8 +182,8 @@
   }
   // Otherwise the name that its makers gave it is better than nothing, such as "user minus" or "close modal".
   const rawOf = (t, any) => {
-    if (/\d{3}/.test(t) || !(any || SETS.test(t) || /-(?:icon|btn|button|toggler?)$/.test(t) || /^(?:close|delete|remove|edit|play|pause|next|prev|previous|add|share|copy|download|search|send|submit|toggle|expand|collapse)-[a-z]{3}/.test(t))) return ''
-    const w = t.replace(FRONT, '').replace(SETS, '').replace(/(?:-(?:icon|svg|btn|button|root))+$/, '').split('-')
+    if (/\d{3}/.test(t) || !(any || SETS.test(t) || /-(?:icon|btn|button|toggler?)$/.test(t) || /^(?:close|delete|remove|edit|play|pause|next|prev|previous|add|share|copy|download|search|send|submit|toggle|expand|collapse)-[a-z]{3}/.test(t.replace(FRONT, '')))) return ''
+    const w = t.replace(FRONT, '').replace(SETS, '').replace(/(?:-(?:icon|svg|btn|button|root|\d{1,2}))+$/, '').split('-')
     while (w.length && DULL.test(w.at(-1))) w.pop()
     while (w.length && DULL.test(w[0])) w.shift()
     return w.length && w.length < 5 && w.every((x) => /^[a-z]+$/.test(x)) && w.some((x) => x.length > 2) ? w.join(' ') : ''
@@ -216,16 +230,25 @@
       }
     return ''
   }
-  // The words right behind a box to tick or a round button, which nothing on the page ties to it either.
-  const behind = (e) => {
+  // The words right beside a box to tick or a round button, which nothing on the page ties to it either.
+  const beside = (e, back) => {
     let t = ''
-    for (let s = e.nextSibling; s && t.length < 120; s = s.nextSibling) {
+    for (let s = back ? e.previousSibling : e.nextSibling; s && t.length < 120; s = back ? s.previousSibling : s.nextSibling) {
       if (s.nodeType === 1 && (BLOCK.test(s.tagName) || s.matches('input,select,textarea,button') || s.querySelector('input,select,textarea,button'))) break
-      t += s.nodeType === 3 ? s.data : s.nodeType === 1 && !SKIP.test(s.tagName) && seen(s) ? ' ' + s.innerText : ''
+      const w = s.nodeType === 3 ? s.data : s.nodeType === 1 && !SKIP.test(s.tagName) && seen(s) ? ` ${s.innerText} ` : ''
+      t = back ? w + t : t + w
     }
     return clean(t)
   }
+  // Mostly they stand behind it. In "Male ( ) Female ( )" they stand before it: there are some before the first one, and none behind the last one.
+  const ticked = (e) => {
+    const row = [...e.parentNode.children].filter((x) => /^(?:checkbox|radio)$/.test(x.type))
+    return (beside(row.at(-1)) && beside(e)) || beside(e, true).replace(/\s*:$/, '')
+  }
   const filled = (e) => /^(?:INPUT|SELECT|TEXTAREA)$/.test(e.tagName) || e.isContentEditable
+  // What the page takes out of a field at once has been used by it, such as a word that becomes a sign of its own or a number that fills a line of a list.
+  let taken = null
+  addEventListener('input', (ev) => { const e = ev.composedPath()[0], holds = () => clean(e.isContentEditable ? e.innerText : e.value); if (holds()) setTimeout(() => { if (!holds()) taken = e }) }, true)
   // What the page itself calls a part.
   const given = (e) => {
     const by = e.getAttribute('aria-labelledby')
@@ -239,7 +262,7 @@
   // What it is probably called when the page does not say so.
   const guessed = (e) => {
     if (!filled(e) || /^(?:submit|button|reset|image)$/.test(e.type)) return hint(e) || (filled(e) ? e.name : '')
-    if (/^(?:checkbox|radio)$/.test(e.type)) return behind(e) || [e.name, e.value].filter((x) => x && x !== 'on').join(': ')
+    if (/^(?:checkbox|radio)$/.test(e.type)) return ticked(e) || [e.name, e.value].filter((x) => x && x !== 'on').join(': ')
     return above(e) || e.name || meant(e)
   }
   const name = (e) => { const { names } = once(); let s = names.get(e); if (s === undefined) names.set(e, (s = cut(clean(given(e) || guessed(e)), 110))); return s }
@@ -254,7 +277,7 @@
     if (!l.twins) {
       const all = new Map()
       l.twins = new WeakMap()
-      for (const e of document.querySelectorAll('button,a,input,select,textarea,[role=button],[role=link],[role=checkbox],[onclick]')) if (kind(e) && seen(e)) { const k = kind(e) + name(e), same = all.get(k) || []; l.twins.set(e, { all: same, i: same.length }); same.push(e); all.set(k, same) }
+      for (const e of every('*')) if (!SKIP.test(e.tagName) && seen(e) && (kind(e) === 'button' || (kind(e) && e.matches('button,a,input,select,textarea,[role=link],[role=checkbox],[onclick]')))) { const k = kind(e) + name(e), same = all.get(k) || []; l.twins.set(e, { all: same, i: same.length }); same.push(e); all.set(k, same) }
     }
     return l.twins
   }
@@ -264,7 +287,7 @@
     // "Anna [Delete] Bo [Delete]" or "[Delete] Anna [Delete] Bo": the first and the last one of the row show on which side the words stand, also where a line ends between the two.
     const near = (x) => x.s?.parentNode === box
     if (all.length > 1 && all.length < 300) { const a = near(beyond(all[0], true)), z = near(beyond(all.at(-1))); if (a !== z) { const x = a ? l : r; return near(x) ? ` for "${x.t}"` : '' } }
-    const b = e.getBoundingClientRect(), beside = ({ s }) => { if (!s) return false; const w = document.createRange(); w.selectNodeContents(s); const at = w.getBoundingClientRect(), y = at.top + at.height / 2; return !!at.height && y > b.top - 4 && y < b.bottom + 4 }
+    const b = e.getBoundingClientRect(), beside = ({ s }) => { if (!s || (s.nodeType === 1 && tall(s) > b.height * 5)) return false; const w = document.createRange(); w.selectNodeContents(s); const at = w.getBoundingClientRect(), y = at.top + at.height / 2; return !!at.height && y > b.top - 4 && y < b.bottom + 4 }
     const [x, y] = [beside(l), beside(r)], other = x ? r : l
     // Words that run on in the next line can belong to it just as well.
     return x === y || (near(other) && (other.s.nodeType === 3 || /^inline/.test(getComputedStyle(other.s).display))) ? '' : ` for "${(x ? l : r).t}"`
@@ -274,12 +297,12 @@
     if (k === 'radio' || (own && (alike().get(e)?.all.length || 0) < 2)) return ''
     // The day of a calendar belongs to its month. The names of the other days say nothing.
     if (/^(?:0?[1-9]|[12]\d|3[01])$/.test(own)) for (let p = e.parentElement, i = 0; p && p !== document.body && i < 9 && p.textContent.length < 3000; p = p.parentElement, i++) { const m = month(clean(p.innerText).slice(0, 50)); if (m) return ` for "${m}"` }
-    const less = (t, all) => clean([...all].reduce((s, b) => s.replace(clean(b.innerText) || '\u0000', ' '), t))
+    const less = (t, all) => clean([...all].reduce((s, b) => s.replace(clean(b.innerText) || '\u0000', ' '), t)), twins = alike().get(e), other = (p) => (twins ? [twins.all[twins.i - 1], twins.all[twins.i + 1]].some((x) => x && p.contains(x)) : [...p.querySelectorAll(e.tagName)].some((x) => x !== e && kind(x) === k && name(x) === own))
     let links = ''
-    for (let p = e.parentElement, i = 0; p && p !== document.body && i < 7; p = p.parentElement, i++) {
+    for (let p = up(e), i = 0; p && p !== document.body && i < 7; p = up(p), i++) {
+      if (other(p)) return links || inLine(e)
       const t = less(clean(p.innerText), p.querySelectorAll('button,[role=button],select'))
       if (!t || t.toLowerCase() === own.toLowerCase()) continue
-      if ([...p.querySelectorAll(e.tagName)].some((x) => x !== e && kind(x) === k && name(x) === own)) return links || inLine(e)
       // Beside "Delete" mostly stands "Edit". The words of the row say more than that.
       links = ` for "${cut(t, 60)}"`
       if (less(t, p.querySelectorAll('a'))) return links
@@ -344,6 +367,12 @@
     return `(menu${of && ` "${of}"`}) ${all.slice(0, most).map((a) => `${cut(clean(a.textContent), 60)}[${id(a)}]`).join(' ')}${all.length > most ? ` and ${all.length - most} more, use action "find" with a word to see them` : ''}`
   }
   // A window, a banner or a list that lies over the page. The frame that a whole app is built in is none.
+  const corner = (x, l) => {
+    let box = l
+    for (let p = up(x); p && p !== l; p = up(p)) { const r = p.getBoundingClientRect(); if (r.width < innerWidth * 0.95 || r.height < innerHeight * 0.95) box = p }
+    const b = x.getBoundingClientRect(), r = box.getBoundingClientRect()
+    return b.top - r.top < 64 && Math.min(r.right - b.right, b.left - r.left) < 64
+  }
   const layer = (from, not) => {
     let l = null
     for (let p = from; p && p !== document.body && p !== document.documentElement; p = up(p)) {
@@ -416,7 +445,7 @@
     const onScreen = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth }
     const over = every('dialog:modal,[role=dialog][aria-modal=true],[role=alertdialog][aria-modal=true]').filter((e) => e.ownerDocument === document && seen(e) && +getComputedStyle(e).opacity > 0.02 && (e.matches('dialog:modal') || (e.getAttribute('aria-hidden') !== 'true' && (onScreen(e) || (!tall(e) && [...e.querySelectorAll('*')].slice(0, 200).some((x) => onScreen(x) && seen(x))))))).at(-1)
     const walk = (n) => {
-      if (n.nodeType === 3) return void (line += n.data)
+      if (n.nodeType === 3) return void (line += (line && !/\s$/.test(line) && /^\S/.test(n.data) && apart(n) ? ' ' : '') + n.data)
       if (n.nodeType !== 1 || n.getAttribute('aria-hidden') === 'true') return
       // A sign that is drawn right into the page can be a button of its own.
       if (SKIP.test(n.tagName)) { if (n.tagName === 'svg' && seen(n) && kind(n)) { end(); out.push(about(n, kind(n))) } return }
@@ -445,6 +474,7 @@
       if (box && /^(?:checkbox|radio)$/.test(box.type) && !seen(box)) { end(); out.push(about(box, box.type)); if (clean(n.innerText).length <= 110) return }
       const block = BLOCK.test(n.tagName), parts = soft && !!n.querySelector(PARTS) && within(n).length > 0
       if (block || parts) end()
+      else if (line && !/\s$/.test(line) && apart(n)) line += ' '
       const h = /^H([1-6])$/.exec(n.tagName)
       if (h) line += '#'.repeat(+h[1]) + ' '
       if (n.tagName === 'LI') line += '- '
@@ -500,7 +530,7 @@
   }
   const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   // What a person would call the way out of a window: a cross, or words that turn its offer down. "Cancel" is none of them: it can end what the request is about.
-  const LEAVE = /^\(?(?:close|dismiss|no,? thanks?(?:[,.!:] ?.{0,80})?|no thank you|not now|maybe later|later|skip(?: (?:ad|this|for now))?|got it|continue (?:to (?:the )?(?:site|page|article)|without (?:accepting|agreeing|subscribing|registering|signing (?:in|up)|logging in|(?:an? )?(?:account|subscription)|ads?|supporting(?: us)?))|remind me later|schließen|nein danke|fermer|non merci|cerrar|no gracias|[x×✕✖⨯╳])\)?(?: (?:[\w'’-]+ ){0,3}(?:ad|dialog|modal|popup|pop-up|window|banner|message|overlay|layer|lightbox|prompt|notice|notification|announcement|info|promo|tooltip|toast))?\)?[.!]?$/i
+  const LEAVE = /^\(?(?:close|dismiss|no,? thanks?(?:[,.!:] ?.{0,80})?|no thank you|not now|maybe later|later|skip(?: (?:ad|this|for now))?|got it|continue (?:to (?:the )?(?:site|page|article)|without (?:accepting|agreeing|subscribing|registering|signing (?:in|up)|logging in|(?:an? )?(?:account|subscription)|ads?|supporting(?: us)?))|remind me later|schließen|nein danke|fermer|non merci|cerrar|no gracias|[x×✕✖⨯╳])\)?(?: (?:[\w'’-]+ ){0,3}(?:ad|dialog|modal|popup|pop-up|window|banner|message|overlay|layer|lightbox|prompt|notice|notification|announcement|info|promo|tooltip|toast|cart|basket|bag|menu|navigation|drawer|panel|side ?bar|sheet|filters?|search|gallery|preview|viewer|player|video|chat|widget|details|form))?\)?[.!]?$/i
   const spots = [[0.5, 0.5], [0.25, 0.5], [0.75, 0.5], [0.5, 0.2], [0.5, 0.8], [0.08, 0.5], [0.92, 0.5]]
   const hit = (doc, x, y) => {
     let top = doc.elementFromPoint(x, y)
@@ -596,7 +626,9 @@
         way = all.slice(0, 8).map((x) => about(x, kind(x)))
         // What somebody has filled in is not thrown away with its window.
         const full = all.some((x) => kind(x) === 'field' && (x.isContentEditable ? clean(x.innerText) : x.value))
-        const out = full ? null : all.find((x) => kind(x) === 'button' && LEAVE.test(name(x))) || all.find((x) => LEAVE.test(name(x)))
+        const outs = full ? [] : all.filter((x) => LEAVE.test(name(x))).sort((a, b) => (kind(b) === 'button') - (kind(a) === 'button')), sure = outs.filter((x) => /\p{L}{2}/u.test(given(x)))
+        // A bare cross can just as well belong to something in the window, such as an article in the cart. In the corner of the window, and as the only one, it is meant for the window.
+        const out = sure.length > 1 ? sure.find((x) => corner(x, l)) || sure[0] : sure[0] || outs.filter((x) => corner(x, l) && outs.length < 2)[0]
         leave = out ? id(out) : 0
       }
       for (let w = doc.defaultView; w !== window && w.frameElement; w = w.parent) {
@@ -647,6 +679,7 @@
       if (secret(e)) return { error: 'private', say: about(e, 'field') }
       if (e.readOnly && !e.disabled) return { error: 'fixed', say: about(e, 'field') }
       if (e.disabled) return { error: 'disabled', say: about(e, 'field') }
+      taken = null
       e.scrollIntoView({ block: 'center', behavior: 'instant' })
       e.focus()
       if (e.select && /^(?:INPUT|TEXTAREA)$/.test(e.tagName)) { try { e.select() } catch {} }
@@ -740,6 +773,7 @@
       const e = used(), f = e && typing(e) && !secret(e) ? e : find(n), o = f && (globalThis.fcOld = null, this.offers(id(f), ''))
       return o?.open ? o.all.length : 0
     },
+    took: (n) => !!taken && taken === find(n),
     // The field that a site put in place of the one where somebody began to type.
     instead(n) { const e = used(), f = find(n); return e && f && e !== f && typing(e) && !secret(e) && !f.contains(e) && !e.contains(f) ? id(e) : 0 },
     blur() { used()?.blur?.() },

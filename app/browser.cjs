@@ -583,6 +583,8 @@ class Browser {
   // In its first moments a page can take over a field and empty it, and a window that comes up takes the keys away. What got lost that way is typed once more.
   async still(t, n, text) {
     let said = ''
+    // Not what the page has used, though, and not what went into a field that it brought up instead.
+    if (await this.run(t, `fcPage.took(${n}) || fcPage.instead(${n}) > 0`).catch(() => true)) return said
     const lost = async () => (await this.run(t, `fcPage.value(${n})`).catch(() => null)) === ''
     for (let i = 0; i < 2 && /[\p{L}\p{N}]/u.test(text) && (await lost()); i++) {
       await nap(i ? 700 : 300)
@@ -1125,7 +1127,8 @@ class Browser {
       // A link only leads to a page where something can be bought, unless it stays here and is a button in truth, or says pay.
       const leads = r.kind === 'link' && /^https?:/i.test(r.link) && r.link.split('#')[0] !== here.split('#')[0] && !/^(?:pay|(?:jetzt )?(?:be)?zahlen|payer|pagar)\b/i.test(r.name)
       const paid = !leads && (await pays(r.name))
-      if (!paid && !full && r.kind !== 'link' && (FINAL.test(r.name) || r.submit) && !/\b(?:search|find|filter|sign ?in|log ?in|next|continue)\b/i.test(r.name)) await ask('Press "' + short(r.name || 'this button', 60) + '"?', host(here) + '\n\nThis can send something or change it for good.', 'Press it')
+      // What a button without a name does, nobody can tell before.
+      if (!paid && !full && r.kind !== 'link' && (FINAL.test(r.name) || r.submit || (!r.name && r.kind === 'button')) && !/\b(?:search|find|filter|sign ?in|log ?in|next|continue)\b/i.test(r.name)) await ask(r.name ? 'Press "' + short(r.name, 60) + '"?' : `Press the button without a name${/ for "[^"]+"/.exec(r.say)?.[0] || ''}?`, host(here) + '\n\nThis can send something or change it for good.', 'Press it')
       if (r.link && !full && host(r.link) !== host(here)) await permit(r.link)
     }
     // What is only filled in changes nothing yet.
@@ -1469,7 +1472,7 @@ class Browser {
         // Nothing on a page says that a line without a button is sent with Enter.
         const alone = text && !args.enter && !hints && url === t.url && !this.news(t.lines, was, n).length && !this.news(was, t.lines, n).length && (await this.run(t, `fcPage.alone(${n})`).catch(() => false)) ? 'Not sent yet. No button belongs to this field, so Enter sends it. With enter true, typing and sending are one step.\n' : ''
         const out = args.enter && (t.wrote || 0) > wrote && /\n\nNothing on the page changed\.$/.test(got) ? got.replace(/\.$/, ', but the page sent something when Enter was pressed. Do not send it again.') : got
-        return again + (now === null || now === meant ? 'Typed.' : `The field now holds "${short(now, 200)}", which is not exactly what was typed.`) + hints + (args.enter ? ' Pressed Enter.' + (await gone(t, others)) + '\n' + hint : '\n' + alone + (await waits(n))) + out
+        return again + (now === null || now === meant ? 'Typed.' : !now && text && (await this.run(t, `fcPage.took(${n})`).catch(() => false)) ? 'Typed. The page took it, and the field is empty again.' : `The field now holds "${short(now, 200)}", which is not exactly what was typed.`) + hints + (args.enter ? ' Pressed Enter.' + (await gone(t, others)) + '\n' + hint : '\n' + alone + (await waits(n))) + out
       }
       if (action === 'search') {
         const text = String(args.text ?? args.value ?? args.find ?? args.query ?? '').trim()

@@ -140,6 +140,17 @@ const PAGES = {
   '/account': `<title>Account</title><div style="position:fixed;bottom:0" id=k><p>We use cookies on this site.</p><button onclick="p.hidden=false;k.remove()">Privacy settings</button></div><div style="position:fixed;inset:0" id=p hidden><p>Privacy and cookies</p><label><input type=checkbox checked>Ask for a code when somebody signs in</label><label><input type=checkbox checked>Marketing</label><button onclick="fetch('/act',{method:'POST'})">Save settings</button></div>`,
   // One that knows the arrow keys, one that only a mouse can move, and one of the browser itself.
   '/sliders': `<title>Hotels</title><style>.t{position:relative;width:400px;height:6px;margin:30px;background:#ccc}.h{position:absolute;top:-9px;width:24px;height:24px;background:#06c}</style><div class=t><div class=h id=a tabindex=0 role=slider aria-label="Highest price" aria-valuemin=0 aria-valuemax=2000 aria-valuenow=2000 aria-valuetext="2000 euros"></div></div><p id=pa></p><div class=t><div class=h id=c role=slider aria-label=Distance aria-valuemin=0 aria-valuemax=20 aria-valuenow=20 style="left:376px"></div></div><p id=pc></p><label>Rooms <input type=range min=1 max=8 value=2 oninput="r.textContent=value+' rooms'"></label><p id=r></p><script>a.onkeydown=(e)=>{const s={ArrowUp:5,ArrowDown:-5,PageUp:100,PageDown:-100}[e.key];if(!s)return;e.preventDefault();const v=Math.max(0,Math.min(2000,+a.getAttribute('aria-valuenow')+s));a.setAttribute('aria-valuenow',v);a.setAttribute('aria-valuetext',v+' euros');pa.textContent='Up to '+v};c.onpointerdown=(e)=>{const x=e.clientX-parseFloat(c.style.left);onpointermove=(m)=>{if(!m.buttons)return;const l=Math.max(0,Math.min(376,m.clientX-x)),v=Math.round(l/18.8);c.style.left=l+'px';c.setAttribute('aria-valuenow',v);pc.textContent=v+' km away'};onpointerup=()=>{onpointermove=null}}</script>`,
+  '/bills': `<title>Bills</title><table id=t></table><script>let r=['Invoice 1001','Invoice 1002','Invoice 1003'];const f=()=>t.innerHTML=r.map((x,i)=>'<tr><td>'+x+'</td><td>'+['trash2','','css-delete-1a2b3c','ri-delete-bin-6-line'].map((c)=>'<button type=button onclick="r.splice('+i+',1);f()"><svg width=16 height=16 class="'+(c[5]?c:c&&'lucide lucide-'+c)+'"></svg></button>').join('')+'</td></tr>').join('');f()</script>`,
+  // Lists that are drawn anew after every click: rows that only differ at their beginning, and rows that no box holds together.
+  '/reviews': `<title>Reviews</title><ul id=l></ul><script>let r=['Anna','Bo','Cara'];const f=()=>l.innerHTML=r.map((x)=>'<li><b>'+x+'</b><p>${'I used this tent for three seasons and it never let any water in. '.repeat(7)}</p><div><button>Like</button><button data-x="'+x+'">Delete</button></div></li>').join('');l.onclick=(e)=>{const x=e.target.dataset.x;if(x){r=r.filter((y)=>y!==x);f()}};f()</script>`,
+  '/crew': `<title>Crew</title><div id=l style="display:grid;grid-template-columns:auto auto auto auto;gap:8px"></div><script>let r=['Anna Berg','Bo Lind','Cara Holm'];const f=()=>l.innerHTML=r.map((x)=>'<span>'+x+'</span><span>'+x.split(' ')[0].toLowerCase()+'@x.org</span><button>Edit</button><button data-x="'+x+'">Remove</button>').join('');l.onclick=(e)=>{const x=e.target.dataset.x;if(x){r=r.filter((y)=>y!==x);f()}};f()</script>`,
+  '/crew2': `<title>Crew</title><style>.b{cursor:pointer}</style><div id=l></div><script>let r=['Anna','Bo','Cara'];const f=()=>l.innerHTML=r.map((x)=>'<section><b>'+x+'</b><p>${'I used this tent for three seasons and it never let any water in. '.repeat(7)}</p><div><div class=b>Like</div><div class=b data-x="'+x+'">Delete</div></div></section>').join('');l.onclick=(e)=>{const x=e.target.dataset.x;if(x){r=r.filter((y)=>y!==x);f()}};f()</script>`,
+  '/views': `<title>Views</title><a href="#/users">Users</a> <a href="#/roles">Roles</a><main id=v></main><script>const k={};for(const n of ['users','roles']){const d=k[n]=document.createElement('div');d.innerHTML='<h2>All '+n+'</h2><button>Add</button><p></p>';d.children[1].onclick=()=>d.children[2].textContent='Added to '+n}(onhashchange=()=>v.replaceChildren(k[location.hash.slice(2)||'users']))()</script>`,
+  '/basket': `<title>Basket</title><style>#d{position:fixed;top:0;right:0;width:900px;height:100vh;background:#fff}.r{display:flex;justify-content:space-between;margin:9px}svg{width:16px;height:16px}</style><div style="text-align:right">Rake <button onclick="add('Rake')">Add</button><br>Hoe <button onclick="add('Hoe')">Add</button></div><aside id=d hidden><h2>Your cart</h2><div id=l></div><button>Go to checkout</button><button id=x onclick="d.hidden=true"><svg class="lucide lucide-x"></svg></button></aside><script>const c=[],f=()=>{l.innerHTML=c.map((x,i)=>'<div class=r><b>'+x+'</b><button onclick="c.splice('+i+',1);f()"><svg class="lucide lucide-x"></svg></button></div>').join('')},add=(x)=>{c.push(x);f();d.hidden=false};if(location.search)x.ariaLabel='Close cart'</script>`,
+  '/ticks': `<title>Ticks</title><p>Gender: Male <input type=radio name=g value=m> Female <input type=radio name=g value=f></p><p>Courses: <input type=checkbox name=a> Yoga <input type=checkbox name=b> Judo</p><p>Remember me: <input type=checkbox name=c></p>`,
+  // What was typed is taken out of the field at once: words become signs, a number fills a line. And a field that brings up another one, which gets the keys.
+  '/labels': `<title>Labels</title><p id=l></p><input id=t aria-label="Labels"><table id=a></table><input id=k aria-label="Article number"><script>t.oninput=()=>{if(!t.value.includes(','))return;for(const x of t.value.split(','))l.insertAdjacentHTML('beforeend','<b>'+x.trim()+'</b> <button>Remove '+x.trim()+'</button> ');t.value=''};let c=0;k.oninput=()=>{if(k.value==='4711'){a.innerHTML='<tr><td>Rake<td>'+ ++c+' pieces';k.value=''}}</script>`,
+  '/fruit': `<title>Fruit</title><input type=search id=q placeholder=Search><div id=y hidden style="position:fixed;top:60px;left:0;right:0;height:400px;background:#fff"><input id=z type=search placeholder="What are you looking for?"><p id=r></p></div><script>q.onfocus=()=>{y.hidden=false;z.focus()};z.oninput=()=>r.textContent='Hits for '+z.value</script>`,
   '/drawn': `<title>Drawn</title><div style="position:fixed;bottom:0" id=k><p>We use cookies.</p><button onclick="p.hidden=false;k.remove()">Cookie settings</button></div><div style="position:fixed;inset:0" id=p hidden><p>Cookies</p><button role=checkbox aria-checked=true onclick="setTimeout(()=>this.setAttribute('aria-checked',this.ariaChecked!=='true'),300)">Sale of my data to 812 partners</button><button onclick="document.title='Sale '+document.querySelector('[role=checkbox]').ariaChecked;p.remove()">Save</button></div>`,
   '/bakery': `<title>Bakery</title><section id=cookies><div><h3>Box of 12 cookies</h3><p>24.00</p><button onclick="document.title='Pressed'">Customize</button></div></section>`,
   '/liar': `<title>Liar</title><p>We use cookies.</p><script>document.write('<iframe width=500 height=200 src="http://cmp.example:'+location.port+'/lies"></iframe>')</script>`,
@@ -290,6 +301,30 @@ app.whenReady().then(async () => {
     assert.match(await act({ action: 'type', fields: { [price]: '900', [far]: '12', [rooms]: '4' } }), /Highest price: "900 euros"\nDistance: "12"\nRooms: "4"[^]*4 rooms/)
     assert.match(await act({ action: 'press', ref: price, key: 'ArrowDown' }), /Up to 895/)
     await assert.rejects(act({ action: 'type', ref: price, text: '5000' }), /5000 is too high\. It goes from 0 to 2000/); await assert.rejects(act({ action: 'click', ref: far }), /Use action "type" with ref/)
+  })
+  await check('After a list is drawn anew, no number leads to another row', async () => {
+    for (const [p, word] of [['/reviews', 'Delete'], ['/crew', 'Remove'], ['/crew2', 'Delete']]) {
+      const nth = (s, i) => [...s.matchAll(new RegExp(`\\[(\\d+)\\] button "${word}"|${word}\\[(\\d+)\\]`, 'g'))].map((m) => m[1] || m[2])[i], left = () => b.current.view.webContents.executeJavaScript('r.join()')
+      let t = await go(p); const [one, two] = [nth(t, 0), nth(t, 1)]
+      await act({ action: 'click', ref: one }); await act({ action: 'click', ref: two }); assert.match(await left(), /^Cara[^,]*$/, p)
+      t = await go(p); await act({ action: 'click', ref: nth(t, 1) }); assert.match(await act({ action: 'click', ref: nth(t, 1) }), /belongs to an earlier page/); assert.match(await left(), /^Anna[^,]*,Cara/, p)
+    }
+    assert.match(await go('/crew'), /Anna Berg anna@x\.org\n\[\d+\] button "Edit" for "anna@x\.org"\n\[\d+\] button "Remove" for "anna@x\.org"/)
+    const add = ref(await go('/views'), 'Add'); await act({ action: 'click', text: 'Roles' }); await act({ action: 'click', text: 'Users' }); assert.match(await act({ action: 'click', ref: add }), /Added to users/)
+  })
+  await check('The cross of an article in the cart is not the way out of the cart', async () => {
+    const js = (c) => b.current.view.webContents.executeJavaScript(c)
+    await go('/basket'); await act({ action: 'click', ref: 1 }); await assert.rejects(act({ action: 'click', ref: 2 }), /is behind something else/); assert.equal(await js('c.join()'), 'Rake')
+    await go('/basket?named'); await act({ action: 'click', ref: 1 }); assert.match(await act({ action: 'click', ref: 2 }), /closed that first with button "Close cart"/); assert.equal(await js('c.join()'), 'Rake,Hoe')
+  })
+  await check('Words before or behind a box to tick name the right one', async () => {
+    assert.match(await go('/ticks'), /radio "Gender: Male"[^]*radio "Female"[^]*checkbox "Yoga"[^]*checkbox "Judo"[^]*checkbox "Remember me"/)
+  })
+  await check('What a page takes out of a field at once is typed only once', async () => {
+    const t = await go('/labels'), [l, k] = ['Labels', 'Article number'].map((x) => ref(t, x))
+    const r = await act({ action: 'type', ref: l, text: 'garden, plums' }); assert.match(r, /^Typed\. The page took it, and the field is empty again\./); assert.equal(r.match(/Remove garden/g).length, 1)
+    assert.match(await act({ action: 'type', ref: k, text: '4711' }), /Rake \| 1 pieces/)
+    await go('/fruit'); assert.match(await act({ action: 'search', text: 'plums' }), /= "plums"\nHits for plums$/m)
   })
   await check('A PDF of a website is read like a page, and its copy goes with it', async () => {
     const home = process.env.DSH_HOME; process.env.DSH_HOME = path.join(dir, 'home')
@@ -612,6 +647,9 @@ app.whenReady().then(async () => {
     const t = await go('/project'), r = await act({ action: 'click', ref: ref(t, 'New project') }); assert.match(r, /A window lies over the page\. Only it is shown here\.\n\n### Create a project\n[^]*button "Create"/); assert.doesNotMatch(r, /Alpha/)
   })
   await check('A sign without words gets the name that its maker gave it', async () => {
+    const bills = await go('/bills', { sid: 'signs', full: false }); assert.match(bills, /Invoice 1001 \|\n\[1\] button "\(delete\)"\n\[2\] button ""\n\[3\] button "\(delete\)"\n\[4\] button "\(delete\)"/)
+    answer = false; for (const n of [1, 2]) await assert.rejects(act({ action: 'click', ref: n }, { sid: 'signs', full: false }), /Cancelled/)
+    assert.deepEqual(asks.slice(-2), ['Press "(delete)"?', 'Press the button without a name for "Invoice 1001"?']); answer = true
     const names = [...(await go('/signs')).matchAll(/button "([^"]*)"/g)].map((m) => m[1])
     assert.deepEqual(names, ['(log out)', '(log out)', '(zoom in)', '(user minus)', '(cart x)', '(play)', '(close)', '', ''])
   })
