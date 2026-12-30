@@ -60,4 +60,9 @@ function phoneLines(most = 50) {
   }
 }
 
-module.exports = { dir, logEngine, logEvent, logPhone, phoneLines }
+// How long each part of a spoken talk took. It holds times and the words that were sent to the chat, never any sound.
+function logTalk(x) {
+  append('voice.jsonl', JSON.stringify(x) + '\n')
+}
+
+module.exports = { dir, logEngine, logEvent, logTalk, logPhone, phoneLines }
