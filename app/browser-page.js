@@ -238,28 +238,36 @@
   // The days of a calendar share one line for each month. A line for every day would cost more than all the rest of the page.
   const days = (rows) => {
     const day = (l) => {
-      const m = /^\[(\d+)\] (?:button|link|checkbox|radio|option|menuitem|tab) "([^"]{1,70})"(?: for "[^"]*")?((?: \([^()]*\))*)$/.exec(l)
+      const m = /^\[(\d+)\] (?:button|link|checkbox|radio|option|menuitem|tab) "([^"]{1,70})"(?: for "([^"]*)")?((?: \([^()]*\))*)$/.exec(l)
       if (!m) return null
-      const s = m[2].replace(/^(?:choose|select|pick)\s+/i, ''), of = month(s), rest = s.replace(MONTH, ' ').replace(YEAR, ' '), d = OF_MONTH.exec(rest)?.[1]
+      const s = m[2].replace(/^(?:choose|select|pick)\s+/i, ''), of = month(s) || (/^\d{1,2}$/.test(s) && alone(m[3])) || '', rest = s.replace(MONTH, ' ').replace(YEAR, ' '), d = OF_MONTH.exec(rest)?.[1]
       if (!d || (!of && s !== d)) return null
       const week = /(?<!\p{L})(?:mon|tue|wed|thu|fri|sat|sun)(?=\p{L}*day|[^\p{L}]|$)/iu.exec(rest)?.[0] || '', more = clean(rest.replace(OF_MONTH, ' ').replace(/(?<!\p{L})(?:mon|tue|wed|thu|fri|sat|sun)\p{L}*/iu, ' ').replace(/[\s,]+/g, ' '))
       if (more.length > 28) return null
-      return { n: m[1], d: +d, of, say: (week ? week + ' ' : '') + +d + (more ? ` (${more})` : ''), off: /greyed out/.test(m[3]), state: m[3].replace(' (off)', '') }
+      return { n: m[1], d: +d, of, say: (week ? week + ' ' : '') + +d + (more ? ` (${more})` : ''), off: /greyed out/.test(m[4]), state: m[4].replace(' (off)', '') }
     }
+    // A month and nothing else. It stands right above its days, or the arrows and the names of the week days are in between.
+    const alone = (l) => { const s = String(l || '').replace(/^\[\d+\] \w+ "([^"]*)".*$/, '$1'); return s.length < 40 && !/[\p{L}\p{N}]/u.test(s.replace(MONTH, '').replace(YEAR, '')) ? month(s) : '' }
+    const between = (l) => /^\[\d+\] (?:button|link) "\(?(?:go to |show )?(?:the )?(?:prev|next|back|today|[‹›«»<>←→])[^"]{0,40}"/i.test(l) || (l.length < 90 && !/[\p{L}\p{N}]/u.test(l.replace(/(?<!\p{L})(?:(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?|mo|tu|we|th|fr|sa|su|[mtwfs])(?!\p{L})/giu, '')))
     const out = []
     for (let i = 0; i < rows.length; i++) {
       const run = []
       for (let j = i, d; j < rows.length && (d = day(rows[j])); j++) run.push(d)
-      const title = out.at(-1) || '', near = title.length < 40 ? month(title) : ''
+      let near = '', b = 1
+      if (run.length > 1) for (; b < 12 && b <= out.length && !(near = alone(out.at(-b))) && between(out.at(-b)); ) b++
       if (run.length < (near ? 2 : 10)) { out.push(rows[i]); continue }
       i += run.length - 1
-      if (near && clean(title.replace(/^#+ /, '')) === (run[0].of || near)) out.pop()
-      while (run.length) {
-        // A new month begins with its name, or where the days begin again.
-        const k = run.findIndex((x, j) => j && (x.of !== run[0].of || (!x.of && x.d < run[j - 1].d))), part = run.splice(0, k < 0 ? run.length : k), free = part.filter((x) => !x.off), no = part.filter((x) => x.off).map((x) => x.d)
-        const rows2 = no.reduce((l, d) => { const a = l.at(-1); if (a && d === a[1] + 1) a[1] = d; else l.push([d, d]); return l }, []).map(([a, b]) => (a === b ? a : b === a + 1 ? `${a} ${b}` : `${a} to ${b}`)).join(', ')
-        out.push(`${part[0].of || near || 'Days'}: ${free.map((x) => `${x.say}[${x.n}]${x.state}`).join(' ')}${rows2 ? `${free.length ? ' ' : ''}(greyed out: ${rows2})` : ''}`)
-      }
+      if (near && b === 1 && !/^\[/.test(out.at(-1)) && near === (run[0].of || near)) out.pop()
+      const parts = []
+      // A new month begins with its name, or where the days begin again.
+      while (run.length) { const k = run.findIndex((x, j) => j && (x.of !== run[0].of || (!x.of && x.d < run[j - 1].d))); parts.push(run.splice(0, k < 0 ? run.length : k)) }
+      // The last days of the month before and the first ones of the next month often stand there as well.
+      const main = parts.reduce((m, p, j) => (p.length > parts[m].length ? j : m), 0)
+      parts.forEach((part, j) => {
+        const free = part.filter((x) => !x.off), no = part.filter((x) => x.off).map((x) => x.d)
+        const shut = no.reduce((l, d) => { const a = l.at(-1); if (a && d === a[1] + 1) a[1] = d; else l.push([d, d]); return l }, []).map(([a, b]) => (a === b ? a : b === a + 1 ? `${a} ${b}` : `${a} to ${b}`)).join(', ')
+        out.push(`${part[0].of || (near ? (j < main ? 'Before ' : j > main ? 'After ' : '') + near : 'Numbers')}: ${free.map((x) => `${x.say}[${x.n}]${x.state}`).join(' ')}${shut ? `${free.length ? ' ' : ''}(greyed out: ${shut})` : ''}`)
+      })
     }
     return out
   }
