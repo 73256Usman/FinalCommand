@@ -1,11 +1,9 @@
 {
-  "version": "0.9.16",
+  "version": "0.9.17",
   "notes": [
-    "New: your chats on your iPhone. Turn on Phone in the settings. Only phones that you connect get in, with Face ID.",
-    "With a connected iPhone, FinalCommand goes on when you close its window. Its sign near the clock lets you quit. The PC stays awake during a job.",
-    "Voice: any name wakes it, your words appear while you talk, and it lets you finish more often.",
-    "An Excel file that you attach is changed itself instead of being made anew, and a chart for an email comes as a picture.",
-    "The app's browser reads YouTube again and tries once more when a page is unavailable for a moment.",
-    "Long chats are not read again from the start as often, and the light around the message box has no square edges."
+    "The message box glides to the bottom when you send. Before, it jumped there and its frame flashed white.",
+    "In a new chat the box takes its place first. Then its light comes on softly.",
+    "When an answer is finished, the light keeps moving while it fades out.",
+    "In a narrow window there is no hard line beside the message box any more."
   ]
 }
