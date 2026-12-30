@@ -777,11 +777,18 @@ const CHECKS = {
   },
   async 'Whoever turns the phone still sees the same lines'() {
     const { s } = await world({ home: true, width: 874, height: 402, chats: async (c) => { await few(c); for (let i = 0; i < 9; i++) await c.turn('plan', 'More ' + i, [['Fine, more of it. '.repeat(5 + 6 * i)]], { time: ago(1) }) } })
-    const turn = async (width, height) => { await s.cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: true }); await s.until(`document.documentElement.clientWidth === ${width}`); await wait(60) }
+    // iOS may tell the page about the turn only when it is over. The lines have moved by then.
+    await s.cdp('Page.enable')
+    await s.cdp('Page.addScriptToEvaluateOnNewDocument', { source: `for (const t of [window, visualViewport]) { const add = t.addEventListener; t.addEventListener = (name, fn, how) => add.call(t, name, name === 'resize' ? (e) => window.late || fn(e) : fn, how) }` })
+    const turn = async (width, height, late) => {
+      await s.js(`window.late = ${!!late}`)
+      await s.cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: true }); await s.until(`document.documentElement.clientWidth === ${width}`); await wait(late ? 300 : 60)
+      if (late) { await s.js(`window.late = false; for (const t of [visualViewport, window]) t.dispatchEvent(new Event('resize'))`); await wait(60) }
+    }
     const left = () => s.js('return Math.round(chatScroll.scrollHeight - chatScroll.scrollTop - chatScroll.clientHeight)')
     await s.here(); await s.tap('Plan for the week'); await s.sees('More 8'); await wait(700)
     // iOS puts the lines back to where they were before the turn.
-    for (const [width, height] of [[402, 874], [874, 402], [402, 874]]) { await turn(width, height); await s.js('chatScroll.scrollTop -= 90'); await wait(250); assert.equal(await left(), 0, 'turned to ' + width) }
+    for (const [width, height, late] of [[402, 874], [874, 402, true], [402, 874, true]]) { await turn(width, height, late); await s.js('chatScroll.scrollTop -= 90'); await wait(250); assert.equal(await left(), 0, 'turned to ' + width) }
     await wait(1000)
     await s.js('chatScroll.scrollTop -= 90'); await wait(250)
     assert.equal(await left(), 90, 'a moment later it is the person who goes up')
@@ -790,8 +797,9 @@ const CHECKS = {
     for (const from of [0.3, 0.6]) {
       await s.js(`chatScroll.scrollTop = chatScroll.scrollHeight * ${from}`); await wait(200)
       const read = await place()
-      for (const [width, height] of [[874, 402], [402, 874], [874, 402], [402, 874]]) {
-        await turn(width, height); await s.js('chatScroll.scrollTop -= 30'); await wait(250)
+      for (const [width, height, late] of [[874, 402, true], [402, 874, true], [874, 402], [402, 874]]) {
+        await turn(width, height, late)
+        if (!late) { await s.js('chatScroll.scrollTop -= 30'); await wait(250) }
         const now = await place()
         assert(now[0] === read[0] && Math.abs(now[1] - read[1]) < 8, `read ${read}, and turned to ${width} it is ${now}`)
       }
