@@ -180,7 +180,7 @@ window.addEventListener('resize', installPlace)
 // The voice: what it does right now stands above the message box, with the words it has heard so far.
 let voice = null
 function voiceLine() {
-  const text = { listening: 'Listening', writing: 'Listening', speaking: voice?.name + ' is talking' }[voice?.phase]
+  const text = { listening: 'Listening', writing: 'Listening', thinking: 'Thinking', speaking: voice?.name + ' is talking' }[voice?.phase]
   let n = $('#fc-voice')
   if (!text) {
     if (n && !n.classList.contains('leave')) {
@@ -235,8 +235,17 @@ ipcRenderer.on('fc-voice', (_, v) => {
   voiceLine()
 })
 // A spoken request goes the same way as a typed one: into the message box, and then off with the same button.
-ipcRenderer.on('fc-voice-put', async (_, id, text, work) => {
+// The person goes on talking, so what the chat has just begun to answer is not the whole request yet. The usual Stop button ends it.
+async function halt() {
+  const b = $('button[aria-label="Stop generating"]')
+  if (!b?.offsetWidth) return
+  b.click()
+  for (let i = 0; i < 80 && $('button[aria-label="Stop generating"]')?.offsetWidth; i++) await pause(25)
+}
+ipcRenderer.on('fc-voice-halt', (_, sid) => $('[data-fc-session]')?.dataset.fcSession === sid && void halt())
+ipcRenderer.on('fc-voice-put', async (_, id, text, work, over) => {
   const done = (r) => ipcRenderer.send('fc-voice-put', id, { sid: $('[data-fc-session]')?.dataset.fcSession || '', ...r })
+  if (over) await halt()
   // Only Work can open something on the PC, so the request goes there by itself.
   if (work && current?.area === 'chat' && !$('[data-composer-input=true]')?.innerText.trim()) {
     const from = visibleSid, moves = isBlank(from)

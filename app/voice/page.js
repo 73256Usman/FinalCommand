@@ -64,7 +64,8 @@ function play(m) {
   s.onended = () => { live.delete(s); done() }
   if (said !== turn) { said = turn; say('playing', turn) }
 }
-function done() { if (last && !live.size) { last = false; ends = 0; say('ended', turn) } }
+// Without more to come the answer is over. Otherwise the next sentence is still being written.
+function done() { if (live.size) return; if (last) { last = false; ends = 0; say('ended', turn) } else { const t = turn; setTimeout(() => { if (!live.size && said === t && turn === t) { said = -1; say('dry', t) } }, 400) } }
 function hush(t) { turn = t; last = false; ends = 0; for (const s of live) { s.onended = null; s.stop() } live.clear() }
 // Two soft notes: he is listening.
 function tone() {
