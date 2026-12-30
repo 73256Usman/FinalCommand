@@ -74,10 +74,10 @@ const check = async (name, fn) => { await fn(); n++; console.log('ok', name) }
         assert.equal(r.body.tool_choice, 'required'); assert.match(r.said, risk); assert.doesNotMatch(r.said, /what comes to mind may be old/)
         assert.equal(r.turn.known, false); assert.equal(r.turn.onlyWords, false); assert.equal(r.turn.truth.alarm, false)
         // The app types the question into the search by itself, and that search is the careful one.
-        assert.equal(r.turn.careful, 'risk'); assert.doesNotMatch(r.said, /call to emergency services/); assert.deepEqual(r.turn.truth.page, { tool: 'research_web', input: { action: 'web_search', query: ask } })
+        assert.equal(r.turn.careful, 'risk'); assert.doesNotMatch(r.said, /call to emergency services/); assert.match(r.said, /first paragraph give the most important warning of that page/); assert.deepEqual(r.turn.truth.page, { tool: 'research_web', input: { action: 'web_search', query: ask } })
       }
       for (const [said, query] of [['What do I do when somebody chokes?', 'What do I do when somebody chokes?'], ['My son is choking!', 'My son is choking, what to do']]) {
-        const r = await go(said, -0.1, { danger: 'A' }); assert.equal(r.turn.truth.alarm, true); assert.equal(r.turn.careful, 'alarm'); assert.equal(r.turn.truth.page.input.query, query); assert.match(r.said, /begins with the call to emergency services/)
+        const r = await go(said, -0.1, { danger: 'A' }); assert.equal(r.turn.truth.alarm, true); assert.equal(r.turn.careful, 'alarm'); assert.equal(r.turn.truth.page.input.query, query); assert.match(r.said, /begins with the call to emergency services/); assert.doesNotMatch(r.said, /most important warning/)
       }
       // An everyday question is answered at once. Without a way to the web, and in Chat, all stays as it was.
       const easy = await go('How do I poach an egg?', -0.1); assert.equal(easy.body.tool_choice, 'auto'); assert.equal(easy.turn.known, true); assert.ok(!easy.turn.careful)
