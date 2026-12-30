@@ -25,37 +25,149 @@ function day(s, swap) {
   if ((m = new RegExp(`^(?:(\\d{1,2})(?:st|nd|rd|th)?\\.?\\s+)?${MONTH}\\s*(?:(\\d{1,2})(?:st|nd|rd|th)?,?\\s+)?(\\d{4})\\b`, 'i').exec(s))) return +m[4] * 10000 + (MONTHS.indexOf(m[2].toLowerCase()) + 1) * 100 + +(m[1] || m[3] || 0)
   return NaN
 }
-const NUM = String.raw`-?\d{1,3}(?:[ ,.'’\u00a0]\d{3})+(?:[.,]\d{1,2})?|-?\d+(?:[.,]\d+)?`
+const NUM = String.raw`-?\d{1,3}(?:[ ,.'’\u00a0]\d{3})+(?!\d)(?:[.,]\d{1,2})?|-?\d+(?:[.,]\d+)?`
 const SIGN = String.raw`(?:US|A|C|NZ)?\$|€|£|¥|₹|USD|EUR|GBP|CHF|CAD|AUD`
-const PRICE = new RegExp(String.raw`(?:${SIGN})\s?(${NUM})(?![\d])|(${NUM})\s?(?:euros?\b|dollars?\b|pounds?\b(?! of)|kr\b|zł|${SIGN})`, 'i')
+const PRICE = new RegExp(String.raw`(?:(?<![\w%)]\s?)-)?(?:${SIGN})\s?(${NUM})(?![\d])|(${NUM})\s?(?:euros?\b|dollars?\b|pounds?\b(?! of)|kr\b|zł|${SIGN})`, 'i')
+// What costs nothing has no number.
+const FREE = /^(?:free|gratis|kostenlos)$/i
+// Such words stand where the others have their number, and never over a column.
+const INSTEAD = /^(?:free|gratis|kostenlos|sold out|on request|not available|unavailable)\b/i
+// "4.5 (1,204)": the rating, and how many gave one.
+const VOTES = /^(\d{1,2}[.,]\d{1,2})\s?\(\d[\d.,'’]*\s?[KM]?(?:\s\p{L}+)?\)$/iu
+// "$60 - $200", with both of its ends as prices.
+const RANGE = new RegExp(String.raw`^\s*(${SIGN})?\s?(${NUM})\s?([kmb](?![a-z]))?\s?(${SIGN})?\s?(?:[-–—]|to|bis)\s?(${SIGN})?\s?(${NUM})\s?([kmb](?![a-z]))?\s?(${SIGN})?(?![\w%°])`, 'i')
+function range(v) {
+  const m = RANGE.exec(v), sign = m && (m[1] || m[4] || m[5] || m[8])
+  if (!sign) return null
+  const many = m[7] || '', first = m[3] || many, size = (n, k) => amount(n, false) * (MANY[k.toLowerCase()] || 1)
+  return size(m[2], first) < size(m[6], many) ? { said: m[0].trim(), low: sign + m[2] + first, high: sign + m[6] + many } : null
+}
+// "$34 an hour": what the price is for.
+const PER = /\s?(?:\/\s?|\b(?:per|an?|pro)\s)(hour|hr|h|day|week|wk|month|mo|year|yr|annum|night|person|pp|piece|item|unit|user|seat|kg|lb|pound|oz|g|l|lit(?:er|re)|m²|sqm|mile|km|stunde|tag|woche|monat|jahr|nacht|stück)s?(?![\p{L}\d])\.?/iu
+// "950K" and "1.2M" stand for thousands and millions.
+const MANY = { k: 1e3, tsd: 1e3, thousand: 1e3, m: 1e6, mio: 1e6, mln: 1e6, million: 1e6, b: 1e9, bn: 1e9, mrd: 1e9, billion: 1e9 }
+const WORDS = String.raw`(?:thousand|million|billion|mio|mln|mrd|tsd|bn)(?!\p{L})\.?`
+// What is crossed out was the price before.
+const OLD = new RegExp(String.raw`(?:(?:${SIGN})\s?)?(?:${NUM})\s?(?:${SIGN}|%|\p{L}{1,12})?\s?\(crossed out\)`, 'giu')
+// The same in words, and what is only taken off the price or added to it.
+const WAS = new RegExp(String.raw`(?:\b(?:was|before|instead of|rrp|msrp|uvp|statt|list price|regular(?: price)?|originally|save|you save)\b:?\s*(?:${SIGN})?\s?(?:${NUM})\s?(?:${SIGN})?|(?:${SIGN})\s?(?:${NUM})\s?(?:off|discount|cheaper|saved|rabatt|coupon|cashback)\b)`, 'giu')
+// A minus as it is printed, "−7 °C", also in front of the money. Between two numbers it stands for "to".
+const MINUS = /(?<![\d\p{L}%°)$€£¥₹]\s?)(?:−\s?|–)(?=[$€£¥₹]?\s?\d)/gu
+// "1h 55m" and "45 min" in minutes.
+const HOURS = String.raw`(?:h|hrs?|hours?|std|stunden?)(?!\p{L})\.?`, MINUTES = String.raw`(?:m|mins?|minutes?|minuten?)(?!\p{L})\.?`
+const DAYS = String.raw`(?:d|days?|tage?)(?!\p{L})\.?`
+const lasts = (v) => { const m = new RegExp(String.raw`^(?:(\d{1,3})\s?${DAYS})?[\s,]*(?:and |und )?(?:(\d{1,3})\s?${HOURS})?[\s,]*(?:and |und )?(?:(\d{1,4})\s?${MINUTES})?$`, 'iu').exec(v.trim()); return m && (m[1] || m[2] || m[3]) ? +(m[1] || 0) * 1440 + +(m[2] || 0) * 60 + +(m[3] || 0) : NaN }
+// Units that measure the same thing, in their smallest one. "m" are metres beside km and minutes beside hours.
+const SAME = {
+  distance: { mm: 0.001, cm: 0.01, m: 1, meter: 1, metre: 1, km: 1000, kilometer: 1000, kilometre: 1000, ft: 0.3048, feet: 0.3048, foot: 0.3048, yd: 0.9144, yard: 0.9144, mi: 1609.344, mile: 1609.344 },
+  size: { byte: 1, b: 1, kb: 1e3, kib: 1024, mb: 1e6, mib: 1048576, gb: 1e9, gib: 1073741824, tb: 1e12, tib: 1099511627776 },
+  time: { s: 1, sec: 1, second: 1, sek: 1, sekunde: 1, m: 60, min: 60, minute: 60, minuten: 60, h: 3600, hr: 3600, hour: 3600, std: 3600, stunde: 3600, stunden: 3600, d: 86400, day: 86400, tag: 86400, tage: 86400, tagen: 86400, w: 604800, wk: 604800, week: 604800, woche: 604800, wochen: 604800, mo: 2629800, month: 2629800, monat: 2629800, monate: 2629800, monaten: 2629800, y: 31557600, yr: 31557600, year: 31557600, jahr: 31557600, jahre: 31557600, jahren: 31557600 },
+  weight: { mg: 0.001, g: 1, gram: 1, kg: 1000, kilo: 1000, oz: 28.35, ounce: 28.35, lb: 453.6, pound: 453.6 },
+  volume: { ml: 1, cl: 10, dl: 100, l: 1000, liter: 1000, litre: 1000 },
+}
+const family = (all) => Object.entries(SAME).find(([, by]) => all.every((u) => u in by))
 const clean = (s) => s.replace(/\[\d+\]/g, '').replace(/\s+/g, ' ').trim()
 const cellsOf = (l) => (l.includes('|') ? l.replace(/^\s*\|/, '').split('|').map(clean) : l.includes('\t') ? l.split('\t').map(clean) : null)
-// What one row says: { column: text of the value }
-function values(line, head) {
+// What one row says: the name of a column, the text of its value, and which column it is. free: an entry of a list whose parts stand side by side, with no names over its columns.
+function values(line, head, free) {
+  line = line.replace(OLD, ' ').replace(MINUS, '-')
   const cells = cellsOf(line)
   if (cells) {
     while (cells.length && !cells.at(-1)) cells.pop()
-    return cells.length < 2 ? [] : cells.map((c, i) => [head?.[i] || 'column ' + (i + 1), c]).filter(([, c]) => /\d/.test(c) && c.length < 40)
+    if (cells.length < 2) return []
+    // Several numbers in one place, such as "47%, 71 games", say themselves what each of them is.
+    const many = (c) => (c.match(/\d[\d.,'’]*/g) || []).length > 1 && !day(c, false) && !day(c, true) && !/^\d{1,2}:\d{2}/.test(c)
+    return cells.flatMap((c, i) => { const u = !head && (free || many(c)) ? units(c) : []; return (u.length ? u : [[head?.[i] || 'column ' + (i + 1), c]]).map((x) => [...x, i + 1]) }).filter(([, c]) => (/\d/.test(c) || FREE.test(c)) && c.length < 40)
   }
-  const s = clean(line), out = []
+  return units(clean(line)).slice(0, 6)
+}
+// Two columns with the same unit, such as the share of the wins and that of the games, are two different things.
+const plain = (k) => k.replace(/ in column \d+$/, '')
+function split(rows) {
+  const cols = (r, k) => new Set(r.v.filter(([x]) => x === k).map(([, , at]) => at)).size
+  for (const k of new Set(rows.flatMap((r) => r.v.map(([x]) => x)))) if (rows.filter((r) => cols(r, k) > 1).length >= rows.length / 2) for (const r of rows) for (const x of r.v) if (x[0] === k) x[0] = `${k} in column ${x[2]}`
+  return rows
+}
+// "55 min" beside "1h 10m" is a duration as well.
+function even(rows) {
+  const long = (r) => r.v.some(([k]) => k === 'duration')
+  if (rows.some(long)) for (const r of rows) if (!long(r)) { const x = r.v.find(([k]) => /^(?:d|day|tag|tage|h|hr|hour|std|stunde|m|min|minute|minuten)$/.test(k)); if (x) x[0] = 'duration' }
+  // "350 m" beside "1.2 km", "3 hours" beside "2 days" and "880 KB" beside "1.2 GB" are of one kind, where each row has one of them in the same place.
+  for (const [name, by] of Object.entries(SAME)) {
+    const some = rows.map((r) => r.v.filter(([k]) => k in by)), has = some.filter((v) => v.length)
+    if (has.length < rows.length * 0.8 || has.some((v) => v.length > 1) || new Set(has.map(([x]) => x[2])).size > 1 || new Set(has.map(([x]) => x[0])).size < 2) continue
+    if (family([...new Set(has.map(([x]) => x[0]))])?.[0] === name) for (const [x] of has) x[0] = name
+  }
+  // "9.1 Superb" beside "8.4 Fabulous": the words say no more than the number, and are no unit.
+  for (const at of new Set(rows.flatMap((r) => r.v.map((x) => x[2])).filter(Boolean))) {
+    const has = rows.map((r) => r.v.filter((x) => x[2] === at)).filter((v) => v.length), keys = new Map()
+    if (has.length < Math.max(4, rows.length * 0.8) || has.some((v) => v.length > 1)) continue
+    for (const [x] of has) keys.set(x[0], (keys.get(x[0]) || 0) + 1)
+    if (keys.size > 1 && Math.max(...keys.values()) <= has.length / 2 && has.every(([x]) => /^\d+[.,]\d \p{L}/u.test(x[1]))) for (const [x] of has) { x[0] = 'column ' + at; x[1] = x[1].replace(/ .*$/, '') }
+  }
+  return rows
+}
+// A share such as "2.27:1 KDA" counts by its first number.
+const SHARE = /(\d\.\d+)\s?:\s?1(?=\s?\p{L}|\s*$)/gu
+// Prices, dates and numbers with a unit in some words: { price: "$5", star: "4 stars" }
+function units(s) {
+  const out = []
+  s = s.replace(SHARE, '$1')
+  if (FREE.test(s.trim())) return [['price', s.trim()]]
+  // "Was $120 now $60" and "$20 off, now $89" have one price, and "Save $20" alone has none.
+  const now = s.replace(WAS, ' ; ')
+  if (now !== s && PRICE.test(now)) s = now
+  else if (now !== s && !/\d/.test(now)) return [[/\b(?:save|off|discount|cheaper|saved|rabatt|coupon|cashback)\b/i.test(s) ? 'discount' : 'price before', PRICE.exec(s)?.[0] || s]]
+  // "$41.62/mo. or $999": the whole price is the one to compare.
+  s = s.replace(new RegExp(`(?:${SIGN})\\s?(?:${NUM})${PER.source}[\\s.,]*(?:or|oder)\\s+(?=(?:${SIGN})\\s?\\d)`, 'iu'), '')
   const p = PRICE.exec(s)
-  if (p) out.push(['price', p[0]])
-  const rest = p ? s.replace(p[0], ' ; ') : s
+  let much = p && p[0] + (new RegExp(`^(?:[kmb](?!\\p{L})|\\s?${WORDS})`, 'iu').exec(s.slice(p.index + p[0].length))?.[0] || '')
+  // The whole of "$60 - $200" and of "$34 an hour", with what stands in front of it in "60 - 200 €".
+  if (p) {
+    const from = new RegExp(`(?:${NUM})\\s?(?:[-–—]|to|bis)\\s?$`, 'i').exec(s.slice(0, p.index))?.[0] || '', all = range(from + s.slice(p.index))
+    if (all) much = all.said
+    much += new RegExp('^' + PER.source, 'iu').exec(s.slice(s.indexOf(much) + much.length))?.[0] || ''
+    out.push(['price', much.trim()])
+  }
+  let rest = p ? s.replace(much, ' ; ') : s
+  const long = new RegExp(`(?<![\\p{L}\\d.,:])(?:(?:\\d{1,3}\\s?${DAYS}[\\s,]{0,2}(?:and |und )?)?\\d{1,3}\\s?${HOURS}[\\s,]{0,2}(?:and |und )?\\d{1,2}\\s?${MINUTES}|\\d{1,3}\\s?${DAYS}[\\s,]{0,2}(?:and |und )?\\d{1,2}\\s?${HOURS})`, 'iu').exec(rest)
+  if (long) { out.push(['duration', long[0]]); rest = rest.replace(long[0], ' ; ') }
   const dated = new RegExp(`\\b(?:\\d{4}-\\d{2}-\\d{2}|\\d{1,2}[/.]\\d{1,2}[/.]\\d{4}|\\d{1,2}[/.]\\d{4}|(?:\\d{1,2}(?:st|nd|rd|th)?\\.?\\s+)?${MONTH}\\s*(?:\\d{1,2}(?:st|nd|rd|th)?,?\\s+)?\\d{4})\\b`, 'i').exec(rest)
   if (dated) out.push(['date', dated[0]])
   const more = dated ? rest.replace(dated[0], ' ; ') : rest
-  for (const m of more.matchAll(new RegExp(`(?<![\\p{L}\\d.,-])(${NUM})\\s?(%|°[CF]?|[\\p{L}][\\p{L}/²³]{0,11})(?![\\p{L}])`, 'gu'))) {
-    const unit = m[2].toLowerCase().replace(/(?<=\p{L}{2})s$/u, '')
-    if (!out.some(([k]) => k === unit) && !MONTHS.includes(unit.slice(0, 3))) out.push([unit, m[1] + ' ' + m[2]])
+  for (const m of more.matchAll(new RegExp(`(?<![\\p{L}\\d.,-]|\\d:)(${NUM})(\\s?(?:[KMBk](?!\\p{L})|${WORDS})(?=\\s\\p{L}{3}))?\\s?(%|°[CF]?|[\\p{L}][\\p{L}/²³]{0,11})(?![\\p{L}])`, 'gu'))) {
+    const unit = m[3].toLowerCase().replace(/(?<=\p{L}{2})s$/u, '')
+    // "1st" is a place, and 950K has no unit.
+    if (!out.some(([k]) => k === unit) && !MONTHS.includes(unit.slice(0, 3)) && !/^(?:[KMBk]|st|nd|rd|th)$/.test(m[3])) out.push([unit, m[1] + (m[2] || '') + ' ' + m[3]])
   }
-  return out.slice(0, 6)
+  // On a card, the word stands where the others have their price.
+  if (!p) { const none = /(?:^|[,|])\s*(free|gratis|kostenlos)\s*(?=[,|]|$)/i.exec(s); if (none) out.push(['price', none[1]]) }
+  return out
 }
 // All values of one column as numbers, or nothing when they are not of one kind.
 function numbers(list) {
+  list = list.map((v) => v.replace(SHARE, '$1').replace(MINUS, '-').replace(VOTES, '$1'))
+  if (list.some((v) => PRICE.test(v))) {
+    // "$34 an hour" and "$62,000 a year" say nothing about each other.
+    const per = new Set(list.map((v) => PER.exec(v)?.[1].toLowerCase()).filter(Boolean))
+    if (per.size > 1 || (per.size && /^(?:h|hr|hour|day|week|wk|mo|month|year|yr|annum|stunde|tag|woche|monat|jahr)$/.test([...per][0]) && !list.every((v) => PER.test(v) || FREE.test(v.trim())))) return null
+    if (per.size) list = list.map((v) => v.replace(PER, ''))
+    // Of "$60 - $200" the first number counts for the lowest of all, and the second one for the highest.
+    const wide = list.map(range)
+    if (wide.some(Boolean)) { const a = numbers(list.map((v, i) => wide[i]?.low || v)), b = numbers(list.map((v, i) => wide[i]?.high || v)); return a && b && { ...a, top: b.n } }
+    const paid = list.find((v) => PRICE.test(v))
+    list = list.map((v) => (FREE.test(v.trim()) ? paid.replace(new RegExp(NUM), '0') : v))
+  }
   // "K12" and "Room 5" are names.
   if (list.some((v) => /^\p{L}/u.test(v) && !new RegExp(`^(?:${SIGN}|${MONTH})`, 'i').test(v))) return null
+  const long = list.map(lasts), hours = (v) => /\d\s?(?:h|std)/i.test(v), minutes = (v) => /\d\s?m/i.test(v), days = (v) => /\d\s?(?:d|tag)/i.test(v)
+  if (long.every(Number.isFinite) && [hours, minutes, days].filter((is) => list.some(is)).length > 1) return { is: 'number', n: long, unit: 'minutes' }
   const clock = list.map((v) => { const m = /^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([ap])?\.?m?\.?$/i.exec(v); return m ? ((+m[1] % (m[4] ? 12 : 100)) + (/p/i.test(m[4] || '') ? 12 : 0)) * 3600 + +m[2] * 60 + +(m[3] || 0) : NaN })
-  if (clock.every(Number.isFinite)) return { is: 'time', n: clock }
+  if (clock.every(Number.isFinite)) {
+    // Beside "1:02:33", "12:04" are twelve minutes. More than 23 hours are none of a day.
+    const three = list.map((v) => /^\d+:\d{2}:\d{2}/.test(v)), mixed = three.some(Boolean) && !three.every(Boolean)
+    return { is: 'time', n: mixed ? clock.map((x, i) => (three[i] ? x : x / 60)) : clock, long: mixed || clock.some((x) => x >= 86400) }
+  }
   const a = list.map((v) => day(v, false)), b = list.map((v) => day(v, true)), okA = a.every(Number.isFinite), okB = b.every(Number.isFinite)
   if (okA || okB) {
     // Day and month cannot be told apart here. Saying nothing is better than a wrong order.
@@ -63,15 +175,24 @@ function numbers(list) {
     return { is: 'date', n: okA ? a : b }
   }
   // 12.500 is twelve thousand in one country and twelve and a half in another. The column has to tell.
-  const three = list.filter((v) => /\d\.\d{3}(?!\d)/.test(v)), money = list.every((v) => PRICE.test(v))
+  const three = list.some((v) => /\d,\d{3}\.\d/.test(v)) ? [] : list.filter((v) => /\d\.\d{3}(?!\d)/.test(v)), money = list.every((v) => PRICE.test(v))
   const dots = three.length > 0 && (money || list.some((v) => /\d,\d{1,2}(?!\d)|\d(?:\.\d{3}){2}/.test(v)))
   if (three.length && !dots && (three.length < list.length || !list.some((v) => /(?<!\d)0\./.test(v)))) return null
-  const part = list.map((v) => { const all = v.match(new RegExp(NUM, 'g')); return all?.length === 1 ? { n: amount(all[0], dots), k: /\b\d\s*(k|m|bn?|million|billion|thousand)\b/i.exec(v)?.[1]?.toLowerCase()[0] || '', u: v.replace(all[0], '').replace(/[^\p{L}%°$€£¥]/gu, '').toLowerCase().replace(/s$/, '') } : null })
+  const unit = (t) => t.replace(/(?<!\p{L})(?:ago|vor|about|ca|left|away|old)(?!\p{L})/giu, '').replace(/[^\p{L}%°$€£¥₹]/gu, '').toLowerCase().replace(/s$/, '')
+  const part = list.map((v) => {
+    const all = v.match(new RegExp(NUM, 'g'))
+    if (all?.length !== 1) return null
+    const i = v.indexOf(all[0]), rest = v.slice(i + all[0].length), many = /^\s?([kmb]|thousand|million|billion|mio|mln|mrd|tsd|bn)(?!\p{L})/iu.exec(rest)
+    return { n: amount(all[0], dots) * (/^\s*-/.test(v.slice(0, i)) ? -1 : 1), many: many?.[1] || '', all: unit(v.slice(0, i) + rest), rest: unit(v.slice(0, i) + rest.slice(many?.[0].length || 0)) }
+  })
   if (!part.every((x) => x && Number.isFinite(x.n))) return null
-  const scale = { k: 1e3, t: 1e3, m: 1e6, b: 1e9 }, plain = new Set(part.map((x) => (x.k ? '' : x.u)))
-  // 900 g and 2 kg are not compared by their numbers.
-  if (plain.size > 1 && !(plain.size === 2 && plain.has('') && part.some((x) => x.k))) return null
-  return { is: 'number', n: part.map((x) => x.n * (scale[x.k] || 1)) }
+  // "5 m" are metres and "5 B" are bytes. Only where a K or an M stands beside others, they are thousands and millions.
+  const tails = new Set(part.map((x) => x.many)), big = tails.size > 1 && [...tails].some((t) => /^(?:[KkM]|\p{L}{2,})$/u.test(t))
+  if (big && part.some((x) => /^b$/i.test(x.many) && x.n > 99)) return null
+  // 900 g and 2 kg are not compared by their numbers alone.
+  const kinds = new Set(part.map((x) => (big ? x.rest : x.all)))
+  if (kinds.size > 1 && !(big && kinds.size === 2 && kinds.has(''))) { const by = !big && family([...kinds])?.[1]; return by ? { is: 'number', n: part.map((x) => x.n * by[x.all]), by } : null }
+  return { is: 'number', n: part.map((x) => x.n * ((big && MANY[x.many.toLowerCase()]) || 1)) }
 }
 const STOP = /^(?:the|and|are|our|your|their|there|with|from|have|has|had|does|did|for|that|this|page|all|what|was|were|you|can|tell|please|list|each|which|who|whose|when|where|how|site|website|put|add|get|give|find|show|want|need|name|names|one|ones|row|rows|item|items|most|least|best|worst|top|bottom|first|last|price|cost|costs|buy|open|look|check|html?|php|index)$/i
 const escape = (w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -85,7 +206,7 @@ function narrow(rows, want, whole = rows) {
     if (both && rows.some((r) => both.test(r.text))) tests.push([m[0].trim(), both])
   }
   for (const w of new Set(ask.match(/\p{L}[\p{L}\p{N}'’&.-]*[\p{L}\p{N}]/gu) || [])) {
-    if (w.length < 3 || STOP.test(w) || MOST.test(w)) continue
+    if (w.length < 3 || w.length > 60 || STOP.test(w) || MOST.test(w)) continue
     tests.push([w, new RegExp(`(?<![\\p{L}\\p{N}])${escape(w).replace(/(?<=\p{L}{3})s$/iu, 's?')}(?![\\p{L}\\p{N}])`, 'iu')])
   }
   // The one column in which a word stands, and what the request says between two words.
@@ -114,35 +235,131 @@ function narrow(rows, want, whole = rows) {
 }
 // The last row of a table adds up the others and is none of them. "Total Recall" is a film.
 const TOTAL = /^\W*(?:(?:grand|sub|overall)[ -]?)?(?:totals?|sum|average|avg|mean|gesamt|insgesamt|summe)(?: (?:costs?|amount|price|spent|spending|expenses?|sales|revenue))?\W*$/i
-// Cards spread over several lines are put back together when they repeat in the same rhythm.
-function gatherRows(lines) {
-  // A drop-down list shows its choices with the same strokes as a table. Of several tables the longest counts,
-  // together with the parts of it that came from further pages.
-  const runs = []
-  for (const x of lines.map((l, i) => ({ l, i, c: /^\s*\[\d+\] (?:choice|field|button|checkbox|radio|switch)\b/.test(l) ? null : cellsOf(l) }))) if (x.c) x.i && runs.at(-1)?.at(-1).i === x.i - 1 ? runs.at(-1).push(x) : runs.push([x])
-  const wide = (r) => Math.max(...r.map((x) => width(x.c))), width = (c) => { let n = c.length; while (n && !c[n - 1]) n--; return n }
-  const main = runs.reduce((a, b) => (b.length > (a?.length || 0) ? b : a), null)
-  const table = runs.filter((r) => r === main || (wide(r) === wide(main) && (r[0].l === main[0].l || r[0].c.some((c) => /\d/.test(c))))).flat()
-  if (table.length >= 4) {
-    const h = table[0].c, isHead = !h.some((c) => /\d/.test(c)) && table.slice(1).some((x) => x.c.some((c) => /\d/.test(c)))
-    const body = table.slice(isHead ? 1 : 0).filter((x) => !/^[\s|:-]+$/.test(x.l) && x.l !== table[0].l && width(x.c) >= 2 && !TOTAL.test(x.c.find((c) => /\p{L}/u.test(c)) || ''))
-    return body.map((x) => ({ text: x.l, i: x.i, to: x.i, v: values(x.l, isHead ? h : null) }))
+// "All" over the entries of a list adds them up as well.
+const WHOLE = /^(?:all|overall|total|alle|alles|gesamt|insgesamt|tous|todos|tutti)$/i
+// "All champions" does too, when one of its numbers is as large as those of all the others together.
+const EVERY = /^(?:all|overall|total|alle|gesamt|insgesamt|tous|todos|tutti)(?: [\p{L}'’-]+){1,2}$/iu
+const adds = (r, others) => EVERY.test(label(r)) && r.v.some(([k, v]) => {
+  const n = plain(k) !== '%' && numbers([v, ...others.map((o) => o.v.find(([x]) => x === k)?.[1]).filter(Boolean)])
+  return n && n.is === 'number' && n.n.length > 3 && n.n[0] > 0 && n.n[0] >= n.n.slice(1).reduce((a, b) => a + b, 0)
+})
+// What the request is about, without the site, the small words and "the most" itself. "This season" and "this player" only say where the question plays.
+const topics = (want) => [...new Set((want.replace(/https?:\/\/\S+|(?<![\p{L}\d])[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}(?![\p{L}\d])\S*|(?<!\p{L})(?:this|that|these|those) \p{L}+/giu, ' ').match(/\p{L}{3,}|(?<!\p{L})\p{Lu}{2}(?!\p{L})/gu) || []).filter((w) => w.length < 60 && !STOP.test(w) && !MOST.test(w) && !/^(?:how|many|much|more|less|few|fewer|than|over|under|above|below|between|some|any|they|them|its|his|her|she|him|now|also|just|only|into|been|being|will|would|could|should)$/i.test(w)).map((w) => w.toLowerCase().replace(/(?<=\p{L}{3})s$/u, '')))]
+const MONEY = /\b(?:cheap\w*|expensive|pric\w+|costs?|afford\w*|pays?|paid|spen[dt]|earn\w*|salar\w+|budget|teuer\w*|billig\w*|günstig\w*)\b|[$€£]\s?\d|\d\s?(?:[$€£]|dollars?|euros?)/iu
+// The rows of the list that the request is about. Of several lists on a page that is the one whose columns or heading carry its words, and else the longest table.
+function gatherRows(lines, want = '') {
+  const { ruled, free } = tables(lines), more = cards(lines, ruled, free), words = topics(want), money = MONEY.test(want)
+  // "Which champion" and "in which season" name what a row has to be.
+  const sought = [...want.matchAll(/(?<!\p{L})(?:which|what) (\p{L}{3,})/giu)].map((m) => m[1].toLowerCase().replace(/(?<=\p{L}{3})s$/u, '')).filter((w) => words.includes(w))
+  // What stands over a list: its heading, and the words right above it. Lines with numbers there belong to something else.
+  const over = (i) => { const out = []; for (let j = i - 1; j >= 0 && j > i - 9 && out.length < 2; j--) { if (/^\[\d+\] /.test(lines[j])) continue; const l = lines[j].replace(/\[\d+\]/g, ''); if (/^#+ /.test(l)) { out.push(l); break } if (l.includes(' | ')) break; if (l.length < 60 && !/\d/.test(l)) out.push(l) } return out.join(' ') }
+  const about = ({ rows, head, from = rows[0].i }) => {
+    // The words that count: in the heading, in the units of the numbers, or in the rows themselves ("Tent A", "Tent B"). A paragraph is no row.
+    const some = rows.slice(0, 20), most = (is) => some.filter(is).length >= some.length * 0.6, named = `${head} ${over(from)}`, has = (s, w) => new RegExp(`(?<!\\p{L})${escape(w)}(?:e?s|ed|ing)?(?!\\p{L})`, 'iu').test(s)
+    const units = [...new Set(some.flatMap((r) => r.v.map(([k]) => k)))].filter((k) => most((r) => r.v.some(([x]) => x === k))).map((k) => (plain(k) === '%' ? 'rate percent percentage share' : plain(k))).join(' ')
+    const priced = money && (/(?<!\p{L})(?:price|cost|fare|fee|preis|kosten)s?(?!\p{L})/iu.test(head) || rows.filter((r) => r.v.some(([k, v]) => plain(k) === 'price' || PRICE.test(v))).length >= rows.length * 0.8), n = words.map((w) => (has(named, w) ? (sought.includes(w) ? 3 : 1) : has(units, w) || most((r) => r.text.length < 200 && has(r.text, w)) ? 1 : 0))
+    return { n: n.reduce((a, b) => a + b, priced ? 3 : 0), it: !sought.length || priced || words.some((w, i) => n[i] && sought.includes(w)) }
   }
+  const all = [...ruled, ...(more.length ? [{ rows: more, head: '' }] : []), ...free].map((x) => ({ ...x, ...about(x) }))
+  if (!all.length) return []
+  const best = all.reduce((a, b) => (b.n > a.n ? b : a)), same = all.filter((x) => x !== best && x.n === best.n)
+  // Several lists of entries side by side, and nothing in the request says which one: a comparison would mix them up or take the wrong one. Neither can a list be compared whose first places stand elsewhere on the page.
+  if (best.part || (same.length && (best.free || (best.n && same.some((x) => x.free && x.rows.length >= best.rows.length))))) return []
+  // "At which hour" may well be about something on the page that is no list for the app.
+  return Object.assign(best.rows, { fits: best.n > 0 && (best.it || all.length < 2) && !same.some((x) => x.free) })
+}
+// The lists of a page with one line for each row, the longest first. ruled: tables. free: entries whose parts stand side by side.
+function tables(lines) {
+  const runs = [], ruled = [], free = [], used = new Set()
+  const width = (c) => { let n = c.length; while (n && !c[n - 1]) n--; return n }, digit = (x) => x.c.some((c) => /\d/.test(c) || INSTEAD.test(c))
+  // A row of a table ends with a stroke, an entry of a list does not. Only one with nothing behind its name does ("Tent A |").
+  const shut = (x) => /\|\s*$/.test(x.l), bare = (x) => width(x.c) < 2
+  let y = null
+  lines.forEach((l, i) => {
+    // A drop-down list shows its choices with the same strokes as a table.
+    const x = { l, i, c: /^\s*\[\d+\] (?:choice|field|button|checkbox|radio|switch)\b/.test(l) ? null : cellsOf(l) }
+    if (!x.c) return
+    const on = i > 0 && runs.at(-1)?.at(-1).i === i - 1
+    // A list can follow right after a table.
+    const other = on && y && !bare(x) && l.includes('|') && y.l.includes('|') && shut(x) !== shut(y) && x.c.length !== y.c.length
+    if (on && !other) runs.at(-1).push(x)
+    else runs.push([x])
+    if (!on) y = null
+    if (!bare(x)) y = x
+  })
+  const wide = new Map(runs.map((r) => [r, Math.max(...r.map((x) => width(x.c)))]))
+  const loose = new Set(runs.filter((r) => { const all = r.filter((x) => !bare(x)); return r.every((x) => x.l.includes('|')) && (!all.length || (digit(all[0]) && !all.some(shut))) }))
+  // The first column often has no name. Then the line with the names begins with a stroke, and the rows do not or have one cell more.
+  const names = (top, row) => (/^\s*\|/.test(top.l) && (!/^\s*\|/.test(row.l) || top.c.length + 1 === row.c.length) ? ['', ...top.c] : top.c)
+  // Between two entries, only what can be used in them may stand.
+  const next = (a, b) => b[0].i - a.at(-1).i < 9 && lines.slice(a.at(-1).i + 1, b[0].i).every((l) => /^\[\d+\] /.test(l))
+  for (const main of [...runs].sort((a, b) => b.length - a.length)) {
+    if (used.has(main)) continue
+    let table = [main]
+    if (loose.has(main)) for (let i = runs.indexOf(main) + 1; i < runs.length && loose.has(runs[i]) && !used.has(runs[i]) && next(table.at(-1), runs[i]); i++) table.push(runs[i])
+    // Together with the parts of it that came from further pages.
+    else table = runs.filter((r) => r === main || (!used.has(r) && !loose.has(r) && wide.get(r) === wide.get(main) && (r[0].l === main[0].l || digit(r[0]))))
+    if (table.reduce((n, r) => n + r.length, 0) < 4) continue
+    // Buttons that sort the table stand between the names of its columns and the first row.
+    const top = !loose.has(main) && digit(table[0][0]) && runs[runs.indexOf(table[0]) - 1]
+    // Empty cells at the end of a line are not there. So the words of such a button count for more than the number of cells.
+    const sorts = (a, b) => lines.slice(a.i + 1, b.i).some((l) => a.c.includes(clean(/^\[\d+\] button "([^"]*)"/.exec(l)?.[1] || '|')))
+    if (top && !used.has(top) && top.length === 1 && !digit(top[0]) && next(top, table[0]) && (sorts(top[0], table[0][0]) || names(top[0], table[0][0]).length === table[0][0].c.length)) table.unshift(top)
+    table.forEach((r) => used.add(r))
+    const all = table.flat(), h = names(all[0], all[1]), open = loose.has(main), isHead = !open && !digit(all[0]) && all.slice(1).some(digit)
+    const body = all.slice(isHead ? 1 : 0).filter((x) => !/^[\s|:-]+$/.test(x.l) && (!isHead || x.l !== all[0].l) && width(x.c) >= 2 && !TOTAL.test(x.c.find((c) => /\p{L}/u.test(c)) || ''))
+    // The words that every row has, such as the units, do not name one of them.
+    const say = body.map((x) => clean(x.l).match(/\p{L}+/gu) || []), own = (i) => say[i].filter((w) => !say.every((y) => y.includes(w))).join(' ')
+    // Where one stock has an arrow up and the other one down in front of its number, the arrow is its sign.
+    const falls = /[▼▾↓⬇🔻🔽]\uFE0F?\s*(\|\s*)?(?=[$€£¥₹]?\s?\d)/gu, rises = /[▲▴↑⬆🔺🔼]\uFE0F?\s*(?:\|\s*)?(?=[$€£¥₹]?\s?\d)/u
+    const both = body.some((x) => x.l.search(falls) >= 0) && body.some((x) => rises.test(x.l)) && !body.some((x) => rises.test(x.l) && x.l.search(falls) >= 0)
+    const rows = even(body.filter((_x, i) => body.length < 4 || (i && i < body.length - 1) || !WHOLE.test(own(i))).map((x) => ({ text: x.l, i: x.i, to: x.i, v: values(both ? x.l.replace(falls, (_m, bar) => (bar ? ' ' + bar : '') + '-') : x.l, isHead ? h : null, open) })))
+    if (!isHead) split(rows)
+    // Whoever reads the comparison has to know of a row that is not in it.
+    if (rows.length > 3 && adds(rows[0], rows.slice(1))) { const x = rows.shift(); rows.sum = label(x) }
+    else if (rows.length > 3 && adds(rows.at(-1), rows.slice(0, -1))) { const x = rows.pop(); rows.sum = label(x) }
+    // 1, 2, 3 in front of the rows only counts them.
+    const first = isHead && h[0] ? [] : rows.map((r) => +(/^#?(\d+)(?:\.|st|nd|rd|th)?$/i.exec(r.v.find(([k]) => k === 'column 1')?.[1])?.[1] ?? NaN)), counted = first.filter((n, i) => i && n === first[i - 1] + 1).length >= Math.max(3, (first.length - 1) * 0.8)
+    if (counted) for (const r of rows) r.v = r.v.filter(([k]) => k !== 'column 1')
+    if (rows.length) (open ? free : ruled).push({ rows, head: isHead ? h.join(' ') : '', free: open, from: all[0].i, part: open && counted && first.find(Number.isFinite) > 1 })
+  }
+  return { ruled, free }
+}
+// What a line of a page is: a heading, a button, a link, words or only a number.
+const sort = (l = '') => (/^#/.test(l) ? 'heading' : /^\[\d+\] (?!link)(\w+)/.exec(l)?.[1] || (/\[\d+\]\s*$|^[^[\]]{2,60}\[\d+\]/.test(l) ? 'link' : /\p{L}/u.test(l) ? 'words' : l && 'number'))
+// Cards spread over several lines are put back together when they repeat in the same rhythm.
+function cards(lines, ruled, free) {
   // In a list of orders every card has its own total.
   const sums = lines.filter((l) => /\d/.test(l) && TOTAL.test(l.replace(/[$€£¥]?\s?-?\d.*$/, '')))
-  const one = lines.map((l, i) => ({ text: l, i, to: i, v: /^\[\d+\] (?!link)/.test(l) || (sums.length < 3 && sums.includes(l)) ? [] : values(l) }))
+  const one = lines.map((l, i) => ({ text: l, i, to: i, v: /^\[\d+\] (?!link)/.test(l) || ((ruled.length || free.length) && cellsOf(l)) || (sums.length < 3 && sums.includes(l)) ? [] : values(l) }))
   const rows = one.filter((r) => r.v.length), key = ['price', 'date', ...new Set(rows.flatMap((r) => r.v.map(([k]) => k)))].map((k) => [k, rows.filter((r) => r.v.some(([x]) => x === k))]).sort((a, b) => b[1].length - a[1].length)[0]
-  if (!key || key[1].length < 4) return rows
-  const at = key[1].map((r) => r.i), step = at[1] - at[0]
-  const steady = step > 1 && step < 12 && at.slice(1).filter((x, i) => x - at[i] === step).length >= (at.length - 1) * 0.8
-  if (!steady) return rows
-  let back = 0
-  const looks = (l = '') => /^(?:#+|-|\[)?/.exec(l)[0] + /\[\d+\]\s*$/.test(l)
-  for (let o = 1; o < step && at[0] - o >= 0; o++) if (looks(lines[at[0] - o]) === looks(lines[at[1] - o]) && /^(?:#|- )|\[\d+\]\s*$/.test(lines[at[0] - o]) && !/^\[\d+\] button/.test(lines[at[0] - o])) back = o
-  return at.map((x) => {
-    const from = x - back, part = lines.slice(from, from + step), words = part.filter((l) => !/^\[\d+\] (?!link)/.test(l)).join(', ')
-    return { text: words, i: from, to: from + step - 1, v: values(words) }
-  })
+  if (!key || key[1].length < 4) return ruled.length || free.length ? [] : even(rows)
+  const at = key[1].map((r) => r.i), end = at.at(-1), step = at[1] - at[0], most = (l) => { const n = new Map(); for (const x of l) n.set(x, (n.get(x) || 0) + 1); return [...n].sort((a, b) => b[1] - a[1])[0]?.[0] }
+  if (step < 2 || step > 11 || at.slice(1).filter((x, i) => x - at[i] === step).length < (at.length - 1) * 0.8) return even(named(lines, rows, key[1], most))
+  // What stands between two values belongs partly to the one above and partly to the one below. In front of the first value and behind the last one it shows which part is which.
+  const kind = Array.from({ length: step }, (_x, o) => most(at.slice(0, -1).filter((x, i) => at[i + 1] - x === step).map((x) => sort(lines[x + o]))))
+  let below = 0, above = 0
+  while (below < step - 1 && sort(lines[end + below + 1]) === kind[below + 1]) below++
+  while (above < step - 1 && sort(lines[at[0] - above - 1]) === kind[step - above - 1]) above++
+  let tail = Math.min(below, step - 1 - above)
+  // Where both would fit, a card begins with its heading or with the link that is its name.
+  const differ = (o) => new Set(at.map((x) => clean(lines[x + o] || ''))).size > at.length * 0.6
+  for (let o = tail + 1; o <= Math.min(below + 1, step - 1); o++) if (/^(?:heading|link)$/.test(kind[o]) && differ(o)) { tail = o - 1; break }
+  return even(at.map((x) => {
+    const from = Math.max(0, x - (step - 1 - tail)), to = Math.min(x + tail, lines.length - 1), words = lines.slice(from, to + 1).filter((l) => !/^\[\d+\] (?!link)/.test(l)).join(', ')
+    return { text: words, i: from, to, v: values(words) }
+  }))
+}
+// Where some cards have a line more, such as "Sale", there is no such rhythm. A price alone on its line still belongs to the name right above it, or below it.
+function named(lines, rows, all, most) {
+  const said = (r) => (clean(r.text).match(/\p{L}{3,}/gu) || []).filter((w) => !r.v.some(([, v]) => v.toLowerCase().includes(w.toLowerCase())) && !/^(?:from|only|now|nur|crossed|out)$/i.test(w)), name = (i) => /^(?:heading|link|words)$/.test(sort(lines[i])) && !rows.some((r) => r.i === i)
+  if (all.length < rows.length * 0.8 || all.filter((r) => !said(r).length).length < all.length * 0.8) return rows
+  const next = (by) => all.filter((r) => name(r.i + by)).length >= all.length * 0.8 && most(all.map((r) => sort(lines[r.i + by])))
+  const by = next(-1) && sort(lines[all[0].i - 1]) === next(-1) ? -1 : next(1) && sort(lines[all.at(-1).i + 1]) === next(1) ? 1 : 0
+  if (!by) return rows
+  // What can be used in a card stands below its price.
+  const used = all.map((r) => { let n = 0; while (/^\[\d+\] (?!link)/.test(lines[r.i + Math.max(by, 0) + n + 1] || '')) n++; return n }), room = Math.max(0, ...used.slice(0, -1))
+  return all.map((r, i) => (name(r.i + by) ? { text: by < 0 ? `${lines[r.i - 1]}, ${r.text}` : `${r.text}, ${lines[r.i + 1]}`, i: r.i + Math.min(by, 0), to: r.i + Math.max(by, 0) + Math.min(used[i], room), v: r.v } : r))
 }
 // A value in the request: a time, a date or a number with its unit.
 const TIME = String.raw`\d{1,2}:\d{2}(?::\d{2})?(?:\s?[ap]\.?m\b\.?)?|\d{1,2}\s?[ap]\.?m\b\.?`
@@ -176,18 +393,22 @@ function limits(want) {
 const LOOSE = /^(?:[kmc]?m|k?g|[kmgt]?b|[hs]|m[gl]|l|[kmg]?(?:w|wh|hz)|mah|inch(?:es)?|f(?:oo|ee)?t|(?:lb|buck|franc|rupee|crown|gram|lit(?:er|re)|met(?:er|re)|mile|year|yr|month|week|day|hour|hr|min|minute|sec|second|star|point|degree|percent|euro|dollar|pound|byte|unit|piece|time)s?|people|persons?|in|on|at|of|to|by|or|is|per|since|until|than|each|during|only|but|please|here|now|today|sorted|before|after|between|total|overall|altogether|combined|via|as|if|then|also|still)$/
 // The columns in which a limit makes sense: the one the request names, or else the ones of its kind.
 function columns(rows, c, want) {
-  const is = kindOf(c.v), money = PRICE.test(c.v), year = /^(?:19|20)\d{2}$/.test(c.v), num = amount(c.v.match(new RegExp(NUM))?.[0] ?? '', false), unit = /\p{L}{1,}$/u.exec(c.v)?.[0].toLowerCase().replace(/s$/, '')
+  const is = kindOf(c.v), money = PRICE.test(c.v), stem = (u) => u.toLowerCase().replace(/s$/, ''), year = /^(?:19|20)\d{2}$/.test(c.v), num = amount(c.v.match(new RegExp(NUM))?.[0] ?? '', false), unit = /\p{L}{1,}$/u.exec(c.v)?.[0].toLowerCase().replace(/s$/, '')
   const found = []
   for (const k of new Set(rows.flatMap((r) => r.v.map(([x]) => x)))) {
     if (/^(?:#|no\.?|nr\.?|id|rank|row|pos(?:ition)?)$/i.test(k)) continue
     const has = rows.map((r) => [r, r.v.find(([x]) => x === k)?.[1]]).filter(([, v]) => v)
     if (has.length < rows.length * 0.8) continue
     const n = numbers(has.map(([, v]) => v))
-    if (!n || n.is !== is) continue
-    if (money && !(k === 'price' || has.every(([, v]) => PRICE.test(v)) || /price|cost|amount|total|euro|dollar|[€$£]/i.test(k))) continue
-    const named = new RegExp(`(?<!\\p{L})${escape(k.toLowerCase().replace(/s$/, ''))}s?(?!\\p{L})`, 'iu').test(want) || (unit && (unit === k.toLowerCase().replace(/s$/, '') || has.some(([, v]) => v.toLowerCase().replace(/s$/, '').endsWith(' ' + unit))))
+    // "Under 2 hours" is no limit for a price, and a price none for a duration.
+    if (!n || n.is !== is || (n.unit && !Number.isFinite(lasts(c.v)))) continue
+    // "Less than 2 km" also counts 350 m, and "less than 800 m" none of the kilometres.
+    const one = n.by || money || n.unit ? '' : stem(/\p{L}+$/u.exec(has[0][1])?.[0] || ''), by = n.by || (unit && one && one !== unit && family([unit, one])?.[1])
+    if (n.by && !(unit in n.by)) continue
+    if (money && !(plain(k) === 'price' || has.every(([, v]) => PRICE.test(v)) || /price|cost|amount|total|euro|dollar|[€$£]/i.test(k))) continue
+    const named = n.unit || by || new RegExp(`(?<!\\p{L})${escape(plain(k).toLowerCase().replace(/s$/, ''))}s?(?!\\p{L})`, 'iu').test(want) || (unit && (unit === plain(k).toLowerCase().replace(/s$/, '') || has.some(([, v]) => v.toLowerCase().replace(/s$/, '').endsWith(' ' + unit))))
     // A year is compared with years and a month with months. "After 2015" begins with 2016.
-    const exact = is === 'date' && !year ? day(c.v, false) : 0, at = is === 'time' ? seconds(c.v) : year ? num : is === 'date' ? (exact % 100 ? exact : Math.floor(exact / 100)) : num
+    const exact = is === 'date' && !year ? day(c.v, false) : 0, at = n.unit ? lasts(c.v) : is === 'time' ? seconds(c.v) : year ? num : is === 'date' ? (exact % 100 ? exact : Math.floor(exact / 100)) : by ? (num * by[unit]) / (n.by ? 1 : by[one]) : num
     if (!Number.isFinite(at)) continue
     const size = (x) => (is !== 'date' ? x : Math.floor(x / (year ? 10000 : exact % 100 ? 1 : 100)))
     found.push({ k, named, hit: has.filter((_x, i) => c.ok(size(n.n[i]), at)).map(([r, v]) => ({ r, v })), of: has.length })
@@ -195,8 +416,14 @@ function columns(rows, c, want) {
   const best = found.filter((x) => x.named), word = is === 'number' && !money && /\p{L}+$/u.exec(c.v)?.[0].toLowerCase()
   return best.length ? best : word && !STOP.test(word) && !LOOSE.test(word) ? [] : found
 }
-function select(lines, want) {
-  const { list, rest } = limits(want), all = gatherRows(lines)
+// Whether a list goes on behind a button of the page. "Show more" stands below its list, the arrow to the next page also above it. A heading between them says that it belongs to something else.
+const open = (lines, rows, ends) => rows.length > 0 && ends.some((e) => {
+  const from = rows[0].i, to = Math.max(rows.at(-1).to, rows.at(-1).i), at = e.line
+  if (at < from && /\bmore\b/i.test(e.name)) return false
+  return !(at < from ? lines.slice(at + 1, from) : lines.slice(to + 1, at)).some((l) => /^#+ /.test(l))
+})
+function select(lines, want, ends = []) {
+  const { list, rest } = limits(want), all = gatherRows(lines, want), part = open(lines, all, ends)
   if (all.length < 4) return null
   // A month in the request means the date column, wherever the word itself stands.
   const time = period(rest), dates = time && [...new Set(all.flatMap((r) => r.v.map(([k]) => k)))].map((k) => [k, all.map((r) => r.v.find(([x]) => x === k)?.[1])]).filter(([, v]) => v.every(Boolean)).map(([k, v]) => [k, numbers(v)]).filter(([, n]) => n?.is === 'date')
@@ -211,14 +438,14 @@ function select(lines, want) {
     checks.push({ c, cols })
     rows = cols[0].hit.map((x) => x.r)
   }
-  return { none, rows, used, checks, sure: checks.every((x) => x.cols.length === 1), rest }
+  return { none, rows, used, checks, sure: checks.every((x) => x.cols.length === 1), rest, fits: all.fits, part, all }
 }
 // "How much did we spend on travel in March": adding up by eye goes wrong, so the app does it.
 const SUM = /\b(?:total|sum|altogether|combined|in all|adds? up|add(?:ed|ing)? up|average|mean|how much (?:did|have|has|do|does|was|were|is|are)\b[^?.]{0,60}\b(?:spen[dt]|paid|pay|cost|earn\w*|made|make|sold|sell|owe\w*|received?))\b/i
-function totals(lines, want = '') {
+function totals(lines, want = '', ends) {
   if (!SUM.test(want) || lines.length < 4 || lines.length > 6000) return ''
-  const s = select(lines, want)
-  if (!s || !s.sure) return ''
+  const s = select(lines, want, ends)
+  if (!s || !s.sure || s.part) return ''
   if (s.none.length || !s.rows.length) return `Checked by the app: no row has ${[...s.used, ...s.none].map((u) => `"${u}"`).join(' and ')} together${s.checks.length ? ' within the limits' : ''}, so there is nothing to add up.`
   const out = []
   for (const k of new Set(s.rows.flatMap((r) => r.v.map(([x]) => x)))) {
@@ -226,9 +453,11 @@ function totals(lines, want = '') {
     const v = s.rows.map((r) => r.v.find(([x]) => x === k)?.[1])
     if (!v.every(Boolean)) continue
     const n = numbers(v)
-    if (n?.is !== 'number') continue
-    const sum = n.n.reduce((a, b) => a + b, 0), digits = Math.min(4, Math.max(...n.n.map((x) => (String(x).split('.')[1] || '').length))), unit = v[0].replace(new RegExp(NUM), '').trim()
-    out.push(`- ${k}: sum ${round(sum, digits)}${unit ? ' ' + unit : ''}, average ${round(sum / n.n.length, Math.max(2, digits))}`)
+    if (n?.is !== 'number' || n.by || n.top) continue
+    const sum = n.n.reduce((a, b) => a + b, 0), digits = Math.min(4, Math.max(...n.n.map((x) => (String(x).split('.')[1] || '').length))), unit = n.unit || v[0].replace(new RegExp(NUM), '').replace(/^\s*[-+]\s*/, '').trim(), less = n.n.filter((x) => x < 0), add = (l) => round(Math.abs(l.reduce((a, b) => a + b, 0)), digits) + (unit ? ' ' + unit : '')
+    // Of an account, nobody asks for what is left of the two together.
+    if (less.length && less.length < n.n.length) out.push(`- ${k}: ${less.length} ${less.length === 1 ? 'row' : 'rows'} with a minus, sum ${add(less)}; ${n.n.length - less.length} with a plus, sum ${add(n.n.filter((x) => x >= 0))}; both together ${round(sum, digits)}${unit ? ' ' + unit : ''}`)
+    else out.push(`- ${k}: sum ${round(sum, digits)}${unit ? ' ' + unit : ''}, average ${round(sum / n.n.length, Math.max(2, digits))}`)
   }
   const marks = [...s.used.map((u) => `"${u}"`), ...s.checks.map((x) => `${x.cols[0].k} ${x.c.by} ${x.c.v}`)]
   return out.length && out.length < 6 ? `Added up by the app over ${s.rows.length} rows${marks.length ? ' with ' + marks.join(' and ') : ''}. Use this instead of adding by yourself:\n${out.join('\n')}` : ''
@@ -236,9 +465,10 @@ function totals(lines, want = '') {
 const round = (x, d) => (Math.round((x + Math.sign(x) * 1e-9) * 10 ** d) / 10 ** d).toFixed(d)
 const label = (r) => { const c = cellsOf(r.text); return (c ? c.find((x) => /\p{L}/u.test(x)) || c[0] : clean(r.text)).slice(0, 60) }
 // Which rows keep to the limits, counted and named.
-function within(lines, want = '') {
+function within(lines, want = '', ends) {
   if (lines.length < 4 || lines.length > 6000 || !limits(want).list.length) return ''
-  const s = select(lines, want)
+  const s = select(lines, want, ends)
+  if (s?.part) return ''
   if (s?.none.length && s.used.length) return `Checked by the app: no row has ${[...s.used, ...s.none].map((u) => `"${u}"`).join(' and ')} together.`
   if (!s || !s.checks.length || s.checks.some((x) => !x.cols.length)) return ''
   const mark = s.used.length ? ' with ' + s.used.map((u) => `"${u}"`).join(' and ') : ''
@@ -250,31 +480,66 @@ function within(lines, want = '') {
   if (s.checks.length > 1 || s.checks[0].cols.length > 3) return ''
   return `Counted by the app, for rows${mark}:\n` + s.checks[0].cols.map((x) => `- ${x.k} ${s.checks[0].c.by} ${s.checks[0].c.v}: ${x.hit.length} of ${x.of}${x.hit.length ? ': ' + name(x.hit, x.k) : ''}`).join('\n')
 }
-function ranked(lines, want = '') {
+// "54%" says little where the rows have two of them. The words in front of it tell which one it is: "Ranked win rate".
+function before(rows, k) {
+  const all = rows.map((r) => { const t = clean(r.text), m = [...t.matchAll(new RegExp(`(?:${NUM})\\s?${escape(k)}s?(?!\\p{L})`, 'giu'))]; return m.length > 1 ? (/[\p{L}\s/'-]*$/u.exec(t.slice(0, m[0].index))[0].match(/[\p{L}/'-]+/gu) || []).slice(-6) : null }).filter(Boolean)
+  if (all.length < rows.length / 2) return ''
+  let n = 0
+  while (all.every((w) => n < w.length && w.at(-1 - n) === all[0].at(-1 - n))) n++
+  return n ? all[0].slice(-n).join(' ') : ''
+}
+// The measure that a request wants the most of, and what else a column calls it.
+const MEASURE = 'rating|score|review|price|cost|salary|pay|distance|duration|time|length|size|weight|height|speed|age|date|year|view|like|vote|comment|point|star|sale|win|loss|game|goal|kill|death|assist|download|click|visit|rate|level|temperature|population|capacity|power|battery|storage|memory|calorie|discount|profit|revenue|income|balance'
+const ASKED = new RegExp(`(?<!\\p{L})(?:best|worst|most|least|fewest|highest|lowest|greatest|biggest|smallest|largest|top)\\s+(?:(?:${MEASURE}|average|total|overall|user|customer|current|pick|ban|hit|success|market|monthly|annual|hourly)\\s+)*(${MEASURE})s?(?!\\p{L})(?!\\s+(?:${MEASURE})s?(?!\\p{L}))`, 'iu')
+const ALIKE = { rating: 'star|score|point', score: 'point|rating', cost: 'price', pay: 'price|salary', salary: 'price|pay', income: 'price', balance: 'price', revenue: 'price', profit: 'price|%', sale: 'sold|price', time: 'duration|hour|min', duration: 'hour|min|time', length: 'duration|distance|page|time', distance: 'k?m\\b|mile', rate: '%', discount: '%|price', size: '[kmgt]?b\\b|m²', weight: 'k?g\\b|lb', storage: '[kmgt]b\\b', memory: '[kmgt]b\\b', capacity: '[kmgt]b\\b|liter|l\\b', temperature: '°', battery: 'mah|hour|%', power: 'k?w\\b|hp', age: 'year|month|time|date', win: '%', population: 'people' }
+function ranked(lines, want = '', ends) {
   if (!MOST.test(want) || lines.length < 4 || lines.length > 6000) return ''
-  const s = select(lines, want)
-  if (!s || s.rows.length < 2 || !s.sure) return ''
+  const s = select(lines, want, ends)
+  // On a later page, neither the first nor the last of the whole list is known.
+  if (!s || s.rows.length < 2 || !s.sure || (s.part && ends.some((e) => e.late))) return ''
   const { rows } = s, used = [...s.used, ...s.checks.map((x) => `${x.cols[0].k} ${x.c.by} ${x.c.v}`)]
-  const keys = [...new Set(rows.flatMap((r) => r.v.map(([k]) => k)))]
+  // The columns that the request names come first.
+  const asked = (k) => (k.match(/\p{L}{3,}/gu) || []).some((w) => new RegExp(`(?<!\\p{L})${escape(w.replace(/s$/i, ''))}s?(?!\\p{L})`, 'iu').test(want)), keys = [...new Set(rows.flatMap((r) => r.v.map(([k]) => k)))].sort((a, b) => asked(b) - asked(a))
   const many = Math.min(10, Number(/\b(?:top|first|last|the)?\s*(\d{1,2}|two|three|four|five|six|seven|eight|nine|ten)\s+(?=\w*(?:est|most|best|top)\b)|\btop\s+(\d{1,2})\b/i.exec(want)?.slice(1).filter(Boolean).map((x) => ({ two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 })[x.toLowerCase()] || x)[0]) || 1)
   const button = (r) => { for (let i = r.i + 1; i <= Math.min(Math.max(r.to, r.i + 1), lines.length - 1); i++) { const m = /^\[(\d+)\] button "([^"]*)"/.exec(lines[i]); if (m) return ` (its button: [${m[1]}] "${m[2]}")` } return '' }
   const say = (r, v) => `${v}: ${clean(r.text).replace(/\s*\|\s*/g, ' | ').replace(/[\s|]+$/, '').slice(0, 110)}${button(r)}`
-  const out = []
+  const out = [], said = [], told = new Set()
   for (const k of keys) {
     const has = rows.map((r) => [r, r.v.find(([x]) => x === k)?.[1]]).filter(([, v]) => v)
     if (has.length < 2 || has.length < rows.length * 0.8) continue
     const n = numbers(has.map(([, v]) => v))
-    if (!n || new Set(n.n).size < 2) continue
+    if (!n || new Set([...n.n, ...(n.top || [])]).size < 2) continue
     // A running number is no value.
     if (/^(?:#|no\.?|nr\.?|id|rank|row|pos(?:ition)?)$/i.test(k)) continue
-    const order = has.map(([r, v], i) => ({ r, v, n: n.n[i] })).sort((a, b) => a.n - b.n)
+    const list = has.map(([r, v], i) => ({ r, v, n: n.n[i], top: (n.top || n.n)[i] })), order = [...list].sort((a, b) => a.n - b.n)
     const pick = (l) => { const end = l[Math.min(many, l.length) - 1].n, same = l.filter((x, i) => i < many || x.n === end); return same.length > 12 ? null : same.map((x) => say(x.r, x.v)).join('; ') }
-    const lo = pick(order), hi = pick([...order].reverse()), w = n.is === 'number' ? ['lowest', 'highest'] : ['earliest', 'latest']
-    if (lo) out.push(`- ${k}, ${w[0]}: ${lo}`)
-    if (hi) out.push(`- ${k}, ${w[1]}: ${hi}`)
+    // Where a list goes on elsewhere, only the end is sure from which it is sorted.
+    let up = true, down = true
+    if (s.part) {
+      const row = numbers(s.all.map((r) => r.v.find(([x]) => x === k)?.[1] || ''))?.n || []
+      // Two or three different values also stand in order by chance.
+      const sorted = row.length > 4 && new Set(row).size > 3
+      up = sorted && row.every((x, i) => !i || x >= row[i - 1])
+      down = sorted && row.every((x, i) => !i || x <= row[i - 1])
+    }
+    const lo = up && pick(order), hi = down && pick(list.map((x) => ({ ...x, n: x.top })).sort((a, b) => b.n - a.n)), w = n.long ? ['shortest', 'longest'] : n.is === 'number' ? ['lowest', 'highest'] : ['earliest', 'latest']
+    // A row that says something else in this place, such as "on request" or "yesterday", is not in the comparison. The names of the columns can stand in the list once more.
+    const at = has[0][0].v.find(([x]) => x === k)[2], odd = at ? rows.filter((r) => !told.has(r) && !r.v.some(([x]) => x === k) && /[\p{L}\p{N}]/u.test(cellsOf(r.text)?.[at - 1] || '') && !rows.some((x) => x !== r && x.text === r.text) && (keys.length < 2 || r.v.length * 2 >= keys.length || (cellsOf(r.text) || []).some((c) => INSTEAD.test(c.trim())))) : []
+    for (const r of odd) told.add(r)
+    const miss = !odd.length ? '' : odd.length > 3 ? ` (${odd.length} rows without such a number are not compared)` : ` (not compared, no such number there: ${odd.map((r) => clean(r.text).replace(/\s*\|\s*/g, ' | ').replace(/[\s|]+$/, '').slice(0, 80)).join('; ')})`
+    const words = plain(k) === k ? before(has.map(([r]) => r), k) : '', it = words ? `${k} (${words})` : k
+    if (lo) out.push(`- ${it}, ${w[0]}: ${lo}${miss}`)
+    if (hi) out.push(`- ${it}, ${w[1]}: ${hi}${lo ? '' : miss}`)
+    if (lo || hi) said.push(`${k} ${has[0][1]}`)
     if (out.length >= 8) break
   }
   if (!out.length) return ''
-  return `Compared by the app over ${rows.length} rows${used.length ? ' with ' + used.map((u) => `"${u}"`).join(' and ') : ''}. Use this instead of judging by eye:\n${out.join('\n')}`
+  // "The best rating", where no column says that it is one: then these numbers may be about something else.
+  const of = ASKED.exec(want)?.[1].toLowerCase()
+  const paid = MONEY.test(want) && !said.some((k) => /price|cost|fare|fee|salary|amount|preis|kosten/i.test(k) || PRICE.test(k))
+  const meant = !paid && (!of || said.some((k) => new RegExp(`(?<!\\p{L})(?:${of.replace(/e$/, '')}|${ALIKE[of] || of})`, 'iu').test(k)))
+  // Without it, only a column that has no name can be the one that is meant.
+  if (!meant && !said.some((k) => /^column \d/.test(k))) return ''
+  return `Compared by the app over ${s.part ? 'the ' : ''}${rows.length} rows${s.all.sum ? ` without "${s.all.sum}", which looks like the sum of the others (if it is none, it is the highest)` : ''}${used.length ? ' with ' + used.map((u) => `"${u}"`).join(' and ') : ''}${s.part ? ' that are shown. The list goes on, but it is sorted by this' : ''}. ${s.fits && meant ? 'Use' : 'If the request is about one of these, use'} this instead of judging by eye:\n${out.join('\n')}`
 }
 module.exports = { SUM, totals, within, limits, ranked, MOST, day, numbers, gatherRows }
