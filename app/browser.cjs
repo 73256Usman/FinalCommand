@@ -54,23 +54,38 @@ const GATE = /verify(?:ing)? (?:that )?you(?:'re| are) (?:a )?human|are you (?:a
 const gated = (title, lines) => { const s = lines.join(' '); return s.length < 1500 && GATE.test(title + ' ' + s) }
 // This PC, a device of the home network by its number, or one word with a port such as nas:5000.
 const NEAR = /^(?:(?:localhost|\d{1,3}(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?|(?!tel:|sms:)[a-z][\w-]*:(?:80|443|\d{4,5}))(?:[/?#]|$)/i
-// A place that takes something away for good. ONLY: that is all of its name.
+// A place that takes something away for good.
 const BINS = String.raw`(?:trash(?: ?can)?|(?:recycl(?:e|ing) |rubbish |waste )bin|garbage|(?:recently |items? )?deleted(?: (?:items|files|messages|photos))?|papierkorb|gelöschte\p{L}*(?: \p{L}+)?|corbeille|poubelle|(?:éléments |messages )?supprimés|papelera|basura|(?:elementos )?eliminados|cestino|(?:posta )?eliminata|lixeira|lixo|(?:itens )?excluídos)`
-const BIN = new RegExp(`(?<!\\p{L})(?:${BINS}|delete|remove|erase|löschen|entfernen|supprimer|eliminar|borrar|elimina(?:re)?|excluir|apagar)(?!\\p{L})|^\\W*bin\\W*$`, 'iu'), ONLYBIN = new RegExp(`^\\W*(?:${BINS}|bin)[^\\p{L}]*$`, 'iu')
-// Words that say that pulling is how something is done there, such as "Slide to pay".
-const SWIPE = /(?<!\p{L})(?:slide|swipe|drag|drop|pull|wisch\p{L}*|schieb\p{L}*|zieh\p{L}*|gliss\p{L}*|desli[zc]\p{L}*|arrast\p{L}*|trascin\p{L}*|scorr\p{L}*)(?!\p{L})/iu
-const pulling = (s) => SWIPE.test(s.replace(/pull requests?/gi, ''))
-// Whether pulling does what these words of a list say: "Slide to pay 9 €". Not "Drag to see what you will pay", which only sets something. tied: only where that stands right behind the "to".
-const SETS = /(?<!\p{L})to (?:see|choose|set|change|adjust|select|pick|find|show|calculate|estimate|compare|view|sort|re-?order|move|arrange|filter|zoom|rotate|resize|explore|preview)(?!\p{L})/iu
-const deed = (s, re, tied) => pulling(s) && re.test(s) && (new RegExp(`(?<!(?<!\\p{L})(?:want|wish|like|have|need|able|going|much|prefer) )(?<!\\p{L})(?:to|zu[mr]?|pour|para|per)\\s+(?:\\p{L}+\\s+)?(?:${re.source})`, 'iu').test(s) || (!tied && s.length <= 60 && !SETS.test(s)))
-// The name of a list with things that are still to be done, such as "To buy" or "Ready to send": putting something there does none of it, so only its other words count.
-const LATER = /^(\W*(?:\p{L}+ ){0,3})to (?:be )?(?!trash|bin(?!\p{L}))\p{L}+(\W*\d*\W*)$/iu, NOW = /(?<!\p{L})(?:release|let go|hold|press|tap|click|here|now)(?!\p{L})/iu
-const does = (s) => (NOW.test(s) ? s : s.replace(LATER, '$1$2'))
-// What becomes of something that is pulled there, from the words that fcPage.signs gives: 'pay', 'final' for what is sent or gone for good, or nothing. The words of a card are about itself.
-const risky = (all, full) => {
-  const said = (re, long) => all.some((s) => s.words.some((w) => deed(w, re, s.entry) || (!(s.entry && /\s/.test(w)) && w.length <= long && re.test(does(w)))) || ((s.on || '').length <= long && re.test(does(s.on || ''))))
-  return said(MONEY, 60) ? 'pay' : !full && (said(FINAL, 60) || said(BIN, 200) || all.some((s) => [...s.words, s.on || ''].some((w) => ONLYBIN.test(w)))) ? 'final' : ''
+const GONE = 'delete|remove|erase|löschen|entfernen|supprimer|eliminar|borrar|elimina(?:re)?|excluir|apagar'
+const BIN = new RegExp(`(?<!\\p{L})(?:${BINS}|${GONE})(?!\\p{L})|^[^\\p{L}\\d]*bin[^\\p{L}\\d]*$`, 'iu')
+// The same where that is all of a name, such as that of a folder. A longer name on a card is about the card itself.
+const ONLYBIN = new RegExp(`^[^\\p{L}]*(?:${BINS}|bin|${GONE})[^\\p{L}]*$`, 'iu'), ONLYPAY = /^[^\p{L}\d]*(?:pay|buy|checkout|bezahlen|kaufen|payer|acheter|pagar|comprar)[^\p{L}\d]*$/iu, ONLYSEND = /^[^\p{L}\d]*(?:send|submit|publish)[^\p{L}\d]*$/iu
+// Words that say that pulling is how something is done there, such as "Slide to pay". AT: at a place, those that speak of letting go there count as well.
+const PULLS = String.raw`slide|swipe|drag|drop|pull|wisch\p{L}*|schieb\p{L}*|zieh\p{L}*|gliss\p{L}*|desli[zc]\p{L}*|arrast\p{L}*|trascin\p{L}*|scorr\p{L}*`
+const SWIPE = new RegExp(`(?<!\\p{L})(?:${PULLS})(?!\\p{L})`, 'iu'), AT = new RegExp(`(?<!\\p{L})(?:${PULLS}|release|let go|here|loslassen|ablegen|hier|relâch\\p{L}*|dépos\\p{L}*|ici|suelt\\p{L}*|aquí|solt\\p{L}*|aqui|rilasci\\p{L}*|qui)(?!\\p{L})`, 'iu')
+// Whether pulling does what these words say. The first thing that it is "to" do counts: "Slide to pay 9 €" pays, and "Slide to choose what to pay" only sets something. tied: only where it is said that way.
+const TO = /(?<!(?<!\p{L})(?:want|wish|like|have|need|able|going|much|prefer) )(?<!\p{L})(?:to|zu[mr]?|pour|para|per)\s+((?:the|a|an|your|my|our|this|that|its|la|le|les|el|los|il|den|die|das|dem)\s+)?/giu
+const deed = (s, re, by = SWIPE, tied) => {
+  const t = s.replace(/pull requests?/gi, '')
+  if (!by.test(t) || !re.test(t)) return false
+  const does = new RegExp(`^(?:\\p{L}+ly )?(?:\\p{L}+ (?:and|und|et|y|e) )?(?:${re.source})`, 'iu')
+  for (const m of t.matchAll(TO)) { if (does.test(t.slice(m.index + m[0].length))) return true; if (!m[1]) return false }
+  return !tied && t.length <= 60
 }
+// The name of a list with things that are still to be done, such as "To buy", "Bills to pay" or "Ready to send": putting something there does none of it. What is still to be deleted makes no such list.
+const LATER = /^[^\p{L}\d]*(?:(?:\d+|things?|items?|stuff|bills?|invoices?|orders?|tasks?|gifts?|groceries|ready|still|left|waiting|next|need|want|have|got|noch|fertig|bereit|reste|listo|pendiente) )*(?:to (?:be )?|zu |à |por |para |da )(?!trash|bin(?!\p{L})|delet|remov|eras|discard|destroy|shred|cancel|lösch|entfern|supprim|efface|elimin|borr|apagar|exclu)\p{L}+(?: (?:this|next) \p{L}+| today| tomorrow| tonight| soon| later| first| next| in \p{L}+)?[^\p{L}]*$/iu
+// What becomes of something that is pulled there, from what fcPage.signs tells of the part and of the place: { what: 'pay' or 'final' for what is sent or gone for good, word: where that is written }, or nothing.
+const risky = (all, full) => {
+  const kinds = [['pay', MONEY, 60, ONLYPAY], ...(full ? [] : [['final', FINAL, 60, ONLYSEND], ['final', BIN, 200, ONLYBIN]])]
+  for (const [what, re, long, only] of kinds)
+    for (const s of all) {
+      const word = s.words.find((w) => deed(w, re, AT) || only.test(w) || (w.length <= long && re.test(w) && !LATER.test(w))) ?? s.near.find((w) => deed(w, re, AT)) ?? s.entry.find((w) => deed(w, re, SWIPE, true) || (!s.held && only.test(w)))
+      if (word) return { what, word, held: !!s.held }
+    }
+  return null
+}
+// A slider that is called by what it does at its end, such as "Confirm payment", and not by what it sets, such as "Transfer limit".
+const calls = (name, re) => new RegExp(`^[^\\p{L}]*(?:${re.source})`, 'iu').test(name) && !/(?<!\p{L})(?:amount|rate|limit|speed|size|price|time|date|day|volume|level|number|budget|frequency|duration|distance|count|range|width|height|opacity|min|max|minimum|maximum)(?!\p{L})/iu.test(name)
 const ONLYPERSON = 'This is a check that is only meant for a person, so nothing was moved. Say that the person has to do it in the browser panel, then use action "wait".'
 // A button that only takes something away.
 const OFF = /(?<!\p{L})(?:hide|close|less|collapse|dismiss|clear|remove|delete|discard|reset|cancel|got it|ausblenden|schließen|weniger|löschen|entfernen|zurücksetzen|fermer|masquer|effacer|supprimer|cerrar|ocultar|borrar|quitar)(?!\p{L})|^\W*[x×✕✖⨯]\W*$/iu
@@ -906,23 +921,48 @@ class Browser {
     }
     await this.run(t, `fcPage.press(${n}${how && `, '${how}'`})`).catch(() => {})
   }
+  // For as long as the person is asked something while a part of the page hangs under the mouse, the page hears of no mouse and no key. A hand that passes over it would let go of the part.
+  async shield(t, on) { const d = t.view.webContents.debugger; if (d.isAttached()) await Promise.race([d.sendCommand('Input.setIgnoreInputEvents', { ignore: on }), nap(900)]).catch(() => {}) }
   // Pulls a part to another place with the button held down. A drag that the browser carries itself would take hold of the person's own mouse, so for that long the page hands it to the app. Where that can't be arranged, or where no mouse arrives, the page does all of it without one.
-  // seen: where it stood before. ends: gives the places to let go, the likeliest first, and brings them into view once it is on its way. may: whether it can be let go there. did: tells whether that had any effect.
-  async pull(t, n, seen, { ends, may, did }) {
-    const wc = t.view.webContents, d = wc.debugger, late = (p, ms) => Promise.race([p.then((x) => x ?? true), nap(ms)]).catch(() => false)
-    let data = null, at, held = false
+  // free: whether nothing lies over it, and 'now' if that had to be closed first. ends: gives the places to let go, the likeliest first, and brings them into view once it is on its way. may: whether it can be let go there, and 'now' if the person had to be asked first. did: tells whether that had any effect.
+  async pull(t, n, { free, ends, may, did }) {
+    const wc = t.view.webContents, d = wc.debugger, late = (p, ms) => Promise.race([p.then((x) => x ?? true), nap(ms)]).catch(() => false), page = (what) => this.run(t, 'fcPage.' + what).catch(() => null)
+    let data = null, at, hold = null
     const hear = (_e, what, x) => { if (what === 'Input.dragIntercepted') data = x.data }
-    const mouse = (type, p, down) => { at = p; if (type !== 'mouseMove') held = type === 'mouseDown'; wc.sendInputEvent({ type, x: Math.round(p.x), y: Math.round(p.y), button: 'left', clickCount: 1, ...(down && { modifiers: ['leftButtonDown'] }) }) }
+    const mouse = (type, p, down) => { at = p; wc.sendInputEvent({ type, x: Math.round(p.x), y: Math.round(p.y), button: 'left', clickCount: 1, ...(down && { modifiers: ['leftButtonDown'] }) }) }
     const hang = (type, p) => { at = p; return late(d.sendCommand('Input.dispatchDragEvent', { type, x: Math.round(p.x), y: Math.round(p.y), data }), 2000) }
     const go = async (to, steps, step) => { const from = at; for (let k = 1; k <= steps; k++) { await step({ x: from.x + ((to.x - from.x) * k) / steps, y: from.y + ((to.y - from.y) * k) / steps }); await nap(16) } }
     const move = (p) => mouse('mouseMove', p, true), over = (p) => hang('dragOver', p)
+    // The three ways to carry it: with the mouse, with what the browser hands over of a drag of its own, and inside of the page. bring: goes to a place and tells whether that takes it. drop: lets go there. back: lets go where it came from.
+    const hand = {
+      async bring(p) { await go(p, 14, move); move({ x: p.x + 1, y: p.y + 1 }); await nap(30); move(p); await nap(150); return true },
+      drop: () => mouse('mouseUp', at),
+      async back() { const p = await page('home()'); if (p) { await go(p, 14, move); await nap(150) } mouse('mouseUp', at) },
+    }
+    const browser = {
+      async bring(p) { await go(p, 6, over); await page('takes(true)'); await over(p); await nap(60); return !!(await page('takes()')) },
+      async drop() { await hang('drop', at); mouse('mouseUp', at) },
+      async back() { await hang('dragCancel', at); mouse('mouseUp', at) },
+    }
+    const inside = { bring: (p) => page(`bring(${JSON.stringify(p)})`), drop: () => page('release(true)'), back: () => page('release()') }
     d.on('message', hear)
     try {
       const safe = d.isAttached() && !!(await late(d.sendCommand('Input.setInterceptDrags', { enabled: true }), 900))
-      // Many a handle only shows while the mouse is on its line.
-      if (safe) { mouse('mouseMove', seen); await nap(100) }
       for (let i = 0, all = 1; i < all; i++) {
-        const from = await this.run(t, `fcPage.pulls(${n})`)
+        // Where it stands is looked at while no mouse is on it. Many a card lifts a little under the mouse, and that is no other place.
+        this.leave(t)
+        const rest = await this.run(t, `fcPage.pulls(${n}, 'more')`)
+        if (rest.error) return
+        // While it is on its way, the page can look quite different. So the place is looked for before as well.
+        await ends(false, rest)
+        // Many a handle only shows while the mouse is on its line.
+        const near = async () => { if (safe) { mouse('mouseMove', rest); await nap(100) } }
+        await near()
+        // Many a window with an offer waits for the first move of the mouse, or for some seconds to pass.
+        const open = await free()
+        if (!open) return
+        if (open === 'now') await near()
+        const from = await this.run(t, `fcPage.pulls(${n}, 'on')`)
         if (from.error) return
         t.did = Date.now()
         data = null
@@ -930,62 +970,46 @@ class Browser {
           await this.run(t, "fcPage.watch('pointerdown', 'mousedown')")
           mouse('mouseMove', from)
           mouse('mouseDown', from)
+          hold = hand
         }
+        let whole = false
         if (!safe || !(await this.arrived(t, 'pointerdown'))) {
           if (safe) mouse('mouseUp', from)
-          const places = await ends(true, from), rest = []
-          all = places.length
-          for (const p of places.slice(i)) if (await may(p)) rest.push(p); else break
-          if (!rest.length && places.length > i) return
-          await this.run(t, `fcPage.carry(${JSON.stringify(rest)})`)
+          hold = inside
+          whole = (await page('grab()')) === 'drag'
         } else {
           // Some wait for a moment, to be sure that it is no click.
           await nap(280)
           const to = (await ends(false, from))[i], far = to ? Math.hypot(to.x - from.x, to.y - from.y) : 0
-          if (!far) return void mouse('mouseUp', from)
+          if (!far) return
           await go({ x: from.x + ((to.x - from.x) * Math.min(1, 14 / far)), y: from.y + ((to.y - from.y) * Math.min(1, 14 / far)) }, 5, move)
           await nap(40)
-          if (!data && (await this.run(t, 'fcPage.lifted()').catch(() => false))) for (const end = Date.now() + 1500; !data && Date.now() < end; ) await nap(30)
-          // With the first pull a page often makes room or shows where it can go, and then the places are elsewhere.
-          const places = await ends(true, from)
-          all = places.length
-          if (data) {
-            await hang('dragEnter', at)
-            let takes = false
-            for (const p of places) {
-              await go(p, 6, over)
-              await this.run(t, 'fcPage.takes(true)').catch(() => {})
-              await over(p)
-              await nap(60)
-              if ((takes = await this.run(t, 'fcPage.takes()').catch(() => false))) break
-            }
-            const fine = !takes || (await may(at))
-            await hang(takes && fine ? 'drop' : 'dragCancel', at)
-            mouse('mouseUp', at)
-            if (!fine) return
-            all = 0
-          } else {
-            const p = places[i] || to
-            await go(p, 14, move)
-            move({ x: p.x + 1, y: p.y + 1 })
-            await nap(30)
-            move(p)
-            await nap(150)
-            // Whoever changes their mind goes back before the button comes up.
-            const fine = await may(p)
-            if (!fine) { await go(from, 14, move); await nap(150) }
-            mouse('mouseUp', at)
-            if (!fine) return
-          }
+          if (!data && (await page('lifted()'))) for (const end = Date.now() + 1500; !data && Date.now() < end; ) await nap(30)
+          if (data) { await hang('dragEnter', at); hold = browser; whole = true }
         }
+        // With the first pull a page often makes room or shows where it can go, and then the places are elsewhere. What the browser carries is only let go where the page takes it, so all places can be tried at once.
+        const places = await ends(true, from)
+        all = whole ? 1 : places.length
+        let there = null, k = whole ? 0 : i
+        for (const p of whole ? places : places.slice(i, i + 1)) { if (await hold.bring(p)) { there = p; break } k++ }
+        // An answer of the person takes its time. By then the place can stand elsewhere or be another one, so it is gone to and looked at once more.
+        for (let more = 3; there; ) {
+          const ok = await may(there)
+          if (ok !== 'now') { if (!ok) there = null; break }
+          const now = (await ends(true, from))[k]
+          there = --more && now && (await hold.bring(now)) ? now : null
+        }
+        const [last, how] = [hold, there ? 'drop' : 'back']
+        hold = null
+        await last[how]()
         await nap(200)
         await this.settled(t, 5000)
         if (await did()) return
       }
     } finally {
+      // Whatever went wrong and whoever said no: it goes back, and the button does not stay down. The next click would let go of it somewhere.
+      if (hold && !wc.isDestroyed()) await Promise.resolve(hold.back()).catch(() => {})
       d.off('message', hear)
-      // Whatever went wrong, the button does not stay down: the next click would let go of it somewhere.
-      if (held && !wc.isDestroyed()) mouse('mouseUp', at)
       if (d.isAttached()) await late(d.sendCommand('Input.setInterceptDrags', { enabled: false }), 900)
       t.mouse = 0
     }
@@ -1911,15 +1935,15 @@ class Browser {
         const to = String(args.to ?? args.target ?? (numbered ? args.text : '') ?? '').trim()
         if (!to) throw Error('Say with "to" where it goes: the number or the words of the place, or a direction with a distance such as "right 200".')
         let goes = /^\[?\d+\]?$/.test(to) ? Number(to.replace(/\D/g, '')) : 0
-        // The days of a month are figures as well. A number that is not there can be the words of one.
-        if (goes && !(await this.run(t, `fcPage.what(${goes})`))) goes = (await this.run(t, `fcPage.spot(${JSON.stringify(String(goes))})`).catch(() => null))?.n || goes
+        // The days of a month are figures as well. A number that is not there can be one of them.
+        if (/^(?:[12]?\d|3[01])$/.test(to) && !(await this.run(t, `fcPage.what(${goes})`))) { const day = await this.run(t, `fcPage.spot("${goes}")`).catch(() => null); if (day?.exact) goes = day.n }
         if (!numbered && words) args = { ...args, ref: await named(words, true, 'ref', goes) }
         const n = ref()
         barred(n)
         let r = await again(n, await this.run(t, `fcPage.at(${n})`)), closed = ''
         lost(r, n)
         if (r.frame !== undefined) throw Error(`${r.say} belongs to another site. Use action "click" with ref ${n}: that opens it in a tab of its own, and there it works.`)
-        if (gated(t.title || '', await this.lines(t)) || (await this.run(t, `fcPage.riddle(${n})`))) throw Error(ONLYPERSON)
+        if (await this.run(t, `fcPage.riddle(${n}, ${gated(t.title || '', await this.lines(t))})`)) throw Error(ONLYPERSON)
         if (/^(?:slider|spinbutton)$/.test(r.kind)) throw Error(`This needs no pulling. Use action "type" with ref ${n} and text set to a number: ${r.say}`)
         if (r.hidden) throw Error(`${r.say} is not visible right now. Open the part in which it stands first.`)
         let by = toward(to), goal = null, on = 0
@@ -1945,60 +1969,78 @@ class Browser {
         // Where a pull by a distance ends. The window goes no further.
         const spot = (g) => ({ x: Math.min(Math.max(g.x + by.x, 3), g.wide - 3), y: Math.min(Math.max(g.y + by.y, 3), g.high - 3) }), stop = by && spot(hold), far = by && [stop.x - hold.x, stop.y - hold.y].map((x) => Math.round(Math.abs(x)))
         const of = (x) => (x.name ? `"${short(x.name, 80)}"` : plain(x)), name = of(r), place = goal ? of(goal) : to + (Math.abs(far[0] - Math.abs(by.x)) + Math.abs(far[1] - Math.abs(by.y)) > 5 ? ` (only ${far.filter(Boolean).join(' and ') || 0} px, because the page ends there)` : '')
-        // Pulled into the bin, or a handle that pays when it is pulled: the same questions as for a button. A card only tells about itself, unless it is no more than the name of such a place. But it can lie in one.
-        const mine = await this.run(t, `fcPage.signs(${n}, 0, 0, ${n})`), signs = [goal ? { ...mine, entry: true } : mine, await this.run(t, goal ? `fcPage.signs(${on}, 0, 0, ${n})` : `fcPage.signs(0, ${stop.x}, ${stop.y}, ${n})`)]
-        let asked = false, doubt = null
-        const consent = async (what, where) => {
-          await ask(`Pull "${short(r.name || mine.words[0] || r.kind || 'this', 60)}" to "${short(where, 60)}"?`, host(t.url) + (what === 'pay' ? '\n\nThis may cost money. Check the amount in the browser panel first.' : '\n\nThis can send something or change it for good.'), 'Pull it')
-          asked = true
+        // Pulled into the bin, or a handle that pays when it is pulled: the same questions as for a button. To a named place, and of a card among others, only what the part itself says about pulling counts.
+        const mine = await this.run(t, `fcPage.signs(${n}, 0, 0, ${n})`), there = await this.run(t, goal ? `fcPage.signs(${on}, 0, 0, ${n})` : `fcPage.signs(0, ${stop.x}, ${stop.y}, ${n})`), drawn = mine.drawn || there.drawn
+        let yes = null
+        const consent = async (risk) => {
+          const where = risk.held ? goal?.name || there.words[0] || there.entry[0] || to : risk.word
+          await ask(`Pull "${short(r.name || mine.words[0] || mine.entry[0] || r.kind || 'this', 60)}" to "${short(where, 60)}"?`, host(t.url) + (risk.what === 'pay' ? '\n\nThis may cost money. Check the amount in the browser panel first.' : '\n\nThis can send something or change it for good.'), 'Pull it')
+          yes = risk
         }
-        const risk = risky(signs, full)
-        if (risk) await consent(risk, goal ? goal.name || signs[1].words[0] : signs[1].on || signs[1].words[0] || to)
+        const risk = risky([goal ? { words: [], near: [], entry: [...mine.words, ...mine.near, ...mine.entry], held: true } : { ...mine, held: true }, there], full)
+        if (risk) await consent(risk)
+        // The column in which it stands now, as far as the page tells it apart from that of the place.
+        const lodged = () => this.run(t, `fcPage.lodged(${n}, ${on}, ${JSON.stringify(r.name)}, ${JSON.stringify(goal.name)})`).catch(() => ''), home = goal ? (await this.run(t, `fcPage.lands(${on}, ${n}, false)`), await lodged()) : ''
         if (!current()) throw Error('The request ended.')
         // What only shows under the mouse does not count, neither before nor after.
         this.leave(t)
         const wrote = t.wrote || 0, before = await this.lines(t), ago = (l) => l.replace(/\d+(?= ?(?:s|m|h|d|secs?|seconds?|mins?|minutes?|hours?|days?)\.? ago)/gi, '')
         t.refused = ''; t.took = false; t.dialogs = []
-        let moved = false, news = false, anew = false, stray = '', bit = 0, round = 0, wish = null
+        let moved = false, gone = false, news = false, anew = false, stray = '', bit = 0, round = 0, wish = null
         const went = { x: 0, y: 0 }, ends = async (go, g) => {
           const all = by ? [spot(g)] : (await this.run(t, `fcPage.lands(${on}, ${n}, ${go})`)).all || [], p = all[round]
           // How far it is meant to go. Once the place was brought into view, that can't be told any more.
           if (!go) wish = p ? { x: p.x - g.x, y: p.y - g.y } : null
           return all
         }
-        // A bin can come up only now, or what lies under the mouse is another place than the one that was named. So the words there are read once more before it is let go.
+        // A bin can come up only now, or what lies under the mouse is another place than the one that was named. So the words there are read once more before it is let go, and the person is asked while it hangs there. A yes holds for the place for which it was given.
         const may = async (p) => {
-          if (asked) return true
-          const s = await this.run(t, `fcPage.signs(0, ${p.x}, ${p.y}, ${n})`).catch(() => null), what = s && risky([s], full)
-          if (what) doubt = { what, where: s.on || s.words[0] || place }
-          return !what
+          const s = await this.run(t, `fcPage.signs(0, ${p.x}, ${p.y}, ${n})`).catch(() => null), risk = s && risky([s], full)
+          if (!risk || (yes?.what === risk.what && (yes.held || s.meant || yes.word === risk.word))) return true
+          await this.shield(t, true)
+          try { await consent(risk) } finally { await this.shield(t, false) }
+          if (!current()) throw Error('The request ended.')
+          return 'now'
         }
         const did = async () => {
           if (!current()) return true
           this.leave(t)
           const at = await this.run(t, `fcPage.moved(${JSON.stringify(r.name)})`).catch(() => 'anew')
           // Two things that only change places are no new lines, but another order.
-          const now = await this.lines(t), lasts = this.steady(t, before, now), all = (lines) => lines.filter(lasts).map((l) => ago(unnumbered(l))).join('\n'), other = all(now) !== all(before)
+          const now = await this.lines(t), lasts = this.steady(t, before, now), [was, is] = [before, now].map((lines) => lines.filter(lasts).map((l) => ago(unnumbered(l)))), other = is.join('\n') !== was.join('\n')
+          // Some pages leave the boxes where they are and only change what is written in them. Then the lines that were there before stand in another order.
+          const both = (a, b) => { const left = [...b]; return a.filter((l) => { const i = left.indexOf(l); return i >= 0 && left.splice(i, 1) }).join('\n') }
           round++
           anew = at === 'anew'
-          moved = (anew ? other : at) || moved
+          moved = (anew ? other : at || (other && both(was, is) !== both(is, was))) || moved
           // It went less than half of the way, as something does that is held back.
           const ways = wish && at?.x !== undefined ? ['x', 'y'].filter((k) => Math.abs(wish[k]) > 20) : []
           if (at?.x !== undefined) { went.x += at.x; went.y += at.y }
           bit = ways.length && ways.every((k) => Math.abs(at[k]) < Math.abs(wish[k]) / 2) ? Math.round(Math.hypot(went.x, went.y)) : 0
           news = (!moved || !!bit) && (!!t.dialogs?.length || (t.wrote || 0) > wrote || other)
           // In another column than the one that was meant.
-          stray = moved && goal ? await this.run(t, `fcPage.lodged(${n}, ${on}, ${JSON.stringify(r.name)}, ${JSON.stringify(goal.name)})`).catch(() => '') : ''
-          return (moved && !stray && (by || !bit)) || news || signs.some((s) => s.drawn)
+          gone ||= !!at
+          stray = gone && moved && goal ? await lodged() : ''
+          return (moved && !stray && (by || !bit)) || news || drawn
         }
-        const tug = () => this.drawn(t, () => this.pull(t, n, hold, { ends, may, did }))
-        await tug()
-        if (doubt && current()) {
-          await consent(doubt.what, doubt.where)
-          if (!current()) throw Error('The request ended.')
-          round = 0
-          await tug()
+        let shut = ''
+        const free = async () => {
+          if (!(await this.run(t, `fcPage.at(${n})`)).covered) return true
+          const x = await this.reach(t, n)
+          closed += x.said || ''
+          shut = x.covered ? behind(x) : ''
+          return !shut && 'now'
         }
+        try { await this.drawn(t, () => this.pull(t, n, { free, ends, may, did })) } catch (e) {
+          // After a no it went back. A page that had already made room for it elsewhere may still have given it another turn.
+          if (current()) {
+            await this.settled(t, 3000).catch(() => {})
+            await did().catch(() => {})
+            if (moved) e.message += ` It was put back, but ${stray && stray !== home ? `it stands in "${short(stray, 80)}" now` : 'not to the same place in its list'}.`
+          }
+          throw e
+        }
+        if (shut) throw Error(closed + shut)
         const done = (moved && !stray && (by || !bit)) || news, sent = (t.wrote || 0) > wrote, same = done ? null : t.stuck?.n === n && t.stuck.to === to
         t.stuck = done ? null : { n, to }
         const got = await shown(t), no = t.refused ? ` ${t.refused}, so this was probably not kept.` : '', twice = same ? ' This is the second time, so do not try it again.' : ''
@@ -2006,7 +2048,7 @@ class Browser {
         // It went back, and all that is left of it is something that the page sent.
         if (done && !moved && sent && SAME.test(got)) return `${closed}${name} was pulled to ${place} and stands where it was before, but the page sent something.${no} Do not pull it again, unless it is meant to happen twice. Use action "reload" to see whether it was kept.\n` + got
         if (done) return `${closed}Pulled ${name} to ${place}.${no}${bit ? ` It moved only ${bit} px.` : moved ? '' : ' It stands where it was before, so go by what the page says now.'}\n` + got.replace(SAME, moved ? '\n\nIt stands in another place now. Nothing else on the page changed.' : sent ? '\n\nNothing on the page changed, but the page sent something. Do not pull it again, unless it is meant to happen twice.' : '\n\nNothing else on the page changed.')
-        if (signs.some((s) => s.drawn)) return `${closed}Pulled ${name} to ${place}.${no}\n` + got.replace(SAME, '\n\nThe words on the page are the same as before. This is a drawing, and what changed in it cannot be read as text. Say that the person has to look at it in the browser panel.')
+        if (drawn) return `${closed}Pulled ${name} to ${place}.${no}\n` + got.replace(SAME, '\n\nThe words on the page are the same as before. This is a drawing, and what changed in it cannot be read as text. Say that the person has to look at it in the browser panel.')
         return `${closed}${name} was pulled to ${place}, but ${anew ? 'the page shows the same as before' : bit ? `it moved only ${bit} px` : 'it went back to where it was'}.${twice} Look for a button or a menu that moves it, or for a handle beside it.\n` + got
       }
       if (/^(?:double_|right_)?click$/.test(action)) {
@@ -2132,7 +2174,7 @@ class Browser {
         const handle = /^(?:slider|spinbutton)$/.test(box?.kind || '')
         // "Slide to pay" pays, no matter how the handle gets to its end.
         if (handle || box?.range) {
-          const { words = [] } = await this.run(t, `fcPage.signs(${n}, 0, 0, ${n})`).catch(() => ({})), told = (re) => words.some((w) => deed(w, re)), pay = told(MONEY)
+          const s = await this.run(t, `fcPage.signs(${n}, 0, 0, ${n})`).catch(() => null), words = s ? [...s.words, ...s.near, ...s.entry] : [], told = (re) => words.some((w) => deed(w, re)) || calls(box.name, re), pay = told(MONEY)
           if (pay || (!full && (told(FINAL) || told(BIN)))) await ask(`Move "${short(box.name || words[0], 60)}" to ${short(text, 20)}?`, host(t.url) + (pay ? '\n\nThis may cost money. Check the amount in the browser panel first.' : '\n\nThis can send something or change it for good.'), 'Move it')
         }
         if (handle) {
