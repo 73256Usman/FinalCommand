@@ -1,10 +1,11 @@
 {
-  "version": "0.9.18",
+  "version": "0.9.19",
   "notes": [
-    "While FinalCommand works, its steps take turns in one line. A short message above it says what it is doing.",
-    "The messages and their lines stay above the finished answer. Click a line to see every step.",
-    "Do you prefer the full list of steps? Choose Detailed under Settings, General, Work details.",
-    "The voice gives a short summary in one steady tone. The full answer stays on the screen.",
-    "The voice no longer takes its own words for yours and interrupts itself."
+    "The AI finds its way on websites much faster: it searches a site in one step and reads pages before every advert has loaded.",
+    "The voice begins to speak sooner after your question.",
+    "A long chat is no longer read again from the start when the first picture comes in.",
+    "PDF: keep or remove single pages at the first try. Tables: sums are worked out by a script more often.",
+    "Fact questions are looked up on the web more reliably, and notes for the AI stay out of its answers.",
+    "The same script no longer runs again and again when nothing has changed."
   ]
 }

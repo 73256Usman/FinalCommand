@@ -968,6 +968,8 @@ class Bridge {
           engine: eng, body, turn: liveTurn, ask: require('./places.cjs').typed(stepQuestion), folder: activeFolder, mode, signal, used: o.needs, level: o.level, selected,
           attached: selected ? (frame.files || []).map((f) => f?.name) : [], partial: evidence?.rows.some((r) => r.full === false), tables: evidence?.tables,
         }))
+      // What was asked in the pause before this request has been used by now, or nobody needs it.
+      if (body.stream && liveTurn) require('./need.cjs').drop()
       if (!compress && !lookup) {
         const long = require('./long-request.cjs')
         for (const m of body.messages) {
@@ -985,7 +987,10 @@ class Bridge {
       if (session) left.set(session, gone)
       if (left.size > 100) left.delete(left.keys().next().value)
       if (!compress) require('./overflow.cjs').again(body.messages, { kept, gone })
-      if (body.stream && !compress && !lookup) this.aloud?.(session, body.messages)
+      const spoken = body.stream && !compress && !lookup && this.aloud?.(session, body.messages)
+      // A thought before the first word is a second of silence. What the model knows by heart needs none, and a step that has to look keeps it.
+      const quick = spoken && liveTurn?.known && !liveTurn.truth?.act && (frame?.step || 1) <= 1
+      if (quick) body.chat_template_kwargs.enable_thinking = false
       let used = await measurePrompt(body.messages)
       // Close to the end of the room, old pictures are the first to go. They have been looked at.
       if (images.count && used + 1280 > capacity) {
@@ -1251,7 +1256,7 @@ class Bridge {
       const isMidToolStep = mode === 'work' && body.messages.at(-1)?.role === 'tool' && !!body.tools?.length
       const adaptedThink = baseThink && isMidToolStep ? Math.max(256, Math.floor(baseThink * 0.65)) : baseThink
       body.reasoning_budget_tokens =
-        lookup || mode === 'internal' ? 0 : Math.min(adaptedThink, Math.floor(cap * 0.5), o.thought ?? Infinity)
+        lookup || mode === 'internal' || !body.chat_template_kwargs.enable_thinking ? 0 : Math.min(adaptedThink, Math.floor(cap * 0.5), o.thought ?? Infinity)
       body.temperature =
         focused ||
         (reviewing && evidence) ||
@@ -1277,6 +1282,8 @@ class Bridge {
       const sent = mode === 'work' ? { ...body, messages: require('./script-change.cjs').view(require('./plain-results.cjs').view(projects.steady(projects.settle(require('./final-check.cjs').explain(feedback.forModel(body.messages, activeFolder, liveTurn), liveTurn)), liveTurn), activeFolder), this.small) } : body
       if (mode === 'work' && !lookup && !compress) sent.messages = require('./ask-order.cjs').order(sent.messages)
       if (mode === 'work' && !lookup && !compress) await require('./asked-enough.cjs').stop(eng, sent, body.messages, stepQuestion, signal, activeFolder).catch(() => {})
+      // The answer ends with its words then: neither the model nor a check of the app goes on with a tool.
+      const onlyWords = quick && mode === 'work' && liveTurn.onlyWords && body.tool_choice !== 'required' && (await require('./asked-enough.cjs').onlyWords(eng, sent, signal).catch(() => false))
       if (!eng.ownTemplate) sent.messages = require('./added.cjs').fold(sent.messages)
       if (mode === 'work' && !lookup && session && sent.messages[0]?.role === 'system' && body.tools?.length) {
         this.heads.delete(session)
@@ -1289,7 +1296,7 @@ class Bridge {
             Object.assign(sent, { messages: liveTurn.greeting, tools: undefined, tool_choice: undefined, parallel_tool_calls: undefined, reasoning_budget_tokens: 0, chat_template_kwargs: { enable_thinking: false } })
             this.ahead.again()
           } else {
-            const head = { ctx: eng.state.ctx, system: sent.messages[0], tools: body.tools, think: body.chat_template_kwargs }
+            const head = { ctx: eng.state.ctx, system: sent.messages[0], tools: body.tools, think: body.chat_template_kwargs, first: ahead.first(sent.messages) }
             ahead.keep(this.home, head)
             // The chat before it is over for now, so nothing calls it back.
             eng.keep?.clear()
@@ -1396,6 +1403,7 @@ class Bridge {
           codeExecGuard:
             mode === 'work' &&
             !lookup &&
+            !onlyWords &&
             body.tools?.some((t) => ['run_python', 'write', 'edit'].includes(t.function?.name))
               ? async (proseText) => {
                   const page = !liveTurn?.pageSaved && current() && activeFolder && harnessIntel.shownPage(stepQuestion, proseText, body.tools, (f) => require('node:fs').existsSync(require('node:path').join(activeFolder, f)))

@@ -154,7 +154,7 @@ function named(ask) {
   const words = (front.match(/[\p{L}\p{N}]+/gu) || []).filter((w) => !PLAIN.test(w)).length
   return words > 1 || (words === 1 && /\S\s*(?:,|;|\band\b|\bbut\b)/i.test(front))
 }
-const LIMIT = -0.28
+const LIMIT = -0.5
 // A script opens an attached file by its plain name: the app puts in where the copy lies, see typed-names.cjs.
 const table = (tables, folder) => `What is attached ${tables.every((t) => t.among) ? 'holds a table' : 'is a table'}. ` + 'Do not count, add up or compare its rows yourself, not even in your thoughts. Work it out with one run_python script first. It may open these by the names given here:\n' +
   require('./table-copy.cjs').about(tables, require('./long-request.cjs').keepAs, (n) => !fs.existsSync(path.join(folder || '.', n))) +
@@ -181,27 +181,54 @@ function opens(ask, unread, names, folder) {
   if (!/\.(?:txt|md|log|html?|xml|ya?ml|ini|toml)$/i.test(file)) return
   try { return fs.statSync(file).size <= 24000 ? unread[0] : undefined } catch {}
 }
-// How sure the model is, read from its own word probabilities in a short answer without its rules and tools.
-// Known facts come out near 0, invented ones clearly lower. Returns undefined when it could not be measured.
+// How sure the model is, read from its own word probabilities in one short sentence without its rules and tools. Known facts come out near 0, invented
+// ones clearly lower. Returns undefined when it could not be measured.
+// Only the words count that the question, or the answer before it, does not hold already, each with all of its pieces. A model writes "The mayor of
+// Dayton, Ohio in 1974 was" without any doubt, and only the name behind it is made up.
+// Tried on 2026-12-30 with the model of the setup and 140 questions, half of them about things that are made up or hardly known. With two sentences and the
+// mean of all their pieces, 8 of 71 known facts were looked up for nothing, and 12 of 69 wrong answers were not noticed. Now it is 4 and 2, and the model
+// writes 17 pieces instead of 42.
+const folded = (w) => letters(w).replace(/[^\p{L}\p{N}]+/gu, '')
+function sureness(ask, list) {
+  const words = [], mean = (l) => l.reduce((a, b) => a + b, 0) / l.length, asked = new Set(ask.split(/\s+/).map(folded))
+  for (const { token = '', logprob } of list) {
+    if (words.length && !/^\s|^[^\p{L}\p{N}]*$/u.test(token)) { words.at(-1).text += token; words.at(-1).sum += Math.max(logprob, -6) }
+    else words.push({ text: token, sum: Math.max(logprob, -6) })
+  }
+  const told = words.filter((w) => folded(w.text) && !asked.has(folded(w.text)))
+  return mean((told.length ? told : words).map((w) => w.sum))
+}
+// What it does not know, it takes for something that does not exist: it was sure that there is no command "git maintenance". So a denial is no knowledge.
+const DENIED = /\b(?:do|does|did)(?: not|n['’]t) exist\b|\bnever existed\b|\bthere (?:is|was|are|were)(?: no|n['’]t (?:an?|any)) (?:[`"“*]|(?:[\w-]+ ){0,4}(?:such|named|called|titled|known|record|evidence)\b)|\b(?:is|are|was|were)(?: not|n['’]t) (?:an? (?:[\w-]+ )?)?(?:real|recogni[sz]ed|known|standard|built-in|valid|official|established)\b|\b(?:do|does)(?: not|n['’]t) have (?:an?|any) (?:[`"“*]|(?:[\w-]+ ){0,2}(?:function|method|command|property|feature|option)\b)/i
 async function certainty(engine, ask, before, signal) {
   const speed = engine.truthSpeed || 60
   const reply = await engine.json('/v1/chat/completions', {
     model: 'FinalCommand', stream: false, temperature: 0, logprobs: true, top_logprobs: 1, cache_prompt: true,
     // About one second at most, also on a slow computer.
     max_tokens: Math.max(16, Math.min(48, Math.round(speed))),
-    messages: [{ role: 'system', content: 'Answer with the plain facts in one or two sentences.' }, ...before, { role: 'user', content: ask.trim() }],
+    messages: [{ role: 'system', content: 'Answer with the plain fact in one short sentence.' }, ...before, { role: 'user', content: ask.trim() }],
     chat_template_kwargs: { enable_thinking: false }, reasoning_budget_tokens: 0,
   }, AbortSignal.any([signal, AbortSignal.timeout(6000)]))
   const seen = reply?.timings?.predicted_per_second
   if (seen > 0) engine.truthSpeed = seen
-  const list = (reply?.choices?.[0]?.logprobs?.content || []).map((x) => Math.max(x.logprob, -6))
-  return list.length < 3 ? undefined : list.reduce((a, b) => a + b, 0) / list.length
+  const list = reply?.choices?.[0]?.logprobs?.content || []
+  if (list.length < 2) return
+  const sure = sureness([...before.map((m) => m.content), ask].join(' '), list)
+  return DENIED.test(reply.choices[0].message?.content || '') ? Math.min(sure, 2 * LIMIT) : sure
 }
+
+// A question about the past has one answer for good, so it is only looked up where the model is not sure of it.
+const past = (ask) => factual(ask) && /\b(?:was|were|did|had)\b/i.test(ask) && !/\b(?:last|latest|recent|current|this)\b/i.test(ask)
+// Somebody who talks waits in silence, so both questions about a request are asked while the pause behind it is still running. The second one only
+// where it will be asked: about a fact that stands on its own and needs no look.
+const soon = (engine, ask) => require('./need.cjs').soon(engine, ask, (kind, signal) => ((!kind || (kind === 'web' && past(ask))) && ask.length < 1200 && factual(ask) && !BACK.test(ask) && !lookup.chained(ask) ? certainty(engine, ask, [], signal) : undefined))
 
 const note = (s) => ({ role: 'user', content: '<system-reminder>' + s + '</system-reminder>' })
 const PAGE = 'This request is about a page that is open in web_browser. Do everything on it with web_browser: click, type and choose with the numbers in square brackets, and open lists or further pages until you have seen all of it. After each step, read what the page says now. Report only what it really shows. If something does not work, look at action "errors", and at action "size" for phones. Only the person types passwords and codes: if a sign-in is needed, say so.'
 const CHECKED = 'web_browser has tried out the page of this request. Explain each fault it found: the cause, and the exact line that fixes it. Look further with web_browser if something the person named is not covered. If the source of the page is in the project, read it before you change it. Otherwise give only the lines to change. Never write out a page or a file that you have not seen.'
 const LOOK = 'This request needs a look or an action outside this chat. Start with the tool that fits it. Say only what the results show, never a value from your own mind.'
+// Without it the model wrote "I cannot reset your router", asked which one it is, or looked for a tool. Told that no tool reaches the device, it said that it cannot do it.
+const ELSEWHERE = 'No tool is needed, and nothing has to be asked first. Tell the person the usual steps on the device itself: which buttons to press or which settings to open, in a way that fits most makes.'
 const PC = 'This asks what this computer has or how it stands right now. You cannot know that, and any number from your own mind is wrong. Look at the computer first, with this_pc if you have it, otherwise with a command. Then give the values exactly as the result shows them, and only those that were asked for. If it does not show them, say so and give no estimate.'
 // "What is my name and what do I do for work?" is about the person as long as nothing else is asked. "Where do I live and what is the weather there?",
 // "what is my IP address" and a riddle that ends with "Who am I?" are something else.
@@ -210,6 +237,8 @@ const AROUND = /\b(?:hey|hi|hello|ok|okay|so|and|then|please|pls|again|now|right
 // A locked or damaged memory file must never stop an answer.
 const aboutThem = (turn) => { try { return turn.aboutMe?.() || '' } catch { return '' } }
 const personal = (ask) => { const rest = ask.replace(SELF, ' '); return rest !== ask && !/\b(?:work|job)\b[^?]*\b(?:today|this|week|now)\b/i.test(ask) && /\b(?:who|what|where|how|which|know|remember|recall|tell|say)/i.test(ask) && !/[\p{L}\d]/u.test(rest.replace(AROUND, ' ')) }
+// Nothing to look at, to make or to work out: the model can say it at once.
+const atOnce = (ask) => { const n = require('./need.cjs'), calc = require('./worked-out.cjs'); return n.question(ask) && !n.works(ask) && !personal(ask) && !calc.needed(ask) && !calc.puzzle(ask) && !lookup.problem(ask) && !lookup.riddle(ask) }
 // "Read q4.csv and tell me the top rep and the exact total payout": a small model then says only the payout of the top rep. "The top 5 and total sales",
 // "the best paid one and the total paid to him" and "total per month" mean something else.
 const BOTH = /(?:^|(?<!\w)(?:the|me|which|who|whose|what|name|find|show|is|and) )(?:top|best|highest|largest|biggest|leading|lowest|smallest|worst)(?:[ -](?!(?:\d+|two|three|four|five|six|seven|eight|nine|ten|few|and)\b)[a-z]+){1,4}(?: (?:in|from|of) [\w./\\-]+)?,? and (?:the )?(?:(?:exact|overall|grand|combined|full) )*total\b(?! (?:row|column|line|cell|header)s?\b)(?!(?:(?!,|;| and )[^?!\n])*\b(?:per|by|each|every|they|them|he|him|she|it|their|his|her|its|whose|(?:(?:of|for|to|by|from|with) (?:that|this|the same)|this) (?!file|sheet|table|list|workbook|week|month|quarter|year)\w+)\b)/i
@@ -297,7 +326,7 @@ async function typedName(messages, start, ask, pieces) {
 }
 // A name that the model has to spell in pieces is one it has hardly ever read. It then has to be much surer
 // of itself, because made-up things sound right to it too.
-const RARE_LIMIT = -0.12
+const RARE_LIMIT = -0.25
 async function rareName(ask, pieces) {
   for (const w of missingWords(ask, '')) {
     const word = /^[\p{Lu}\d]+$/u.test(w) ? w.toLowerCase() : w
@@ -422,6 +451,8 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     const clock = !total && require('./clock.cjs').answer(ask)
     const lists = !total && !clock && mode === 'work' && ask.length < 2000 && folder && tools.has('run_python') ? require('./payment-list.cjs') : null, paid = lists?.first(ask, lists.named(ask, folder).map((file) => ({ file, as: path.relative(folder, file) })))
     const exact = !total && !clock && !paid ? await require('./quantitative.cjs').settled(ask, signal) : ''
+    // What the app or the model knows at once. Somebody who talks is not kept waiting with a thought about it.
+    turn.known = !paid && !!(clock || exact || total) && require('./need.cjs').question(ask)
     if (paid) turn.truth = paid
     else if (clock) turn.truth = { note: clock }
     else if (exact) turn.truth = { note: `The app calculated this exactly: ${exact}. Give this result, rounded as usual. Do not calculate it yourself.` }
@@ -543,21 +574,23 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     // Asked before the model sorts the message: it took such a question for one about the world. A file that only sounds like it is not opened instead.
     const told = (!turn.truth || turn.truth.open) && mode === 'work' && tools.size && (await mentioned(ask, folder, signal))
     if (told) turn.truth = { act: !lookup.showed(before), home: true, note: told }
-    let need = ''
+    let need = '', sorted
     if (!turn.truth && mode === 'work' && tools.size && cheapest && ask.length < 1200) {
       const alone = !before.some((m) => m.role === 'assistant')
-      need = alone && require('./need.cjs').greeting(ask) ? 'talk' : await require('./need.cjs').sort(engine, ask, signal).catch(() => { signal.throwIfAborted() })
+      need = alone && require('./need.cjs').greeting(ask) ? 'talk' : await require('./need.cjs').sort(engine, ask, signal, (p) => { sorted = p }).catch(() => { signal.throwIfAborted() })
+      turn.known = need === 'talk' || (sorted?.K > 0.5 && sorted.L < 0.1 && atOnce(ask))
       // Later in a chat the answer can already stand above, and "ok" can be a go ahead. A look that failed has shown nothing.
       const fresh = !lookup.showed(before)
       // "Yorick doesn't have hooks": the answer before came from the model's own mind, so another one from there is no better.
       const doubted = web && need !== 'look' && lookup.doubted(ask, before)
+      if (doubted) turn.known = false
       // "Wait, double check the minimum bandwidth": then the search is for what the message names.
       const point = doubted && lookup.checks(ask, before)
       if (doubted && ((await require('./need.cjs').sort(engine, doubted, signal).catch(() => { signal.throwIfAborted() })) === 'web' || factual(doubted))) turn.truth = await outside(lookup.AGAIN + JSON.stringify(doubted) + (point ? lookup.POINT + JSON.stringify(point) + '. Search for exactly that.' : ''))
-      // A question about the past has one answer for good, so it is only looked up where the model is not sure of it.
       // Two generations side by side, such as "USB4 vs Thunderbolt 4 specs", are looked up also where the model sorted them as known.
-      else if ((need === 'web' || (!need && lookup.specs(ask) && factual(ask))) && web && !lookup.story(ask) && !(factual(ask) && /\b(?:was|were|did|had)\b/i.test(ask) && !/\b(?:last|latest|recent|current|this)\b/i.test(ask)) && !lookup.covered(ask, before, missingWords)) turn.truth = await outside(lookup.chained(ask) ? lookup.CHAIN : lookup.WEB)
+      else if ((need === 'web' || (!need && lookup.specs(ask) && factual(ask))) && web && !lookup.story(ask) && !past(ask) && !lookup.covered(ask, before, missingWords)) turn.truth = await outside(lookup.chained(ask) ? lookup.CHAIN : lookup.WEB)
       else if (need === 'look' && fresh) turn.truth = { act: true, note: LOOK, home: !!inner(ask) }
+      if (!turn.truth && !need && require('./need.cjs').elsewhere(ask)) turn.truth = { note: ELSEWHERE }
       if (need === 'talk' && alone) {
         turn.truth = { note: TALK }
         // A slow PC answers this without its long list of tools.
@@ -567,6 +600,7 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     // All of it stands in the question, and the steps are not plain ones.
     if (!turn.truth && !need && mode === 'work' && tools.size && cheapest && !ask.match(FILE) && !require('./read-ahead.cjs').slow(engine) && (lookup.problem(ask) || calc.puzzle(ask))) {
       const said = await calc.think(engine, ask, level, signal).catch(() => { signal.throwIfAborted() })
+      if (said) turn.known = true
       if (said) turn.truth = { worked: true, note: 'You have already thought this question through, with this result:\n' + said + '\nAnswer with this result now, in the language of the person: the result first, then the few steps that lead to it. Do not work it out in another way.' }
     }
     // Several facts in a row: the model writes a fluent answer and sounds sure of it, also where one link of the chain is made up.
@@ -580,9 +614,11 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
       const cheap = (engine.state?.cacheRam ?? 4096) > 0 || used < 6000
       if (cheap && (!back || context.length || named(ask))) {
         const at = Date.now()
-        const sure = await certainty(engine, ask, context, signal).catch(() => { signal.throwIfAborted() })
+        const told = context.length ? undefined : await require('./need.cjs').early(engine, ask)?.more
+        const sure = told ?? (await certainty(engine, ask, context, signal).catch(() => { signal.throwIfAborted() }))
         const rare = sure !== undefined && sure >= LIMIT && sure < RARE_LIMIT && (await rareName(ask, pieces).catch(() => ''))
         turn.sure = { value: sure, ms: Date.now() - at, ...(rare ? { rare } : {}) }
+        if (sure >= LIMIT && !rare && atOnce(ask)) turn.known = true
         if (sure !== undefined && (sure < LIMIT || rare)) {
           const web = tools.has('research_web'), own = mode === 'work' && tools.size && (await ownName(ask, folder, signal)), mine = !own && mode === 'work' && tools.size ? inner(ask) : ''
           turn.truth = {
@@ -596,6 +632,8 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
         }
       }
     }
+    // Then words are all that is wanted, and a spoken answer ends with them. "Does it work now?" leans on the chat and can still need a look.
+    turn.onlyWords = !!turn.known && (require('./need.cjs').greeting(ask) || (require('./need.cjs').question(ask) && (!BACK.test(ask) || !before.some((m) => m.role === 'assistant'))))
   }
   // The person may want nothing about this on the web. That is only asked where the app itself is about to demand a search, and where one more question
   // costs the engine a lot, only with a word in the message that speaks of it.
@@ -645,4 +683,4 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
   // After a summary the chat holds no step of this request any more, but the look was taken. Insisting on it again opened the same file 13 times.
   if ((first && !turn.looked && turn.truth.act && tools.size) || stranded || listed || (opened && tools.has('research_web'))) body.tool_choice = 'required'
 }
-module.exports = { onward, missingWords, nameCheck, sum, factual, certainty, prepare, LIMIT }
+module.exports = { onward, missingWords, nameCheck, sum, factual, certainty, sureness, prepare, soon, LIMIT }

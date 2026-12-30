@@ -8,13 +8,24 @@ const session = note('The following information describes your current session:\
 test('The request comes after the general notes and before its own', () => {
   const ask = user([{ type: 'text', text: '<system-reminder>\nActive project: "A".\n</system-reminder>' }, { type: 'text', text: 'git status' }])
   const system = { role: 'system', content: 's' }, answer = { role: 'assistant', content: 'a' }
-  assert.deepEqual(order([system, ask, hint, session, clock]), [system, session, clock, ask, hint])
+  // The time is different in every chat, and the engine goes back to the start of the last message only. So the first request of a chat holds the time.
+  const timed = user([{ type: 'text', text: clock.content + '\n' }, ...ask.content])
+  assert.deepEqual(order([system, ask, hint, session, clock]), [system, session, timed, hint])
+  assert.deepEqual(order([system, ask, session, clock]).at(-1), timed)
+  assert.deepEqual(order([system, ask, session, clock, answer, user('and now?')]).slice(0, 3), [system, session, timed], 'the next turn begins with the same words')
   assert.deepEqual(order([system, ask, session, answer, user('and now?'), clock]), [system, session, ask, answer, clock, user('and now?')])
   const long = user('x'.repeat(5000)), added = user('<added-by-person>also this</added-by-person>')
   assert.deepEqual(order([long, session]), [long, session])
   assert.deepEqual(order([ask, added, session]), [ask, added, session])
   assert.deepEqual(order([user('one'), user('two'), clock]), [user('one'), clock, user('two')])
-  assert.equal(order([system, ask, hint, session, clock]).length, 5)
+})
+test('What the model has read stays as it is when the time is told again ten minutes later', () => {
+  const ask = user([{ type: 'text', text: '<system-reminder>\nActive project: "A".\n</system-reminder>' }, { type: 'text', text: 'git status' }])
+  const later = note('Time sampled while preparing turn 2, step 1: later'), answer = { role: 'assistant', content: 'a' }, chat = [{ role: 'system', content: 's' }, ask, session, clock]
+  const send = (messages, question) => { const body = { messages: structuredClone(messages), tools: [{ function: { name: 'read' } }] }; require('../app/prompt-budget.cjs').fit(body, {}, { question }, 'work'); return order(body.messages) }
+  const one = send(chat, 'git status'), two = send([...chat, answer, user('and now?'), later], 'and now?')
+  assert.deepEqual(two.slice(0, one.length), one)
+  assert.deepEqual(two.slice(one.length), [answer, later, user('and now?')])
 })
 const engine = (letters, wait) => ({ asked: 0, json(_route, body, signal) {
   this.asked++
@@ -22,7 +33,7 @@ const engine = (letters, wait) => ({ asked: 0, json(_route, body, signal) {
   if (wait) return new Promise((_, fail) => signal.addEventListener('abort', () => fail(signal.reason)))
   return Promise.resolve({ choices: [{ logprobs: { content: [{ top_logprobs: Object.entries(letters).map(([token, p]) => ({ token, logprob: Math.log(p) })) }] } }] })
 } })
-test('Only a clear answer sorts a message, and a slow computer is asked once', async () => {
+test('Only a clear answer sorts a message, and a slow computer is asked twice at most', async () => {
   assert.equal(await need.sort(engine({ L: 0.6, K: 0.3 }), 'x'), 'look')
   assert.equal(await need.sort(engine({ ' T': 0.4, T: 0.3, K: 0.2 }), 'x'), 'talk')
   assert.equal(await need.sort(engine({ K: 0.9 }), 'x'), '')
@@ -38,9 +49,69 @@ test('Only a clear answer sorts a message, and a slow computer is asked once', a
   // A timer that keeps the process alive while the limit runs.
   const alive = setInterval(() => {}, 100)
   assert.equal(await need.sort(slow, 'x'), '')
+  assert.ok(!slow.sortsSlowly, 'once can be bad luck: the engine may have been reading something else')
   assert.equal(await need.sort(slow, 'x'), '')
+  assert.equal(await need.sort(slow, 'x'), '')
+  assert.equal(slow.asked, 2)
+  // Late once, then in time, then late again: that is no slow computer. And what was asked early, in the pause behind spoken words, never counts.
+  const busy = Object.assign(engine({ L: 0.9 }), { readyAt: 1 }), quick = busy.json, late = slow.json
+  for (const json of [late, quick, late]) { busy.json = json; await need.sort(busy, 'x') }
+  assert.ok(!busy.sortsSlowly)
+  need.soon(busy, 'What did the scan find?'); await need.early(busy, 'What did the scan find?').told
+  busy.json = quick
+  assert.equal(await need.sort(busy, 'What did the scan find?'), 'look', 'asked again when it was late in the pause')
   clearInterval(alive)
-  assert.equal(slow.asked, 1)
+  // What stands behind the word is told as well: something the model knows is no reason to look, and no reason for a thought.
+  let told; assert.equal(await need.sort(engine({ K: 0.9, W: 0.1 }), 'x', undefined, (p) => { told = p }), ''); assert.ok(told.K > 0.8)
+})
+test('A spoken request is sorted in the pause behind its last word', async () => {
+  const e = Object.assign(engine({ L: 0.9 }), { readyAt: 7 })
+  need.soon(e, 'What did the scan find?')
+  need.soon(e, 'What did the  scan find? ')
+  assert.equal(await need.sort(e, ' What did the scan find?'), 'look')
+  assert.equal(e.asked, 1, 'asked once, and early')
+  assert.equal(await need.sort(e, 'Something else'), 'look')
+  assert.equal(e.asked, 2, 'other words are asked about on their own')
+  // The person went on speaking. The question about the first half is given up, so that the next one does not wait behind it.
+  const calls = [], waits = { readyAt: 7, json: (_route, _body, signal) => { calls.push(signal); return new Promise(() => {}) } }, given = async () => { await new Promise(setImmediate); return calls.map((c) => c.aborted) }
+  need.soon(waits, 'What did'); need.soon(waits, 'What did the scan find today?'); assert.deepEqual(await given(), [true, false])
+  void need.sort(waits, 'Never mind that'); assert.deepEqual(await given(), [true, true, false])
+  e.readyAt = 8
+  await need.sort(e, 'What did the scan find?')
+  assert.equal(e.asked, 3, 'another model says it for itself')
+  // Whether the model is sure of a fact is asked there too, but only for a question that needs no look and that stands on its own.
+  for (const [ask, letters, want] of [['How tall is Mount Everest?', { K: 0.9 }, 'kind,sure'], ['How tall is he?', { K: 0.9 }, 'kind'], ['How tall is Mount Everest?', { W: 0.9 }, 'kind'], ['When did the Titanic sink?', { W: 0.9 }, 'kind,sure'], ['Rename my photos.', { K: 0.9 }, 'kind']]) {
+    const x = engine(letters), kind = x.json.bind(x), list = []
+    x.json = async (route, body, signal) => { list.push(body.max_tokens > 1 ? 'sure' : 'kind'); return body.max_tokens > 1 ? { choices: [{ logprobs: { content: [-0.1, -0.2, -0.3].map((logprob) => ({ logprob })) } }] } : kind(route, body, signal) }
+    require('../app/truth.cjs').soon(x, ask); await need.sort(x, ask)
+    const sure = await need.early(x, ask).more
+    assert.equal(list.join(), want, ask); assert.equal(sure === undefined, want === 'kind')
+    need.drop(); assert.equal(need.early(x, ask), undefined, 'and then it is forgotten')
+  }
+  const broken = Object.assign(engine({}), { readyAt: 9, json: async () => { throw Error('gone') } })
+  need.soon(broken, 'y')
+  await assert.rejects(need.sort(broken, 'y'), /gone/, 'a failure in the pause is no answer')
+})
+test('Only a question gets its answer at once: something to make, to look up or to open keeps its thought', () => {
+  // Every one of the second list was sorted as knowledge by the model of the setup.
+  for (const s of ['How do I fold a fitted sheet?', 'Okay, and how do I cook asparagus?', 'Can you explain how a black hole forms?', 'Give me a name for my new cafe.', 'Tell me a joke about cats.', 'Can dogs eat chocolate?', 'How do I ask my boss for a raise?', 'What happens when I crack my knuckles?', 'Calculate 18 percent of 240.', 'So, what’s a hard link?', 'Is it better to rent or to buy a house?']) assert.ok(need.question(s), s)
+  for (const s of ['Make a presentation about volcanoes.', 'Can you make me a presentation about Rome?', 'Fix the typos in my essay.', 'Translate my letter into Spanish.', 'Look up how to fold a fitted sheet.', 'Search for a good pancake recipe.', 'Draw a picture of a cat.', 'Give me a picture of a dragon.', 'Could you write that down for me?', 'What is a mortgage and can you put that in a document?', 'What is my name?', 'What did I ask you last week?', 'What does the letter say?', 'How do I fix this error?']) assert.ok(!need.question(s), s)
+})
+test('How something is done on a phone, a television or a router is knowledge, because nothing here can see them', async () => {
+  // The model of the setup sorted each of these as something on this PC, the last one with 0.96.
+  for (const s of ['How do I reset my router?', 'How can I back up my phone?', 'How do I restart my smart TV?', 'So how do I recover a deleted photo on my iPhone?', 'How do I turn off my iPad?']) {
+    let told
+    assert.equal(await need.sort(engine({ L: 0.9, K: 0.1 }), s, undefined, (p) => { told = p }), '', s)
+    assert.ok(told.K > 0.99 && !told.L, s)
+  }
+  // Something on this PC or in its network is meant here, or may be.
+  for (const s of ['How do I update my graphics driver?', 'How do I turn off my microphone?', 'How do I move the photos of my phone to my computer?', 'How do I log in to my router?', 'How do I find the IP address of my router?', 'How do I connect my phone?', 'How do I print the letter from my phone?', 'Is my phone connected?', 'Restart my router.'])
+    assert.equal(await need.sort(engine({ L: 0.9, K: 0.1 }), s), 'look', s)
+  assert.equal(await need.sort(engine({ W: 0.9, K: 0.1 }), 'How do I unlock my phone abroad?'), 'web')
+})
+test('What has to be worked out keeps its thought', () => {
+  for (const s of ['If all bloops are razzies and all razzies are lazzies, are all bloops lazzies?', 'Which is bigger, 9.11 or 9.9?', 'What is heavier, a pound of feathers or a pound of gold?', 'Write a function that reverses a list.', 'How many weeks are in a year?', 'One holds apples, one holds pears, and two of the three labels are wrong.', 'x'.repeat(300)]) assert.ok(need.works(s), s)
+  for (const s of ['How does a mortgage work?', 'Should I lease or buy a car?', 'What should I do if I burn my hand?', 'How long do I boil an egg?', 'Tell me a joke about cats.', 'What is the difference between a Roth IRA and a traditional IRA?', 'Translate good night into Greek.']) assert.ok(!need.works(s), s)
 })
 test('What the model asks for never becomes part of a command', () => {
   for (const s of Object.values(pc.SCRIPTS)) assert.doesNotMatch(s, /\bname\b.*\$\{|Invoke-|Set-|Remove-|Stop-|Start-|New-Item/)
@@ -51,7 +122,7 @@ test('Values are written in usual units', () => {
   const GB = 1024 ** 3
   const s = pc.overview({ name: 'PC', maker: 'Acme', model: 'Book', windows: 'Windows 11', build: '1.2', boot: '2026-01-01 08:00', up: 1571, zone: 'UTC', cpu: 'Chip', cores: 4, threads: 8, load: 7, total: 8 * 1024 ** 2, free: 2 * 1024 ** 2,
     gpus: [{ name: 'Card', driver: '1' }], drives: [{ id: 'C:', size: 100 * GB, free: 25 * GB, kind: 3 }, { id: 'E:', size: null }], battery: [{ left: 60, status: 1, minutes: 95 }] }, [])
-  for (const part of ['1 day 2 h 11 min', '8.0 GB in total, 2.0 GB free, 75% used', 'Drive C: 25.0 GB free of 100.0 GB, 75% used', 'Battery: 60%, on battery, about 1 h 35 min left', '4 cores, 8 threads']) assert.ok(s.includes(part), part + '\n' + s)
+  for (const part of ['1 day 2 h 11 min', '8.0 GB in total, 2.0 GB free, 75% used', 'Drive C: 25.0 GB free of 100.0 GB, 75% full', 'Battery: 60%, on battery, about 1 h 35 min left', '4 cores, 8 threads']) assert.ok(s.includes(part), part + '\n' + s)
   assert.ok(!s.includes('Drive E'))
 })
 test('The PC really answers, and it is right', { skip: process.platform !== 'win32' }, async () => {

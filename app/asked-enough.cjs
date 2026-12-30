@@ -43,9 +43,23 @@ async function first(engine, name, signal) {
   known.set(key, [...ids])
   return [...ids]
 }
+const forbid = (body, ids) => { if (ids.length) body.logit_bias = [...(Array.isArray(body.logit_bias) ? body.logit_bias : []), ...ids.map((id) => [id, false])] }
 async function stop(engine, body, messages, ask, signal, folder) {
   const full = whole(messages, ask), names = [...(full || settled(messages) || unseen(messages, ask, folder) ? [NAME] : []), ...(full ? ['glob', 'grep', 'read'] : [])].filter((n) => body.tools?.some((t) => t.function?.name === n))
   const ids = [...new Set((await Promise.all(names.map((n) => first(engine, n, signal)))).flat())]
-  if (ids.length) body.logit_bias = [...(Array.isArray(body.logit_bias) ? body.logit_bias : []), ...ids.map((id) => [id, false])]
+  forbid(body, ids)
 }
-module.exports = { stop, settled, whole, unseen }
+// "What is compound interest?", asked aloud: behind its short answer the model of the setup went on with a script, a search or a guide that it saved, 7 times in
+// 46 such questions, and nobody had asked for that. So the sign that begins any call is forbidden there. True when the model at hand has such a sign: one that
+// it writes in one piece.
+const SIGNS = ['<tool_call>', '<|tool_call>', '<|tool_call|>', '[TOOL_CALLS]', '<|python_tag|>']
+async function onlyWords(engine, body, signal) {
+  const key = `${engine.state?.model || engine.url} any call`
+  if (!known.has(key)) {
+    const cut = await Promise.all(SIGNS.map((content) => engine.json('/tokenize', { content, add_special: false, parse_special: true }, signal)))
+    known.set(key, cut.flatMap((r) => (r?.tokens?.length === 1 ? [r.tokens[0]] : [])))
+  }
+  forbid(body, known.get(key))
+  return known.get(key).length > 0
+}
+module.exports = { stop, onlyWords, settled, whole, unseen }

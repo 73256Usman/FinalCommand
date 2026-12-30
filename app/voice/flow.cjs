@@ -7,14 +7,16 @@ const S = require('./spoken.cjs')
 // So many words are told at once. It is enough for the steps to jump start a car or to tie a bow tie. A first paragraph that is longer was no summary.
 const MOST = 100
 class Flow {
-  constructor({ most = MOST, all = false, rest = '' } = {}) { Object.assign(this, { most, all, rest, text: '', given: 0, words: 0, told: [], full: false, cut: false }) }
+  constructor({ most = MOST, all = false, rest = '' } = {}) { Object.assign(this, { most, all, rest, text: '', given: 0, words: 0, told: [], before: [], full: false, cut: false }) }
   // Gives the sentences that became whole with these words.
   push(more) { this.text += more; return this.take(false) }
   end() { return this.take(true) }
+  // These sentences were given out, and nobody will hear them.
+  unsaid(list) { this.told = this.told.filter((s) => !list.includes(s)) }
   // The next step of the same answer begins. What the one before had left is not told any more.
-  step() { this.text = ''; this.given = this.words = 0; this.told = []; this.full = this.cut = false }
+  step() { this.before.push(...this.told); this.text = ''; this.given = this.words = 0; this.told = []; this.full = this.cut = false }
   // All of it from its beginning, because the person asked for that.
-  anew() { Object.assign(this, { all: true, given: 0, words: 0, told: [] }) }
+  anew() { Object.assign(this, { all: true, given: 0, words: 0, told: [], before: [] }) }
   // Only up to the last place where a sentence or a line is over. A block of code that is still open is left alone.
   whole(end) {
     let t = this.text.replace(/<think>[\s\S]*?(?:<\/think>|$)/g, '')
@@ -38,14 +40,15 @@ class Flow {
       if (!this.all && this.words && S.idle(s)) continue
       if (!this.all && this.words && this.words + S.count(s) > this.most) {
         // It belongs to the summary as well, so nobody may think that this was all of it.
-        if (!this.cut && this.rest) out.push(this.rest)
+        if (!this.cut && this.rest) { out.push(this.rest); this.told.push(this.rest) }
         this.cut = this.full = true
         break
       }
       this.words += S.count(s)
-      out.push(s)
+      this.told.push(s)
+      // The model has answered, looks once more and writes the same answer again. That sentence was heard already.
+      if (!S.repeats(s, this.before)) out.push(s)
     }
-    this.told.push(...out)
     return out
   }
 }

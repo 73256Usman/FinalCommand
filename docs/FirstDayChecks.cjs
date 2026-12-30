@@ -150,7 +150,7 @@ const me = require('../app/about-me.cjs')
   for (const t of ['hi', 'Hey there!', 'good morning', 'thanks a lot', "what's up", 'hola', '你好', 'how are you?']) check(greeting(t), t)
   for (const t of ['hi, delete the old logs', 'good morning routine for kids', 'test the login page', 'ok', 'thank you letter to my boss', 'hey what is 2+2', 'yo mama joke', '']) check(!greeting(t), t || 'nothing')
   // The start of every chat is read while nobody waits, and a message from the person comes first.
-  const { Ahead, keep, pick, slow: slowPc } = require('../app/read-ahead.cjs'), home = path.join(base, 'home'); fs.mkdirSync(home)
+  const { Ahead, keep, pick, first, slow: slowPc } = require('../app/read-ahead.cjs'), home = path.join(base, 'home'); fs.mkdirSync(home)
   const head = (n, ctx) => ({ ctx, system: { role: 'system', content: 'rules ' + n }, tools: [{ type: 'function', function: { name: 't' + n } }], think: { enable_thinking: true } })
   check(keep(home, head(1, 8192)) && !keep(home, head(1, 8192)) && keep(home, head(2, 50000)), 'Only something new is written')
   check(pick(home, 9000).system.content === 'rules 1' && pick(home, 40000).system.content === 'rules 2', 'The size that fits')
@@ -162,6 +162,8 @@ const me = require('../app/about-me.cjs')
   // Issue 168: while a tool runs the model looks idle, but the job goes on a moment later.
   b.turns = new Map([['s', {}]]); engine.last = Date.now(); check(!(await ahead.look()) && asked.length === 1, 'Not while a tool of a job runs'); engine.last = Date.now() - 7e5; check(!ahead.working(), 'A job that was given up long ago does not count'); b.turns.clear(); engine.last = Date.now()
   engine.waits = true; const half = ahead.look(); await later(5); ahead.pause(); check(!(await half), 'Interrupted'); engine.waits = false
+  // Somebody who talks is asked about in the pause behind the words, a moment before the request comes.
+  ahead.pause(3000); check(!(await ahead.look()) && asked.length === 2, 'It rests while a request may follow'); ahead.pause()
   check((await ahead.look()) && asked.length === 3, 'It goes on afterwards'); engine.readyAt = 2; check(await ahead.look(), 'After a new start of the engine')
   engine.keep = { dropped: true }; const were = asked.length; check((await ahead.look()) && !(await ahead.look()) && asked.length === were + 1, 'Once more after a long chat that the engine had to drop')
   // What is the same in every chat is read on its own first. Then a chat with other rights starts from there.
@@ -175,6 +177,14 @@ const me = require('../app/about-me.cjs')
   check((await now4({ ...rules('Ask.'), tools: [] })) === 'You help.' && !(await now4({ ...rules('Auto.'), tools: [] })), 'Other tools need it once')
   ahead.last = ''; check((await now4({ ...rules('Auto.'), tools: [] })) === 'You help.', 'Also after a chat that was read from its first word')
   engine.state.ctx = 900000; engine.readyAt = 3; check(!(await ahead.look()), 'Nothing that fits')
+  // The note about the session stands behind the rules and is the same in the next chat. Who talks to the app gets it read ahead too.
+  const info = { role: 'user', content: '<system-reminder>\nThe following information describes your current session:\nx' }, whole = { ...rules('Ask.'), first: first([rules('Ask.').system, info, { role: 'user', content: 'Hi' }]) }
+  check(whole.first.content === info.content && !first([info, { role: 'user', content: 'Hi' }]) && !first([info]), 'Only that note is taken for it')
+  // The harness sends it as a list of parts.
+  { const parts = [{ type: 'text', text: info.content }]; check(first([rules('Ask.').system, { role: 'user', content: parts }]).content === parts, 'Also as a list of parts') }
+  engine.state.ctx = 8192; engine.readyAt = 4; check(keep(home, whole) && !keep(home, whole) && !keep(home, rules('Ask.')) && (await ahead.look()) && said().length === 1, 'A fast PC reads only the common part')
+  b.listens = () => true; engine.readyAt = 5; await ahead.look()
+  check(asked.length === 2 && asked[0].messages.length === 2 && asked[1].messages[1].content === info.content && asked[1].messages.length === 3, 'With the voice on, everything up to the first request'); said()
   check(slowPc({ state: { backend: 'cpu' } }) && slowPc({ sortsSlowly: true }) && !slowPc({ state: { backend: 'cuda' } }), 'What a slow PC is')
   for (const x of JSON.parse(read('app', 'opening.json'))) check(x.tools.length > 3 && !/[A-Z]:\\+Users|\/home\/|@[a-z]+\.com/i.test(JSON.stringify(x)), 'The shipped start holds nothing of a person')
   // It only saves time while it is word for word what the app sends. After a change of a tool, a new one has to be shipped.
@@ -290,7 +300,7 @@ const me = require('../app/about-me.cjs')
     check(rows.map((r) => (r.has.has('data-fc-said') ? 'x' : '-')).join('') === '--x-x---', 'Answers that say the same again are hidden, news stays: ' + rows.map((r) => [...r.has].length)) }
   // The chat page has no codes for programmers either.
   const cards = fs.readFileSync(path.join(__dirname, '../runtime/harness/node_modules/@deepseek-ai/dsh-client-ui-primitives/lib/client.js'), 'utf8')
-  const pagePlain = new Function(cards.slice(cards.indexOf('const fcPlain='), cards.indexOf('exports.fcIcon=')) + 'return fcPlain')()
+  const pagePlain = new Function(cards.slice(cards.indexOf('const fcPlain='), cards.indexOf('const FC_SEEN=')) + 'return fcPlain')()
   check(/^The drive is full/.test(pagePlain('session/workspace-attach-failed: session "x": Error: ENOSPC: no space left on device, write')) && pagePlain('The model stopped. Send it again.') === 'The model stopped. Send it again.', 'A full drive is said in plain words on the page')
   // Finished work stays as it is.
   const { enough } = require('../app/enough.cjs'), page = (more = '') => [U('make a page'), { role: 'assistant', content: '', tool_calls: [] }, T('Running at http://localhost:4310/.\n\nWhat the check found:\n- No errors while loading.\n- Button "Add": works, the page changed' + more + '\n- On a phone: Nothing is wider than the screen.')]

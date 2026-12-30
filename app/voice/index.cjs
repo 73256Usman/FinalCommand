@@ -10,6 +10,8 @@ const MAIN = 'natural', LIGHT = 'Hugh', REST = 600000
 const SILENT = 3500, SOON = 1200, EARLY = 4000, LEFT = 700, HOLD = 900, SPARE = 1200, PAUSE = 2500, THOUGHT = 48
 // Steps that only look at something. They can be stopped and done again. After any other step something may have changed already.
 const LOOKS = /^(?:read|read_image|read_document|inspect_table|glob|grep|repo_map|this_pc|research_web|web_search|web_fetch|check_python|todo_write|more_tools|ask_user_question|list_\w+)$/
+// A look into the web takes seconds. Who waits for one hears at once that the work goes on.
+const FAR = /^(?:research_web|web_search|web_fetch|browser\w*)$/
 // How near two voices are, from -1 to 1. The same person comes to 0.25 in 98 of 100 short sentences, somebody else in 5 to 8 (docs/voice/README.md).
 const alike = (a, b) => { let d = 0, p = 0, q = 0; for (let i = 0; i < a.length; i++) { d += a[i] * b[i]; p += a[i] * a[i]; q += b[i] * b[i] } return d / Math.sqrt(p * q || 1) }
 const SAME = 0.25
@@ -24,9 +26,9 @@ function slower(pcm, rate) {
 class Voice {
   // options: the settings of the app. page: opens the hidden page that has the microphone and the speaker.
   // put: writes a request into the open chat and sends it. halt: ends what a chat is writing. answer: the last answer of a chat. ask: one short question to the model.
-  // record: gets the times of each talk, see diary.cjs.
-  constructor({ root, dir, temp, node, python, engine, options, page, put, halt = () => {}, answer, ask, record = () => {}, save = () => {}, tell = () => {}, note = () => {}, slip = () => {}, card = () => true, parts, rest = REST }) {
-    Object.assign(this, { root, dir, temp, node, python, engine, options, page, put, halt, answer, ask, save, tell, note, slip, card, rest })
+  // record: gets the times of each talk, see diary.cjs. soon: gets the words that are most likely the whole request, a moment before they are sent.
+  constructor({ root, dir, temp, node, python, engine, options, page, put, halt = () => {}, answer, ask, soon = () => {}, record = () => {}, save = () => {}, tell = () => {}, note = () => {}, slip = () => {}, card = () => true, parts, rest = REST }) {
+    Object.assign(this, { root, dir, temp, node, python, engine, options, page, put, halt, answer, ask, soon, save, tell, note, slip, card, rest })
     this.parts = parts || new Parts(dir, { python })
     this.big = new CardVoice({ app: root, files: this.parts.at('main'), tell: () => this.show() })
     this.phase = 'idle'
@@ -500,6 +502,7 @@ class Voice {
       this.reveal(text)
       const over = await tone, after = speech.patience(text, over, why === 'again' && !this.sure[0])
       this.tellEar({ ends: part, after })
+      if (text && after < 1.5) this.soon(why === 'again' ? speech.onward(text) : text)
       this.diary.add('pauses', { at: Math.round((length / 16000) * 10) / 10, words: speech.count(text), ...(over !== undefined && { over: Math.round(over * 100) / 100 }), wait: after, took: Date.now() - began, level })
       // A long request is not written again and again from its beginning. It is only divided where a sentence ends.
       if (sound.length > (/[.!?]$/.test(text) ? 10 : 25) * 32000) { this.sure = [...this.sure.slice(0, cuts + 1), text]; this.tellEar({ cut: part }) }
@@ -649,7 +652,7 @@ class Voice {
     if (l.dead) return
     if (x.text) { this.diary.mark('word'); l.first ??= Date.now(); l.out.push(...l.flow.push(x.text)) }
     // What stands before a tool is one sentence such as "Let me look". More of it is not worth telling.
-    else if (x.tool) { l.used = true; if (!LOOKS.test(x.tool)) l.tool = true; if (!l.called) { l.called = true; l.out.push(...l.flow.end()); l.out.splice(1) } }
+    else if (x.tool) { l.used = true; l.far ||= FAR.test(x.tool); if (!LOOKS.test(x.tool)) l.tool = true; if (!l.called) { l.called = true; l.out.push(...l.flow.end()); l.flow.unsaid(l.out.splice(1)) } }
     else if (x.end) { if (!l.called) l.out.push(...l.flow.end()); l.called = false }
     if (l.out.length) this.diary.mark('sentence')
     this.now?.wake?.()
@@ -659,14 +662,19 @@ class Voice {
   // After the first tool a thought of this many tokens is enough to see what comes next. With more room the model often wrote its whole answer
   // there, left the reply empty and had to be asked again.
   thought(sid) { return this.ready && this.live.get(sid)?.used ? THOUGHT : undefined }
-  // The model hears that these words were spoken, so that its first sentences can be told as they are.
+  // The model hears that these words were spoken, so that its first sentences can be told as they are. True when that is so for the last request.
   aloud(sid, messages) {
-    if (!this.on || !this.mine.size) return
+    if (!this.on || !this.mine.size) return false
+    let last = false
     for (const m of messages) {
       if (m.role !== 'user') continue
       const part = typeof m.content === 'string' ? m : (m.content || []).findLast((p) => p.type === 'text'), key = part === m ? 'content' : 'text'
-      if (part && this.mine.has(flat(part[key]))) part[key] += manner.aloud(this.options.voiceStyle, this.call, speech.wantsAll(part[key]))
+      if (!part) continue
+      const mine = this.mine.has(flat(part[key]))
+      if (mine || !/^\s*</.test(part[key])) last = mine
+      if (mine) part[key] += manner.aloud(this.options.voiceStyle, this.call, speech.wantsAll(part[key]))
     }
+    return last
   }
   // Tells an answer while it is still being written. What the person adds before the first word of it belongs to the request.
   story(sid, question) {
@@ -705,9 +713,11 @@ class Voice {
         continue
       }
       if (s.over) break
+      const l = this.live.get(s.sid)
+      if (s.said && !s.shown && l?.flow.full && speech.points(s.question, l.flow.text, l.flow.told.join(' '))) { s.list.push(s.shown = this.line('steps')); s.lines = true; continue }
       // Somebody who stands across the room cannot see that the work goes on. Once, after a while, it is said. When the answer is being written
       // already, its first sentence comes in a moment, and that one would have to wait behind it.
-      const left = Math.max(s.at + silent, (this.live.get(s.sid)?.first || 0) + PAUSE) - Date.now()
+      const left = l?.far ? 0 : Math.max(s.at + silent, (l?.first || 0) + PAUSE) - Date.now()
       if (left <= 0 && !s.said && !s.patient) { s.patient = true; const text = this.line('wait'); if (text) { s.list.push(text); s.lines = true }; continue }
       await new Promise((r) => { s.wake = r; this.later(r, s.said || s.patient ? 60000 : Math.max(20, left)) })
       if (!mine()) return
@@ -718,7 +728,7 @@ class Voice {
       // Nothing of the answer came along the way, so it is taken from the chat. Otherwise what was said may lack something that matters.
       const answer = (before && flow.text) || await this.answer(s.sid)
       if (!mine()) return
-      let text = before ? (flow.all ? '' : await this.lacking(s.question, answer, before, !!this.live.get(s.sid)?.used, flow.cut)) : await this.brief(s.question, answer)
+      let text = before ? (flow.all ? '' : await this.lacking(s.question, answer, `${before} ${s.shown || ''}`.trim(), !!this.live.get(s.sid)?.used, flow.cut)) : await this.brief(s.question, answer)
       if (!mine()) return
       // The summary was over long before the whole answer was written. Out of the silence, a sentence needs a word ahead of it.
       if (text && before && !/\bon your screen\b/.test(text) && Date.now() - (this.till || Infinity) > PAUSE) text = `${this.line('also')} ${text}`
