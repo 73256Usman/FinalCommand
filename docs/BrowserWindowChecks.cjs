@@ -138,6 +138,8 @@ const PAGES = {
   '/clinic': `<title>Clinic</title><p>We use cookies to keep you signed in.</p><script>document.write('<iframe width=500 height=200 src="http://forms.example:'+location.port+'/treatment?consent=1"></iframe>')</script>`,
   '/treatment': `<p>Consent to treatment. My personal data goes to the surgeon. This page needs cookies.</p><button onclick="fetch('/act',{method:'POST'})">Decline</button>`,
   '/account': `<title>Account</title><div style="position:fixed;bottom:0" id=k><p>We use cookies on this site.</p><button onclick="p.hidden=false;k.remove()">Privacy settings</button></div><div style="position:fixed;inset:0" id=p hidden><p>Privacy and cookies</p><label><input type=checkbox checked>Ask for a code when somebody signs in</label><label><input type=checkbox checked>Marketing</label><button onclick="fetch('/act',{method:'POST'})">Save settings</button></div>`,
+  // One that knows the arrow keys, one that only a mouse can move, and one of the browser itself.
+  '/sliders': `<title>Hotels</title><style>.t{position:relative;width:400px;height:6px;margin:30px;background:#ccc}.h{position:absolute;top:-9px;width:24px;height:24px;background:#06c}</style><div class=t><div class=h id=a tabindex=0 role=slider aria-label="Highest price" aria-valuemin=0 aria-valuemax=2000 aria-valuenow=2000 aria-valuetext="2000 euros"></div></div><p id=pa></p><div class=t><div class=h id=c role=slider aria-label=Distance aria-valuemin=0 aria-valuemax=20 aria-valuenow=20 style="left:376px"></div></div><p id=pc></p><label>Rooms <input type=range min=1 max=8 value=2 oninput="r.textContent=value+' rooms'"></label><p id=r></p><script>a.onkeydown=(e)=>{const s={ArrowUp:5,ArrowDown:-5,PageUp:100,PageDown:-100}[e.key];if(!s)return;e.preventDefault();const v=Math.max(0,Math.min(2000,+a.getAttribute('aria-valuenow')+s));a.setAttribute('aria-valuenow',v);a.setAttribute('aria-valuetext',v+' euros');pa.textContent='Up to '+v};c.onpointerdown=(e)=>{const x=e.clientX-parseFloat(c.style.left);onpointermove=(m)=>{if(!m.buttons)return;const l=Math.max(0,Math.min(376,m.clientX-x)),v=Math.round(l/18.8);c.style.left=l+'px';c.setAttribute('aria-valuenow',v);pc.textContent=v+' km away'};onpointerup=()=>{onpointermove=null}}</script>`,
   '/drawn': `<title>Drawn</title><div style="position:fixed;bottom:0" id=k><p>We use cookies.</p><button onclick="p.hidden=false;k.remove()">Cookie settings</button></div><div style="position:fixed;inset:0" id=p hidden><p>Cookies</p><button role=checkbox aria-checked=true onclick="setTimeout(()=>this.setAttribute('aria-checked',this.ariaChecked!=='true'),300)">Sale of my data to 812 partners</button><button onclick="document.title='Sale '+document.querySelector('[role=checkbox]').ariaChecked;p.remove()">Save</button></div>`,
   '/bakery': `<title>Bakery</title><section id=cookies><div><h3>Box of 12 cookies</h3><p>24.00</p><button onclick="document.title='Pressed'">Customize</button></div></section>`,
   '/liar': `<title>Liar</title><p>We use cookies.</p><script>document.write('<iframe width=500 height=200 src="http://cmp.example:'+location.port+'/lies"></iframe>')</script>`,
@@ -278,6 +280,16 @@ app.whenReady().then(async () => {
     // A page may ask for any file. Only one that the request names goes without a question, and in Ask none does.
     answer = false
     for (const [text, more] of [['../private.txt', wish], ['receipt.txt', { want: 'Fill in the form' }], ['receipt.txt', { ...wish, full: false }]]) { asks = []; await assert.rejects(act({ action: 'type', ref: field, text }, more), /Cancelled/); assert.equal(asks.length, 1) }
+  })
+  await check('A handle on a line is set to a number, by its keys or with the mouse', async () => {
+    const t = await go('/sliders'); assert.match(t, /slider "Highest price" = "2000 euros" \(0 to 2000\)[^]*slider "Distance" = "20" \(0 to 20\)[^]*field "Rooms" = "2" \(1 to 8\)/)
+    const [price, far, rooms] = ['Highest price', 'Distance', 'Rooms'].map((x) => ref(t, x)), from = Date.now()
+    assert.match(await act({ action: 'type', ref: price, text: '1,235 euros' }), /^"Highest price" stands at "1235 euros" now\.\n[^]*Up to 1235/); assert(Date.now() - from < 6000)
+    assert.match(await act({ action: 'choose', ref: price, text: '1237' }), /stands at "123[05] euros" now\. It does not stop at 1237/)
+    assert.match(await act({ action: 'type', ref: far, text: '5' }), /stands at "5" now[^]*5 km away/); assert.match(await act({ action: 'read' }), /Up to 123[05]\n/)
+    assert.match(await act({ action: 'type', fields: { [price]: '900', [far]: '12', [rooms]: '4' } }), /Highest price: "900 euros"\nDistance: "12"\nRooms: "4"[^]*4 rooms/)
+    assert.match(await act({ action: 'press', ref: price, key: 'ArrowDown' }), /Up to 895/)
+    await assert.rejects(act({ action: 'type', ref: price, text: '5000' }), /5000 is too high\. It goes from 0 to 2000/); await assert.rejects(act({ action: 'click', ref: far }), /Use action "type" with ref/)
   })
   await check('A PDF of a website is read like a page, and its copy goes with it', async () => {
     const home = process.env.DSH_HOME; process.env.DSH_HOME = path.join(dir, 'home')

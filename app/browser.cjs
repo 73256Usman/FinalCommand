@@ -456,14 +456,70 @@ class Browser {
     lost(r, n)
     return `Attached ${r.names.join(', ')}.`
   }
-  async key(t, code) {
+  async key(t, code, times = 1) {
     const wc = t.view.webContents, char = { Enter: '\r', Space: ' ' }[code] || (code.length === 1 ? code : '')
     await this.run(t, "fcPage.watch('keydown')")
-    wc.sendInputEvent({ type: 'keyDown', keyCode: code })
-    if (char) wc.sendInputEvent({ type: 'char', keyCode: char })
-    wc.sendInputEvent({ type: 'keyUp', keyCode: code })
+    for (let i = 0; i < times; i++) {
+      wc.sendInputEvent({ type: 'keyDown', keyCode: code })
+      if (char) wc.sendInputEvent({ type: 'char', keyCode: char })
+      wc.sendInputEvent({ type: 'keyUp', keyCode: code })
+    }
     const name = { Space: ' ', Up: 'ArrowUp', Down: 'ArrowDown', Left: 'ArrowLeft', Right: 'ArrowRight' }[code] || code
-    if (!(await this.arrived(t, 'keydown'))) await this.run(t, `fcPage.key(${JSON.stringify(name)})`).catch(() => {})
+    if (!(await this.arrived(t, 'keydown'))) await this.run(t, `for (let i = 0; i < ${times}; i++) fcPage.key(${JSON.stringify(name)})`).catch(() => {})
+  }
+  // A handle on a line is moved with the arrow keys, which such handles know for people without a mouse. Where they do nothing, it is dragged.
+  async slide(t, n, text, lost) {
+    const [, sign = '', word = ''] = /(-\s*)?(\d[\d.,\s]*)/.exec(text) || [], bare = word.replace(/\s/g, '').replace(/[.,]+$/, '')
+    const want = bare ? (sign ? -1 : 1) * (/^\d{1,3}(?:[.,]\d{3})+$/.test(bare) ? bare.replace(/[.,]/g, '') : bare.replace(',', '.')) : NaN
+    let g = await this.run(t, `fcPage.slides(${n}, true)`)
+    lost(g, n)
+    if (isNaN(want) || want < g.min || want > g.max) throw Error(`${isNaN(want) ? 'Give a number as text.' : `${want} is too ${want < g.min ? 'low' : 'high'}.`}${g.goes ? ` It goes from ${g.goes}.` : ''}`)
+    const end = Date.now() + 9000
+    let moved = g.now === want
+    // All keys have to be there first, and the page may draw it a moment after them.
+    const still = async (was, keys = 0) => {
+      for (let i = 0, last = was, same = 0; i < 60; i++) {
+        await nap(40)
+        g = await this.run(t, `fcPage.slides(${n})`)
+        lost(g, n)
+        if (g.keys < keys && i < 40) continue
+        if (g.now === last && (g.now !== was || ++same > 5)) break
+        last = g.now
+      }
+    }
+    const press = async (code, times = 1) => { const was = g.now; await this.key(t, code, times); await still(was, g.keys + times); moved ||= g.now !== was; return Math.abs(g.now - was) }
+    // One press shows how far a press goes. Some only hear one key at a time.
+    const walk = async (more, less, most = 400) => {
+      for (let i = 0, slow = false; g.now !== want && Date.now() < end; i++) {
+        const was = g.now, up = want > was, far = await press(up ? more : less)
+        if (!far) return i > 0
+        if (g.now !== want && want > g.now !== up) { if (Math.abs(was - want) < Math.abs(g.now - want)) await press(up ? less : more); return true }
+        const left = slow ? 0 : Math.floor(Math.abs(want - g.now) / far + 1e-6)
+        if (left > most) return left
+        if (left) slow = (await press(up ? more : less, left)) < far * left * 0.9
+      }
+      return true
+    }
+    // Where it cannot be chosen, the keys would go to another part.
+    for (const [more, less] of !g.mine ? [] : g.down ? [['Up', 'Down']] : [['Up', 'Down'], ['Right', 'Left']]) {
+      let went = await walk(more, less, 60)
+      if (went > 1) { await walk('PageUp', 'PageDown'); went = await walk(more, less) }
+      if (went) break
+    }
+    for (let i = 0, per = moved ? 0 : g.long / (g.max - g.min); i < 5 && g.now !== want && per > 0 && per < Infinity; i++) {
+      const was = g, off = (want - g.now) * per, at = (part) => ({ x: Math.round(was.x + (was.down ? 0 : off * part)), y: Math.round(was.y - (was.down ? off * part : 0)), button: 'left', clickCount: 1 })
+      for (const type of ['mouseMove', 'mouseDown']) t.view.webContents.sendInputEvent({ type, ...at(0) })
+      for (let k = 1; k < 7; k++) { t.view.webContents.sendInputEvent({ type: 'mouseMove', ...at(k / 6), modifiers: ['leftButtonDown'] }); await nap(16) }
+      t.view.webContents.sendInputEvent({ type: 'mouseUp', ...at(1) })
+      await still(was.now)
+      const went = was.down ? was.y - g.y : g.x - was.x
+      if (g.now === was.now) break
+      moved = true
+      if (went) per = Math.abs(went / (g.now - was.now))
+    }
+    const it = g.name ? `"${g.name}"` : 'It'
+    if (!moved) throw Error(`${it} did not move and still stands at "${g.say}".`)
+    return `${it} stands at "${g.say}" now.${g.now === want ? '' : ` It does not stop at ${want}, and this is as close as it goes.`}`
   }
   // The text of a page is there long before its last picture or advert. Only until then there is nothing to read.
   arriving(t) { return t.view.webContents.isLoadingMainFrame() && !t.ready }
@@ -1287,6 +1343,7 @@ class Browser {
         // The choices of such a list open outside the page, where no click can reach them.
         const list = r.kind === 'choice' && (await this.run(t, `fcPage.options(${n})`).catch(() => null))
         if (list) throw Error(`This is a list to choose from, not a button. Use action "choose" with ref ${n} and text set to one of these: ${list.join(' | ') || 'nothing can be chosen right now'}`)
+        if (/^(?:slider|spinbutton)$/.test(r.kind)) throw Error(`A click does not set this. Use action "type" with ref ${n} and text set to a number: ${r.say}`)
         if (!current()) throw Error('The request ended.')
         // What stands in a closed menu can still be followed as a link. Anything else that nobody can see is not pressed.
         if (r.hidden && !r.link) throw Error(`${r.say} is not visible right now, so it was not clicked. Open the menu or the part in which it stands first.`)
@@ -1364,6 +1421,12 @@ class Browser {
         const n = ref(), text = String(args.text ?? args.value ?? '')
         const box = await this.run(t, `fcPage.what(${n})`)
         if (/^(?:choice|radio|checkbox|switch)$/.test(box?.kind || '') && !box.typed) return await this.act({ ...args, action: 'choose' }, { sid, full, want, decide, ask, current, folder, show })
+        if (/^(?:slider|spinbutton)$/.test(box?.kind || '')) {
+          const said = await this.slide(t, n, text, lost)
+          if (args.quiet) return ''
+          await this.settled(t)
+          return `${said}\n${await waits(n)}${await shown(t)}`
+        }
         // Behind the sign with the glass is the field to search in.
         if (text && /^(?:button|link)$/.test(box?.kind || '') && /\bsearch\b/i.test(box.name) && !args.quiet) return await this.act({ action: 'search', text }, { sid, full, want, decide, ask, current, folder, show })
         const asked = t.wants?.n === n && t.wants
@@ -1514,7 +1577,7 @@ class Browser {
         if (r.choices) throw Error(String(args.text ?? args.value ?? '').trim() ? 'There is no such choice. It offers: ' + r.choices.join(' | ') : `This is a list, and the call did not say what to choose. Use action "choose" again with ref ${n} and text set to one of these: ${r.choices.join(' | ')}`)
         if (r.error) {
           const text = String(args.text ?? args.value ?? '').trim(), box = await this.run(t, `fcPage.what(${n})`).catch(() => null)
-          if (box?.kind === 'field' && text && !(await this.run(t, `fcPage.suggests(${n})`).catch(() => false))) return await this.act({ ...args, action: 'type', text }, { sid, full, want, decide, ask, current, folder, show })
+          if ((box?.kind === 'field' && text && !(await this.run(t, `fcPage.suggests(${n})`).catch(() => false))) || /^(?:slider|spinbutton)$/.test(box?.kind || '')) return await this.act({ ...args, action: 'type', text }, { sid, full, want, decide, ask, current, folder, show })
           if (!box?.list) throw Error('This is not a list. Click it, then click the choice.')
           const p = await this.pick(t, n, text, { may })
           lost(p, n)
@@ -1537,13 +1600,15 @@ class Browser {
         const keys = { enter: 'Enter', escape: 'Escape', esc: 'Escape', tab: 'Tab', up: 'Up', down: 'Down', left: 'Left', right: 'Right', arrowup: 'Up', arrowdown: 'Down', arrowleft: 'Left', arrowright: 'Right', pagedown: 'PageDown', pageup: 'PageUp', space: 'Space', backspace: 'Backspace', delete: 'Delete', home: 'Home', end: 'End' }
         const code = keys[key.toLowerCase()] || (/^[\w/?.]$/.test(key) ? key : '')
         if (!code) throw Error('Use one key: Enter, Escape, Tab, Space, an arrow, PageDown, PageUp, Home, End, Backspace, Delete or one letter.')
+        const to = args.ref ? ref() : 0, aim = await this.run(t, `fcPage.aim(${to}, ${/^.$|^(?:Backspace|Delete)$/.test(code)})`)
+        lost(aim, to)
         const goes = /^(?:Enter|Space)$/.test(code) ? await this.run(t, `fcPage.enters(0, ${code === 'Space'})`).catch(() => '') : ''
         if (!(await pays(goes)) && (code === 'Enter' || FINAL.test(goes)) && !full) await ask(`Press ${code} on this page?`, host(t.url) + '\n\nThis can send what stands in the form.', `Press ${code}`)
         if (code === 'Enter') { const l = await last(t, 'fcPage.active()', 'press Enter again'); if (l) return l }
         const others = code === 'Enter' ? await this.run(t, 'fcPage.others(fcPage.active())').catch(() => []) : []
         await this.key(t, code)
         await this.settled(t)
-        return `Pressed ${code}.${await gone(t, others)}\n` + (await shown(t))
+        return `Pressed ${code}.${aim.deaf ? ` Ref ${to} takes no keys, so it went to the page.` : ''}${await gone(t, others)}\n` + (await shown(t))
       }
       if (action === 'wait') {
         const text = String(args.text || args.find || ''), from = wc.getURL(), coming = !text && this.arriving(t), lines = async () => (await this.run(t, 'fcPage.read()').catch(() => null))?.lines

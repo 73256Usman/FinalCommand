@@ -117,6 +117,7 @@
     const r = e.getAttribute('role')
     if (drawn(e)) return e.tagName === 'SELECT' || !inner(e) ? 'choice' : ''
     if (r === 'textbox' || r === 'searchbox' || r === 'combobox') return typing(e) || !inner(e) ? 'field' : ''
+    if (r === 'spinbutton' && typing(e)) return 'field'
     if (ACT.includes(r)) return r
     if (HOLDS.test(r) && !/^(?:A|BUTTON|INPUT|SELECT|TEXTAREA|SUMMARY)$/.test(e.tagName)) return e.isContentEditable && !e.parentElement?.isContentEditable ? 'field' : ''
     if (e.tagName === 'INPUT') {
@@ -285,11 +286,20 @@
     }
     return links
   }
+  // Where a handle on a line stands, such as the highest price of a filter, and how far it goes.
+  const gauge = (e) => {
+    const own = e.type === 'range', [now, min, max] = own ? [e.value, e.min || '0', e.max || '100'] : ['now', 'min', 'max'].map((a) => e.getAttribute('aria-value' + a) || '')
+    if (!own && !/^(?:slider|spinbutton)$/.test(kind(e))) return null
+    const say = clean((!own && e.getAttribute('aria-valuetext')) || now)
+    return { now: now === '' ? NaN : +now, min: min === '' ? -Infinity : +min, max: max === '' ? Infinity : +max, say, goes: min !== '' && max !== '' ? `${min} to ${max}` : '' }
+  }
   const SHAPE = { date: '2027-03-14', time: '15:30', month: '2027-03', week: '2027-W11', 'datetime-local': '2027-03-14T15:30' }
   const about = (e, k) => {
     let s = `[${id(e)}] ${k} "${name(e)}"${place(e, k)}`
     if (k === 'field') s += secret(e) ? (e.value ? ' (private, filled in)' : ' (private, only the person fills this in)') : ` = "${cut(clean(e.isContentEditable ? e.innerText : e.value), 90)}"`
     if (k === 'field' && !e.value && SHAPE[e.type]) s += ` (written like ${SHAPE[e.type]})`
+    const g = gauge(e)
+    if (g) s += (k !== 'field' && g.say ? ` = "${cut(g.say, 60)}"` : '') + (g.goes ? ` (${g.goes})` : '')
     if (k === 'choice' && e.options) s += ` = "${clean(e.selectedOptions[0]?.text)}" of ${e.options.length}: ${cut([...e.options].slice(0, 60).map(option).join(' | '), 900)}`
     else if (k === 'choice' && secret(e)) s += e.value ? ' (private, filled in)' : ' (private, only the person fills this in)'
     else if (k === 'choice') { const v = clean(e.tagName === 'INPUT' ? e.value : e.innerText); if (v && v !== name(e)) s += ` = "${cut(v, 90)}"` }
@@ -817,7 +827,31 @@
     // Whether the keys go into a field right now, such as the one inside of an open list.
     types() { const e = used(); if (!e || !typing(e) || secret(e)) return false; if (e.select) try { e.select() } catch {} return true },
     what: (n) => { const e = find(n); return e && { kind: kind(e), name: name(e) || kind(e), typed: kind(e) === 'choice' && !e.options && e.isContentEditable, list: drawn(e) || kind(e) === 'field' || (kind(e) === 'button' && (e.hasAttribute('aria-haspopup') || e.hasAttribute('aria-expanded'))) } },
-    now: (n) => { const e = find(n), k = e && kind(e); return !e ? 'gone' : secret(e) ? '(private)' : k === 'radio' || k === 'checkbox' || k === 'switch' ? ((e.checked ?? e.getAttribute('aria-checked') === 'true') ? 'on' : 'off') : '"' + cut(clean(e.options ? e.selectedOptions[0]?.text : e.isContentEditable ? e.innerText : e.value), 90) + '"' },
+    now: (n) => { const e = find(n), k = e && kind(e); return !e ? 'gone' : secret(e) ? '(private)' : k === 'radio' || k === 'checkbox' || k === 'switch' ? ((e.checked ?? e.getAttribute('aria-checked') === 'true') ? 'on' : 'off') : '"' + cut(clean(e.options ? e.selectedOptions[0]?.text : e.isContentEditable ? e.innerText : e.value ?? gauge(e)?.say), 90) + '"' },
+    // A handle on a line, with the place where a mouse takes hold of it and the line that it goes along.
+    slides(n, take) {
+      const e = find(n)
+      if (!e) return { error: 'gone' }
+      if (e.disabled || e.getAttribute('aria-disabled') === 'true') return { error: 'disabled', say: about(e, kind(e)) }
+      if (take) {
+        e.scrollIntoView({ block: 'center', behavior: 'instant' })
+        e.focus({ preventScroll: true })
+        if (!globalThis.fcKeys) { globalThis.fcKeys = { heard: 0 }; e.ownerDocument.defaultView.addEventListener('keydown', () => globalThis.fcKeys.heard++, true) }
+      }
+      const b = e.getBoundingClientRect(), down = e.getAttribute('aria-orientation') === 'vertical', long = (x) => { const r = x.getBoundingClientRect(); return down ? r.height : r.width }
+      let line = up(e)
+      while (line && up(line) && long(line) < long(e) * 3) line = up(line)
+      const { now, min, max, say, goes } = gauge(e)
+      return { now, min, max, say, goes, mine: e.contains(used()), keys: globalThis.fcKeys?.heard || 0, name: name(e), down, x: b.left + b.width / 2, y: b.top + b.height / 2, long: line ? long(line) : 0 }
+    },
+    // The keys go to this part from now on. Letters never go into a field that belongs to the person alone.
+    aim(n, letter) {
+      const e = n ? find(n) : used()
+      if (!e) return n ? { error: 'gone' } : {}
+      if (letter && secret(e)) return { error: 'private', say: about(e, 'field') }
+      if (n) { e.scrollIntoView({ block: 'nearest', behavior: 'instant' }); e.focus?.({ preventScroll: true }) }
+      return { deaf: !!n && !e.contains(used()) }
+    },
     value: (n) => { const e = find(n); return e && !secret(e) ? clean(e.isContentEditable ? e.innerText : e.value) : null },
     scroll(to) {
       const box = [document.scrollingElement, ...document.querySelectorAll('main,[role=main],div,section')].filter((e) => e && e.scrollHeight > e.clientHeight + 40 && (e === document.scrollingElement || /auto|scroll/.test(getComputedStyle(e).overflowY))).sort((a, b) => b.clientHeight * b.clientWidth - a.clientHeight * a.clientWidth)[0] || document.scrollingElement
