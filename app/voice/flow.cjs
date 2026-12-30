@@ -34,6 +34,8 @@ class Flow {
       const s = all[this.given]
       // The number of a list is not a sentence.
       if (/^\d{1,2}[.)]$/.test(s) && (!end || this.given)) continue
+      // An answer that is nothing but an offer is still an answer.
+      if (!this.all && this.words && S.idle(s)) continue
       if (!this.all && this.words && this.words + S.count(s) > this.most) { this.full = true; break }
       this.words += S.count(s)
       out.push(s)

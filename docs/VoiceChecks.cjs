@@ -270,6 +270,9 @@ t.close()`, tarball])
     assert.match(await more(async () => { throw Error('busy') }), /on your screen/); await assert.rejects(more(async () => { throw new DOMException('x', 'AbortError') }))
     // A question for the person is never lost, and it comes last.
     const ask = list + ' Shall I delete it?'; for (const t of ['NOTHING', 'word '.repeat(90)]) assert.equal(await more(async () => t, { answer: ask }), 'Shall I delete it?'); assert.equal(await more(async () => 'Do not open notes.docm.', { answer: ask }), 'Do not open notes.docm. Shall I delete it?'); assert.match(await more(async () => { throw Error('busy') }, { answer: ask }), /screen\. Shall I delete it\?$/)
+    // An offer that nobody has to answer stays on the screen, also where it stands in the first paragraph.
+    for (const t of ['Would you like a regional breakdown?', 'Shall I investigate these issues?', 'Would you like me to move them somewhere else or perform any additional organization?']) assert.equal(await more(async () => 'NOTHING', { answer: `${list} ${t}` }), '', t)
+    { const { Flow } = require('../app/voice/flow.cjs'), f = new Flow(); assert.deepEqual(f.push('Two files are a problem. Would you like more details? Shall I delete them?\n\nx'), ['Two files are a problem.', 'Shall I delete them?']); assert.deepEqual(new Flow().push('Shall I look into it?\n\nx'), ['Shall I look into it?']) }
     // Short prose is read as it is, and an answer that was said already needs nothing.
     assert.equal(await more(never, { answer: 'It is Canberra.\n\nMany people think of Sydney.', said: 'It is Canberra, sir.' }), 'Many people think of Sydney.'); assert.equal(await more(never, { answer: 'It is **Canberra**.', said: 'It is Canberra.' }), '') }
   pass('after the summary only what matters and was not said yet is added, and never anything that is not in the answer')

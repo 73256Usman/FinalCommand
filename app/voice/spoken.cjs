@@ -135,20 +135,25 @@ async function spoken({ question, answer, name, style, call = '', ask }) {
 }
 // What stands on the screen and was not said. "said" is what the person has heard of the answer.
 const LATER = (name, style, call) => `You are ${name}, the voice of a computer assistant. Your tone is ${manner.SHORT[style] || manner.SHORT.butler}.
-The person asked something aloud. The full answer is on their screen, and you have already told them its beginning. They will not read the rest now, so you say what else matters in it.
+The person asked something aloud. You have told them the short version, and the full answer is on their screen. That is enough nearly always.
+Only one thing is worth saying as well: something they would be hurt or misled without. That is a warning, something that did not work or was left out, or something they have to do, with its date or amount.
 
 Rules:
-- Only what they would miss: a result, an amount, a date, a warning, something that did not work, something they have to do, or the names of the main points.
-- One or two short sentences, at most 40 words. Sum up, never read out: no steps one by one, no list, no code, no links, no headings.
-- Never repeat what you have said, not even in other words. Never mention the screen, the answer or the rest of it.
-- Copy numbers and names exactly as they are written. Never add a fact, a sum or advice that is not in the answer.
-- When you have already said everything that matters, reply with the one word NOTHING.
+- One sentence, at most 20 words. No list, no steps, no code, no links.
+- More facts, reasons, examples, tips and main points are not worth it. Neither is anything you have said already, in whatever words.
+- Copy numbers and names exactly as they are written. Never add a fact, a sum or advice that is not in the answer. Never mention the screen or the answer.
+- In every other case reply with the one word NOTHING.
 Reply with the spoken words only.`
 const MISSED = [
   ['What did the scan find?', 'The scan is finished, and two of the 340 files are a problem.', 'The scan is finished, and two of the 340 files are a problem.\n\n| File | Finding |\n|---|---|\n| setup_old.exe | unknown maker, moved to quarantine |\n| notes.docm | holds a macro, left where it is |\n\nThe scan took 41 seconds. Do not open notes.docm before you know who sent it.', "The old setup file is in quarantine. The other one, notes.docm, is still there, so don't open it before you know who sent it."],
   ['How do I clean my keyboard?', 'Unplug it, shake out the crumbs, and wipe the keys with a cloth that is barely damp.', 'Unplug it, shake out the crumbs, and wipe the keys with a cloth that is barely damp.\n\n1. Unplug the keyboard.\n2. Turn it over and shake it.\n3. Wipe the keys with a damp cloth.\n4. Let it dry before you plug it in.', 'Let it dry before you plug it in again.'],
+  ['Should I buy or rent?', 'It depends on how long you stay, sir. Buying pays off after about five years, before that renting is cheaper.', 'It depends on how long you stay, sir. Buying pays off after about five years, before that renting is cheaper.\n\n**Buying**\n- You build up wealth\n- You pay for repairs\n\n**Renting**\n- You can move at any time\n- The rent can go up', 'NOTHING'],
   ['When was the tower built?', 'It was finished in 1889, for the World Fair in Paris.', 'It was finished in 1889, for the World Fair in Paris.\n\nThe Eiffel Tower was built for the World Fair in Paris. Work ended in 1889, and it has stood there ever since.', 'NOTHING'],
 ]
+// "Would you like a detailed report?" stands under many answers and can be left to the screen. "Shall I delete them?" waits for an answer.
+const OFFER = /^(?:(?:and|or|so|sir|well)\b[,\s]*)*(?:would you like|do you (?:want|wish)|want me|shall i|should i|may i|can i)\b/i
+const ACTS = /\b(?:delete|remove|clear|empty|move|rename|overwrite|replace|send|post|submit|publish|pay|buy|order|book|sign|install|uninstall|update|close|stop|cancel|restart|proceed|continue|go ahead|retry|try|fix|repair|save|keep)\b/i
+const idle = (s) => OFFER.test(s) && (!ACTS.test(s) || /\b(?:any (?:other|further|additional)|anything else|more details?)\b/i.test(s))
 // How much of a sentence was heard already, from 0 to 1. Little words do not count.
 function heard(sentence, said) {
   const list = (t) => fold(t).split(' ').filter((w) => w.length > 3 || /\d/.test(w)), stem = (w) => w.slice(0, 5), his = new Set(list(said).map(stem)), all = list(sentence)
@@ -158,13 +163,13 @@ function heard(sentence, said) {
 // Gives '' when nothing is missing.
 async function missing({ question, answer, said, name, style, call = '', ask }) {
   const first = lead(answer), shown = plain(answer), whole = sentences(sayable(answer)), known = fold(said)
-  const left = whole.filter((s) => !known.includes(fold(s)))
+  const left = whole.filter((s) => !known.includes(fold(s)) && !idle(s))
   if (!left.length) return ''
-  const last = /\?["'*_)\u201d]*$/.test(whole.at(-1)) && left.includes(whole.at(-1)) ? whole.at(-1) : ''
+  const last = /\?["'*_)\u201d]*$/.test(whole.at(-1)) && left.includes(whole.at(-1)) && !idle(whole.at(-1)) ? whole.at(-1) : ''
   const tidy = (t) => (last && !t.includes('?') ? `${t} ${last}`.trim() : t)
   // Only prose is read as it is. A list below its own summary says the same again.
   const prose = !/^\s*(?:[-*\u2022+]|\d+[.)])\s|^\s*\||```|^\s*#/m.test(answer)
-  if (prose && count(left.join(' ')) <= 25) return left.filter((s) => heard(s, said) < 0.7).join(' ')
+  if (prose && count(left.join(' ')) <= 12) return left.filter((s) => heard(s, said) < 0.7).join(' ')
   const text = shown.length > 7000 ? shown.slice(0, 4500) + '\n(\u2026)\n' + shown.slice(-2300) : shown
   const pair = (q, s, a) => `The person said: ${q}\n\nThe answer on the screen:\n${a}\n\nYou have already said: ${s}`
   let more = ''
@@ -172,7 +177,7 @@ async function missing({ question, answer, said, name, style, call = '', ask }) 
     const got = sayable(await ask([{ role: 'system', content: LATER(name, style, call) }, ...MISSED.flatMap(([q, s, a, m]) => [{ role: 'user', content: pair(q, s, a) }, { role: 'assistant', content: m }]), { role: 'user', content: pair(String(question).slice(0, 1200), said || first, text) }], 110)).replace(/^["\u201c]([\s\S]*)["\u201d]$/, '$1').replace(/\n/g, ' ')
     if (/^\W*nothing\b/i.test(got)) return last
     more = sentences(checked(got, question, answer, `${name} ${call}`).text).filter((s) => heard(s, said) < 0.7).join(' ')
-    if (count(more) > 60) more = ''
+    if (count(more) > 30) more = ''
   } catch (e) { if (e.name === 'AbortError') throw e; return tidy(manner.line('more', { style })) }
   return tidy(more)
 }
@@ -333,4 +338,4 @@ function glue(a, b) {
   if (!unfinished(a) && !bare(a) && !ONLY.test(a)) return (a + ' ' + b).trim()
   return (a.replace(/[\s,.!?\u2026-]+$/, '') + ' ' + b.replace(/^(?:To|The|A|An|And|Or|But|How|What|Where|When|Why|Who|If|In|On|At|For|From|With|My|Your|Some|About|It|That|This|Which|Of)\b/, (w) => w.toLowerCase())).trim()
 }
-module.exports = { patience, STYLE, units, system, plain, sayable, sentences, numbers, opened, lead, heard, recital, missing, wantsAll, reads, checked, opening, spoken, aloud, LONG, size, pieces, enough, onward, unfinished, bare, hesitates, nod, bye, echo, person, glue, count }
+module.exports = { idle, patience, STYLE, units, system, plain, sayable, sentences, numbers, opened, lead, heard, recital, missing, wantsAll, reads, checked, opening, spoken, aloud, LONG, size, pieces, enough, onward, unfinished, bare, hesitates, nod, bye, echo, person, glue, count }
