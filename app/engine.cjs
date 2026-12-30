@@ -535,17 +535,20 @@ class Engine {
       const before = this.ver
       let to = await this.roomToGrow(o)
       if (before !== this.ver) return this.load({ ...o, allowGrow: false })
-      const alone = turn === this.turn // Another chat may have begun its answer during the wait.
+      let alone = turn === this.turn // Another chat may have begun its answer during the wait.
       const wide = this.state.eyes === 'card' && !to && o.needs > this.state.ctx * 0.7
+      const pack = (wide || to) && alone ? await this.keep.pack() : null
+      if (before !== this.ver) return this.load({ ...o, allowGrow: false })
+      alone &&= turn === this.turn
       // Reading pictures on the card takes room that a long chat needs more. From here on the processor reads them.
       if (wide && alone) {
-        o = { ...o, eyes: 'cpu', grow: { model: this.state.quant, prior: 0 } }
+        o = { ...o, pack, eyes: 'cpu', grow: { model: this.state.quant, prior: 0 } }
         this.stop('Making room for a longer chat')
       } else if (to && alone) {
         // Measured without the part that reads pictures, this size says nothing about a start with it.
         if (o.vision && !this.state.vision) to = 0
         // The same model file stays, so a longer chat never changes its answers' style halfway.
-        o = { ...o, vision: o.vision || this.state.vision, eyes: this.state.eyes || o.eyes, grow: { model: this.state.quant, prior: this.state.ctx, to } }
+        o = { ...o, pack, vision: o.vision || this.state.vision, eyes: this.state.eyes || o.eyes, grow: { model: this.state.quant, prior: this.state.ctx, to } }
         this.stop('Making room for a longer chat')
       }
     }
@@ -553,6 +556,9 @@ class Engine {
       if (!o.vision || this.state.vision) return
       if (ram() < 2600)
         throw Error(NO_ROOM)
+      const before = this.ver, pack = await this.keep.pack()
+      if (before !== this.ver) return this.load(o)
+      o = { ...o, pack }
       this.stop('Getting ready for pictures')
     }
     const v = ++this.ver
@@ -565,7 +571,9 @@ class Engine {
         throw err
       })
       .finally(() => {
-        if (v === this.ver) this.loading = null
+        if (v !== this.ver) return
+        this.loading = null
+        this.keep.sweep()
       })
     return this.loading
   }
@@ -576,6 +584,7 @@ class Engine {
       await wait(480)
     }
     if (v !== this.ver) throw Error('Stopped')
+    this.keep.sweep(o.pack?.name)
     this.state = {}
     this.status('Checking this PC')
     let h = await this.scan(o)
@@ -691,6 +700,8 @@ class Engine {
           await this.boot(v, { ...choice, noSpec: true, noDiskCache: true, expertCache: 0, onePlace: true })
         }
         if (v !== this.ver) throw Error('Stopped')
+        await this.keep.unpack(o.pack)
+        if (v !== this.ver) throw Error('Stopped')
         this.last = Date.now()
         this.trend = {}
         this.readyAt = Date.now()
@@ -744,6 +755,9 @@ class Engine {
         useDiskCache = false
       }
     }
+    // The engine writes a chat here that moves to its next start, see chat-keep.cjs.
+    let moving = c.noDiskCache ? '' : require('./chat-keep.cjs').folder()
+    if (moving) try { fs.mkdirSync(moving, { recursive: true }) } catch { moving = '' }
     const kvType = c.kvType || 'q8_0', places = c.onePlace ? 1 : 2
     const args = [
       '-m',
@@ -771,6 +785,7 @@ class Engine {
       ...(useDiskCache
         ? ['--cache-disk', kvCacheDir, '--cache-disk-max-size', diskCap, '--cache-disk-min-tokens', 1024]
         : []),
+      ...(moving ? ['--slot-save-path', moving] : []),
       '--ctx-checkpoints',
       c.ctx <= budget.minFloor ? 8 : 16,
       // Saved states spread over the whole context, so a change in the middle costs only the part behind it.
