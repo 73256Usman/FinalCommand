@@ -147,7 +147,7 @@ async function main() {
       }
       await request(req, res)
       const turn = now?.sid === sid && !now.use.length && bridge.turns.get(sid)
-      if (turn) now.how = { ...now.how, known: !!turn.known, sure: turn.sure?.value, tool: turn.truth?.tool, told: turn.truth?.note?.slice(0, 90) }
+      if (turn) now.how = { ...now.how, known: !!turn.known, onlyWords: !!turn.onlyWords, sure: turn.sure?.value, tool: turn.truth?.tool, told: turn.truth?.note?.slice(0, 90) }
       // What the engine had to read for this step, and what it wrote.
       const u = now?.sid === sid && use('answer-boundary.cjs').inChat(bridge.stats?.usage)
       if (u?.prompt_tokens) now.use.push([u.prompt_tokens - (u.prompt_tokens_details?.cached_tokens || 0), u.completion_tokens || 0])
