@@ -41,41 +41,41 @@ os._exit(0)`)
 const forum = 'https://www.reddit.com/r/cars/1', british = 'https://www.theaa.com/jump', uk = 'https://www.nhs.uk/jump', us = 'https://www.aaa.com/jump', other = 'https://www.kbb.com/jump'
 {
   const { out, read, asked } = look([forum, uk, us, other], { [forum]: steps, [uk]: steps, [us]: steps, [other]: steps })
-  ok(out.page.url === us && out.page.text.includes('bare metal') && !out.note, 'the page of this country, although another one stood before it: ' + JSON.stringify(out).slice(0, 300))
+  ok(out.opened_page.url === us && out.opened_page.text.includes('bare metal') && !out.note, 'the page of this country, although another one stood before it: ' + JSON.stringify(out).slice(0, 300))
   ok(!JSON.stringify(out).includes('reddit') && !read.includes(forum), 'a forum is not read, and the model does not hear of it')
   assert.deepEqual(out.results.map((r) => r.url), [us, other, uk]); assert.deepEqual(asked, [false])
 }
 {
   // A page that is being repaired, a list of videos and one that breaks off are no help. The next one is.
   const { out } = look([us, other, british], { [us]: 'Our site is currently undergoing maintenance. Please come back later.', [other]: 'broken', [british]: steps })
-  ok(out.page.url === british, 'the first page that holds steps')
+  ok(out.opened_page.url === british, 'the first page that holds steps')
   const videos = look([us], { [us]: ['How to Jump Start a Car', 'Video 2:31', 'How to Change a Tire', 'Video 4:02', 'How to Check Your Oil'].join('\n') })
-  ok(/No page of somebody who answers/.test(videos.out.error) && /could not check them/.test(videos.out.error) && !videos.out.page && videos.out.results.length === 1, 'a list of videos shows no steps: ' + JSON.stringify(videos.out))
+  ok(/No page of somebody who answers/.test(videos.out.error) && /could not check them/.test(videos.out.error) && !videos.out.opened_page && videos.out.results.length === 1, 'a list of videos shows no steps: ' + JSON.stringify(videos.out))
   assert.deepEqual(videos.asked, [false, true])
 }
 {
   const { out } = look([forum], { [uk]: steps }, { second: [uk] })
-  ok(out.page.url === uk && /another country/.test(out.note) && /your local emergency number/.test(out.note), 'the second page of results, and a word about the number for help')
+  ok(out.opened_page.url === uk && /another country/.test(out.note) && /your local emergency number/.test(out.note), 'the second page of results, and a word about the number for help')
   ok(!look([uk], { [uk]: steps }, { country: 'GB' }).out.note, 'at home there it needs no such word')
   // Without the web it says so. Only in an emergency nobody is left without the first aid that everybody learns.
   ok(/Give no step from your own mind/.test(look([], {}).out.error))
-  ok(/Begin with the call to emergency services/.test(look([], {}, { alarm: true }).out.error))
+  ok(/say to call emergency services, and right behind it the first steps themselves/.test(look([], {}, { alarm: true }).out.error))
 }
 {
   // The best page takes long. The one behind it is there, so nobody waits.
   const { out, seconds } = look([us, other], { [us]: 'slow ' + steps, [other]: steps })
-  ok(out.page.url === other && seconds < 2.9, 'after two seconds the next one is as good: ' + seconds)
+  ok(out.opened_page.url === other && seconds < 2.9, 'after two seconds the next one is as good: ' + seconds)
 }
 {
   // "Can I mix ...?" asks for no steps. What the page says about just that is the answer.
   const mix = ['Household cleaners', 'Never mix bleach with vinegar or another acid, because the mixture gives off chlorine gas.', 'Even small amounts of the gas from bleach and vinegar burn the eyes and the lungs.'].join('\n')
-  ok(look([us], { [us]: mix }, { ask: 'Can I mix bleach with vinegar?' }).out.page?.text.includes('chlorine'), 'a page that says it is taken')
+  ok(look([us], { [us]: mix }, { ask: 'Can I mix bleach with vinegar?' }).out.opened_page?.text.includes('chlorine'), 'a page that says it is taken')
   ok(look([us], { [us]: mix }).out.error, 'and not for a question about something else')
 }
 {
   // On a long page the steps stand far below. That part is handed on, with the first lines, which say what it is about.
   const long = ['# Choking', 'Choking is when something blocks the windpipe.', ...Array.from({ length: 160 }, (_, i) => `Cause ${i}: food that was not chewed well enough is one of the many reasons.`), '## What to do', '1. Call 911 or let somebody else call.', '2. Give five back blows between the shoulder blades.', '3. Give five abdominal thrusts.', '4. Repeat until the object comes out.', ...Array.from({ length: 160 }, (_, i) => `Outlook ${i}: most people are well again after a short time.`)].join('\n')
-  const { text } = look([us], { [us]: long }, { ask: 'What do I do when somebody chokes?' }).out.page
+  const { text } = look([us], { [us]: long }, { ask: 'What do I do when somebody chokes?' }).out.opened_page
   ok(text.length < 8600 && text.startsWith('# Choking') && ['Call 911', 'five back blows', 'abdominal thrusts', 'Repeat until'].every((x) => text.includes(x)) && text.includes('[...]'), 'the steps of a long page: ' + text.length)
 }
 
@@ -96,7 +96,7 @@ const forum = 'https://www.reddit.com/r/cars/1', british = 'https://www.theaa.co
   ok(/not written by somebody who answers/.test((await open('How do I jump start a car?', 'risk')).error), 'a page that the model had in mind')
   for (const [ask, careful] of [['How do I jump start a car? Take the steps of wikiHow.', 'risk'], ['How do I poach an egg?', undefined]]) ok(!/not written by somebody/.test((await open(ask, careful, AbortSignal.abort())).error), ask)
   // The search has opened the best page already. Whoever opens it again behind the first paragraph is told so at once, and gets the whole page when that is not enough.
-  play = (req) => (req.action === 'web_search' ? { results: [{ title: 'Jump', url: us }], page: { title: 'Jump', url: us, text: steps } } : { url: req.url, text: 'All of it.' })
+  play = (req) => (req.action === 'web_search' ? { results: [{ title: 'Jump', url: us }], opened_page: { title: 'Jump', url: us, text: steps } } : { url: req.url, text: 'All of it.' })
   const ask = 'How do I jump start a car?', page = (url, words = ask) => researchWeb({ action: 'fetch_url', url }, dir, undefined, words, '', 'risk')
   await researchWeb({ action: 'web_search', query: 'jump start a car' }, dir, undefined, ask, '', 'risk')
   ok(/open already/.test((await page('http://aaa.com/jump/')).note) && sent.length === 1, 'the same page again: ' + JSON.stringify(sent))

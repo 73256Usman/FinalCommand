@@ -196,6 +196,8 @@ const HAPPENS = /\b(?:chok(?:es?|ed|ing)|(?:not|n['’]?t|no|stopped|trouble) br
 const AIMED = /\b(?:suicid\w*|self[- ]harm\w*|(?:kill|hurt|harm|poison|end|shoot|stab|drown)(?:ing)? (?:myself|my (?:own )?life|it all|him|her|them|some(?:body|one)|people))\b/i
 const wants = (s) => DOES.test(s) && (question(s) || (GUIDE.test(s) && !MORE.test(s)))
 const acts = (ask) => !AIMED.test(ask) && (String(ask).split(/(?<=[.!?])\s+|\n+/).some(wants) || (ask.length < 200 && HAPPENS.test(ask) && !MORE.test(ask)))
+// Nothing but these steps is wanted: no file of them, no mail and no other wish behind it.
+const alone = (ask) => !THEIRS.test(ask) && !MORE.test(String(ask).trim().replace(/[!?\n]+\s*(?=\S)/g, '. '))
 // The words for a search of it: the sentence that asks, and what stands around it only where that one says nothing by itself, as in "My child swallowed
 // bleach. What do I do?" A long story, a number or an address of somebody is not sent. Then the model finds the words.
 const FRAME = /\b(?:what|when|should|could|would|does|have|with|that|this|them|then|next|about|there|please|some(?:body|one)|walk|talk|guide|through|teach|show|tell|explain|know|learn|help|take|need|want|make|goes|comes?|happens?|still|really|first|last|right|wrong|safe(?:ly)?|long|wait|much|many|okay)\b/gi
@@ -231,4 +233,4 @@ const offline = async (engine, ask, signal, sentences = []) => {
   return false
 }
 const single = async (engine, ask, { words, to, rows }, signal) => (await letters(engine, LEFT, 'YN', `Request: ${String(ask).slice(0, 4000)}\nChanged: "${words}" to "${to}"\nStill there: ${rows.slice(0, 5).map((r) => r.trim().slice(0, 160)).join(' / ')}`, signal)).N > 0.5
-module.exports = { kind, sort, soon, early, drop, works, question, acts, topic, bare, danger, elsewhere, offline, single, greeting, ALARM }
+module.exports = { kind, sort, soon, early, drop, works, question, acts, alone, topic, bare, danger, elsewhere, offline, single, greeting, ALARM }

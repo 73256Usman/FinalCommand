@@ -91,6 +91,18 @@ const check = async (name, fn) => { await fn(); n++; console.log('ok', name) }
       assert.equal((await go('Is it safe to touch the terminals?', -0.1, { danger: 'Y', before: page })).turn.truth.page.input.query, 'Is it safe to touch the terminals?')
       const kept = await go(ask + ' Do not look it up online.', -0.1, { danger: 'Y', wish: 'Y' }); assert.equal(kept.body.tool_choice, 'auto'); assert.match(kept.said, /wants nothing about this on the web/); assert.ok(!kept.turn.truth.alarm)
     })
+    await check('the page that the careful search has opened is answered from at once', async () => {
+      const ask = 'How do I jump start a car?', page = 'How to jump start a car. Clamp the red cable to the dead battery first.', time = { role: 'user', content: '<system-reminder>\nTime sampled: now\n</system-reminder>' }
+      const look = (id = '1') => ({ role: 'assistant', content: '', tool_calls: [{ id, function: { name: 'research_web', arguments: '{"action":"web_search"}' } }] })
+      const found = (content, id = '1') => ({ role: 'tool', tool_call_id: id, content: typeof content === 'string' ? content : JSON.stringify(content) }), opened = (text) => found({ query: ask, count: 1, results: [{ url: 'https://www.aaa.com/jump' }], opened_page: { url: 'https://www.aaa.com/jump', text } })
+      const at = async (said, after, turn = {}) => (await go(said, -0.1, { after, turn: { careful: 'risk', truth: { act: true, tool: 'research_web', note: 'N' }, ...turn } })).turn.handed
+      for (const after of [[look(), opened(page)], [look(), opened(page), time]]) assert.equal(await at(ask, after), true)
+      assert.equal(await at('My son is choking! What do I do?', [look(), opened('Choking is an emergency. Your son or anybody else needs back blows.')]), true)
+      // The page is about something else, none was found, it is the second look already, or more than the steps is wanted.
+      for (const after of [[], [look()], [look(), opened('How to change a tire. Loosen the nuts first.')], [look(), found({ query: ask, count: 0, results: [], error: 'No page.' })], [look(), found('Cancelled')], [look(), found({ results: [] }), look('2'), found({ opened_page: { text: page } }, '2')]]) assert.equal(await at(ask, after), false, JSON.stringify(after).slice(0, 200))
+      for (const said of [ask + ' Put the steps in a file.', 'How do I jump start a car and save it as a PDF?', 'How do I jump start a car with the cable in this document?']) assert.equal(await at(said, [look(), opened(page + ' Cable, steps, put, save, file, document.')]), false, said)
+      assert.equal(await at(ask, [look(), opened(page)], { careful: undefined }), false, 'an ordinary question')
+    })
     await check('how something is done on a phone or a router is told at once, and no tool is demanded', async () => {
       for (const kind of ['L', 'K']) {
         const r = await go('How do I reset my router?', -0.1, { kind })

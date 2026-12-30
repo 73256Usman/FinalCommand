@@ -539,6 +539,17 @@ t.close()`, tarball])
     reply = 'By its key.\n\n```python\nimport hashlib\nprint(hashlib.sha256(open("letter.txt", "rb").read()).hexdigest())\n```'
     assert.equal(await free('How do people verify a signature?'), false); assert.equal(demands, 0, 'the app wants nothing to be run')
     aloud = false; assert.equal(await free('How do people verify a signature?'), true, 'typed: as before'); assert.ok(demands > 0); aloud = true
+    // The steps in an emergency: the app looks them up by itself, and from the page that it has opened the answer comes at once. A page about something else keeps the thought and the tools.
+    const code = reply; reply = 'Call for help.'; letter = 'A'
+    const steps = async (page) => {
+      const sid = 'k' + ++n, question = 'What do I do when somebody chokes?', web = [...tools, { type: 'function', function: { name: 'research_web', description: 'w', parameters: { type: 'object', properties: { action: { type: 'string' } } } } }]
+      const ask = (step, ...more) => post('/v1/chat/completions', sid, JSON.stringify({ model: 'local', stream: true, tools: web, messages: [{ role: 'system', content: 'You help.' }, { role: 'user', content: question }, ...more], fc_session: { turn: 1, step, question, access: 'ask' } }))
+      await post('/event/start', sid); let from = sent.length; const first = await ask(1); assert.equal(sent.length, from, 'the app asks for this look itself'); assert.match(first, /web_search/)
+      from = sent.length; await ask(2, { role: 'assistant', content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'research_web', arguments: JSON.stringify({ action: 'web_search', query: question }) } }] }, { role: 'tool', tool_call_id: 'c1', content: JSON.stringify({ query: question, count: 1, results: [{ title: 'T', url: 'https://www.cdc.gov/a' }], opened_page: { title: 'T', url: 'https://www.cdc.gov/a', text: page } }) })
+      return [sent[from].chat_template_kwargs.enable_thinking, sent[from].logit_bias]
+    }
+    assert.deepEqual(await steps('Somebody chokes: give five back blows.'), [false, [[7, false]]]); assert.deepEqual(await steps('Burns: cool them with water.'), [true, undefined])
+    aloud = false; assert.deepEqual(await steps('Somebody chokes: give five back blows.'), [true, undefined], 'typed: as before'); aloud = true; letter = 'K'; reply = code
     // A model that begins a call with several signs, as others do: there it stays as it was.
     sign = [1, 2]; e.state.model = 'another'; assert.equal(await free('How do people verify a signature?'), true); assert.ok(demands > 0)
     await bridge.close?.(); server.close() }

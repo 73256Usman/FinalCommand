@@ -55,7 +55,11 @@ def answers(url: str) -> bool:
 NOTHING = "No page of somebody who answers for these steps could be read. "
 NO_STEP = "Say that you could not check them, and whom to ask. Give no step from your own mind that could hurt somebody."
 # Who needs help now is not left without any. The first aid that everybody learns is better than nothing, also without the internet.
-HURRY = "Begin with the call to emergency services, who tell each step on the phone. Then give only the few steps of first aid that everybody learns, and say that they come from memory and could not be checked."
+HURRY = ("In the first paragraph say to call emergency services, and right behind it the first steps themselves that everybody learns, what to do with the hands and how often. "
+         "Below it list only those few steps of first aid, and say that they come from memory and could not be checked.")
+ABROAD = "This page is from another country. Do not name its emergency number, say: your local emergency number."
+# Two tables for two kinds of canners became one sentence, with a pressure that was too low for one of them.
+TABLE = "The table of this page belongs to the steps. Copy it as it stands, because its numbers hold only in their own row and column."
 OTHERS = ("This page is not written by somebody who answers for such steps. Search with web_search: it finds only pages of people who do. "
           "If none shows the steps, say that you could not check them, and whom to ask.")
 
@@ -141,7 +145,8 @@ def look(query: str, country: str, search, read, alarm: bool = False) -> dict:
                 text = part(str(page.get("text") or ""), query)
                 if page.get("status") == 200 and helps(text, query):
                     more = [{"title": x["title"], "url": x["url"]} for x in seen if x is not r][:4]
-                    return {"query": query, "provider": found.get("provider"), "page": {"title": page.get("title") or r["title"], "url": r["url"], "text": text},
-                            **({"note": "This page is from another country. Do not name its emergency number, say: your local emergency number."} if abroad(r["url"], country) else {}),
-                            "count": len(more) + 1, "results": [{"title": r["title"], "url": r["url"]}, *more]}
+                    notes = [w for w, yes in ((ABROAD, abroad(r["url"], country)), (TABLE, re.search(r"^\|.*\d.*\|$", text, re.M))) if yes]
+                    # The page stands last. With the list of links behind it the model went to open one of them, and it was this page again.
+                    return {"query": query, "provider": found.get("provider"), "count": len(more) + 1, "results": [{"title": r["title"], "url": r["url"]}, *more],
+                            **({"note": " ".join(notes)} if notes else {}), "opened_page": {"title": page.get("title") or r["title"], "url": r["url"], "text": text}}
     return {"query": query, "provider": found.get("provider"), "count": len(seen), "results": seen[:6], "error": NOTHING + (HURRY if alarm else NO_STEP)}

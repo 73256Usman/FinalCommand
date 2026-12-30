@@ -265,6 +265,12 @@ function missingWords(ask, found) {
     return word.length > 3 && !USUAL.has(word) && !pages.includes(word.slice(0, Math.max(4, word.length - 3)))
   }).slice(0, 5)
 }
+// Does this result hold an opened page with every word that the question is about?
+function handed(result, ask) {
+  if (result?.role !== 'tool') return false
+  const page = (() => { try { return JSON.parse(text(result)).opened_page?.text } catch { return '' } })()
+  return !!page && !missingWords(require('./need.cjs').bare(ask), page).length
+}
 // Returns the name in the question that no page contained, if there is one. "Japan" is missing on a page about "Tokyo 2020", and a page about
 // the winner names no school yet. So an ordinary word counts only where the pages name nothing else of the question. A name that the model
 // has to spell in pieces is one that hardly anybody knows, and it is told each time.
@@ -677,6 +683,9 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
       turn.unknownName = await typedName(body.messages, start, ask, pieces).catch(() => '')
   }
   const calls = body.messages.slice(start + 1).flatMap((m) => m.tool_calls || []).map((c) => c.function?.name)
+  // The search has opened a page of somebody who answers for the steps, and it is about just this. Then the answer comes now: a thought before it was a second
+  // of silence, and one more look went to the same page.
+  turn.handed = !!turn.careful && calls.length === 1 && require('./need.cjs').alone(ask) && handed(body.messages.findLast((m) => m.role !== 'user' || !/^\s*</.test(text(m))), ask)
   // The names that the app itself has listed are no look into a file. Without this, a model makes up what stands in there.
   const about = (turn.truth?.lists || []).reduce((s, d) => s.replace(d, 'the folder '), ask)
   const listed = ((turn.discovered && LOCAL.test(ask) && !require('./harness-intel.cjs').noted(ask, turn.savedLines)) || turn.truth?.lists) && calls.length === 1 && calls[0] === 'glob' && tools.has('read') && !(NAMES.test(about) && !CONTENT.test(about)) && !/^No files found/.test(text(body.messages.findLast((m) => m.role === 'tool')))

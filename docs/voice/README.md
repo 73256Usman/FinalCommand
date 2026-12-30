@@ -66,8 +66,9 @@ Then the steps come from a page and not from the model:
 
 1. The app types the question into the search by itself (`topic` in `app/need.cjs`, `careful` in `app/truth.cjs`), so no step of the model is lost with it. A question that leans on the chat is worded by the model.
 2. The search takes only pages of people who answer for them: authorities, hospitals, fire services, car clubs, makers, shops for tools (`runtime/python/fc_steps.py`). Forums, videos and everything else that anybody can write are left out, and the model does not hear of them. A page of the own country comes first, because the number for help is another one elsewhere.
-3. The best page is read at once, and the part with the most steps in it goes to the model. A page that is being repaired or that only lists videos is no help, and the next one is taken. When the model opens the same page once more behind its first paragraph, it hears at once that it has it already (`handed` in `app/pro-workbench.cjs`).
-4. When no such page can be read, the answer says that the steps could not be checked, and whom to ask.
+3. The best page is read at once, and the part with the most steps in it goes to the model. A page that is being repaired or that only lists videos is no help, and the next one is taken. Its text stands at the end of the result and is called `opened_page`: with the list of links behind it, the model went and opened one of them, which was this page again. If it still does so, it hears at once that it has it already (`handed` in `app/pro-workbench.cjs`).
+4. When the page speaks of everything that the question is about, a spoken answer begins at once, without a silent thought before it and without another tool (`handed` in `app/truth.cjs`).
+5. When no such page can be read, the answer says that the steps could not be checked, and whom to ask.
 
 In an emergency the voice does not wait for any of that. It says at once that emergency services come first (`alarm` in `app/voice/manner.cjs`). In Chat there is no web, and there everything stays as it was. Whoever writes about hurting themselves or somebody else gets no such search (`AIMED`).
 

@@ -991,7 +991,7 @@ class Bridge {
       if (!compress) require('./overflow.cjs').again(body.messages, { kept, gone })
       const spoken = body.stream && !compress && !lookup && this.aloud?.(session, body.messages)
       // A thought before the first word is a second of silence. What the model knows by heart needs none, and a step that has to look keeps it.
-      const quick = spoken && liveTurn?.known && !liveTurn.truth?.act && (frame?.step || 1) <= 1
+      const quick = spoken && (liveTurn?.handed || (liveTurn?.known && !liveTurn.truth?.act && (frame?.step || 1) <= 1))
       if (quick) body.chat_template_kwargs.enable_thinking = false
       let used = await measurePrompt(body.messages)
       // Close to the end of the room, old pictures are the first to go. They have been looked at.
@@ -1285,7 +1285,7 @@ class Bridge {
       if (mode === 'work' && !lookup && !compress) sent.messages = require('./ask-order.cjs').order(sent.messages)
       if (mode === 'work' && !lookup && !compress) await require('./asked-enough.cjs').stop(eng, sent, body.messages, stepQuestion, signal, activeFolder).catch(() => {})
       // The answer ends with its words then: neither the model nor a check of the app goes on with a tool.
-      const onlyWords = quick && mode === 'work' && liveTurn.onlyWords && body.tool_choice !== 'required' && (await require('./asked-enough.cjs').onlyWords(eng, sent, signal).catch(() => false))
+      const onlyWords = quick && mode === 'work' && (liveTurn.onlyWords || liveTurn.handed) && body.tool_choice !== 'required' && (await require('./asked-enough.cjs').onlyWords(eng, sent, signal).catch(() => false))
       if (!eng.ownTemplate) sent.messages = require('./added.cjs').fold(sent.messages)
       if (mode === 'work' && !lookup && session && sent.messages[0]?.role === 'system' && body.tools?.length) {
         this.heads.delete(session)
