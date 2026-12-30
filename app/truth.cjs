@@ -227,6 +227,8 @@ const note = (s) => ({ role: 'user', content: '<system-reminder>' + s + '</syste
 const PAGE = 'This request is about a page that is open in web_browser. Do everything on it with web_browser: click, type and choose with the numbers in square brackets, and open lists or further pages until you have seen all of it. After each step, read what the page says now. Report only what it really shows. If something does not work, look at action "errors", and at action "size" for phones. Only the person types passwords and codes: if a sign-in is needed, say so.'
 const CHECKED = 'web_browser has tried out the page of this request. Explain each fault it found: the cause, and the exact line that fixes it. Look further with web_browser if something the person named is not covered. If the source of the page is in the project, read it before you change it. Otherwise give only the lines to change. Never write out a page or a file that you have not seen.'
 const LOOK = 'This request needs a look or an action outside this chat. Start with the tool that fits it. Say only what the results show, never a value from your own mind.'
+// Without it the model wrote "I cannot reset your router", asked which one it is, or looked for a tool. Told that no tool reaches the device, it said that it cannot do it.
+const ELSEWHERE = 'No tool is needed, and nothing has to be asked first. Tell the person the usual steps on the device itself: which buttons to press or which settings to open, in a way that fits most makes.'
 const PC = 'This asks what this computer has or how it stands right now. You cannot know that, and any number from your own mind is wrong. Look at the computer first, with this_pc if you have it, otherwise with a command. Then give the values exactly as the result shows them, and only those that were asked for. If it does not show them, say so and give no estimate.'
 // "What is my name and what do I do for work?" is about the person as long as nothing else is asked. "Where do I live and what is the weather there?",
 // "what is my IP address" and a riddle that ends with "Who am I?" are something else.
@@ -587,6 +589,7 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
       // Two generations side by side, such as "USB4 vs Thunderbolt 4 specs", are looked up also where the model sorted them as known.
       else if ((need === 'web' || (!need && lookup.specs(ask) && factual(ask))) && web && !lookup.story(ask) && !past(ask) && !lookup.covered(ask, before, missingWords)) turn.truth = await outside(lookup.chained(ask) ? lookup.CHAIN : lookup.WEB)
       else if (need === 'look' && fresh) turn.truth = { act: true, note: LOOK, home: !!inner(ask) }
+      if (!turn.truth && !need && require('./need.cjs').elsewhere(ask)) turn.truth = { note: ELSEWHERE }
       if (need === 'talk' && alone) {
         turn.truth = { note: TALK }
         // A slow PC answers this without its long list of tools.

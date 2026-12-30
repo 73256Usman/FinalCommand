@@ -67,6 +67,15 @@ const check = async (name, fn) => { await fn(); n++; console.log('ok', name) }
       assert.equal((await go('disk usage please', -0.1, { kind: 'L', before: seen })).body.tool_choice, 'auto')
       assert.equal((await go('disk usage please', -0.1, { kind: 'L', mode: 'chat', tools: [] })).body.tool_choice, 'auto')
     })
+    await check('how something is done on a phone or a router is told at once, and no tool is demanded', async () => {
+      for (const kind of ['L', 'K']) {
+        const r = await go('How do I reset my router?', -0.1, { kind })
+        assert.equal(r.body.tool_choice, 'auto'); assert.equal(r.turn.known, true); assert.match(r.said, /the usual steps on the device itself/); assert.doesNotMatch(r.said, /Start with the tool that fits/)
+      }
+      const log = await go('How do I log in to my router?', -0.1, { kind: 'L' })
+      assert.equal(log.body.tool_choice, 'required'); assert.doesNotMatch(log.said, /on the device itself/)
+      assert.match((await go('How do I unlock my phone abroad?', -0.1, { kind: 'W' })).said, /research_web/)
+    })
     await check('186: a unit is converted by the app and not in the head of the model', async () => {
       for (const mode of ['work', 'chat']) {
         const r = await go('convert 25 kWh to BTU', -0.05, { mode, ...(mode === 'chat' && { tools: [] }) })
