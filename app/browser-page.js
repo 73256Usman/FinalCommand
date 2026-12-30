@@ -977,20 +977,22 @@
     return top
   }
   const middle = (r) => ({ x: r.left + r.width / 2, y: r.top + r.height / 2 }), inView = ({ x, y }) => x > 4 && y > 4 && x < innerWidth - 4 && y < innerHeight - 4
+  // How a frame stands in the page around it: where that which is drawn in it begins, behind its border, and how much larger or smaller the page draws it.
+  const frameAt = (f) => { const r = f.getBoundingClientRect(), c = getComputedStyle(f), w = r.width / f.offsetWidth || 1, h = r.height / f.offsetHeight || 1; return { w, h, x: r.left + (f.clientLeft + parseFloat(c.paddingLeft)) * w, y: r.top + (f.clientTop + parseFloat(c.paddingTop)) * h } }
   // The place of a point in the window, for what stands in a frame of the page.
   const outside = (doc, x, y) => {
-    for (let w = doc.defaultView; w !== window && w.frameElement; w = w.parent) { const f = w.frameElement.getBoundingClientRect(); x += f.left; y += f.top }
+    for (let v = doc.defaultView; v !== window && v.frameElement; v = v.parent) { const f = frameAt(v.frameElement); x = f.x + x * f.w; y = f.y + y * f.h }
     return { x, y }
   }
   // The part under a point of the window, with the point as its own page counts it.
-  const under = (p) => { let doc = document, x = hit(doc, p.x, p.y); while (framed(x)) { const r = x.getBoundingClientRect(); p = { x: p.x - r.left, y: p.y - r.top }; doc = framed(x); x = hit(doc, p.x, p.y) } return { x: x || doc.body, p } }
+  const under = (p) => { let doc = document, x = hit(doc, p.x, p.y); while (framed(x)) { const f = frameAt(x); p = { x: (p.x - f.x) / f.w, y: (p.y - f.y) / f.h }; doc = framed(x); x = hit(doc, p.x, p.y) } return { x: x || doc.body, p } }
   // Where a part stands in the box around it. Scrolling is no move, also not for what stays in the window meanwhile.
   const away = (x) => { const b = x.getBoundingClientRect(), on = up(x), r = on?.getBoundingClientRect(), how = getComputedStyle(x).position; if (how === 'sticky') return { x: 0, y: 0 }; if (how === 'fixed') return { x: b.left, y: b.top }; return { x: b.left - (r?.left || 0) + (on?.scrollLeft || 0), y: b.top - (r?.top || 0) + (on?.scrollTop || 0) } }
   const stands = (x) => { const r = x.getBoundingClientRect(); return { ...away(x), left: r.left + scrollX, top: r.top + scrollY } }
   // What a page writes at a part to put it somewhere else, without giving it to another box.
   const pose = (x) => { const c = getComputedStyle(x); return [c.position, c.left, c.top, c.transform, c.translate, c.marginLeft, c.marginTop, c.gridArea, c.order, ...(x.ownerSVGElement ? ['transform', 'x', 'y', 'cx', 'cy', 'd', 'points'].map((k) => x.getAttribute(k)) : [])].join() }
-  // The page and the frames in it that belong to it. A mouse or a key is heard by the one in which it happens.
-  const worlds = () => [window, ...[...document.querySelectorAll('iframe')].flatMap((f) => { try { return f.contentWindow.document ? [f.contentWindow] : [] } catch { return [] } })]
+  // The page and the frames in it that belong to it, also those in a frame or in a box with a root of its own. A mouse or a key is heard by the one in which it happens.
+  const worlds = () => [window, ...every('iframe,frame').flatMap((f) => framed(f)?.defaultView || [])]
   // A clock, a bar that fills up or an advert changes the same spot again and again. That is no reason to wait for it.
   // With every step on the page the count starts anew, because the answer to each of them often comes into the same spot as well.
   let times = new WeakMap()
