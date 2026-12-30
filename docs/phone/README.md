@@ -86,7 +86,8 @@ of the model or a file cannot bring in a script or a picture. Links lead out onl
   message box then share that part, and they go there together with the keyboard. Safari would push the whole page up as well,
   so the page takes the tap on the message box itself, and a finger always finds something else to move. Safari may also make
   the page smaller by itself. So the page remembers how tall it is without a keyboard, and only what can be seen counts. On its
-  side the phone leaves about 110 points above the keyboard. The page then shows only the newest line and a box of one line.
+  side the phone leaves about 110 points above the keyboard. The page then shows only the newest line and a box of one line, or
+  the search and what it finds. The message box is one row on such a wide and low screen, also without a keyboard.
 - **The upper edge.** Nothing is fixed to the whole screen, because Safari paints the space behind its bars in the colour of
   whatever was last fixed there. On the Home Screen iOS blurs the place under the clock, and a part of the title with it. A
   strip in the colour of the page prevents that. iOS only heeds it when it is as wide as the screen and more than 10 points

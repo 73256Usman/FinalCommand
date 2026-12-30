@@ -721,8 +721,9 @@ function bind() {
   // The lists end above the message box, however high it is, and the newest line stays above it.
   const sizes = new ResizeObserver(() => { $('inside').style.setProperty('--below', $('below').offsetHeight + 'px'); follow() })
   for (const id of ['below', 'chatScroll']) sizes.observe($(id), { box: 'border-box' })
-  // The person may make all letters larger or smaller while the page is open.
-  new ResizeObserver(() => requestAnimationFrame(() => { for (const b of $('inside').querySelectorAll('textarea')) grow(b); follow() })).observe($('said'))
+  // The person may turn the phone, or make all letters larger or smaller, while the page is open.
+  const lines = new ResizeObserver(() => requestAnimationFrame(() => { for (const b of $('inside').querySelectorAll('textarea')) grow(b); follow() }))
+  for (const id of ['said', 'words']) lines.observe($(id))
   for (const name of ['resize', 'scroll']) view?.addEventListener(name, fit)
   for (const name of ['focusin', 'focusout', 'resize', 'scroll']) addEventListener(name, fit)
   // Not every change is told, for example the narrow bar that comes with a keyboard from outside.
