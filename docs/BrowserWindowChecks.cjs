@@ -17,6 +17,10 @@ const PDF = (lines) => {
   return body + `xref\n0 ${parts.length + 1}\n0000000000 65535 f \n` + at.map((n) => String(n).padStart(10, '0') + ' 00000 n \n').join('') + `trailer<</Size ${parts.length + 1}/Root 1 0 R>>\nstartxref\n${start}\n%%EOF`
 }
 const PAGES = {
+  // Two places for adverts and a clock, which change while nobody does anything, and a link that leads nowhere.
+  '/adverts': `<title>Coral Fox</title><h1>Coral Fox</h1><p id="a">Cheap flights to Rome</p><nav><a href="#" onclick="return tap()">Overview</a> <a href="#" onclick="return tap()">Live game</a></nav><p>Level 127</p><p>Platinum 2</p><p id="c">Next match in 0:59</p><p>Victory with Ahri</p><p>Defeat with Lux</p><p id="b">Shoes at half price</p><p id="s">Loading 45%</p><div id="more"></div><div style="height:3000px"></div><p>Imprint</p>
+    <script>const all = ['Cheap flights to Rome', 'Shoes at half price', 'Learn the piano', 'A new car today', 'Pizza in ten minutes', 'Win a free cruise', 'Better sleep now', 'Gold at its best']; let n = 0, s = 59, inside = false
+    const turn = () => { n++; a.textContent = all[n % all.length]; b.textContent = all[(n + 1) % all.length]; c.textContent = 'Next match in 0:' + --s }, tap = () => { if (inside) turn(); return false }</script>`,
   '/': `<title>Shop</title><meta name=viewport content='width=device-width'><style>.x{display:none}</style><h1>Shop</h1><nav><a href="/form">Form</a> <a href="/late">Late</a> <a href="/tab" target=_blank>New tab page</a></nav><p>Hello <b>there</b>, 3 items.</p><p class=x>HIDDEN TEXT</p><div aria-hidden=true>NOT FOR READERS</div><table><tr><th>Name<th>Price<tr><td>Pen<td>2.50</table><button onclick="this.innerText='Pressed';document.body.append('Now shown')">Try</button><div role=button tabindex=0 style="cursor:pointer" onclick="document.title='Div clicked'">Fake button</div><a href="/file" download>Get file</a><button onclick="">Buy now</button>`,
   '/form': `<title>Form</title><form method=post action=/post><label>Full name <input name=full></label><label>Mail <input type=email name=mail value="old@example.com"></label><label>Password <input type=password name=pw></label><label>Card number <input name=cc autocomplete=cc-number></label><label>Day <input type=date name=day></label><select name=size aria-label=Size><option>Small<option>Large<option>Extra large</select><label><input type=checkbox name=ok> I agree</label><textarea name=note aria-label=Note></textarea><button disabled>Not yet</button><button>Send form</button></form><div contenteditable aria-label=Editor style="min-height:20px">old words</div>`,
   '/find': `<title>Find</title><form action=/results><input name=q aria-label=Search><button>Go</button></form>`,
@@ -739,6 +743,31 @@ app.whenReady().then(async () => {
     assert.match(await seek('/find'), /Results for Ann #7/)
     assert.match(await seek('/glass'), /after a click on "Open search" and pressed Enter\.[^]*Results for Ann #7/)
     assert.match(await seek('/drawer'), /after a click on "Toggle menu"[^]*Results for Ann #7/)
+  })
+  // Time goes by, as it does while a model writes, and the adverts of the page go round.
+  const later = async (code = '') => { await new Promise((r) => setTimeout(r, 1100)); await js(code + ';turn();0') }
+  await check('What changes by itself is not taken for an answer to a step', async () => {
+    const t = await go('/adverts'), live = () => act({ action: 'click', ref: ref(t, 'Live game') })
+    await later()
+    assert.match(await live(), /\n\nThis had changed by itself before this step already:\n[^]*New on the page:\n[^]*Learn the piano[^]*\n\nNothing else on the page changed\. The click did arrive\.$/)
+    // From the second time on it is known, also while the step itself is done.
+    await js('inside = true;0')
+    for (let i = 0; i < 2; i++) {
+      await later()
+      const r = await live(); assert.match(r, /\n\nIn the places that change by themselves all the time, such as adverts, stands now: [^\n]*\n\nNothing else on the page changed\. That was click \d there without any effect/); assert.doesNotMatch(r, /New on the page|stand in this order|This had changed/)
+    }
+    await later()
+    assert.match(await act({ action: 'scroll', to: 'bottom' }), /^Scrolled to the end of the page\.\n[^]*Nothing new came up\. You have the text of the whole page/)
+  })
+  await check('What came between two steps is told, and nobody waits for it once more', async () => {
+    const t = await go('/adverts'), live = () => act({ action: 'click', ref: ref(t, 'Live game') })
+    // The end of something that counted up is no advert.
+    await later("s1 = document.getElementById('s'); s1.textContent = 'Loading 80%'"); await live()
+    await later("s1.textContent = 'All games are here'; more.innerHTML = '<p>Saved for you</p>'")
+    let r = await live(); assert.match(r, /This had changed by itself before this step already:\nNo longer on the page:\nLoading 80%\n\nNew on the page:\n[^\n]*\nAll games are here\nSaved for you\n/); assert.match(r, /Nothing else on the page changed/)
+    // Who waits for something that came meanwhile has it at once, and gets it as news.
+    await later("more.innerHTML = '<p>Your table is ready</p>'")
+    const from = Date.now(); r = await act({ action: 'wait' }); assert.match(r, /^The page changed\.\n[^]*New on the page \(the rest is as before\):\n[^]*Your table is ready/); assert(Date.now() - from < 5000, `${Date.now() - from} ms`)
   })
   await check('Words that were said aloud are typed as signs and digits', async () => {
     const said = 'kite. zero zero hashtag four eight eight four'

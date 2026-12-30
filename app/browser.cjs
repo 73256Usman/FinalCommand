@@ -109,11 +109,8 @@ const question = (d) => {
   const what = /"(?:operationName|op|action|method|type|event)"\s*:\s*"([^"]{1,80})"/.exec(sent)?.[1] || '', names = [...sent.matchAll(/(?:"([\w$.-]{1,40})"\s*:|(?:^|&)([\w$.[\]-]{1,40})=)/g)].map((m) => m[1] || m[2])
   return `${d.method} ${u.origin}${u.pathname.replace(/\d+/g, '0')} ${[...new Set(u.searchParams.keys())].sort()} ${what} ${[...new Set(names)].slice(0, 40)}`
 }
-// What is new in the lines b, and what of the lines a is gone, as places in both. solo: whether a line stands a single time in both, so that it can only have moved.
-// Where many lines are equal, such as "In stock" on every card, the one that stands with the new lines is meant.
-const changed = (a, b) => {
-  const count = (all) => { const n = new Map(); for (const l of all) n.set(l, (n.get(l) || 0) + 1); return n }
-  const [x, y] = [count(a), count(b)], solo = (l) => x.get(l) === 1 && y.get(l) === 1
+// The places in the lines a and in the lines b that the other one lacks at that point.
+const apart = (a, b) => {
   let s = 0, m = a.length, n = b.length
   while (s < m && s < n && a[s] === b[s]) s++
   while (m > s && n > s && a[m - 1] === b[n - 1]) { m--; n-- }
@@ -125,6 +122,13 @@ const changed = (a, b) => {
     let i = 0, j = 0
     while (i < p.length || j < q.length) if (i < p.length && j < q.length && p[i] === q[j]) { i++; j++ } else if (j >= q.length || (i < p.length && t[(i + 1) * w + j] >= t[i * w + j + 1])) left.push(s + i++); else came.push(s + j++)
   } else { for (let i = s; i < m; i++) left.push(i); for (let j = s; j < n; j++) came.push(j) }
+  return { came, left }
+}
+// What is new in the lines b, and what of the lines a is gone, as places in both. solo: whether a line stands a single time in both, so that it can only have moved.
+// Where many lines are equal, such as "In stock" on every card, the one that stands with the new lines is meant.
+const changed = (a, b) => {
+  const count = (all) => { const n = new Map(); for (const l of all) n.set(l, (n.get(l) || 0) + 1); return n }
+  const [x, y] = [count(a), count(b)], solo = (l) => x.get(l) === 1 && y.get(l) === 1, { came, left } = apart(a, b)
   // Lines in a row belong together. One that only stands somewhere else now is no news, unless something new came with it.
   const only = (at, all, more, less) => {
     const runs = []
@@ -133,6 +137,25 @@ const changed = (a, b) => {
   }
   return { came: only(came, b, y, x), left: only(left, a, x, y), solo }
 }
+// Which line stands now where another one stood before, place by place. rest: what stood and stands where the numbers of lines differ, as with two adverts of unequal size.
+const swapped = (a, b) => {
+  const { came, left } = apart(a, b), pairs = [], rest = []
+  for (let i = 0, j = 0, x = 0, y = 0; x < left.length || y < came.length; i++, j++) {
+    const old = [], now = []
+    for (let more = true; more; ) {
+      more = false
+      while (x < left.length && left[x] === i) { old.push(a[i++]); x++; more = true }
+      while (y < came.length && came[y] === j) { now.push(b[j++]); y++; more = true }
+    }
+    if (!old.length || !now.length || old.length > 6 || now.length > 6) continue
+    // A clock that goes on is still the same line.
+    const news = now.filter((l) => { const k = old.findIndex((o) => figures(o) === figures(l)); if (k < 0) return true; pairs.push([old.splice(k, 1)[0], l]) })
+    if (news.length === old.length) news.forEach((l, k) => pairs.push([old[k], l]))
+    else if (news.length && old.length) rest.push([old, news])
+  }
+  return { pairs, rest }
+}
+const figures = (l) => l.replace(/\d+/g, '0'), SAME = /\n\nNothing (?:else )?on the page changed\.$/
 class Browser {
   // own(): addresses of FinalCommand itself, which no page and no model may open.
   constructor({ View, partition, changed = () => {}, own = () => [], downloads, askDownload = async () => true, note = () => {}, serve }) {
@@ -675,7 +698,7 @@ class Browser {
     // Words that stood in the field and are gone again can have been used just as well, such as the number of an article that is a line of the order now. Twice would be one too many. They only count as lost while a page still starts and nothing shows that it did something with them.
     const used = async (i) => {
       if (safe || !(await this.run(t, `fcPage.landed(${n})`).catch(() => true))) return false
-      return i > 0 || !!t.typing?.sent || (Date.now() - t.ready > 10000 && !t.view.webContents.isLoadingMainFrame()) || this.news(await this.lines(t), t.lines, n).some((l) => !/^\[\d+\] (?:field|choice) /.test(l))
+      return i > 0 || !!t.typing?.sent || (Date.now() - t.ready > 10000 && !t.view.webContents.isLoadingMainFrame()) || this.fresh(t, await this.lines(t), t.base || t.lines, n).some((l) => !/^\[\d+\] (?:field|choice) /.test(l))
     }
     for (let i = 0; i < 5 && (await this.run(t, `fcPage.now(${n})`).catch(() => '')) === 'gone'; i++) await nap(200)
     for (let i = 0; i < 2 && /[\p{L}\p{N}]/u.test(text) && (await lost()); i++) {
@@ -726,6 +749,37 @@ class Browser {
     await this.run(t, `fcPage.press(${n})`).catch(() => {})
   }
   // Lines that were not there before, apart from the field that was just filled in.
+  fresh(t, now, before, n = 0) { return this.news(now.filter(this.steady(t, before, now)), before, n) }
+  // Adverts, clocks and tickers change while nobody does anything, so they say nothing about a step. This tells which lines are none of those.
+  // What stands in the place of such a line now is one as well. known: only lines that were seen changing count, for whoever waits for the end of something.
+  steady(t, before, now, known) {
+    const turns = t.turns ||= new Map(), ticks = t.ticks ||= new Map(), out = new Set()
+    if ((turns.size || ticks.size) && before !== now) {
+      const { pairs, rest } = swapped(before.map(unnumbered), now.map(unnumbered)), pass = (old, news) => { const n = Math.min(...old.map((l) => turns.get(l) || 0)); if (!known && n > 1) for (const l of news) turns.set(l, n) }
+      for (const [a, b] of pairs) if (figures(a) !== figures(b)) pass([a], [b]); else if (ticks.get(figures(a)) > 1) out.add(a).add(b)
+      for (const [old, news] of rest) pass(old, news)
+    }
+    return (l) => !out.has((l = unnumbered(l))) && !(turns.get(l) > 1)
+  }
+  // The page as it is right before a step. What changed since the last look, nobody did: that is an answer which came late, or a line that changes by itself. One that did so twice will do it again.
+  // waits: an answer is what the step is about.
+  async since(t, waits) {
+    if (!t.lines.length || !(Date.now() - t.looked > 1000) || this.arriving(t)) return
+    const p = await this.sight(t).catch(() => null)
+    if (!p?.lines.length || p.url.split('#')[0] !== t.seen || !!p.over !== t.over) return
+    const now = this.sifted(t, p.lines)
+    if (!t.base && !t.busy && !waits) {
+      const turns = t.turns ||= new Map(), ticks = t.ticks ||= new Map(), { pairs, rest } = swapped(t.lines.map(unnumbered), now.map(unnumbered)), going = new Set()
+      if (turns.size > 500) turns.clear()
+      const turn = (old, news) => { const n = Math.min(...old.map((l) => turns.get(l) || 0)) + 1; for (const l of [...old, ...news]) turns.set(l, Math.max(n, turns.get(l) || 0)) }
+      for (const [a, b] of pairs) if (figures(a) === figures(b)) going.add(figures(a)); else turn([a], [b])
+      for (const [old, news] of rest) turn(old, news)
+      // A clock goes on every time. What only counted one thing more, such as a cart, does not.
+      for (const l of ticks.keys()) if (!going.has(l)) ticks.delete(l)
+      for (const l of going) ticks.set(l, (ticks.get(l) || 0) + 1)
+    }
+    t.base = now
+  }
   news(now, before, n) { const known = new Set(before.map((l) => l.replace(/\[\d+\]/g, ''))); return now.filter((l) => !l.startsWith(`[${n}] `) && !known.has(l.replace(/\[\d+\]/g, ''))) }
   // A list that the page draws itself: it is opened, the choice is looked up in it and clicked, the way a person does it.
   // may: asks the person before something is pressed that does more than choose.
@@ -945,7 +999,7 @@ class Browser {
       if (cookies) { await this.settled(t, 4000); p = await this.sight(t, !!find).catch(() => ({ ...p, lines: raw })); raw = p.lines; p.lines = sort(raw); cookies = '\n' + cookies }
     }
     // came: a window lies over the page now. Its words can have stood on the page before, where nobody saw them.
-    const came = p.over && !t.over, same = t.seen === p.url.split('#')[0], before = t.lines, page = (u) => String(u || '').replace(/[?#].*$/, ''), near = !same && page(t.seen) === page(p.url)
+    const came = p.over && !t.over, same = t.seen === p.url.split('#')[0], before = t.lines, base = t.base || before, page = (u) => String(u || '').replace(/[?#].*$/, ''), near = !same && page(t.seen) === page(p.url)
     // A page under development says what is broken at once. On other sites errors are everyday noise.
     const told = same ? t.told || new Set() : new Set(), fresh = t.trouble.filter((x) => !told.has(x))
     t.told = new Set([...told, ...t.trouble])
@@ -955,6 +1009,9 @@ class Browser {
     const broken = (always) => wrong.length && (always || mine) ? '\nErrors on the page:\n' + wrong.join('\n') : ''
     t.seen = p.url.split('#')[0]
     t.lines = p.lines
+    t.base = null
+    t.looked = Date.now()
+    t.busy = this.pending(t).length > 0
     t.over = !!p.over
     t.long = !!p.long?.length
     // Some sites let nobody in before a person has shown to be one. Trying it again changes nothing.
@@ -979,7 +1036,7 @@ class Browser {
     list += [kept || (p.long?.length && !t.whole) ? '' : this.counted(p.lines, this.want || ''), await this.rounded(t, p.lines, this.want || ''), entire ? [kept, totals(p.lines, this.want || ''), ranked(p.lines, this.want || '')].filter(Boolean).join('\n') : ''].filter(Boolean).map((x) => x + '\n').join('')
     const secret = p.lines.some((l) => /\(private, only the person fills this in\)/.test(l))
     const goes = (secret && !find ? 'The person signs in or pays on this page themselves, in the browser panel. Never ask for a password, code or card number in the chat.\n' : '') + (find || t.whole ? '' : bare || this.pages(p.lines))
-    const say = (rows, note) => head + '\n' + list + (note ? note + '\n' : '') + '\n' + rows.join('\n') + (goes ? '\n\n' + goes : '')
+    const say = (rows, note, aside = '') => head + '\n' + list + (note ? note + '\n' : '') + '\n' + rows.join('\n') + aside + (goes ? '\n\n' + goes : '')
     if (find) {
       const w = String(find).toLowerCase(), hits = p.lines.map((l, i) => (l.toLowerCase().includes(w) ? i : -1)).filter((i) => i >= 0)
       if (!hits.length) {
@@ -996,28 +1053,35 @@ class Browser {
     }
     // Many sites only note a choice in the address, behind the question mark. It is still the same page as long as most of it stays.
     if ((same || (near && before.length > 12 && changed(before, p.lines).came.length < p.lines.length * 0.4)) && !full && !came && part === 1 && before.length) {
-      const still = (l) => unnumbered(l).replace(/ \((?:on|off|open|current|greyed out)\)/g, '')
-      const { came: fresh, solo } = changed(before, p.lines), news = fresh.map((i) => p.lines[i]), old = before.map(still), gone = p.over ? [] : changed(old, p.lines.map(still)).left.map((i) => old[i]).filter((l) => !/^(?:field|choice) /.test(l))
-      // Rows of a long list that left the screen are still there.
-      const lost = p.long?.length && gone.length > 3 && news.length > 3 ? [] : gone
-      const left = lost.length ? 'No longer on the page:\n' + lost.slice(0, 20).map((l) => short(l, 200)).join('\n') + (lost.length > 20 ? `\nand ${lost.length - 20} more lines` : '') : ''
-      // The same lines in another order, as after a click on "Sort by price". What moved is shown from its first line to its last. Only lines that stand there a single time can tell that.
-      const kept = p.lines.map((l, i) => i).filter((i) => solo(p.lines[i])), was = before.filter(solo), first = kept.findIndex((i, k) => p.lines[i] !== was[k]), from = kept[first], to = kept[kept.findLastIndex((i, k) => p.lines[i] !== was[k]) + 1] ?? p.lines.length
-      const moved = first < 0 || p.over ? [] : p.lines.slice(from, to)
-      if (moved.length && news.length < p.lines.length * 0.6 && /^(?:click|press|key|choose|select|type|fill)$/.test(this.doing)) {
-        const rest = fresh.filter((i) => i < from || i >= to).map((i) => p.lines[i]), text = [...rest, ...moved].join('\n')
-        return text.length <= 2500 ? say(moved, (left && left + '\n\n') + (rest.length ? 'New on the page:\n' + rest.join('\n') + '\n\n' : '') + 'These lines stand in this order now (the rest is as before):') : say(news.length && news.join('\n').length <= ROOM ? news : [], (left && left + '\n\n') + 'Many lines stand in another order now. Use action "read" to see them.' + (news.length ? '\nNew on the page:' : ''))
+      const still = (l) => unnumbered(l).replace(/ \((?:on|off|open|current|greyed out)\)/g, ''), acts = /^(?:click|press|key|choose|select|type|fill)$/.test(this.doing)
+      // What two texts of the page do not have in common: a word about it and the lines. Without a word it is so much that the whole text is the better answer. by: whether the step did it.
+      const differs = (a, b, by) => {
+        const { came: fresh, solo } = changed(a, b), news = fresh.map((i) => b[i]), old = a.map(still), gone = p.over ? [] : changed(old, b.map(still)).left.map((i) => old[i]).filter((l) => !/^(?:field|choice) /.test(l))
+        // Rows of a long list that left the screen are still there.
+        const lost = p.long?.length && gone.length > 3 && news.length > 3 ? [] : gone
+        const left = lost.length ? 'No longer on the page:\n' + lost.slice(0, 20).map((l) => short(l, 200)).join('\n') + (lost.length > 20 ? `\nand ${lost.length - 20} more lines` : '') : ''
+        // The same lines in another order, as after a click on "Sort by price". What moved is shown from its first line to its last. Only lines that stand there a single time can tell that.
+        const kept = b.map((l, i) => i).filter((i) => solo(b[i])), was = a.filter(solo), first = kept.findIndex((i, k) => b[i] !== was[k]), from = kept[first], to = kept[kept.findLastIndex((i, k) => b[i] !== was[k]) + 1] ?? b.length
+        const moved = first < 0 || p.over ? [] : b.slice(from, to)
+        if (moved.length && news.length < b.length * 0.6 && by && acts) {
+          const rest = fresh.filter((i) => i < from || i >= to).map((i) => b[i]), text = [...rest, ...moved].join('\n')
+          return text.length <= 2500 ? { note: (left && left + '\n\n') + (rest.length ? 'New on the page:\n' + rest.join('\n') + '\n\n' : '') + 'These lines stand in this order now (the rest is as before):', rows: moved } : { note: (left && left + '\n\n') + 'Many lines stand in another order now. Use action "read" to see them.' + (news.length ? '\nNew on the page:' : ''), rows: news.length && news.join('\n').length <= ROOM ? news : [] }
+        }
+        // One line that moves among equal ones, such as one's own place in a queue.
+        if (!news.length && !left && !p.over && a.length === b.length) {
+          const [x, y] = [old, b.map(still)], i = y.findIndex((l, k) => l !== x[k]), j = y.findLastIndex((l, k) => l !== x[k])
+          if (i >= 0 && j - i < 40 && [...x].sort().join('\n') === [...y].sort().join('\n')) return { note: 'These lines stand in this order now (the rest is as before):', rows: b.slice(i, j + 1) }
+        }
+        if (!news.length) return left ? { gone: left } : null
+        return news.length < b.length * 0.6 && news.join('\n').length <= ROOM ? { note: (left && left + '\n\n') + 'New on the page (the rest is as before):', rows: news } : {}
       }
-      // One line that moves among equal ones, such as one's own place in a queue.
-      if (!news.length && !left && !p.over && before.length === p.lines.length) {
-        const [a, b] = [before.map(still), p.lines.map(still)], i = b.findIndex((l, k) => l !== a[k]), j = b.findLastIndex((l, k) => l !== a[k])
-        if (i >= 0 && j - i < 40 && [...a].sort().join('\n') === [...b].sort().join('\n')) return say(p.lines.slice(i, j + 1), 'These lines stand in this order now (the rest is as before):')
-      }
-      if (!news.length && left) return head + broken(false) + '\n\n' + left + '\nThe rest is as before.'
-      if (!news.length) return head + (broken(false) ? '' : broken(true)) + '\n\nNothing on the page changed.'
-      if (news.length < p.lines.length * 0.6) {
-        const text = news.join('\n')
-        if (text.length <= ROOM) return say(news, (left && left + '\n\n') + 'New on the page (the rest is as before):')
+      const waits = this.doing === 'wait', late = this.steady(t, before, base, waits), now = this.steady(t, base, p.lines, waits), lasts = (l) => late(l) && now(l), [a, b, c] = [before, base, p.lines].map((all) => all.filter(lasts)), own = base === before ? null : differs(a, b, false), did = differs(b, c, true), much = (x) => x && !x.note && !x.gone
+      if (!much(own) && !much(did)) {
+        // What the step did stands first. What had changed before it, and what changes all the time, is told apart from that, so that nobody takes it for an answer.
+        const known = new Set([...before, ...b].map(unnumbered)), often = [...new Set(p.lines.filter((l) => !lasts(l)).map(unnumbered))].filter((l) => !known.has(l))
+        const aside = [own && 'This had changed by itself before this step already:\n' + (own.gone || own.note.replace(' (the rest is as before)', '') + '\n' + own.rows.join('\n')), often.length && `In the places that change by themselves all the time, such as adverts, stands now: ${often.slice(0, 6).map((l) => short(l, 150)).join(' | ')}${often.length > 6 ? ` and ${often.length - 6} more lines` : ''}`].filter(Boolean).map((x) => '\n\n' + x).join('')
+        if (!did) return head + (broken(false) ? '' : broken(true)) + aside + (aside ? '\n\nNothing else on the page changed.' : '\n\nNothing on the page changed.')
+        return did.gone ? head + '\n\n' + did.gone + '\nThe rest is as before.' + aside : say(did.rows, did.note, aside)
       }
     }
     // Long lines are cut into pieces so that no part of the page is lost.
@@ -1246,15 +1310,15 @@ class Browser {
       const asked = await this.inPage(t, '(window.fcAsked || []).splice(0)').catch(() => [])
       for (const m of Array.isArray(asked) ? asked.slice(0, 5) : []) (t.dialogs ??= []).push(`The page asked for a text: "${short(String(m).replace(/\s+/g, ' '), 300)}" ` + (args.answer ? `The answer was "${short(String(args.answer), 200)}".` : 'It got none, so the step counts as cancelled and what the page shows now is not the result. Do it again now: ' + JSON.stringify({ action, ...(args.ref ? { ref: args.ref } : {}), ...(args.key ? { key: args.key } : {}), answer: answered(want) || 'the text' })))
       const said = (t.dialogs || []).splice(0).map((x) => x + '\n').join('')
-      const before = t.typed || t.lines, from = t.seen
+      const told = { lines: t.lines, base: t.base }, before = t.typed || t.base || t.lines, from = t.seen
       t.typed = null
       let got = await this.look(t, how)
       // Some things only show up after a moment, without any request that could be waited for: a list after a click, or all of a page that its scripts draw.
       // known: what became of the step is clear already, such as a form that lacks something.
       // Where only the part behind the question mark is new, a list that got shorter or stands in another order is the answer.
-      const path = (u) => String(u || '').replace(/[?#].*$/, ''), plain = (l) => l.replace(/\[\d+\]/g, ''), replied = path(t.seen) === path(from) && (t.lines.length !== before.length || t.lines.some((l, i) => plain(l) !== plain(before[i])))
-      const step = /^(?:click|press|key|choose|select|type|fill|search|back|forward)$/.test(action), moved = t.seen !== from, old = step && !replied && !this.news(t.lines, before, 0).length
-      const most = how?.known ? 0 : moved ? (old ? 4000 : (await this.run(t, 'fcPage.thin()').catch(() => false)) ? 1200 : 0) : step && /^(?!type|fill)/.test(action) && /\n\nNothing on the page changed\.$/.test(got) ? 1500 : 0
+      const path = (u) => String(u || '').replace(/[?#].*$/, ''), plain = (l) => l.replace(/\[\d+\]/g, ''), lasts = this.steady(t, before, t.lines), [stood, stands] = [before, t.lines].map((all) => all.filter(lasts).map(plain)), replied = path(t.seen) === path(from) && (stands.length !== stood.length || stands.some((l, i) => l !== stood[i]))
+      const step = /^(?:click|press|key|choose|select|type|fill|search|back|forward)$/.test(action), moved = t.seen !== from, old = step && !replied && !this.fresh(t, t.lines, before).length
+      const most = how?.known ? 0 : moved ? (old ? 4000 : (await this.run(t, 'fcPage.thin()').catch(() => false)) ? 1200 : 0) : step && /^(?!type|fill)/.test(action) && SAME.test(got) ? 1500 : 0
       let again = false
       for (const start = Date.now(); ; ) {
         // Where nothing is on its way to the page any more, a short moment is enough.
@@ -1264,13 +1328,14 @@ class Browser {
         await this.settled(t, 4000)
         again = true
         // A list of suggestions that closes is not yet what the new address shows.
-        if (!old || this.news(await this.lines(t), before, 0).length) break
+        if (!old || this.fresh(t, await this.lines(t), before).length) break
       }
-      if (again) got = await this.look(t, moved ? { ...how, full: true } : how)
+      // The first look is not told, so the second one starts from the same text as the first.
+      if (again) { if (!moved) Object.assign(t, told); got = await this.look(t, moved ? { ...how, full: true } : how) }
       // The hits of a search may all have stood on the page before, only with more around them.
       const words = action === 'search' ? String(args.text || '').toLowerCase().match(/[\p{L}\p{N}]+/gu) || [] : []
       const hits = words.length && t.lines.some((l) => !/^\[\d+\] field /.test(l) && words.every((w) => l.toLowerCase().includes(w)))
-      if (old && moved && !hits && !this.news(t.lines, before, 0).length) got += '\n\nThe address is a new one, but the page shows nothing new yet. If something is missing, use action "wait" once.'
+      if (old && moved && !hits && !this.fresh(t, t.lines, before).length) got += '\n\nThe address is a new one, but the page shows nothing new yet. If something is missing, use action "wait" once.'
       return said + got
     }
     // Paying is always the person's own yes, whatever the chat may do otherwise.
@@ -1293,7 +1358,7 @@ class Browser {
     const t0 = () => this.current
     // A click that did nothing is mostly tried again and again. The second time it is said plainly.
     const vain = async (t, n, got, was, wrote) => {
-      const same = /\n\nNothing on the page changed\.$/
+      const same = SAME
       // Many pages show only by its look that something was chosen now.
       const now = was && (await this.run(t, `fcPage.marks(${n})`).catch(() => null))
       const say = !now || now.look === was.look ? '' : now.chosen > was.chosen ? 'It is marked as chosen now.' : now.chosen < was.chosen ? 'It is no longer marked as chosen.' : same.test(got) ? 'It looks different now, so the click did something.' : ''
@@ -1436,6 +1501,7 @@ class Browser {
       await show()
       await this.front(t)
       await this.catch(t, true)
+      if (!args.quiet && /^(?:click|press|key|choose|select|type|fill|search|scroll)$/.test(action)) { await this.since(t); t.step = Date.now() }
       const wc = t.view.webContents
       const nothing = async () => !(await this.run(t, 'fcPage.read()').catch(() => ({ lines: [''] }))).lines.length
       if (/^(?:wait|reload|read|find|scroll)$/.test(action) && this.blanks(t) >= 3 && !local({ hostname: new URL(wc.getURL()).hostname }) && !wc.isLoadingMainFrame() && await nothing()) return `${wc.getURL()}\n\n${this.empty(t)}`
@@ -1463,12 +1529,12 @@ class Browser {
         return await shown(t, { full: true })
       }
       if (action === 'scroll') {
-        const to = String(args.to || args.direction || 'down').toLowerCase(), roll = () => this.run(t, `fcPage.scroll(${JSON.stringify(to)})`), before = t.lines
+        const to = String(args.to || args.direction || 'down').toLowerCase(), roll = () => this.run(t, `fcPage.scroll(${JSON.stringify(to)})`), before = t.base || t.lines
         const on = /^(?:up|down)$/.test(to) && (await this.onward(t, to === 'up'))
         if (on) return on
         let at = await roll()
         // What stands further down is in the text already. So it goes on until the page brings something new or ends, instead of leaving each piece to the model.
-        const brings = async () => this.news(await this.lines(t), before, 0).length > 0, from = Date.now()
+        const brings = async () => this.fresh(t, await this.lines(t), before).length > 0, from = Date.now()
         let more = false
         for (; to === 'down' && !more && at.at < at.of - 2 && Date.now() - from < 8000; ) {
           if (at.drew || (await this.run(t, 'fcPage.stirs(90)').catch(() => true)) || this.asks(t)) { await this.settled(t, 4000); more = await brings() }
@@ -1478,9 +1544,9 @@ class Browser {
         if (!more && !/^(?:up|top)$/.test(to) && at.at >= at.of - 2 && ((await this.run(t, 'fcPage.stirs(700)').catch(() => false)) || this.asks(t))) await this.settled(t, 4000)
         at = await this.run(t, 'fcPage.scroll("")').catch(() => at)
         // Without this a model scrolls on and on for something that is simply not there.
-        const got = await this.look(t), none = /\n\nNothing on the page changed\.$/, end = at.at >= at.of - 2
+        const got = await this.look(t), end = at.at >= at.of - 2
         const say = !end && at.at > 0 && !/^(?:up|top)$/.test(to) ? 'Nothing new came up so far, and the page goes on further down. Use action "find" with a word from what you look for, or scroll once more.' : `Nothing new came up. ${this.whole(t).replace(/^This was/, 'You have')}, so scrolling shows nothing more. Use action "find", or a part with a number.`
-        return `Scrolled ${at.at <= 0 ? 'to the top' : end ? 'to the end of the page' : `to ${Math.round((at.at / at.of) * 100)}% of the page`}.\n` + got.replace(none, '\n\n' + say)
+        return `Scrolled ${at.at <= 0 ? 'to the top' : end ? 'to the end of the page' : `to ${Math.round((at.at / at.of) * 100)}% of the page`}.\n` + got.replace(SAME, '\n\n' + say)
       }
       if (action === 'click') {
         // Without a number, the words on it will do as long as only one part carries them.
@@ -1622,7 +1688,7 @@ class Browser {
         if (wait1) return 'Typed. ' + wait1
         if (args.enter) again += await this.free(t, n)
         const others = args.enter ? await this.run(t, `fcPage.others(${n})`).catch(() => []) : []
-        const was = t.lines, wrote = t.wrote || 0
+        const was = t.base || t.lines, wrote = t.wrote || 0
         // What the field suggested while it was typed is no answer to Enter.
         if (args.enter) { t.typed = await this.lines(t); await this.key(t, 'Enter') }
         // The words that a field suggests come a moment after the last letter.
@@ -1631,15 +1697,16 @@ class Browser {
         if (!args.enter && !r.direct && now) { again += await this.still(t, n, text); now = await this.run(t, `fcPage.value(${n})`).catch(() => now) }
         const meant = text.replace(/\s+/g, ' ').trim(), url = wc.getURL(), got = await shown(t)
         // In a field for several lines, Enter only begins the next one, and in some others it does nothing at all. Neither is said when something went out.
-        const kept = args.enter && (t.wrote || 0) === wrote, more = kept && (await this.run(t, `fcPage.lined(${n}, ${JSON.stringify(text)})`).catch(() => false)), by = kept && url === t.url && (more || this.news(t.lines, was, n).length === 0) ? await this.run(t, `fcPage.sender(${n})`).catch(() => null) : null
+        const kept = args.enter && (t.wrote || 0) === wrote, more = kept && (await this.run(t, `fcPage.lined(${n}, ${JSON.stringify(text)})`).catch(() => false)), by = kept && url === t.url && (more || this.fresh(t, t.lines, was, n).length === 0) ? await this.run(t, `fcPage.sender(${n})`).catch(() => null) : null
         const hint = more ? `Enter only began a new line in this field, so nothing was sent. ${by ? `For that, click ref ${by.n} ("${by.name}").` : 'It needs a button.'}\n` : by ? `Enter did nothing here. The button for this field is ref ${by.n} ("${by.name}").\n` : ''
         const hints = !args.enter && (await this.run(t, `fcPage.hints(${n})`).catch(() => 0)) ? ' The field suggests entries now. Click the one that fits: many fields only keep what was clicked there.' : ''
         // Nothing on a page says that a line without a button is sent with Enter.
-        const alone = text && !args.enter && !hints && url === t.url && !this.news(t.lines, was, n).length && !this.news(was, t.lines, n).length && (await this.run(t, `fcPage.alone(${n})`).catch(() => false)) ? 'Not sent yet. No button belongs to this field, so Enter sends it. With enter true, typing and sending are one step.\n' : ''
-        const out = args.enter && (t.wrote || 0) > wrote && /\n\nNothing on the page changed\.$/.test(got) ? got.replace(/\.$/, ', but the page sent something when Enter was pressed. Do not send it again.') : got
+        const lasts = this.steady(t, was, t.lines), other = this.news(t.lines.filter(lasts), was, n).length || this.news(was.filter(lasts), t.lines, n).length
+        const alone = text && !args.enter && !hints && url === t.url && !other && (await this.run(t, `fcPage.alone(${n})`).catch(() => false)) ? 'Not sent yet. No button belongs to this field, so Enter sends it. With enter true, typing and sending are one step.\n' : ''
+        const out = args.enter && (t.wrote || 0) > wrote && SAME.test(got) ? got.replace(/\.$/, ', but the page sent something when Enter was pressed. Do not send it again.') : got
         const away = now === null && !args.enter && url === t.url && (await this.run(t, `fcPage.now(${n})`).catch(() => '')) === 'gone'
         // A page that wants something else, such as only digits, puts the old value back without a word.
-        const empty = !now && text && (await this.run(t, `fcPage.took(${n}) || fcPage.landed(${n})`).catch(() => false)), did = empty && (t.typing?.sent || (t.wrote || 0) > wrote || this.news(t.lines, was, n).length || this.news(was, t.lines, n).length)
+        const empty = !now && text && (await this.run(t, `fcPage.took(${n}) || fcPage.landed(${n})`).catch(() => false)), did = empty && (t.typing?.sent || (t.wrote || 0) > wrote || other)
         return again + (away ? 'Typed, but the field is not on the page any more. See below whether the words arrived.' : now === null || now === meant ? 'Typed.' : empty && args.enter ? 'Typed. The page took it, and the field was empty again before Enter was pressed.' : empty ? (did ? 'Typed. The page took it, and the field is empty again. What it did with it stands below.' : 'The page did not keep what was typed: the field is empty, and nothing else on the page changed. It may want it in another form, such as only digits.') : `The field now holds "${short(now, 200)}", which is not exactly what was typed.`) + hints + (args.enter ? ' Pressed Enter.' + (await gone(t, others)) + '\n' + hint : '\n' + alone + (await waits(n))) + out
       }
       if (action === 'search') {
@@ -1793,9 +1860,16 @@ class Browser {
         return `Pressed ${code}.${aim.deaf ? ` Ref ${to} takes no keys, so it went to the page.` : ''}${await gone(t, others)}\n` + (await shown(t))
       }
       if (action === 'wait') {
-        const text = String(args.text || args.find || ''), from = wc.getURL(), coming = !text && this.arriving(t), lines = async () => (await this.run(t, 'fcPage.read()').catch(() => null))?.lines
+        const text = String(args.text || args.find || ''), from = wc.getURL(), coming = !text && this.arriving(t)
+        // Often it is there already when the model asks for it, because writing that took a moment as well.
+        await this.since(t, true)
+        const came = !!t.base && !this.pending(t).length && this.news(t.base.filter(this.steady(t, t.lines, t.base, true)), t.lines, 0).length > 0
+        t.base = null
+        // A clock that goes on or an advert that comes back is not what anybody waits for.
+        let first = null
+        const lines = async () => { const all = (await this.run(t, 'fcPage.read()').catch(() => null))?.lines; return all && all.filter(this.steady(t, first ||= all, all, true)) }
         // The long wait is for a person who signs in, and a new address ends it. Any other page only needs a moment: new words end the wait, and so do 20 seconds. An empty page gets 10.
-        const was = coming || t.popup ? null : await lines(), bare = !text && was?.length === 0, person = SIGNS.test(from) || !!was?.some((l) => PERSON.test(l)), brief = !text && (bare || (was && !args.seconds && !person))
+        const was = coming || t.popup ? null : await lines(), bare = !text && first?.length === 0, person = SIGNS.test(from) || !!was?.some((l) => PERSON.test(l)), brief = !text && (bare || (was && !args.seconds && !person))
         const start = Date.now(), end = start + Math.min(Math.max(Number(args.seconds) || (text ? 60 : coming ? 30 : brief ? 20 : 180), 1), bare ? 10 : 220) * 1000
         // Words that somebody only expects never come. When nothing on the page has moved for a while, waiting on is of no use.
         const parts = !text && !coming && !person && wc.isLoadingMainFrame()
@@ -1803,7 +1877,7 @@ class Browser {
         for (;;) {
           const now = text || brief ? String((await lines()) || seen) : seen
           if (now !== seen) { seen = now; since = Date.now() }
-          const there = text ? await this.run(t, `fcPage.has(${JSON.stringify(text)})`).catch(() => false) : coming ? !this.arriving(t) : wc.getURL().split(/[?#]/)[0] !== from.split(/[?#]/)[0] || (brief && now !== String(was)) || (parts && !wc.isLoadingMainFrame())
+          const there = text ? await this.run(t, `fcPage.has(${JSON.stringify(text)})`).catch(() => false) : coming ? !this.arriving(t) : wc.getURL().split(/[?#]/)[0] !== from.split(/[?#]/)[0] || (brief && (came || now !== String(was))) || (parts && !wc.isLoadingMainFrame())
           if (there) break
           if (!current()) throw Error('The request ended.')
           still = !!text && !person && !t.popup && !args.seconds && !wc.isLoadingMainFrame() && Date.now() - since > 10000
