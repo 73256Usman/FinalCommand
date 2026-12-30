@@ -244,9 +244,9 @@ const goal = (lines, want) => {
 // An example for a pull that fits the request: which of these numbers, or else which words, and where to. all: the numbers of what can be pulled.
 const example = (lines, want, all) => {
   const to = goal(lines, want), said = (n) => unnumbered(lines.find((l) => l.includes(`[${n}]`)) || ''), n = all.find((n) => namedAt(want, said(n)) >= 0)
-  // "Pull A onto B": names as short as these only count where the request writes them in the same way, and where it has two of them.
+  // "Pull A onto B": names as short as these only count where the request writes them in the same way, and where it has two of them. The place is given as its number, since "2" would be the part with the number 2.
   const tiny = n ? [] : all.map((n) => ({ n, x: said(n) })).filter(({ x }) => x && x.length < 3).map((t) => ({ ...t, at: want.search(new RegExp(`(?<![\\p{L}\\d])${t.x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\d])`, 'u')) })).filter((t) => t.at >= 0).sort((a, b) => a.at - b.at)
-  if (tiny.length > 1) return JSON.stringify({ action: 'drag', ref: tiny[0].n, to: tiny[1].x })
+  if (tiny.length > 1) return JSON.stringify({ action: 'drag', ref: tiny[0].n, to: tiny[1].n })
   const text = n ? '' : mentioned(lines.filter((l) => !l.startsWith('#')), want).filter((m) => m.x !== to).sort((a, b) => b.x.length - a.x.length)[0]?.x
   return JSON.stringify({ action: 'drag', ...(n ? { ref: n } : text ? { text } : { ref: 'its number' }), to: to || 'words or number of that place' })
 }

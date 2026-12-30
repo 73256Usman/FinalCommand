@@ -2227,8 +2227,8 @@ app.whenReady().then(async () => {
   })
   await check('A box whose name is one letter or one picture has a number, and is pulled by it', async () => {
     const order = () => js(`[...document.querySelectorAll('.x')].map((x)=>x.innerText.trim()).join()`), t = await go('/pair', { want: 'Drag box A onto box B' })
-    const [a, b, , seven] = ['A', 'B', '🍎', '7'].map((x) => { const m = new RegExp(`(?:^|\\s)${x}\\[(\\d+)\\]`, 'mu').exec(t); assert(m, `no number for ${x} in:\n${t}`); return m[1] })
-    assert(t.includes(`{"action":"drag","ref":${a},"to":"B"}`), t)
+    const [a, b, apple, seven] = ['A', 'B', '🍎', '7'].map((x) => { const m = new RegExp(`(?:^|\\s)${x}\\[(\\d+)\\]`, 'mu').exec(t); assert(m, `no number for ${x} in:\n${t}`); return m[1] })
+    assert(t.includes(`{"action":"drag","ref":${a},"to":${b}}`), t); assert((await go('/pair', { want: 'Put 🍎 where 7 is' })).includes(`{"action":"drag","ref":${apple},"to":${seven}}`))
     assert.match(await act({ action: 'drag', ref: a, to: b }), /^Pulled "A" to "B"\./); assert.equal(await order(), 'B,A,🍎,7')
     await act({ action: 'drag', text: '🍎', to: seven }); assert.equal(await order(), 'B,A,7,🍎')
   })
