@@ -373,14 +373,26 @@ function unpackHint(question, calls, results) {
   if (!calls.some((c) => /^(?:read|grep)$/.test(c.function?.name) && results.has(c.id) && PACKED_TEXT.test(said(results.get(c.id) || {})))) return ''
   return 'A file you read holds packed text, and the request asks to decode it. Do that with run_python before you answer: read the file, take the text out with a regular expression, use base64.b64decode, then decode the bytes as utf-16-le if it stood behind -EncodedCommand or -enc, otherwise as utf-8. Only print what it says and never run it. Do not decode it yourself, not even in your thoughts.'
 }
+// Arithmetic in everyday words: "run the numbers", "defined as the difference between", "revenue minus cost", "what is the change in sales from
+// 2018 to 2019". "What is the difference between the two columns?" asks what they mean, so a difference needs a figure or two years beside it.
+const DERIVES = [
+  /(?<!\b(?:not|never|without|don['’]?t) )\b(?:run|crunch|running|crunching) (?:the|these|those|all the|my|our) (?:numbers|figures)\b/i,
+  /\b(?:defined|calculated|computed|measured|worked out) as (?:the )?(?:difference|ratio|product|quotient)\b/i,
+  /\bsubtract(?:s|ed|ing)?\b|\bminus\b(?! (?:signs?|symbols?|to|\d))|\bmultipl(?:y|ied|ying)\b|(?<!\bhow (?:is|are|was|were)\b[^.?!\n]{0,60})\bdivid(?:e|ed|ing)\b[^.?!\n]{0,60}\bby\b|\bby how much\b/i,
+  /\b(?:what(?:['’]?s| is| was| are| were)|give me|tell me|show me|find|work out) the (?:[\w-]+ ){0,2}(?:difference|gap|change|increase|decrease) (?:in|of|from|between)\b(?![^.?!\n]*\b(?:columns?|fields?|headers?|terms?|words?|names?|sheets?|files?|tables?|methods?)\b)[^.?!\n]*(?:\b(?:19|20)\d\d\b[^.?!\n]*\b(?:19|20)\d\d\b|\b(?:numbers?|amounts?|values?|prices?|costs?|revenues?|sales|profits?|income|expenses?|scores?|points|salar(?:y|ies)|budgets?|balances?)\b)/i,
+]
+// "Run the numbers and tell me what this means" wants both. The other words give way to a question about the meaning.
+const derives = (ask) => DERIVES.slice(0, 2).some((r) => r.test(ask)) || (DERIVES.some((r) => r.test(ask)) && !JUDGES.test(ask))
 // The question wants something counted, added up, compared or picked from rows.
-const reckons = (ask) => CALCULATES.test(ask) || (SEEKS.test(ask) && (!JUDGES.test(ask) || COUNTS.test(ask)))
+const reckons = (ask) => CALCULATES.test(ask) || derives(ask) || (SEEKS.test(ask) && (!JUDGES.test(ask) || COUNTS.test(ask)))
 // Small models add up long columns in their head and state the result as fact. Say so before they start.
 function calculationHint(question, calls, results) {
   const packed = unpackHint(question, calls, results)
   if (packed) return packed
   const large = require('./long-request.cjs'), rows = large.pasted(question), own = rows?.data || rows?.numbers || rows?.listed ? rows : null, ask = own ? own.rest : question || ''
-  if (!CALCULATES.test(ask) && !(own && SEEKS.test(ask))) return ''
+  // Code is full of such words ("divide a by b"), so they only count beside rows: pasted ones or a table that was read.
+  const rowsRead = calls.some((c) => c.function?.name === 'read' && /\.[ct]sv"/i.test(c.function.arguments || '') && results.has(c.id))
+  if (!CALCULATES.test(ask) && !(own && SEEKS.test(ask)) && !((own || rowsRead) && derives(ask))) return ''
   // Numbered sentences are to be read, and what is to be explained or translated is no sum.
   if (own?.listed || (own && /^\W*(?:(?:please|can you|could you|bitte)\s+)*(?:translate|explain|rewrite|rephrase|proofread|übersetz\w*|erklär\w*)\b/i.test(ask) && !/\b(?:how many|count|sum of|total of|average)\b/i.test(ask))) return ''
   if (own && JUDGES.test(ask) && !COUNTS.test(ask) && !CALCULATES.test(ask)) return ''
