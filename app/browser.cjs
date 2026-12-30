@@ -36,9 +36,10 @@ const WORLD = 1207, ROOM = 7000, HOME = 'about:blank'
 const FINAL = /\b(?:send|submit|post|publish|delete|remove|erase|confirm|sign ?up|register|create account|accept|agree|authori[sz]e|allow|grant|transfer|book|reserve|apply now|unsubscribe|cancel (?:plan|subscription|order))\b/i
 const MONEY = /\b(?:pay|buy|purchase|place (?:your )?order|order now|complete (?:order|purchase)|checkout and pay|donate|subscribe now|start (?:paid )?(?:plan|subscription)|send money|(?:submit|confirm|complete|make|send) (?:my |your |the |a )?(?:order|payment)|(?:be)?zahlen|zahlungspflichtig|kostenpflichtig|kaufen|acheter|payer|passer (?:la |ma )?commande|comprar|pagar)\b/i
 // What the button of a search is called. Enter in a field presses the first button of its form, and that can be another one.
-const SEEK = /^\(?(?:search|find|look ?up|go|ok|show|submit|apply|filter|suchen?|finden|buscar|rechercher|cerca|zoeken)\b/i
-// Parts of an address that count visitors, and long signs that only machines read.
+const SEEK = /^\(?(?:(?:click|press|tap|hit|start|run|submit|begin|enter|site|quick) (?:\w+ ){0,2}?)?(?:search|find|look ?up|suchen?|finden|buscar|rechercher|cerca|zoeken)\b|^\(?(?:go|ok|show|submit|apply|filter)\b/i
+// Parts of an address that count visitors, and the long signs of a visit that only machines read. What names a thing, such as an id, stays: without it an address leads somewhere else.
 const COUNTS = /^(?:utm_\w+|fbclid|gclid|gbraid|wbraid|msclkid|dclid|yclid|mc_[ce]id|igshid?|sca_esv|sxsrf|ei|ved|uact|oq|gs_lp|gs_lcrp|sclient|cvid|_ga|_gl|spm|rlz|iflsig|biw|bih|dpr)$/i
+const VISIT = /^(?:(?:\w+[-_])?(?:csrf|xsrf|access|auth|security|edge|cf_chl\w*)[-_]?(?:token|tk)|\w*session\w*|\w*sid|sig|signature|\w*auth|jwt|state|nonce|expires|policy|credential|x-\w+-\w+|__\w+|srsltid)$/i
 const SIGN = /^(?:[0-9a-f-]{24,}|[^]*[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[^]*|(?=[^]*[a-z])(?=[^]*[A-Z])(?=[^]*\d)(?:[\w.~=/-]|%(?:2[BF]|3D)){24,})$/
 // A page that stands in front of the real one and wants to see a person.
 const GATE = /verify(?:ing)? (?:that )?you(?:'re| are) (?:a )?human|are you (?:a )?(?:human|robot)|i'?m not a robot|checking (?:your browser|if the site connection is secure)|just a moment\.\.\.|unusual traffic|press (?:&|and) hold|solve the challenge|client challenge|human verification|performing security verification|security checkpoint|(?:prove|confirm) (?:that )?you(?:'re| are) (?:not a (?:ro)?bot|(?:a )?human)|you have been blocked|pardon our interruption|enable javascript and cookies to continue|complete the (?:security check|captcha)/i
@@ -106,6 +107,7 @@ class Browser {
     this.active = null
     this.count = 0
     this.files = []
+    this.kept = new Set()
     this.allowed = new Map()
   }
   tab(id) {
@@ -135,7 +137,7 @@ class Browser {
     const own = (d) => writes(d) && from(d) && family(d.url) === family(from(d).url)
     session.webRequest.onBeforeRequest((d, done) => {
       const t = writes(d) && from(d)
-      if (d.resourceType === 'xhr' && !ADS.test(d.url)) from(d)?.asks.set(d.id, Date.now())
+      if (d.resourceType === 'xhr' && !ADS.test(d.url) && !this.kept.has(d.url.split('?')[0])) from(d)?.asks.set(d.id, { at: Date.now(), url: d.url.split('?')[0] })
       if (own(d)) { t.wrote = (t.wrote || 0) + 1; if (t.words && !t.carried) t.carried = carries(d, t.words) }
       // While a page is tried out, nothing that it wants to send or delete leaves it.
       if (t?.held) { t.held.push(`${d.method} ${short(d.url, 160)}`); return done({ cancel: true }) }
@@ -147,10 +149,18 @@ class Browser {
       if (t.refused !== null && own(d)) t.refused = d.statusCode >= 400 ? `The server answered with error ${d.statusCode}` : `The connection failed (${why})`
       this.trouble(t, `${why} ${d.method || 'GET'} ${short(d.url, 160)}`)
     }
-    session.webRequest.onCompleted((d) => { from(d)?.asks.delete(d.id); if (d.statusCode >= 400) failed(d, String(d.statusCode)); else if (own(d)) from(d).took = true })
-    session.webRequest.onErrorOccurred((d) => { from(d)?.asks.delete(d.id); failed(d, d.error) })
+    // A line for news stays open for as long as the page does.
+    session.webRequest.onResponseStarted((d) => { if (/event-stream/i.test(String(Object.entries(d.responseHeaders || {}).find(([k]) => /^content-type$/i.test(k))?.[1]))) from(d)?.asks.delete(d.id) })
+    session.webRequest.onCompleted((d) => { this.heard(from(d), d.id); if (d.statusCode >= 400) failed(d, String(d.statusCode)); else if (own(d)) from(d).took = true })
+    session.webRequest.onErrorOccurred((d) => { this.heard(from(d), d.id); failed(d, d.error) })
     session.on('will-download', (_e, item, wc) => this.save(item, wc))
   }
+  // An answer came, or nobody waits for it any more. What took this long was kept open on purpose, to hear of news, and is not waited for the next time.
+  heard(t, id) {
+    for (const [k, x] of t ? [...t.asks] : []) if (id === undefined || k === id) { if (Date.now() - x.at > 12000 && this.kept.size < 500) this.kept.add(x.url); t.asks.delete(k) }
+  }
+  // Whether the site was asked for something just now.
+  asks(t) { return [...t.asks.values()].some((x) => Date.now() - x.at < 3000) }
   trouble(t, text) {
     if (t.trouble.at(-1) !== text) t.trouble.push(text)
     if (t.trouble.length > 40) t.trouble.shift()
@@ -171,7 +181,7 @@ class Browser {
     // ready: when the text of the page was there. Its pictures, films and adverts can take much longer.
     wc.on('did-start-loading', () => { t.loading = true; if (wc.isLoadingMainFrame()) t.ready = 0; tell() })
     wc.on('did-stop-loading', () => { t.loading = false; t.ready ||= Date.now(); tell() })
-    wc.on('did-start-navigation', (e) => { if (e.isMainFrame && !e.isSameDocument) { t.ready = 0; t.asks.clear() } })
+    wc.on('did-start-navigation', (e) => { if (e.isMainFrame && !e.isSameDocument) { t.ready = 0; this.heard(t) } })
     wc.on('dom-ready', () => (t.ready = Date.now()))
     // What the next page sends says nothing any more about the form that led to it.
     wc.on('did-navigate', (_e, u, status) => { for (const off of t.open) off(); t.open.clear(); if (t.hushed) wc.setAudioMuted((t.hushed = false)); t.refused ||= null; t.status = status >= 400 ? status : 0; t.twice = false; if (siteOf(u) !== siteOf(t.url)) t.icon = ''; t.url = u === HOME ? '' : u; t.error = ''; t.trouble = []; t.looked = t.told = t.asked = ''; t.looks = 0; if (u !== HOME) view.setBackgroundColor('#ffffff'); tell() })
@@ -431,7 +441,7 @@ class Browser {
   async settled(t, longest = 15000) {
     const end = Date.now() + longest
     // What this step asked the site for. A request that stays open on purpose is not waited for, and neither are those that a page sends all the time.
-    const waits = () => { const now = Date.now(), from = Math.max(t.step, t.ready); return [...t.asks.values()].some((at) => at >= t.step && at < from + 2000 && now - at < 5000) }
+    const waits = () => { const now = Date.now(), from = Math.max(t.step, t.ready); return [...t.asks.values()].some(({ at }) => at >= t.step && at < from + 2000 && now - at < 5000) }
     t.silent = false
     await nap(120)
     if (t.dialog) await t.dialog
@@ -532,13 +542,20 @@ class Browser {
     }
     // A long list shows what fits as soon as something is typed.
     if (!o.n && want && !open && (await this.run(t, 'fcPage.types()').catch(() => false))) {
+      const all = o.all
       await t.view.webContents.insertText(want)
       await nap(500)
       await this.settled(t, 6000)
       o = await offers()
+      if (!o.all.length) o.all = all
     }
     if (!o.n || o.off || o.on) {
-      await this.key(t, 'Escape')
+      // Escape can close the whole window in which the list stands, with all that was filled in there. A second click on the list closes it as well.
+      if (await this.run(t, `fcPage.boxed(${n})`).catch(() => false)) {
+        const r = o.open && (await at(n).catch(() => null))
+        if (r && !r.error && !r.covered && r.kind !== 'field') await this.tap(t, n, r)
+        else await this.run(t, 'fcPage.blur()').catch(() => {})
+      } else await this.key(t, 'Escape')
       await this.settled(t, 2000)
       return { all: o.all, fits: o.fits, chosen: o.n ? o.name : '', off: o.off, said }
     }
@@ -584,7 +601,7 @@ class Browser {
     t.more = ''
     for (;;) {
       const at = await roll('bottom')
-      if (at.of > 2 && ((await this.run(t, 'fcPage.stirs(600)').catch(() => false)) || t.asks.size)) await this.settled(t, 4000)
+      if (at.of > 2 && ((await this.run(t, 'fcPage.stirs(600)').catch(() => false)) || this.asks(t))) await this.settled(t, 4000)
       if (await has()) return
       const now = await this.run(t, 'document.body.innerText.length').catch(() => size)
       if (now <= size + 20 || at.of <= 2) break
@@ -608,12 +625,12 @@ class Browser {
     return 'This page shows no text, also after a few seconds. Load it again once at most. If it stays empty, take a screenshot or get the information another way.'
   }
   // The whole page the first time, afterwards only what is new. That keeps long jobs small.
-  // An address without what only counts visitors. A long sign for machines costs the model more than a whole paragraph, so three points stand for it. The full address is kept for when it is opened again.
+  // An address without what only counts visitors or belongs to one visit. Such a long sign costs the model more than a whole paragraph. The full address is kept for when it is opened again.
   brief(url) {
     if (url.length < 120 || !url.includes('?')) return url
     const [, page, asks, rest] = /^([^?]*)\?([^#]*)(#.*)?$/.exec(url)
     let cut = false
-    const kept = asks.split('&').map((x) => { const [k, ...v] = x.split('='); return COUNTS.test(k) ? '' : SIGN.test(v.join('=')) ? ((cut = true), k + '=…') : x }).filter(Boolean).join('&')
+    const kept = asks.split('&').map((x) => { const [k, ...v] = x.split('='); return COUNTS.test(k) ? '' : VISIT.test(k) && SIGN.test(v.join('=')) ? ((cut = true), '') : x }).filter(Boolean).join('&')
     const short = page + (kept ? '?' + kept : '') + (rest || '')
     if (short !== url) { const all = (this.longer ||= new Map()); all.set(short, url); if (all.size > 300) all.delete(all.keys().next().value) }
     return short + (cut ? ' (shortened)' : '')
@@ -708,6 +725,14 @@ class Browser {
       const still = (l) => l.replace(/\[\d+\] ?/g, '').replace(/ \((?:on|off|open|current|greyed out)\)/g, '')
       const news = extra(p.lines, before), lost = p.over ? [] : extra(before.map(still), p.lines.map(still)).filter((l) => !/^(?:field|choice) /.test(l))
       const left = lost.length ? 'No longer on the page:\n' + lost.slice(0, 20).map((l) => short(l, 200)).join('\n') + (lost.length > 20 ? `\nand ${lost.length - 20} more lines` : '') : ''
+      // The same lines in another order, as after a click on "Sort by price". What moved is shown from its first line to its last.
+      const flat = (all, not) => { const n = new Map(); for (const l of not) n.set(l, (n.get(l) || 0) + 1); return all.map((l, i) => [l, i]).filter(([l]) => { const k = n.get(l) || 0; if (k) n.set(l, k - 1); return !k }) }
+      const kept = flat(p.lines, news), was = flat(before, extra(before, p.lines)), first = kept.findIndex(([l], i) => l !== was[i]?.[0]), end = kept.findLastIndex(([l], i) => l !== was[i]?.[0])
+      const moved = first < 0 || p.over ? [] : p.lines.slice(kept[first][1], kept[end][1] + 1)
+      if (moved.length && news.length < p.lines.length * 0.6 && /^(?:click|press|key|choose|select|type|fill)$/.test(this.doing)) {
+        const rest = news.filter((l) => !moved.includes(l)), text = [...rest, ...moved].join('\n')
+        return text.length <= 2500 ? say(moved, (left && left + '\n\n') + (rest.length ? 'New on the page:\n' + rest.join('\n') + '\n\n' : '') + 'These lines stand in this order now (the rest is as before):') : say(news.length && news.join('\n').length <= ROOM ? news : [], (left && left + '\n\n') + 'Many lines stand in another order now. Use action "read" to see them.' + (news.length ? '\nNew on the page:' : ''))
+      }
       if (!news.length && left) return head + broken(false) + '\n\n' + left + '\nThe rest is as before.'
       if (!news.length) return head + (broken(false) ? '' : broken(true)) + '\n\nNothing on the page changed.'
       if (news.length < p.lines.length * 0.6) {
@@ -801,7 +826,9 @@ class Browser {
   }
   more(lines) {
     const all = lines.join('\n')
-    const m = /\[(\d+)\] button "((?:go to )?(?:next|more|load more|show more|see more|weiter|suivant|siguiente)\b[^"]{0,30}|[›»>]+)"(?! \(greyed out\))/i.exec(all) || /((?:Next|Load more|Show more|More results)(?: page)?|[›»])\s?\[(\d+)\](?! \(greyed out\))/.exec(all)
+    // "More" beside every row, or one that has opened a menu, turns no page.
+    const own = /\] button "more"(?: for "| \(open\))/i.test(all) || all.match(/\] button "more"/gi)?.length > 1
+    const m = new RegExp(String.raw`\[(\d+)\] button "((?:go to )?(?:next|more${own ? '(?!")' : ''}|load more|show more|see more|weiter|suivant|siguiente)\b[^"]{0,30}|[›»>]+)"(?! \(greyed out\))`, 'i').exec(all) || /((?:Next|Load more|Show more|More results)(?: page)?|[›»])\s?\[(\d+)\](?! \(greyed out\))/.exec(all)
     return m && (/^\d+$/.test(m[1]) ? { ref: +m[1], name: m[2], button: true } : { ref: +m[2], name: m[1] })
   }
   // Counting by eye goes wrong. Words of the request that stand in several lines are counted here.
@@ -1011,6 +1038,7 @@ class Browser {
       return `${settled}Not sent yet. Compare the form with what the person asked for:\n${open.join('\n')}\nFill in or change what differs. If a needed value was not given by the person, ask for it. If everything is right, ${again} and it is sent.`
     }
     this.working = { full, ask }
+    this.doing = action
     if (this.current && !args.quiet) this.current.step = Date.now()
     this.want = want
     this.turn = turn ?? this.turn
@@ -1032,7 +1060,7 @@ class Browser {
           await ask('Open this file from the internet?', mine.file + '\n\nIts scripts run, and its sender can see that it was opened.', 'Open')
           this.agreed.add(mine.file)
         }
-        const u = mine ? new URL(await this.serve(mine.file, mine.own ? folder : '', mine.rest)) : address(this.longer?.get(String(args.url || '').trim()) || args.url)
+        const u = mine ? new URL(await this.serve(mine.file, mine.own ? folder : '', mine.rest)) : address(((u) => this.longer?.get(u) || u)(String(args.url || '').trim().replace(/ \(shortened\)$/, '')))
         if (mine) sites.add(u.host)
         if (this.blocked(u)) throw Error('FinalCommand itself does not open in its browser.')
         await permit(u)
@@ -1128,16 +1156,19 @@ class Browser {
         const to = String(args.to || args.direction || 'down').toLowerCase(), roll = () => this.run(t, `fcPage.scroll(${JSON.stringify(to)})`), before = t.lines
         let at = await roll()
         // What stands further down is in the text already. So it goes on until the page brings something new or ends, instead of leaving each piece to the model.
-        for (let i = 0; to === 'down' && i < 40 && at.at < at.of - 2; i++) {
-          if ((await this.run(t, 'fcPage.stirs(90)').catch(() => true)) || t.asks.size) {
-            await this.settled(t, 4000)
-            if (this.news((await this.run(t, 'fcPage.read()').catch(() => ({ lines: [] }))).lines, before, 0).length) break
-          }
-          at = await roll()
+        const brings = async () => this.news(await this.lines(t), before, 0).length > 0, from = Date.now()
+        let more = false
+        for (; to === 'down' && !more && at.at < at.of - 2 && Date.now() - from < 8000; ) {
+          if ((await this.run(t, 'fcPage.stirs(90)').catch(() => true)) || this.asks(t)) { await this.settled(t, 4000); more = await brings() }
+          if (!more) at = await roll()
         }
+        // A list without an end only asks for more when somebody is at its foot.
+        if (!more && !/^(?:up|top)$/.test(to) && at.at >= at.of - 2 && ((await this.run(t, 'fcPage.stirs(700)').catch(() => false)) || this.asks(t))) await this.settled(t, 4000)
+        at = await this.run(t, 'fcPage.scroll("")').catch(() => at)
         // Without this a model scrolls on and on for something that is simply not there.
-        const got = await this.look(t), none = /\n\nNothing on the page changed\.$/.test(got)
-        return `Scrolled ${at.at <= 0 ? 'to the top' : at.at >= at.of - 2 ? 'to the end of the page' : `to ${Math.round((at.at / at.of) * 100)}% of the page`}.\n` + (none ? got.replace(/Nothing on the page changed\.$/, `Nothing new came up. ${this.whole(t).replace(/^This was/, 'You have')}, so scrolling shows nothing more. Use action "find", or a part with a number.`) : got)
+        const got = await this.look(t), none = /\n\nNothing on the page changed\.$/, end = at.at >= at.of - 2
+        const say = !end && at.at > 0 && !/^(?:up|top)$/.test(to) ? 'Nothing new came up so far, and the page goes on further down. Use action "find" with a word from what you look for, or scroll once more.' : `Nothing new came up. ${this.whole(t).replace(/^This was/, 'You have')}, so scrolling shows nothing more. Use action "find", or a part with a number.`
+        return `Scrolled ${at.at <= 0 ? 'to the top' : end ? 'to the end of the page' : `to ${Math.round((at.at / at.of) * 100)}% of the page`}.\n` + got.replace(none, '\n\n' + say)
       }
       if (action === 'click') {
         // Without a number, the words on it will do as long as only one part carries them.
@@ -1294,8 +1325,12 @@ class Browser {
           if (u && !this.blocked(u)) {
             const got = await this.act({ action: 'open', url: u, quiet: true }, { sid, full, want, decide, ask, current, folder, show, turn })
             if (this.files.length > files) return got
-            if (!(t.status >= 400) && !t.error && wc.getURL().replace(/[?#].*$/, '').length > new URL(u).origin.length + 1) return `Searched this site for "${short(text, 100)}" with the address that it gives for that.\n` + got
-            await wc.loadURL(from).catch(() => {})
+            // Some that know no such address lead back to their first page. Others show the results there, behind the question mark.
+            const now = new URL(wc.getURL()), asked = () => { try { return squash(decodeURIComponent(now.search.replace(/\+/g, ' '))).includes(squash(text)) } catch { return false } }
+            if (!(t.status >= 400) && !t.error && (now.pathname.length > 1 || asked())) return `Searched this site for "${short(text, 100)}" with the address that it gives for that.\n` + got
+            // The last picture of that page can take for ever. Its text is enough.
+            t.ready = 0
+            wc.loadURL(from).catch(() => {})
             await this.settled(t)
             f = await look()
           }
@@ -1334,7 +1369,9 @@ class Browser {
           const url = wc.getURL()
           was = await this.lines(t)
           const here = () => this.run(t, 'globalThis.fcHere === true').catch(() => false)
-          const moved = async () => wc.getURL() !== url || this.arriving(t) || !(await here()) || this.news(await this.lines(t), was, f.n).length > 0
+          // A clock that goes on is no answer to a search.
+          const bare = (all) => all.filter((l) => !l.startsWith(`[${f.n}] `)).map((l) => l.replace(/\[\d+\]/g, '').replace(/\d+/g, '0')), known = new Set(bare(was))
+          const moved = async () => wc.getURL() !== url || this.arriving(t) || !(await here()) || bare(await this.lines(t)).some((l) => /\p{L}{2}/u.test(l) && !known.has(l))
           let how = 'pressed Enter'
           went = false
           await this.run(t, 'globalThis.fcHere = true').catch(() => {})

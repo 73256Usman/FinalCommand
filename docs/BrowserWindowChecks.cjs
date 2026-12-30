@@ -147,6 +147,38 @@ const PAGES = {
   '/hidden': `<title>Private</title><div>Card number</div><div><input name=f1 value="4111 1111"></div><input role=combobox readonly aria-label=Password value=hunter2>`,
   '/editor': `<title>Editor</title><div id=e role=textbox aria-label=Message contenteditable=true></div><button>Send</button><button onclick="fetch('/act',{method:'POST'})">Vote</button><script>const hint=()=>e.innerHTML='<i contenteditable=false>Message Bo</i>';hint();e.addEventListener('beforeinput',()=>e.querySelector('i')&&(e.textContent=''));e.onkeydown=(x)=>{if(x.key==='Enter'){x.preventDefault();fetch('/act',{method:'POST'});hint()}}</script>`,
   '/berlin': `<title>Berlin</title><form method=post action=/post><label>Name <input name=n value=Ana></label><label>Town <input name=town role=combobox aria-haspopup=listbox readonly value=Berlin></label><button>Go on</button></form>`,
+  // The words of a box to tick stand behind it, beside it in the row, or nowhere at all.
+  '/pizza': `<title>Pizza</title><p>Your name: <input name=who></p><p>Size:<br><input type=radio name=size> Small<br><input type=radio name=size> Large</p><table><tr><th></th><th>Number</th></tr><tr><td><input type=checkbox></td><td>2027-1</td></tr><tr><td><input type=checkbox></td><td>2027-2</td></tr></table><h2>Latest news</h2><input name=query>`,
+  '/shop': `<title>Shop</title><h2>Forgot your password?</h2><div><input type=email name=mail value=ana@mail.test></div><h2>Where is your shop?</h2><p>We keep your PIN and card number safe.</p><div><input name=town value=Oslo></div><h2>Card number</h2><div><input name=f2 value=42424242></div>`,
+  // Rows that are drawn anew after every click, and the numbers of their buttons with them.
+  '/members': `<title>Members</title><table id=g></table><script>const all=['Anna Berg','Bo Carlsen','Cleo Dahl','Dan Ek'],draw=()=>{g.innerHTML=all.map((n,i)=>'<tr><td>'+n+'</td><td><a href="#edit">Edit</a> <button data-i='+i+'>Delete</button> <button>More</button></td></tr>').join('')};g.onclick=(e)=>{if(e.target.dataset.i){all.splice(+e.target.dataset.i,1);draw()}};draw()</script>`,
+  '/places': `<title>Places</title><div id=g></div><script>const all=['Anna Berg','Bo Carlsen','Cleo Dahl','Dan Ek'],draw=()=>{g.innerHTML=all.map((n,i)=>'<span>'+n+'</span><button data-i='+i+'>Delete</button>').join('')};g.onclick=(e)=>{if(e.target.dataset.i){all.splice(+e.target.dataset.i,1);draw()}};draw()</script>`,
+  '/lamps': `<title>Lamps</title><button onclick="for(const x of [...l.children].reverse())l.append(x)">Sort by price</button><ul id=l><li>Oak lamp, 95 euros<li>Tin lamp, 40 euros<li>Glass lamp, 12 euros</ul>`,
+  // Links and buttons that only a screen reader finds. Where they lie, something else gets the click.
+  '/reader': `<title>Reader</title><style>.r{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0,0,0,0)}</style><a class=r href="#main">Skip to content</a><div id=main style="position:relative;height:300px"><button style="position:absolute;inset:0;width:300px" onclick="o.textContent='Bought'">Buy now</button><a class=r href="/tab" style="top:150px;left:150px">Details of the lamp</a></div><p id=o></p>`,
+  // What React leaves on a window or a group that only keeps clicks to itself.
+  '/shirt': `<title>Shirt</title><div style="position:fixed;inset:0;background:#0008"><div id=d role=dialog aria-modal=true style="background:#fff;width:300px"><h2>Choose a size</h2><label><input type=radio name=s> Small</label><div id=g role=radiogroup aria-label=Fit><div role=radio aria-checked=false tabindex=0>Slim</div><div role=radio aria-checked=false tabindex=0>Wide</div></div><button>Add</button></div></div><script>for(const x of [d,g])x['__reactProps$k3']={onClick:()=>{}}</script>`,
+  // The window has no size of its own, only what lies in it.
+  '/project': `<title>Project</title><button onclick="m.hidden=false">New project</button><p>Alpha <button>Delete</button></p><div id=m hidden role=dialog aria-modal=true style="position:relative"><div style="position:fixed;inset:0;background:#0008"></div><div style="position:fixed;inset:0"><h3>Create a project</h3><label>Name <input></label><button>Create</button></div></div>`,
+  '/signs': `<title>Signs</title><style>button,i{display:inline-block;width:20px;height:20px}</style>${['bi bi-box-arrow-right', 'fa-solid fa-arrow-right-from-bracket', 'fa fa-search-plus', 'fa fa-user-minus', 'bi bi-cart-x', 'bi bi-play-btn', 'lucide lucide-x', 'my-icon-7'].map((c) => `<button><i class="${c}"></i></button>`).join('')}<button class="ml-2 print:hidden"><i></i></button>`,
+  // A list that marks the row under the highlight as selected, and closes with Escape together with its window.
+  '/framework': `<title>Framework</title><dialog id=d><h2>New app</h2><button id=b role=combobox aria-expanded=false>Any</button><div id=p hidden><input id=q role=combobox aria-expanded=true aria-controls=l placeholder="Search framework"><div role=listbox id=l></div></div></dialog><script>const all=['Next.js','Nuxt.js','Remix'];let v='';const draw=()=>{l.innerHTML='';all.filter(x=>x.toLowerCase().includes(q.value.toLowerCase())).forEach((x,i)=>{const e=document.createElement('div');e.setAttribute('role','option');e.setAttribute('aria-selected',!i);e.textContent=x;e.onclick=()=>{v=v===x?'':x;b.textContent=v||'Any';turn()};l.append(e)})},turn=()=>{p.hidden=!p.hidden;b.setAttribute('aria-expanded',!p.hidden);if(!p.hidden){q.value='';draw();q.focus()}};b.onclick=turn;q.oninput=draw;d.showModal()</script>`,
+  '/ticket': `<title>Ticket</title><h1 id=h></h1><script>h.textContent='Ticket '+new URLSearchParams(location.search).get('id').slice(0,8)</script>`,
+  // Pages that always have a connection open.
+  '/board': `<title>Board</title><p>Two games today</p><script>new EventSource('/stream');const go=()=>fetch('/silent').finally(go);if(location.search)go()</script>`,
+  '/parts': `<title>Parts</title><table>${Array.from({ length: 1500 }, (_, i) => `<tr><td>Part ${i + 1}</td><td><a href="/edit/${i}">Edit</a></td><td><button>Delete</button></td></tr>`).join('')}</table>`,
+  // The address for a search is the start page itself, and a clock runs on it.
+  '/blog': `<title>Blog</title><h1 id=h>My blog</h1><p id=c>12:00:00</p><script>const q=new URLSearchParams(location.search).get('s');if(q)h.textContent='Results for '+q;setInterval(()=>c.textContent=new Date().toLocaleTimeString(),300);document.write('<script type="application/ld+json">{"@type":"SearchAction","target":"'+location.origin+'/blog?s={q}"}<'+'/script>')</script>`,
+  '/clock': `<title>Clock</title><p id=c>12:00:00</p><script>setInterval(()=>c.textContent=new Date().toLocaleTimeString(),300)</script><input type=search id=q placeholder="Search the shop"><button onclick="location='/results?q='+q.value">Click to search</button>`,
+  '/saved': `<title>Saved</title><form method=post action=/act><input type=search name=q placeholder="Search the shop"><button>Save search</button></form>`,
+  '/portal': `<title>Portal</title><h1>Portal</h1><iframe width=600 height=200 srcdoc="<form action='/results'><input type=search name=q placeholder='Search the library'></form>"></iframe>`,
+  '/posts': `<title>Posts</title><style>p{height:60px}</style><div id=a></div><script>let n=0;const add=()=>{for(let i=0;i<20;i++)a.insertAdjacentHTML('beforeend','<p>Post '+ ++n+(n===70?' with the heron':'')+'</p>')};add();addEventListener('scroll',()=>{if(n<80&&scrollY+innerHeight>document.body.scrollHeight-100)setTimeout(add,250)})</script>`,
+  '/profile': `<title>Profile</title><div><input aria-label="First name"></div><div><input aria-label="Last name"></div><div><button onclick="o.textContent='Saved'">Continue</button></div><p id=o></p>`,
+  '/desk': `<title>Desk</title><div id=l></div><input aria-label="Ask us"><script>document.querySelector('input').onkeydown=(e)=>{if(e.key==='Enter'){l.textContent='You asked: '+e.target.value;e.target.value=''}}</script>`,
+  '/policy': `<title>Policy</title><div class=cookie-policy><h2>Cookies on this site</h2><p>We use cookies to remember your basket.</p><button onclick="d.hidden=false;n.textContent=+n.textContent+1">Cookie settings</button></div><p>Opened <b id=n>0</b> times</p><button onclick="o.textContent='Mail sent'">Mail me the policy</button><p id=o></p><div id=d hidden style="position:fixed;inset:80px"><p>Cookies by purpose</p><label><input type=checkbox checked> Statistics</label><button onclick="d.hidden=true">Save preferences</button></div>`,
+  '/stay': `<title>Stay</title><div style="display:flex"><h3>March 2027</h3><h3>April 2027</h3></div><div id=a></div><div id=b></div><p id=o></p><script>const f=(e,n,m)=>{for(let i=1;i<=n;i++){const x=document.createElement('button');x.textContent=i;x.onclick=()=>o.textContent='Chosen: '+i+' '+m;e.append(x)}};f(a,31,'March');f(b,30,'April')</script>`,
+  // The word "menu" on the whole page says nothing about what is hidden in it.
+  '/theme': `<title>Theme</title><body class="home mega-menu-primary"><div><h1>Garden</h1><p>Roses</p><div style="display:none"><a href="/act">Delete my account</a></div></div>`,
   '/sealed': `<title>Sealed</title><button onclick="document.title='Sealed off'">Order</button><div style="position:fixed;inset:0;background:#0008">Terms <button>I agree</button></div>`,
 }
 const server = http.createServer((q, r) => {
@@ -166,6 +198,7 @@ const server = http.createServer((q, r) => {
   if (p === '/toshaky') { hits.push(q.method + ' ' + p); r.statusCode = 302; r.setHeader('location', '/shaky/503/1/moved'); return r.end() }
   if (p === '/broken') { r.statusCode = 500; r.setHeader('content-type', 'text/html'); return r.end('<title>Oh</title>Something went wrong') }
   if (p === '/silent') return
+  if (p === '/stream') { r.setHeader('content-type', 'text/event-stream'); return void r.write('data: hi\n\n') }
   if (p === '/moved') { r.statusCode = 303; r.setHeader('location', '/thanks'); return r.end() }
   if (p === '/faulty' || p === '/broad' || p === '/mended' || p === '/dim' || p === '/clear' || q.url === '/tasks?plain') r.setHeader('x-plain-site', '1')
   if (p === '/post') { let b = ''; q.on('data', (d) => (b += d)).on('end', () => { sent.push(b); r.setHeader('content-type', 'text/html'); r.end('<title>Done</title><h1>Thank you</h1>') }); return }
@@ -512,6 +545,72 @@ app.whenReady().then(async () => {
     // The whole page is only claimed where all of it was read.
     await go('/widget'); assert.match(await act({ action: 'find', find: 'heron' }), /text of the whole page, without the parts from other sites on it/)
   })
+  await check('A box to tick carries its own words, and a field those above it', async () => {
+    const t = await go('/pizza'); assert.match(t, /field "Your name" = ""\nSize:\n\[\d+\] radio "Small" \(off\)\n\[\d+\] radio "Large" \(off\)/); assert.match(t, /checkbox "" for "2027-1" \(off\)/); assert.match(t, /field "query" = ""/)
+    const f = await go('/shop'); assert.match(f, /field "mail" = "ana@mail\.test"/); assert.match(f, /field "town" = "Oslo"/); assert.match(f, /field "f2" \(private, filled in\)/); assert.doesNotMatch(f, /4242/)
+  })
+  await check('A number stays with its row', async () => {
+    for (const p of ['/members', '/places']) {
+      const t = await go(p), of = (n) => +new RegExp(`\\[(\\d+)\\] button "Delete" for "${n}`).exec(t)[1], [bo, cleo] = [of('Bo Carlsen'), of('Cleo Dahl')]
+      // "More" of a row turns no page.
+      assert.doesNotMatch(t, /The list goes on/)
+      for (const [n, who] of [[bo, 'Bo Carlsen'], [cleo, 'Cleo Dahl']]) assert.match(await act({ action: 'click', ref: n }), new RegExp(`^Clicked button "Delete" for "${who}`))
+      const now = await act({ action: 'read' }); assert.match(now, /Anna Berg[^]*Dan Ek/, p); assert.doesNotMatch(now, /Bo|Cleo/, p)
+    }
+    const l = await go('/lamps'); assert.match(await act({ action: 'click', ref: ref(l, 'Sort by price') }), /These lines stand in this order now \(the rest is as before\):\n\n- Glass lamp, 12 euros\n- Tin lamp, 40 euros\n- Oak lamp, 95 euros/)
+  })
+  await check('What only a screen reader finds is pressed itself', async () => {
+    const t = await go('/reader'), skip = await act({ action: 'click', ref: ref(t, 'Skip to content') }); assert.doesNotMatch(skip, /Bought/)
+    assert.match(await act({ action: 'click', ref: ref(t, 'Details of the lamp') }), /I am the second page/)
+  })
+  await check('A window or a group is no button', async () => {
+    assert.match(await go('/shirt'), /Only it is shown here\.\n\n## Choose a size\n\[\d+\] radio "Small" \(off\)\n\[\d+\] radio "Slim" \(off\)\n\[\d+\] radio "Wide" \(off\)\n\[\d+\] button "Add"/)
+    const t = await go('/project'), r = await act({ action: 'click', ref: ref(t, 'New project') }); assert.match(r, /A window lies over the page\. Only it is shown here\.\n\n### Create a project\n[^]*button "Create"/); assert.doesNotMatch(r, /Alpha/)
+  })
+  await check('A sign without words gets the name that its maker gave it', async () => {
+    const names = [...(await go('/signs')).matchAll(/button "([^"]*)"/g)].map((m) => m[1])
+    assert.deepEqual(names, ['(log out)', '(log out)', '(zoom in)', '(user minus)', '(cart x)', '(play)', '(close)', '', ''])
+  })
+  await check('The row under the highlight is not the chosen one', async () => {
+    const t = await go('/framework'), n = ref(t, 'Any'), r = await act({ action: 'select', ref: n, text: 'next' }); assert.match(r, /^Chose "Next\.js"/); assert.match(r, /choice "Next\.js"/); assert.match(r, /A window lies over the page/)
+    await assert.rejects(act({ action: 'select', ref: n, text: 'Laravel' }), /There is no such choice\. It offers: Next\.js \| Nuxt\.js \| Remix/)
+    assert.match(await act({ action: 'read' }), /## New app/)
+  })
+  await check('Two tickets are two addresses', async () => {
+    const long = (n) => `${base}/ticket?id=${n}-e29b-41d4-a716-446655440000&utm_source=letter&note=${'x'.repeat(90)}`
+    const t = await act({ action: 'open', url: long('550e8400') }); assert.match(await act({ action: 'open', url: long('6ba7b810') }), /# Ticket 6ba7b810/)
+    // An address that was shown short is opened in full.
+    const short = /^http\S+(?: \(shortened\))?/m.exec(t)[0]; assert.match(await act({ action: 'open', url: short }), /# Ticket 550e8400/); assert.equal(b.current.view.webContents.getURL(), long('550e8400'))
+  })
+  await check('A page that never rests holds up nothing', async () => {
+    await go('/tab')
+    for (const p of ['/board', '/parts']) { const from = Date.now(); assert.match(await go(p), /Two games today|Part 1 /); assert(Date.now() - from < 3500, `${p} took ${Date.now() - from} ms`) }
+    // A connection that stayed open for long (here only for the clock) is waited for once, and then known.
+    await go('/board?long'); for (const x of b.current.asks.values()) x.at -= 13000
+    const from = Date.now(); await go('/board?long'); assert(Date.now() - from < 2500, `the second time took ${Date.now() - from} ms`)
+  })
+  await check('A search waits for the answer and for nothing else', async () => {
+    assert.match(await act({ action: 'search', url: base + '/blog', text: 'plums' }), /with the address that it gives for that\.\n[^]*# Results for plums/)
+    assert.match(await act({ action: 'search', url: base + '/clock', text: 'oak' }), /and clicked "Click to search"\.\n[^]*Results for oak/)
+    assert.match(await act({ action: 'search', url: base + '/portal', text: 'birds' }), /Typed "birds" into the field "Search the library"[^]*Results for birds/)
+    // A button that keeps a search is not the one that starts it.
+    const from = sent.length; await assert.rejects(act({ action: 'search', url: base + '/saved', text: 'oak' }), /would press "Save search"[^]*nothing was typed or sent/); assert.equal(sent.length, from)
+  })
+  await check('Scrolling waits for the next part of a list', async () => {
+    await go('/posts'); const t = await act({ action: 'scroll', text: 'heron' }); assert.match(t, /Post 70 with the heron/)
+  })
+  await check('Enter is only named where it sends something', async () => {
+    let t = await go('/profile'); assert.doesNotMatch(await act({ action: 'type', ref: ref(t, 'First name'), text: 'Ana' }), /Enter/)
+    t = await go('/desk'); assert.match(await act({ action: 'type', ref: ref(t, 'Ask us'), text: 'printer' }), /Enter sends it/)
+  })
+  await check('The cookie settings of a page are opened once', async () => {
+    const t = await go('/policy'); assert.match(t, /cookie question with "Save preferences"/); assert.match(await act({ action: 'click', ref: ref(t, 'Mail me the policy') }), /Mail sent/); assert.match(await act({ action: 'read' }), /Opened 1 times/)
+  })
+  await check('Two months side by side keep their days', async () => {
+    const t = await go('/stay'), april = /April 2027: (.*)/.exec(t)[1]; assert.match(t, /March 2027: 1\[\d+\] 2\[/)
+    assert.match(await act({ action: 'click', ref: +/\b9\[(\d+)\]/.exec(april)[1] }), /Chosen: 9 April/)
+  })
+  await check('Hidden links are no menu because of a word on the whole page', async () => assert.doesNotMatch(await go('/theme'), /Delete my account/))
   await check('A page without an end is searched further down', async () => assert.match(await act({ action: 'open', url: base + '/feed' }).then(() => act({ action: 'find', find: 'heron' })), /Post 95 with the heron/))
   await check('Long addresses are shown short and opened in full', async () => {
     const long = base + '/tab?id=7&utm_source=letter&gclid=' + 'aB3'.repeat(60), t = await act({ action: 'open', url: long })
