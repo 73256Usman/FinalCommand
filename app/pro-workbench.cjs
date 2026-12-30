@@ -162,7 +162,7 @@ function runProPython(payload, cwd, signal, timeoutMs = 45000) {
   })
 }
 
-async function researchWeb(args = {}, cwd, signal, ask, before) {
+async function researchWeb(args = {}, cwd, signal, ask, before, careful) {
   let action = String(args.action || '').trim().toLowerCase()
   if (['search', 'web', 'google', 'ddg', 'lookup', 'find'].includes(action)) action = 'web_search'
   else if (['arxiv', 'papers', 'paper_search', 'scholar'].includes(action)) action = 'arxiv_search'
@@ -180,6 +180,10 @@ async function researchWeb(args = {}, cwd, signal, ask, before) {
   if (query) norm.query = query
   if (!norm.url && args.target && /^https?:\/\//i.test(String(args.target))) norm.url = args.target
   if (!norm.repo && (args.repository || args.username || args.user)) norm.repo = args.repository || args.username || args.user
+  // A wrong step can hurt somebody: only pages of people who answer for them, and the best one is read at once. "How do I stop heavy bleeding" alone found
+  // the bleeding of every month, and with this word the wound. A page that the person has named is theirs to choose.
+  if (careful && action === 'web_search' && String(norm.query || '').trim()) Object.assign(norm, { careful, country: require('./clock.cjs').country(), query: norm.query + (careful === 'alarm' && !/emergency/i.test(norm.query) ? ' emergency' : '') })
+  if (careful && action === 'fetch_url') { const site = /([\w-]+)(?:\.(?:co|com|org|net))?\.[a-z]{2,}(?=[/:?#]|$)/i.exec(String(norm.url || '').replace(/^https?:\/\//i, ''))?.[1]; norm.careful = !site || !new RegExp(`(?<![\\w-])${site}(?![\\w-])`, 'i').test(ask || '') }
   const found = await runProPython(norm, cwd, signal, args.timeoutMs || 30000)
   // Without this the model said "nothing found about Anna Schulz" and left the question about the dose open.
   return less && !found?.error ? { left_out: 'The name of a private person was left out of this search, because the web knows nothing about them. Answer the question itself from these results, and do not say that nothing was found about the person.', ...found } : found

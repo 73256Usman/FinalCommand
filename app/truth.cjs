@@ -126,6 +126,7 @@ const TELL = /^\W*(?:(?:so|and|please|can you|could you)[,:]?\s+)*(?:(?:tell|giv
 const TASK = /^\W*(?:please\s+)?(?:write|draft|create|make|build|design|translate|rewrite|fix|reply|correct|improve|shorten|turn|convert|add|remove|change|summari[sz]e)\b/i
 const NAMED = /\b[\w$]+(?:\.[\w$]+)+\s*(?:\(\))?|\b\w+\(\)|["“][^"”]{4,}["”]/
 const BACK = /\b(?:it|its|that|those|he|she|they|his|her|hers|their|theirs|him|them|there)\b/i
+const LEANS = new RegExp(BACK.source + '|^\\W*(?:(?:ok|okay|so|well|yes|yeah|no)\\W+)*(?:and|but|then)\\b', 'i')
 function factual(given) {
   // A lead-in and "end with one line: Answer: ..." are no part of the question, see look-up.cjs.
   const ask = lookup.core(given)
@@ -219,9 +220,14 @@ async function certainty(engine, ask, before, signal) {
 
 // A question about the past has one answer for good, so it is only looked up where the model is not sure of it.
 const past = (ask) => factual(ask) && /\b(?:was|were|did|had)\b/i.test(ask) && !/\b(?:last|latest|recent|current|this)\b/i.test(ask)
-// Somebody who talks waits in silence, so both questions about a request are asked while the pause behind it is still running. The second one only
-// where it will be asked: about a fact that stands on its own and needs no look.
-const soon = (engine, ask) => require('./need.cjs').soon(engine, ask, (kind, signal) => ((!kind || (kind === 'web' && past(ask))) && ask.length < 1200 && factual(ask) && !BACK.test(ask) && !lookup.chained(ask) ? certainty(engine, ask, [], signal) : undefined))
+// Somebody who talks waits in silence, so the questions about a request are asked while the pause behind it is still running. Those behind the first one
+// only where they will be asked: whether a wrong step is dangerous, and else how sure the model is of a fact that stands on its own and needs no look.
+const soon = (engine, ask) => require('./need.cjs').soon(engine, ask, async (kind, signal) => {
+  const n = require('./need.cjs'), known = !kind, web = kind === 'web'
+  if (!(known || web) || ask.length >= 1200) return
+  const danger = n.acts(ask) ? await n.danger(engine, ask, signal) : ''
+  return { danger, sure: !danger && (known || past(ask)) && factual(ask) && !BACK.test(ask) && !lookup.chained(ask) ? await certainty(engine, ask, [], signal) : undefined }
+})
 
 const note = (s) => ({ role: 'user', content: '<system-reminder>' + s + '</system-reminder>' })
 const PAGE = 'This request is about a page that is open in web_browser. Do everything on it with web_browser: click, type and choose with the numbers in square brackets, and open lists or further pages until you have seen all of it. After each step, read what the page says now. Report only what it really shows. If something does not work, look at action "errors", and at action "size" for phones. Only the person types passwords and codes: if a sign-in is needed, say so.'
@@ -583,10 +589,21 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
       const fresh = !lookup.showed(before)
       // "Yorick doesn't have hooks": the answer before came from the model's own mind, so another one from there is no better.
       const doubted = web && need !== 'look' && lookup.doubted(ask, before)
-      if (doubted) turn.known = false
+      // "How do I jump start a car?": the model tells a dangerous step as calmly as a right one. So the steps come from a page.
+      const n = require('./need.cjs'), asks = web && !doubted && (!need || need === 'web') && n.acts(ask)
+      const danger = asks && ((await n.early(engine, ask)?.more)?.danger ?? (await n.danger(engine, ask, signal).catch(() => { signal.throwIfAborted() })))
+      if (doubted || danger) turn.known = false
       // "Wait, double check the minimum bandwidth": then the search is for what the message names.
       const point = doubted && lookup.checks(ask, before)
       if (doubted && ((await require('./need.cjs').sort(engine, doubted, signal).catch(() => { signal.throwIfAborted() })) === 'web' || factual(doubted))) turn.truth = await outside(lookup.AGAIN + JSON.stringify(doubted) + (point ? lookup.POINT + JSON.stringify(point) + '. Search for exactly that.' : ''))
+      else if (danger) {
+        turn.careful = danger
+        // "And which clamp comes off first?" may stand on the page that this chat has read already.
+        turn.truth = lookup.browsed(before) && lookup.covered(n.bare(ask), before, missingWords) ? { note: lookup.RISKY + (danger === 'alarm' ? lookup.ALARM : '') } : { ...(await outside(lookup.RISK + (danger === 'alarm' ? lookup.ALARM : ''))), alarm: danger === 'alarm' }
+        // The app types the question into the search by itself, which saves the time of a step. One that leans on the chat is worded by the model.
+        const query = turn.truth.tool && (alone || !LEANS.test(ask.replace(/\bis it\b|\bthere(?: is|['’]s| are)\b/gi, ' '))) && n.topic(ask)
+        if (query) turn.truth.page = { tool: turn.truth.tool, input: { action: 'web_search', query } }
+      }
       // Two generations side by side, such as "USB4 vs Thunderbolt 4 specs", are looked up also where the model sorted them as known.
       else if ((need === 'web' || (!need && lookup.specs(ask) && factual(ask))) && web && !lookup.story(ask) && !past(ask) && !lookup.covered(ask, before, missingWords)) turn.truth = await outside(lookup.chained(ask) ? lookup.CHAIN : lookup.WEB)
       else if (need === 'look' && fresh) turn.truth = { act: true, note: LOOK, home: !!inner(ask) }
@@ -614,7 +631,7 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
       const cheap = (engine.state?.cacheRam ?? 4096) > 0 || used < 6000
       if (cheap && (!back || context.length || named(ask))) {
         const at = Date.now()
-        const told = context.length ? undefined : await require('./need.cjs').early(engine, ask)?.more
+        const told = context.length ? undefined : (await require('./need.cjs').early(engine, ask)?.more)?.sure
         const sure = told ?? (await certainty(engine, ask, context, signal).catch(() => { signal.throwIfAborted() }))
         const rare = sure !== undefined && sure >= LIMIT && sure < RARE_LIMIT && (await rareName(ask, pieces).catch(() => ''))
         turn.sure = { value: sure, ms: Date.now() - at, ...(rare ? { rare } : {}) }

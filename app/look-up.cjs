@@ -4,6 +4,10 @@
 const text = (m) => (typeof m?.content === 'string' ? m.content : (m?.content || []).map((p) => p.text || '').join('\n'))
 const WEB = 'This asks about the real world, and what comes to mind may be old or wrong. Look it up first with research_web, action web_search, in a few search words, and do not guess the address of a page. Then say only the names, numbers, dates, prices and rankings that the results show, and name the page they come from. If the results do not show it, say that in one sentence and do not fill the gap from your own mind.'
 const CHAIN = 'The answer to this question hangs on several facts that build on each other. Look them up one after the other with research_web, action web_search: first the one that everything else depends on, then the next one with the name that was found. Do not answer before the last one stands in a result, and do not skip one because you think you know it.'
+const RISK = 'One wrong step in this can badly hurt somebody, and what comes to mind may be wrong. So the steps come from a page and not from you: search with research_web, action web_search. Here it finds only pages of people who answer for them, and it reads the best one. Give the steps of that page in its order, each with its warning, and name the page. Add no step of your own. If that page does not show the steps, open another one of the list with fetch_url. If none does, say that you could not check the steps, and whom to ask.'
+// Who holds a choking child reads nothing. So here the voice tells more than its two short sentences.
+const ALARM = ' Somebody may be in danger right now. So the first paragraph begins with the call to emergency services, and then tells the steps that count most, in up to four short sentences that can be followed by ear.'
+const RISKY = 'One wrong step in this can badly hurt somebody. Take the answer from the page in this chat that shows it, and name the page. If none does, look it up with research_web, action web_search, before you answer. Add no step of your own.'
 const AGAIN = 'The person says that your answer before was not right, and nothing in this chat has shown that it was. Do not repeat it and do not change it from your own mind. Look it up now with research_web, action web_search, and answer the question again from what the results show. The question was: '
 const POINT = ' What the person wants checked now: '
 const NOHOST = '\n\n[This address does not exist. Do not guess another one. Search for the subject with research_web, action web_search.]'
@@ -203,6 +207,8 @@ const step = (messages) => { const by = new Map(messages.flatMap((m) => m.tool_c
 // The last step of the chat was a look at this PC, with drives, memory and parts in it. A step after it may have changed them.
 const readPc = (messages) => { const s = step(messages).at(-1); return s?.f.name === 'this_pc' && !failed(s.m) && !/"(?:view|action)"\s*:\s*"(?!overview)[^"]/.test(s.f.arguments || '') && !/"name"\s*:\s*"[^"]/.test(s.f.arguments || '') }
 const showed = (messages) => messages.some((m) => m.role === 'tool' && !failed(m))
+// Something from the web stands in the chat.
+const browsed = (messages) => step(messages).some((s) => /^(?:research_web|web_fetch)$/.test(s.f.name) && !failed(s.m))
 // The results above are about exactly this question already.
 function covered(said, before, missing) {
   const ask = core(said)
@@ -258,4 +264,4 @@ function hint(messages, start) {
     if (m.role === 'tool' && typeof m.content === 'string' && m.content.length < 1500 && !m.content.includes(NOHOST) && /\bENOTFOUND\b|could not resolve the host name/i.test(m.content) && /\bweb fetch failed|WebError|WEB_FETCH|fetch/i.test(m.content)) messages[i] = { ...m, content: m.content + NOHOST }
   }
 }
-module.exports = { WEB, CHAIN, AGAIN, POINT, STRANDED, names, years, parts, asks, riddle, clued, core, worked, ANYONE, LEAD, story, chained, problem, specs, foreign, lacks, showed, readPc, covered, doubted, checks, stranded, hint }
+module.exports = { WEB, CHAIN, RISK, RISKY, ALARM, AGAIN, POINT, STRANDED, names, years, parts, asks, riddle, clued, core, worked, ANYONE, LEAD, story, chained, problem, specs, foreign, lacks, showed, browsed, readPc, covered, doubted, checks, stranded, hint }

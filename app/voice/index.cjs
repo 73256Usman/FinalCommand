@@ -654,6 +654,7 @@ class Voice {
     // What stands before a tool is one sentence such as "Let me look". More of it is not worth telling.
     else if (x.tool) { l.used = true; l.far ||= FAR.test(x.tool); if (!LOOKS.test(x.tool)) l.tool = true; if (!l.called) { l.called = true; l.out.push(...l.flow.end()); l.flow.unsaid(l.out.splice(1)) } }
     else if (x.end) { if (!l.called) l.out.push(...l.flow.end()); l.called = false }
+    else if (x.alarm) l.alarm = true
     if (l.out.length) this.diary.mark('sentence')
     this.now?.wake?.()
   }
@@ -717,8 +718,8 @@ class Voice {
       if (s.said && !s.shown && l?.flow.full && speech.points(s.question, l.flow.text, l.flow.told.join(' '))) { s.list.push(s.shown = this.line('steps')); s.lines = true; continue }
       // Somebody who stands across the room cannot see that the work goes on. Once, after a while, it is said. When the answer is being written
       // already, its first sentence comes in a moment, and that one would have to wait behind it.
-      const left = l?.far ? 0 : Math.max(s.at + silent, (l?.first || 0) + PAUSE) - Date.now()
-      if (left <= 0 && !s.said && !s.patient) { s.patient = true; const text = this.line('wait'); if (text) { s.list.push(text); s.lines = true }; continue }
+      const left = l?.far || l?.alarm ? 0 : Math.max(s.at + silent, (l?.first || 0) + PAUSE) - Date.now()
+      if (left <= 0 && !s.said && !s.patient) { s.patient = true; const text = this.line(l?.alarm ? 'alarm' : 'wait'); if (text) { s.list.push(text); s.lines = true }; continue }
       await new Promise((r) => { s.wake = r; this.later(r, s.said || s.patient ? 60000 : Math.max(20, left)) })
       if (!mine()) return
     }
@@ -822,6 +823,9 @@ class Voice {
     }
     const question = list[0]
     if (kind !== 'approval') {
+      // The next request in this chat begins without the look of this one.
+      const l = this.live.get(sid)
+      if (l) l.far = l.alarm = false
       list.shift()
       if (!list.length) this.asked.delete(sid)
       // The next one starts at once. If it does not, it was taken back.

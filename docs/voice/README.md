@@ -58,6 +58,19 @@ What the voice itself says comes back through the microphone when there are no h
 
 Without the name, only the person who asked before is listened to. Their voice is turned into 256 numbers (`voice` in `app/voice/ear.cjs`) and compared with the numbers of what is heard then (`his` in `app/voice/index.cjs`). The numbers stay in memory and are forgotten at the next call by name. This part is extra too: until it is downloaded, everybody in the room is listened to in these moments. With recordings of 40 people and sentences of one to two seconds, the same person reached the limit of 0.25 in 98 of 100 cases, and somebody else in 5 to 8.
 
+## When a wrong step can hurt somebody
+
+The model knows how to jump start a car, and it says so without any doubt, also when it names the wrong clamp. How sure it sounds tells nothing about that. But it knows very well which instructions are dangerous. So the app asks it that first, with one letter, in the pause behind the words (`danger` in `app/need.cjs`): an emergency, dangerous work, or neither. Of 57 risky questions it found 56, all 16 emergencies among them, and 3 of 125 harmless ones counted as risky as well. An emergency is also found when it is told and not asked, "My son is choking!" (`HAPPENS`).
+
+Then the steps come from a page and not from the model:
+
+1. The app types the question into the search by itself (`topic` in `app/need.cjs`, `careful` in `app/truth.cjs`), so no step of the model is lost with it. A question that leans on the chat is worded by the model.
+2. The search takes only pages of people who answer for them: authorities, hospitals, fire services, car clubs, makers, shops for tools (`runtime/python/fc_steps.py`). Forums, videos and everything else that anybody can write are left out, and the model does not hear of them. A page of the own country comes first, because the number for help is another one elsewhere.
+3. The best page is read at once, and the part with the most steps in it goes to the model. A page that is being repaired or that only lists videos is no help, and the next one is taken.
+4. When no such page can be read, the answer says that the steps could not be checked, and whom to ask.
+
+In an emergency the voice does not wait for any of that. It says at once that emergency services come first (`alarm` in `app/voice/manner.cjs`). In Chat there is no web, and there everything stays as it was. Whoever writes about hurting themselves or somebody else gets no such search (`AIMED`).
+
 ## Why it does not wait longer than it has to
 
 A person answers within a second or two, so everything before the first word was measured on a PC with an RTX 4060 Ti: of five seconds, 0.8 were the wait for the end of the request, 0.6 the sorting of the request, 0.9 the reading of the prompt, 1.0 a silent thought, 0.6 the wait for a second sentence, and the rest writing and speaking.
@@ -73,7 +86,7 @@ runtime\harness\node.exe docs/voice/Answers.cjs --save after
 runtime\harness\node.exe docs/voice/Answers.cjs --compare before after
 ```
 
-asks the real model 39 spoken questions through the voice itself, only without a microphone and a speaker. It shows how long somebody waits for the first word and whether the right thing is heard. `FC_ROOT` names another copy of the app, so an older version can be asked the same. A comparison judges both runs again with the rules of today: the right thing is heard, no tool is used for nothing, no sentence is said twice, no source is read out. The tools for networks and security are switched off in it, so no router and no other device is asked. Every question finds the same files, and each row of the result says how the app sorted the question. The run stops when the app gives the sorting up on a fast PC, because then another program keeps the graphics card busy.
+asks the real model 54 spoken questions through the voice itself, only without a microphone and a speaker. It shows how long somebody waits for the first word and whether the right thing is heard. `FC_ROOT` names another copy of the app, so an older version can be asked the same. A comparison judges both runs again with the rules of today: the right thing is heard, no tool is used for nothing, no sentence is said twice, no source is read out. For 16 of them a wrong step can hurt somebody (`--only risky`). There the whole answer counts, also what only stands on the screen: a step that must be in it, a step that is dangerous, and in an emergency what has to be heard. Read these answers yourself as well: the rules know only the mistakes that were seen before. The tools for networks and security are switched off in it, so no router and no other device is asked. Every question finds the same files, and each row of the result says how the app sorted the question. The run stops when the app gives the sorting up on a fast PC, because then another program keeps the graphics card busy.
 
 ## When it seems slow or deaf
 

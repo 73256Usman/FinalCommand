@@ -183,13 +183,22 @@ def action_web_search(req: dict) -> dict:
     limit = max(1, min(12, int(req.get("limit", 8) or 8)))
     if not query:
         return {"error": "query is required."}
+    # Asked for by the app itself, where a wrong step can hurt somebody.
+    if req.get("careful"):
+        import fc_steps
+        return fc_steps.look(query, str(req.get("country") or ""), _found, action_fetch_url, req["careful"] == "alarm")
+    return _found(query, limit)
+
+
+def _found(query: str, limit: int, second: bool = False) -> dict:
+    """What the web finds. "second": the next page of results."""
     from bs4 import BeautifulSoup
     results = []
     provider = ""
 
     # Provider 1: Startpage (fast, Google-indexed results + snippets, zero API key)
     try:
-        sp_url = "https://www.startpage.com/do/dsearch?" + urllib.parse.urlencode({"query": query})
+        sp_url = "https://www.startpage.com/do/dsearch?" + urllib.parse.urlencode({"query": query, **({"page": "2"} if second else {})})
         st, _, raw = _http_get(sp_url, headers={"User-Agent": BROWSER_UA, "Accept-Language": "en-US,en;q=0.9"}, timeout=7.0)
         if st == 200 and raw:
             soup = BeautifulSoup(raw.decode("utf-8", "replace"), "html.parser")
@@ -549,6 +558,10 @@ def action_fetch_url(req: dict) -> dict:
         url = "https://" + url
     if not re.match(r"^https?://", url, re.I):
         return {"error": "url must start with http:// or https://"}
+    if req.get("careful"):
+        import fc_steps
+        if not fc_steps.answers(url):
+            return {"url": url, "error": fc_steps.OTHERS}
     status, hdrs, raw = _http_get(url, timeout=15.0, max_bytes=1024 * 1024)
     if status in (403, 406):
         status, hdrs, raw = _http_get(

@@ -968,6 +968,8 @@ class Bridge {
           engine: eng, body, turn: liveTurn, ask: require('./places.cjs').typed(stepQuestion), folder: activeFolder, mode, signal, used: o.needs, level: o.level, selected,
           attached: selected ? (frame.files || []).map((f) => f?.name) : [], partial: evidence?.rows.some((r) => r.full === false), tables: evidence?.tables,
         }))
+      // Somebody may be in danger: they hear whom to call before the look at the web begins.
+      if (follow && liveTurn?.truth?.alarm && !liveTurn.alarmed) follow({ alarm: (liveTurn.alarmed = true) })
       // What was asked in the pause before this request has been used by now, or nobody needs it.
       if (body.stream && liveTurn) require('./need.cjs').drop()
       if (!compress && !lookup) {
@@ -1097,7 +1099,7 @@ class Bridge {
       // that step would count as one from before the request, and the next script would get another name beside it.
       const noted = () => {
         if (mode !== 'work' || lookup || compress || !session || !activeFolder) return
-        require('./wish.cjs').save(this.home, session, stepQuestion, frame?.seq)
+        require('./wish.cjs').save(this.home, session, stepQuestion, frame?.seq, liveTurn?.careful)
         const guard = require('./protected.cjs')
         guard.save(this.home, session, guard.guarded(body.messages, activeFolder, liveTurn))
       }

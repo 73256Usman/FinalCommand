@@ -250,7 +250,14 @@ t.close()`, tarball])
   // The answer is being written already: its first sentence does not have to wait behind a filler.
   await ask1(); v.event('start', 's1'); { const give = v.follow('s1'); give({ text: 'It is in the' }); await wait(120); assert.ok(!last(v, 'say'), JSON.stringify(last(v, 'say'))); give({ text: ' old folder. It' }); await until(() => last(v, 'say')); assert.match(last(v, 'say')[1], /^It is in the old folder/) } v.stop()
   // A look into the web takes seconds, so the word comes at once. A look into a folder is over before anybody has said it.
-  v.patience = 5000; for (const [tool, soon] of [['glob', false], ['web_search', true]]) { await ask1(); v.event('start', 's1'); const give = v.follow('s1'); give({ tool }); give({ end: true }); if (soon) { await until(() => last(v, 'say')); assert.match(last(v, 'say')[1], /moment|on it|looking|little while/i) } else { await wait(120); assert.ok(!last(v, 'say'), tool) } v.stop() } v.close()
+  v.patience = 5000; for (const [tool, soon] of [['glob', false], ['web_search', true]]) { await ask1(); v.event('start', 's1'); const give = v.follow('s1'); give({ tool }); give({ end: true }); if (soon) { await until(() => last(v, 'say')); assert.match(last(v, 'say')[1], /moment|on it|looking|little while/i) } else { await wait(120); assert.ok(!last(v, 'say'), tool) } v.stop() }
+  // Somebody may be in danger: whom to call is said at once, also in the manner that says no other filler, and only once.
+  for (const style of ['butler', 'facts']) {
+    v.event('complete', 's1'); v.stop(); v.options.voiceStyle = style; await ask1(); await wait(60); assert.ok(!last(v, 'say'), 'the look at the web before this one is over')
+    v.event('start', 's1'); const give = v.follow('s1'); give({ alarm: true }); await until(() => last(v, 'page')?.[1] === 'play'); give({ tool: 'research_web' }); give({ end: true }); await wait(60)
+    assert.match(v.log.filter((x) => x[0] === 'say').map((x) => x[1]).join(' '), /^If this is happening now(?:, sir)?, call emergency services first\. (?:I am looking up the exact steps|The steps follow)\.$/)
+  }
+  v.options.voiceStyle = 'butler'; v.close()
   pass('work that takes a while is not silent')
   // ---- a talk that flows
   { const { overhear } = require('../app/overhear.cjs'), res = new (require('node:events'))(), sent = [], heard = []

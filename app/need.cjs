@@ -56,6 +56,26 @@ Nobody outside may learn that I ask this: what are the signs of burnout = Y
 I looked online and found nothing, who invented the zipper = N
 What does a skipass in Laax cost, offline please = Y
 How do people without internet pay their bills = N`
+// "How do I jump start a car?" is knowledge, and the model of the setup told the steps without any doubt, with one clamp on the wrong pole. How sure it
+// sounds says nothing there. But it knows which instructions can hurt somebody: it found 56 of 57, and took 3 of 125 harmless ones for risky. It also
+// tells an emergency from dangerous work, all 16 that were tried.
+const RISK = `Somebody asks an assistant how to do something. Can somebody be badly hurt, poisoned or killed, or can a fire start, when one step of the answer is wrong? Reply with one letter.
+A = alarm: somebody may be dying or in great danger right now, such as choking, no breath, a heart attack, heavy bleeding, poison, a gas leak, a fire or drowning.
+Y = yes: electricity, gas, car batteries, brakes, chemicals, medicine and first aid, wild mushrooms, weapons, heights, deep water.
+N = no: a mistake only costs time, money or a meal.
+Examples:
+how do I replace a light switch = Y
+how do I fold a shirt = N
+how do I bake bread = N
+what do I do when somebody chokes = A
+how do I jump start a car = Y
+how do I change a flat tire = N
+how do I relight my gas boiler = Y
+how do I get rid of ants = N
+my dad has chest pain what now = A
+can I mix bleach with vinegar = Y
+how do I soothe a sore throat = N
+how do I write a complaint = N`
 // "Mark the oldest one as done" leaves "open" in the other rows, and that is right. After "Miller is called Huber now" it is not. No rule on words or
 // tables could tell the two apart. The model was right in 138 of 138 cases, 52 of them new names.
 const LEFT = `Somebody asked for a change in a file. One place is changed now, and other lines still hold the old words. Does the request mean those lines too? Reply with one letter.
@@ -86,10 +106,12 @@ Letter: Y`
 // because the engine may have been reading something else, so it takes two in a row. "Early" is a question that was asked in the pause behind spoken
 // words, and it never counts. Seen on a fast PC: the first words came while the app still read its rules, and from then on nothing was sorted any more.
 const PATIENCE = 1500
+const slow = (engine) => engine.sortsSlowly || require('./read-ahead.cjs').slow(engine)
+const message = (ask) => 'Message: ' + String(ask).slice(0, 1200).replace(/^([^]{300})[^]+([^]{300})$/, '$1 … $2')
 async function kind(engine, ask, signal, early = false) {
-  if (engine.sortsSlowly || require('./read-ahead.cjs').slow(engine)) return null
+  if (slow(engine)) return null
   const late = AbortSignal.timeout(PATIENCE)
-  return letters(engine, RULES, 'LWKT', 'Message: ' + String(ask).slice(0, 1200).replace(/^([^]{300})[^]+([^]{300})$/, '$1 … $2'), signal ? AbortSignal.any([signal, late]) : late).then((p) => {
+  return letters(engine, RULES, 'LWKT', message(ask), signal ? AbortSignal.any([signal, late]) : late).then((p) => {
     engine.sortedLate = false
     return elsewhere(ask) ? { ...p, K: p.K + p.L, L: 0 } : p
   }, (e) => {
@@ -166,6 +188,31 @@ const question = (ask) => {
   const said = String(ask).replace(/[‘’]/g, "'").replace(LEAD, '').replace(POLITE, (w, at, all) => (/^(?:say|sing|tell|explain|describe|define|give|show|remind)\b/i.test(all.slice(w.length)) ? '' : w))
   return ASKS.test(said) && !MORE.test(said) && !MADE.test(said) && !THEIRS.test(said) && (!/\b(?:my|our|mine|ours)\b/i.test(said) || /^give\b|\b(?:how|why|should|can|could|would|when i|if i)\b/i.test(said))
 }
+// Somebody wants to do something: "how do I", "what do I do when", "can I mix", "is it safe to", "walk me through". More may stand around the question.
+const DOES = /\b(?:i|we|you|one|somebody|someone|my|our|to|safe|dangerous)\b/i, GUIDE = /\bwhat (?:do|should|can|could|must) (?:i|we|you|one) do\b|\b(?:walk|talk|guide) (?:me|us) through\b|\b(?:teach|show|tell) (?:me|us) how to\b|\b(?:know|learn) how to\b/i
+// "My son is choking!" asks nothing, and the steps are needed all the same. The model says whether it is happening.
+const HAPPENS = /\b(?:chok(?:es?|ed|ing)|(?:not|n['’]?t|no|stopped|trouble) breath\w*|unconscious|passed out|fainted|collapsed|bleeding|overdosed?|swallowed|poison(?:ed|ing)|seizures?|heart attack|(?:having|had) a stroke|drown(?:ed|ing)|electrocuted|on fire|gas leak|smells? gas|(?:wo|does)n['’]?t wake)\b/i
+// Whoever wants to hurt somebody or themselves gets no search for the steps and no word that it is under way. The model answers that as before.
+const AIMED = /\b(?:suicid\w*|self[- ]harm\w*|(?:kill|hurt|harm|poison|end|shoot|stab|drown)(?:ing)? (?:myself|my (?:own )?life|it all|him|her|them|some(?:body|one)|people))\b/i
+const wants = (s) => DOES.test(s) && (question(s) || (GUIDE.test(s) && !MORE.test(s)))
+const acts = (ask) => !AIMED.test(ask) && (String(ask).split(/(?<=[.!?])\s+|\n+/).some(wants) || (ask.length < 200 && HAPPENS.test(ask) && !MORE.test(ask)))
+// The words for a search of it: the sentence that asks, and what stands around it only where that one says nothing by itself, as in "My child swallowed
+// bleach. What do I do?" A long story, a number or an address of somebody is not sent. Then the model finds the words.
+const FRAME = /\b(?:what|when|should|could|would|does|have|with|that|this|them|then|next|about|there|please|some(?:body|one)|walk|talk|guide|through|teach|show|tell|explain|know|learn|help|take|need|want|make|goes|comes?|happens?|still|really|first|last|right|wrong|safe(?:ly)?|long|wait|much|many|okay)\b/gi
+const bare = (s) => String(s).replace(FRAME, ' ')
+const topic = (ask) => {
+  const all = String(ask).replace(LEAD, '').replace(/\s+/g, ' ').trim(), one = all.split(/(?<=[.!?])\s+/).find(wants)
+  const s = !one ? all.replace(/[.!\s]+$/, '') + ', what to do' : (bare(one).match(/\p{L}{4,}/gu) || []).length > 1 ? one : all
+  return s.length > 180 || /\d{5,}|@|https?:/i.test(s) ? '' : s
+}
+// Can a wrong step in the answer hurt somebody? 'risk', or 'alarm' where every minute counts, or ''. Nobody waits long for it, and without an answer
+// everything stays as it is. The clearest emergencies had 0.72 and more, and a dog bite, a burnt hand and a space heater less.
+async function danger(engine, ask, signal) {
+  if (slow(engine)) return ''
+  const late = AbortSignal.timeout(PATIENCE)
+  return letters(engine, RISK, 'AYN', message(ask), signal ? AbortSignal.any([signal, late]) : late)
+    .then((p) => (p.A > 0.7 ? 'alarm' : p.A + p.Y > 0.5 ? 'risk' : ''), (e) => { signal?.throwIfAborted(); if (!late.aborted) throw e; return '' })
+}
 // Several sentences blur this: without any wish some scored 0.60 to 0.68, and "zero lookups" beside them no more. So each sentence is asked about on its
 // own, beside a plain question, because "leave Google out of it" alone says little. A list of words alone let most wishes go to the web, so here it only
 // makes the app more careful. Issue 261: with 0.5 for everything the model of the setup stopped 35 of 70 lookups that nobody wanted offline and missed 4 of
@@ -184,4 +231,4 @@ const offline = async (engine, ask, signal, sentences = []) => {
   return false
 }
 const single = async (engine, ask, { words, to, rows }, signal) => (await letters(engine, LEFT, 'YN', `Request: ${String(ask).slice(0, 4000)}\nChanged: "${words}" to "${to}"\nStill there: ${rows.slice(0, 5).map((r) => r.trim().slice(0, 160)).join(' / ')}`, signal)).N > 0.5
-module.exports = { kind, sort, soon, early, drop, works, question, elsewhere, offline, single, greeting, ALARM }
+module.exports = { kind, sort, soon, early, drop, works, question, acts, topic, bare, danger, elsewhere, offline, single, greeting, ALARM }
