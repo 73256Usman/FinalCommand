@@ -1850,28 +1850,38 @@ class Browser {
         this.leave(t)
         const wrote = t.wrote || 0, before = await this.lines(t), ago = (l) => l.replace(/\d+(?= ?(?:s|m|h|d|secs?|seconds?|mins?|minutes?|hours?|days?)\.? ago)/gi, '')
         t.refused = ''; t.took = false; t.dialogs = []
-        let moved = false, news = false, anew = false, stray = ''
-        const ends = by ? async (_go, g) => [spot(g)] : async (go) => (await this.run(t, `fcPage.lands(${on}, ${n}, ${go})`)).all || []
+        let moved = false, news = false, anew = false, stray = '', bit = 0, round = 0, wish = null
+        const went = { x: 0, y: 0 }, ends = async (go, g) => {
+          const all = by ? [spot(g)] : (await this.run(t, `fcPage.lands(${on}, ${n}, ${go})`)).all || [], p = all[round]
+          // How far it is meant to go. Once the place was brought into view, that can't be told any more.
+          if (!go) wish = p ? { x: p.x - g.x, y: p.y - g.y } : null
+          return all
+        }
         await this.drawn(t, () => this.pull(t, n, ends, async () => {
           if (!current()) return true
           this.leave(t)
           const at = await this.run(t, 'fcPage.moved()').catch(() => 'anew')
           // Two things that only change places are no new lines, but another order.
           const now = await this.lines(t), lasts = this.steady(t, before, now), all = (lines) => lines.filter(lasts).map((l) => ago(unnumbered(l))).join('\n'), other = all(now) !== all(before)
+          round++
           anew = at === 'anew'
-          moved ||= anew ? other : at
-          news = !moved && (!!t.dialogs?.length || (t.wrote || 0) > wrote || other)
+          moved = (anew ? other : at) || moved
+          // It went less than half of the way, as something does that is held back.
+          const ways = wish && at?.x !== undefined ? ['x', 'y'].filter((k) => Math.abs(wish[k]) > 20) : []
+          if (at?.x !== undefined) { went.x += at.x; went.y += at.y }
+          bit = ways.length && ways.every((k) => Math.abs(at[k]) < Math.abs(wish[k]) / 2) ? Math.round(Math.hypot(went.x, went.y)) : 0
+          news = (!moved || !!bit) && (!!t.dialogs?.length || (t.wrote || 0) > wrote || other)
           // In another column than the one that was meant.
           stray = moved && goal ? await this.run(t, `fcPage.lodged(${n}, ${on}, ${JSON.stringify(r.name)}, ${JSON.stringify(goal.name)})`).catch(() => '') : ''
-          return (moved && !stray) || news || signs.some((s) => s.drawn)
+          return (moved && !stray && (by || !bit)) || news || signs.some((s) => s.drawn)
         }))
-        const did = (moved && !stray) || news, sent = (t.wrote || 0) > wrote, same = did ? null : t.stuck?.n === n && t.stuck.to === to
+        const did = (moved && !stray && (by || !bit)) || news, sent = (t.wrote || 0) > wrote, same = did ? null : t.stuck?.n === n && t.stuck.to === to
         t.stuck = did ? null : { n, to }
         const got = await shown(t), no = t.refused ? ` ${t.refused}, so this was probably not kept.` : '', twice = same ? ' This is the second time, so do not try it again.' : ''
         if (stray) return `${closed}${name} was pulled to ${place}, but it stands in "${short(stray, 80)}" now.${no}${twice} Look for a button or a menu that moves it.\n` + got
-        if (did) return `${closed}Pulled ${name} to ${place}.${no}${moved || SAME.test(got) ? '' : ' It stands where it was before, so go by what the page says now.'}\n` + got.replace(SAME, moved ? '\n\nIt stands in another place now. Nothing else on the page changed.' : sent ? '\n\nNothing on the page changed, but the page sent something. Do not pull it again, unless it is meant to happen twice.' : '\n\nNothing else on the page changed.')
+        if (did) return `${closed}Pulled ${name} to ${place}.${no}${bit ? ` It moved only ${bit} px.` : moved || SAME.test(got) ? '' : ' It stands where it was before, so go by what the page says now.'}\n` + got.replace(SAME, moved ? '\n\nIt stands in another place now. Nothing else on the page changed.' : sent ? '\n\nNothing on the page changed, but the page sent something. Do not pull it again, unless it is meant to happen twice.' : '\n\nNothing else on the page changed.')
         if (signs.some((s) => s.drawn)) return `${closed}Pulled ${name} to ${place}.${no}\n` + got.replace(SAME, '\n\nThe words on the page are the same as before. This is a drawing, and what changed in it cannot be read as text. Say that the person has to look at it in the browser panel.')
-        return `${closed}${name} was pulled to ${place}, but ${anew ? 'the page shows the same as before' : 'it went back to where it was'}.${twice} Look for a button or a menu that moves it, or for a handle beside it.\n` + got
+        return `${closed}${name} was pulled to ${place}, but ${anew ? 'the page shows the same as before' : bit ? `it moved only ${bit} px` : 'it went back to where it was'}.${twice} Look for a button or a menu that moves it, or for a handle beside it.\n` + got
       }
       if (/^(?:double_|right_)?click$/.test(action)) {
         const how = action.slice(0, -5).replace('_', ''), right = how === 'right'

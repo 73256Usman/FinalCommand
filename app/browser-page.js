@@ -1199,7 +1199,7 @@
     lifted: () => !!globalThis.fcPull?.start && !fcPull.start.defaultPrevented,
     // Whether the place over which it hangs takes it. off: the next one is asked anew.
     takes(off) { const w = globalThis.fcPull, is = !!w?.over?.defaultPrevented; if (off && w) w.over = null; return is },
-    // Whether it stands somewhere else by now. Something that is still on its way back has not moved. 'anew': the page drew it once more, and only its text can tell.
+    // Whether it stands somewhere else by now, and where it kept its box and its turn: how far it went. Something that is still on its way back has not moved. 'anew': the page drew it once more, and only its text can tell.
     async moved() {
       const w = globalThis.fcPull
       if (!w) return true
@@ -1210,9 +1210,11 @@
         if (up(o.p) !== o.on) return true
         // Its turn among those that stood beside it before. A line that came up there since then does not count, and neither does it when that line pushed everything down.
         const old = new Set(o.kin), now = [...o.on.children], still = new Set(now), turn = (all) => all.filter((x) => old.has(x) && still.has(x)).indexOf(o.p)
-        return turn(now) !== turn(o.kin) || (o.pose !== null && far(away(o.p), o) && pose(o.p) !== o.pose)
+        return turn(now) !== turn(o.kin)
       }
       if (left.some(went)) return true
+      const o = left.find((x) => x.pose !== null && far(away(x.p), x) && pose(x.p) !== x.pose), at = o && away(o.p)
+      if (o) return { x: at.x - o.x, y: at.y - o.y }
       return left.length < w.was.length && 'anew'
     },
     // The name of the box in which a part stands now, if that is another one than the place that was meant, such as the next column of a board. Two boxes of the same kind have their names at the same spot.
