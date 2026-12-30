@@ -1832,6 +1832,9 @@ class Browser {
         // Some parts wait for a click and do not look like it. And such words may well be the right place, only for another step than a click.
         const text = c.n || c.all.length || any ? null : await this.run(t, `fcPage.spot(${JSON.stringify(words)})`).catch(() => null)
         if (text?.exact) return text.n
+        // The page text puts a stroke between the cells of a row. No single part carries all of them.
+        const cells = words.replace(/\[\d+\]/g, '').split('|').map((x) => x.trim()).filter(Boolean)
+        if (!c.n && cells.length > 1) throw Error(`This is a whole row, so nothing was done. Give the words of one cell of it as ${as === 'ref' ? 'text' : as}: ${cells.slice(0, 9).map((x) => `"${short(x, 60)}"`).join(', ')}.`)
         if (!c.n) throw Error(c.all.length ? `Several parts carry ${as === 'ref' ? 'these words' : `the words "${short(words, 80)}"`}, so nothing was done. Give the number of one as ${as}:\n${c.all.join('\n')}` : any ? `Nothing on the page that can be seen carries the words "${short(words, 80)}". Give the number in square brackets from the page text as ${as}.` : `Nothing to click carries the words "${short(words, 80)}". ${text?.all.length ? ELSE(action) : 'Give ref, the number in square brackets from the page text.'}`)
         return c.n
       }
