@@ -43,16 +43,19 @@ function sentences(text) {
   return out
 }
 // The first paragraph of an answer, without a heading above it. A list, a table or code ends it, and so does a line that only announces them.
-function lead(answer) {
+// "Over": something else follows it already.
+function opened(answer) {
   const out = []
+  let over = false
   for (const l of plain(answer).split('\n')) {
     const t = l.trim()
-    if (!t || /^#/.test(t) || /^(?:[-*_] ?){3,}$/.test(t)) { if (out.length) break; continue }
-    if (/^(?:[-*\u2022+]|\d+[.)])\s|^\||^\((?:code|picture), on the screen\)$/.test(t)) break
+    if (!t || /^#/.test(t) || /^(?:[-*_] ?){3,}$/.test(t)) { if (out.length) { over = true; break } continue }
+    if (/^(?:[-*\u2022+]|\d+[.)])\s|^\||^\((?:code|picture), on the screen\)$/.test(t)) { over = true; break }
     out.push(t)
   }
-  return out.join('\n').replace(/(^|[.!?\u2026]["'*_)\u201d]*\s)[^.!?\u2026]*:[*_]*\s*$/, '$1').trim()
+  return { text: out.join('\n').replace(/(^|[.!?\u2026]["'*_)\u201d]*\s)[^.!?\u2026]*:[*_]*\s*$/, '$1').trim(), over }
 }
+const lead = (answer) => opened(answer).text
 const fold = (t) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
 // An answer as it is written, for somebody who wants all of it. "Told" was said before. A table and code are only for the eye.
 function recital(answer, told = '', more = '') {
@@ -188,16 +191,18 @@ const aloud = (text) => String(text)
   .replace(/ ?& ?/g, ' and ').replace(/(?<=\d) ?[\u00d7x] ?(?=\d)/g, ' by ').replace(/(?<=\d) ?\+ ?(?=\d)/g, ' plus ').replace(/ = /g, ' is ')
   .replace(/\band\/or\b/gi, 'or').replace(/(?<=\p{L})[\\/](?=\p{L})/gu, ' or ').replace(/(\d) ?[\u2013-] ?(?=\d+ (?:percent|degrees|dollars|euros|pounds|\w+bytes))/g, '$1 to ')
 // Sentences that are spoken in one breath sound like one person. Each made by itself begins at another height, and that sounds
-// like a machine. So a piece for the natural voice holds as many as it can carry. Its memory ends after about 22 seconds.
+// like a machine. So a piece for the natural voice holds as many as it can carry. Its memory ends after about 29 seconds of speech, and
+// a digit takes as long to say as four letters.
+const LONG = 300, size = (t) => t.length + 3 * (t.match(/\d/g) || []).length
 function pieces(text, most = 0) {
   const all = sentences(aloud(text)).flatMap((s) => {
     const out = []
     while (s.length > 220) { const near = Math.max(s.lastIndexOf(', ', 220), s.lastIndexOf('; ', 220)), at = near > 60 ? near + 1 : Math.max(60, s.lastIndexOf(' ', 220)); out.push(s.slice(0, at)); s = s.slice(at).trim() }
     return s ? [...out, s] : out
   }), out = []
-  for (const s of all) if (out.length && out.at(-1).length + s.length < most) out[out.length - 1] += ' ' + s; else out.push(s)
+  for (const s of all) if (out.length && size(out.at(-1)) + size(s) < most) out[out.length - 1] += ' ' + s; else out.push(s)
   // A last word alone would sound lost.
-  if (most && out.length > 1 && out.at(-1).length < 25 && out.at(-1).length + out.at(-2).length < most + 30) out.splice(-2, 2, out.slice(-2).join(' '))
+  if (most && out.length > 1 && out.at(-1).length < 25 && size(out.at(-1)) + size(out.at(-2)) < most + 30) out.splice(-2, 2, out.slice(-2).join(' '))
   return out
 }
 // Somebody who asks for a story or to have a mail read to them wants every word of it. "Read it and tell me what matters" is no such wish.
@@ -312,4 +317,4 @@ function glue(a, b) {
   if (!unfinished(a) && !bare(a) && !ONLY.test(a)) return (a + ' ' + b).trim()
   return (a.replace(/[\s,.!?\u2026-]+$/, '') + ' ' + b.replace(/^(?:To|The|A|An|And|Or|But|How|What|Where|When|Why|Who|If|In|On|At|For|From|With|My|Your|Some|About|It|That|This|Which|Of)\b/, (w) => w.toLowerCase())).trim()
 }
-module.exports = { patience, STYLE, units, system, plain, sayable, sentences, numbers, lead, heard, recital, missing, wantsAll, reads, checked, opening, spoken, aloud, pieces, enough, unfinished, bare, hesitates, nod, bye, echo, person, glue, count }
+module.exports = { patience, STYLE, units, system, plain, sayable, sentences, numbers, opened, lead, heard, recital, missing, wantsAll, reads, checked, opening, spoken, aloud, LONG, size, pieces, enough, unfinished, bare, hesitates, nod, bye, echo, person, glue, count }

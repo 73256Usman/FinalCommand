@@ -6,8 +6,8 @@ const { Parts, list: PARTS } = require('./parts.cjs'), words = require('./words.
 const { CardVoice } = require('./card.cjs'), { LightVoice, NAMES } = require('./light.cjs'), { Tone } = require('./turn.cjs'), { Flow } = require('./flow.cjs'), { Diary } = require('./diary.cjs')
 const MAIN = 'natural', LIGHT = 'Hugh', REST = 600000
 // After this long without a word of the answer one sentence says that the work goes on. The voice of the graphics card gets SOON to be there.
-// LEFT: so long the last words of the voice can still be on their way from the speaker to the microphone.
-const SILENT = 3500, SOON = 1200, EARLY = 4000, LEFT = 700
+// HOLD and SPARE: see gather. LEFT: so long the last words of the voice can still be on their way from the speaker to the microphone.
+const SILENT = 3500, SOON = 1200, EARLY = 4000, LEFT = 700, HOLD = 600, SPARE = 1200
 // Steps that only look at something. They can be stopped and done again. After any other step something may have changed already.
 const LOOKS = /^(?:read|read_image|read_document|inspect_table|glob|grep|repo_map|this_pc|research_web|web_search|web_fetch|check_python|todo_write|more_tools|ask_user_question|list_\w+)$/
 // How near two voices are, from -1 to 1. The same person comes to 0.25 in 98 of 100 short sentences, somebody else in 5 to 8 (docs/voice/README.md).
@@ -340,6 +340,7 @@ class Voice {
   hush() {
     this.fresh()
     this.spoke = undefined
+    this.till = 0
     this.turn++
     this.abort?.abort()
     // An answer that was cut off is not told again from its beginning.
@@ -671,8 +672,9 @@ class Voice {
         if (!mine()) return
         const who = await (this.using ??= this.pick())
         if (!mine()) return
+        if (who === MAIN && out !== s.list) { await this.gather(s, out, mine); if (!mine()) return }
         let text = out.shift()
-        while (who === MAIN && out.length && text.length + out[0].length < 200) text += ' ' + out.shift()
+        while (who === MAIN && out.length && speech.size(text) + speech.size(out[0]) < speech.LONG) text += ' ' + out.shift()
         this.diary.mark('tell')
         this.diary.set({ voice: who })
         const opened = /^Opened ([^\n]{1,120})\.$/.exec(text)?.[1]
@@ -711,6 +713,16 @@ class Voice {
       this.diary.set({ told: speech.count(`${before} ${text}`), of: speech.count(speech.sayable(answer)) })
     }
     if (mine()) this.sheet?.send({ do: 'last', turn })
+  }
+  // Sentences that are made in one go sound like one person (pieces in spoken.cjs). So the voice waits for the next sentence as long as
+  // nobody notices it: a moment before its first word, and later until it has almost nothing left to say.
+  async gather(s, out, mine) {
+    const l = this.live.get(s.sid), end = this.till ? 0 : Date.now() + HOLD
+    while (mine() && l && !s.over && !l.flow.full && out.reduce((n, x) => n + speech.size(x), 0) < speech.LONG) {
+      const left = (end || this.till - SPARE) - Date.now()
+      if (left <= 0) return
+      await new Promise((r) => { s.wake = r; this.later(r, left) })
+    }
   }
   // One short question to the model. A new request ends it.
   short(messages, max) { return this.ask(messages, max, (this.abort = new AbortController()).signal) }
@@ -833,11 +845,12 @@ class Voice {
   async speak(text, who, turn) {
     const page = await this.open()
     await this.mics()
-    const send = (pcm, rate) => page.send({ do: 'play', turn, rate, sound: pcm }), mine = () => turn === this.turn
+    // "Till": when the last sound that was sent will be over.
+    const send = (pcm, rate) => { this.till = Math.max(this.till || 0, Date.now()) + (pcm.length / rate) * 1000; page.send({ do: 'play', turn, rate, sound: pcm }) }, mine = () => turn === this.turn
     // The person may have gone on while the first sound was made. Then it waits.
     let gate = Promise.resolve()
     const later = (f) => { gate = gate.then(() => this.lull(mine)).then(() => { if (mine()) f() }) }
-    for (const piece of speech.pieces(text, who === MAIN ? 200 : 0)) {
+    for (const piece of speech.pieces(text, who === MAIN ? speech.LONG : 0)) {
       if (!mine()) return
       const pace = new Pace(this.options.voiceSpeed), out = (pcm, rate) => { const s = pace.push(Float32Array.from(new Int16Array(pcm.buffer.slice(pcm.byteOffset, pcm.byteOffset + (pcm.length & ~1))), (x) => x / 32768)); if (s.length) send(s, rate) }
       if (who === MAIN) {

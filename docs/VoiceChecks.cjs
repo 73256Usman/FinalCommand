@@ -93,6 +93,9 @@ const until = async (f, ms = 5000) => { for (const end = Date.now() + ms; Date.n
   assert.ok(S.system('Alfred', 'butler', 'sir').includes('"sir"') && !S.system('Alfred', 'facts', 'sir').includes('"sir"'))
   const joined = S.pieces('One is here. Two is there. '.repeat(20), 200); assert.ok(joined.length < 5 && joined.every((x) => x.length <= 230), 'sentences are spoken together'); assert.equal(joined.join(' ').split('One').length, 21)
   assert.equal(S.pieces('One is here. Two is there.').length, 2)
+  // The natural voice can make about thirty seconds of sound in one go. Numbers take longer to say than letters.
+  assert.equal(S.size('It is 7.'), 11); assert.ok(S.LONG >= 250 && S.LONG <= 320)
+  for (const t of ['The total is $4,318,250.75 for 2,140,310 people in 2024. '.repeat(12), 'A sentence without any number in it stands here. '.repeat(20)]) assert.ok(S.pieces(t, S.LONG).every((x) => S.size(x) <= S.LONG + 60), 'no piece is longer than what fits')
   pass('it has manners, calls the person what they want, and speaks whole answers in one go')
   pass('without the model, or when it says something odd, the answer itself is read')
 
@@ -109,6 +112,14 @@ const until = async (f, ms = 5000) => { for (const end = Date.now() + ms; Date.n
     assert.ok(out.every((x) => Math.abs(x) <= 0.56))
   }
   pass('another speed keeps the voice as high as it was')
+  // A word that stops in the middle of its sound fades away. A sound that ended by itself stays as it is.
+  for (const speed of [1, 1.1]) for (const [cut, more] of [[true, 1920], [false, 0]]) {
+    const p = new Pace(speed), x = tone.map((y, i) => (cut ? y : y * Math.min(1, Math.max(0, (46000 - i) / 9600)))), out = [...p.push(x), ...p.end()]
+    assert.ok(Math.abs(out.length - (48000 + more) / speed) < (speed === 1 ? 1 : 1000), `${speed} ${cut} ${out.length}`)
+    assert.ok(Math.max(...out.slice(-120).map(Math.abs)) < 0.02, 'it ends quietly')
+    for (let i = out.length - 3000; i < out.length; i++) assert.ok(Math.abs(out[i] - out[i - 1]) < 0.05, 'no click')
+  }
+  pass('the last word is never cut off')
 
   // ---- downloads
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-voice-')), body = crypto.randomBytes(300000)
@@ -316,6 +327,13 @@ t.close()`, tarball])
     // Each request left one line of times, and no sound.
     const told = lines.find((x) => x.text === 'What is the capital of Australia?'); assert.equal(told.end, 'told'); for (const k of ['sent', 'put', 'start', 'word', 'sentence', 'sound']) assert.ok(Number.isInteger(told[k]) && told[k] < 5000, k + ' ' + told[k]); assert.equal(told.pauses.length, 1); assert.ok(lines.some((x) => x.joined === 1)); assert.ok(lines.every((x) => JSON.stringify(x).length < 1500)); w.close() }
   pass('a talk flows: the answer begins with its first sentence, more words join the request, and it goes on without the name')
+  // The natural voice says the sentences of a summary in one go, so that they sound like one person. A slow model does not keep it silent.
+  { const w = make({ options: { voiceKind: 'natural' }, card: () => true, ask: async () => 'NOTHING' }); await w.sync(); const long = (sec) => Buffer.alloc(sec * 48000)
+    w.big = { state: 'ready', jobs: new Map(), load: async () => {}, say: async (t, f) => (w.log.push(['say', t, 'natural']), f(long(t.length / 15)), { end: 'ok' }), stop() {}, rest() {}, kill() {}, free: async () => {} }
+    const said = () => w.log.filter((x) => x[0] === 'say').map((x) => x[1]), tell = async (parts, ms) => { w.text = 'How long is the flight?'; await w.talk(); await w.heard({ what: 'open', why: 'button' }); w.log.length = 0; await w.heard({ what: 'pause', sound: Buffer.alloc(32000), part: 1, why: 'button' }); await w.heard({ what: 'said', sound: Buffer.alloc(32000), part: 1, why: 'button' }); w.event('start', 's1'); const give = w.follow('s1'); for (const t of parts) { give({ text: t }); await wait(ms) } give({ end: true }); w.event('complete', 's1'); await until(() => last(w, 'page')[1] === 'last'); w.stop(); return said() }
+    assert.deepEqual(await tell(['It takes 7 hours. ', 'You land at 9 AM. ', 'Bring a coat.\n\n', 'The rest is only for reading. '.repeat(12), 'And more.'], 40), ['It takes 7 hours, sir. You land at 9 AM. Bring a coat.'])
+    const slow = await tell(['It takes 7 hours. ', 'You land at 9 AM. ', 'Bring a coat. '], 800); assert.equal(slow[0], 'It takes 7 hours, sir.', 'it does not wait longer than a moment'); assert.equal(slow.join(' '), 'It takes 7 hours, sir. You land at 9 AM. Bring a coat.'); w.close() }
+  pass('the natural voice says a summary in one go')
   // The summary first, then what else matters, and all of it when the person asks for that.
   { const lines = [], puts = [], asks = [], w = make({ record: (x) => lines.push(x), answer: async () => shown, ask: async (m) => { asks.push(m); if (w.busy) throw Error('busy'); return w.add } }); w.put = async (t) => (puts.push(t), { sid: 's1' }); await w.sync()
     const said = () => w.log.filter((x) => x[0] === 'say').map((x) => x[1]), say = async (text, why = 'button') => { w.text = text; await w.heard({ what: 'pause', sound: Buffer.alloc(32000), part: 1, why }); await w.heard({ what: 'said', sound: Buffer.alloc(32000), part: 1, why }) }

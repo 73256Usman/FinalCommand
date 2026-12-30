@@ -7,12 +7,12 @@ const S = require('./spoken.cjs')
 // So many words are told at once. A first paragraph that is longer was no summary.
 const MOST = 55
 class Flow {
-  constructor({ most = MOST, all = false } = {}) { Object.assign(this, { most, all, text: '', given: 0, words: 0, told: [] }) }
+  constructor({ most = MOST, all = false } = {}) { Object.assign(this, { most, all, text: '', given: 0, words: 0, told: [], full: false }) }
   // Gives the sentences that became whole with these words.
   push(more) { this.text += more; return this.take(false) }
   end() { return this.take(true) }
   // The next step of the same answer begins. What the one before had left is not told any more.
-  step() { this.text = ''; this.given = this.words = 0; this.told = [] }
+  step() { this.text = ''; this.given = this.words = 0; this.told = []; this.full = false }
   // All of it from its beginning, because the person asked for that.
   anew() { Object.assign(this, { all: true, given: 0, words: 0, told: [] }) }
   // Only up to the last place where a sentence or a line is over. A block of code that is still open is left alone.
@@ -27,12 +27,14 @@ class Flow {
     return t.slice(0, at)
   }
   take(end) {
-    const t = this.whole(end), all = S.sentences(S.sayable(this.all ? t : S.lead(t))), out = []
+    const t = this.whole(end), first = this.all ? { text: t } : S.opened(t), all = S.sentences(S.sayable(first.text)), out = []
+    // "Full": no other sentence of this answer will be told.
+    this.full = !!(end || first.over)
     for (; this.given < all.length; this.given++) {
       const s = all[this.given]
       // The number of a list is not a sentence.
       if (/^\d{1,2}[.)]$/.test(s) && (!end || this.given)) continue
-      if (!this.all && this.words && this.words + S.count(s) > this.most) break
+      if (!this.all && this.words && this.words + S.count(s) > this.most) { this.full = true; break }
       this.words += S.count(s)
       out.push(s)
     }
