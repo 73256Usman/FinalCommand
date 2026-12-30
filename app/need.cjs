@@ -74,13 +74,18 @@ const PATIENCE = 1500
 async function kind(engine, ask, signal) {
   if (engine.sortsSlowly || require('./read-ahead.cjs').slow(engine)) return null
   const late = AbortSignal.timeout(PATIENCE)
-  return letters(engine, RULES, 'LWKT', 'Message: ' + String(ask).slice(0, 1200).replace(/^([^]{300})[^]+([^]{300})$/, '$1 … $2'), signal ? AbortSignal.any([signal, late]) : late).catch((e) => {
+  return letters(engine, RULES, 'LWKT', 'Message: ' + String(ask).slice(0, 1200).replace(/^([^]{300})[^]+([^]{300})$/, '$1 … $2'), signal ? AbortSignal.any([signal, late]) : late).then((p) => (elsewhere(ask) ? { ...p, K: p.K + p.L, L: 0 } : p), (e) => {
     signal?.throwIfAborted()
     if (!late.aborted) throw e
     engine.sortsSlowly = true
     return null
   })
 }
+// "How do I reset my router?" and "how can I back up my phone?" sound like a look at this PC, and no tool here can see another device. Seen on a real PC:
+// it read its own hardware first or searched the network of the house, and the answer came five seconds later. How it is done is knowledge.
+const OTHERS = /\b(?:(?:i|smart|cell ?|mobile )?phones?|android|ipads?|tablets?|(?:smart ?)?tvs?|televisions?|(?:my|the|an?|apple|smart) ?watch(?:es)?|routers?|modems?|playstation|ps[45]|xbox|nintendo|airpods|earbuds)\b/i
+const HOW_TO = /\bhow (?:do|can|could|should|would) (?:i|we|you|one)\b|\bhow to\b/i, HERE = /\b(?:pcs?|computers?|laptops?|desktop|windows|here|th(?:is|at|ese|ose)|your|finalcommand)\b|\b(?:connect|pair|link|sync|find|see|access|open|reach|log ?in|sign ?in)\b/i
+const elsewhere = (ask) => HOW_TO.test(ask) && OTHERS.test(ask) && !HERE.test(ask) && question(ask)
 async function letters(engine, rules, all, said, signal) {
   const r = await engine.json('/v1/chat/completions', {
     model: 'FinalCommand', stream: false, max_tokens: 1, temperature: 0, logprobs: true, top_logprobs: 12, cache_prompt: true,
@@ -161,4 +166,4 @@ const offline = async (engine, ask, signal, sentences = []) => {
   return false
 }
 const single = async (engine, ask, { words, to, rows }, signal) => (await letters(engine, LEFT, 'YN', `Request: ${String(ask).slice(0, 4000)}\nChanged: "${words}" to "${to}"\nStill there: ${rows.slice(0, 5).map((r) => r.trim().slice(0, 160)).join(' / ')}`, signal)).N > 0.5
-module.exports = { kind, sort, soon, early, drop, works, question, offline, single, greeting, ALARM }
+module.exports = { kind, sort, soon, early, drop, works, question, elsewhere, offline, single, greeting, ALARM }

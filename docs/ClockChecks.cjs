@@ -9,6 +9,17 @@ test('The local time is given in many wordings and languages', () => {
     assert.match(ny(s), /shows 0?2:59.*23 December 2026 \(Eastern Standard Time, UTC-05:00\).*not UTC/, s)
   assert.match(answer('what day is it', at, 'Pacific/Honolulu'), /Tuesday, 22 December/)
 })
+test('The app counts the days, and not the model', () => {
+  // Asked aloud on a real PC, the model named today for tomorrow, and once a day of the wrong year.
+  const late = new Date('2026-12-31T03:30:00Z'), said = (s, zone = 'America/New_York') => answer(s, late, zone)
+  for (const [s, want] of [['What day is it tomorrow?', /Tomorrow is Thursday, 31 December 2026\./], ["what's tomorrow's date", /Tomorrow is Thursday, 31 December/], ['Hey, can you tell me what day it is tomorrow?', /Tomorrow is Thursday/], ['Is tomorrow Thursday?', /Tomorrow is Thursday/], ['What day was yesterday?', /Yesterday was Tuesday, 29 December/],
+    ['What day of the week is it the day after tomorrow?', /The day after tomorrow is Friday, 1 January 2027\./], ['What was the date the day before yesterday?', /The day before yesterday was Monday, 28 December/], ['What date is it in two weeks?', /In two weeks is Wednesday, 13 January 2027\./], ['What day was it 3 days ago?', /3 days ago was Sunday, 27 December/], ['What will the date be a week from today?', /A week from today is Wednesday, 6 January 2027/]]) {
+    assert.match(said(s), want, s)
+    assert.match(said(s), /shows \d?\d:30.* on Wednesday, 30 December 2026 .*No tool is needed\.$/, s)
+  }
+  assert.match(said('What day is it tomorrow?', 'Asia/Tokyo'), /Tomorrow is Friday, 1 January 2027/, 'the day of the person, and not the one in UTC')
+  for (const s of ['What is due tomorrow?', 'What day is the meeting tomorrow?', 'What is the weather tomorrow?', 'Is the store open tomorrow?', 'Remind me tomorrow', 'What did I do yesterday?', 'What should I do in two days?', 'What is the date of the exam in two weeks?', 'What time is it tomorrow in Tokyo?', 'What day of the week is best for two days off?']) assert.equal(said(s), '', s)
+})
 test('Another place gets its own time', () => {
   for (const [s, want] of [['time in tokyo right now', /In tokyo it is 0?(?:4|16):59/], ['what time is it in Norway', /UTC\+01:00/], ['what time is it in pakistan right now', /UTC\+05:00/], ['what time is it in india', /UTC\+05:30/], ['what is the time in the UK', /UTC\+00:00/], ['what time is it in the us', /New York.*Chicago.*Denver.*Los Angeles/], ['what time is it in islamabad', /In islamabad it is .*UTC\+05:00/], ['what time is it in springfield', /no time zone stored under the name springfield/],
     ['what time is it in San Juan?', /Puerto Rico 0?3:59 .*San Juan 0?4:59/], ['what time is it in georgia', /New York 0?2:59 .*Tbilisi 11:59/], ['what time is it in Córdoba', /Madrid 0?8:59 .*Cordoba 0?4:59/], ['time in petersburg now', /no time zone stored under the name petersburg/]]) assert.match(ny(s), want, s)

@@ -652,7 +652,7 @@ class Voice {
     if (l.dead) return
     if (x.text) { this.diary.mark('word'); l.first ??= Date.now(); l.out.push(...l.flow.push(x.text)) }
     // What stands before a tool is one sentence such as "Let me look". More of it is not worth telling.
-    else if (x.tool) { l.used = true; l.far ||= FAR.test(x.tool); if (!LOOKS.test(x.tool)) l.tool = true; if (!l.called) { l.called = true; l.out.push(...l.flow.end()); l.out.splice(1) } }
+    else if (x.tool) { l.used = true; l.far ||= FAR.test(x.tool); if (!LOOKS.test(x.tool)) l.tool = true; if (!l.called) { l.called = true; l.out.push(...l.flow.end()); l.flow.unsaid(l.out.splice(1)) } }
     else if (x.end) { if (!l.called) l.out.push(...l.flow.end()); l.called = false }
     if (l.out.length) this.diary.mark('sentence')
     this.now?.wake?.()

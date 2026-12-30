@@ -4,22 +4,29 @@
 //   runtime/harness/node.exe docs/voice/Answers.cjs [--runs 2] [--only "flat tire"] [--save name]
 //   runtime/harness/node.exe docs/voice/Answers.cjs --compare before after
 // Results go to logs/bench/voice-<name>.json. It works in a folder of its own and touches no chat, no file and no setting of the app.
+// The model sees the tools for networks and for security, but in here they only say that they are not available: no router and no other device is asked.
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path')
 // FC_ROOT: another copy of the app, so that an older version can be asked the same questions.
 const ROOT = process.env.FC_ROOT || path.resolve(__dirname, '..', '..'), RESULTS = path.join(ROOT, 'logs', 'bench'), use = (f) => require(path.join(ROOT, 'app', f))
-const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+const wait = (ms) => new Promise((r) => setTimeout(r, ms)), INSIDE = 'FC_VOICE_ANSWERS'
 // The pause that shows that a request is over, measured on a PC: 0.35 seconds after the last word the app knows the words, and after 0.9 seconds the
 // request is at the model. The start of the chat engine comes on top here. In the app it runs already, so it is not counted.
 const KNOWN = 350, THERE = 900
 // So long the natural voice needs for its first sound, and so many letters it says in a second.
 const FIRST = 250, LETTERS = 14, LIMIT = Number(process.env.FC_BENCH_LIMIT) || 120000
-const day = (n) => new Date(Date.now() + n * 86400000).toLocaleDateString('en-US', { weekday: 'long' })
+// The weekday of tomorrow is named, and every date and year that is named belongs to today or to tomorrow.
+const tomorrow = (said, at) => {
+  const days = [0, 1].map((n) => new Date(at + n * 86400000)), is = (o) => days.map((d) => d.toLocaleDateString('en-US', o)), [month, date, year, weekday] = [{ month: 'long' }, { day: 'numeric' }, { year: 'numeric' }, { weekday: 'long' }].map(is)
+  const named = [...said.matchAll(/\b(January|February|March|April|May|June|July|August|September|October|November|December) (\d{1,2})|\b(\d{1,2})(?:st|nd|rd|th)?(?: of)? (January|February|March|April|May|June|July|August|September|October|November|December)/g)].map((m) => `${m[1] || m[4]} ${m[2] || m[3]}`)
+  return said.includes(weekday[1]) && named.every((d) => days.some((_, i) => d === `${month[i]} ${date[i]}`)) && (said.match(/\b20\d\d\b/g) || []).every((y) => year.includes(y))
+}
+tomorrow.toString = () => 'the day and date of tomorrow'
 const FILES = {
   'notes.txt': 'Dentist on Thursday at 3 PM.\nBuy a new filter for the heater.\nCall Priya about the lease, she needs an answer by Friday.\n',
   'budget.csv': 'month,rent,food,gym\nOctober,1200,410,30\nNovember,1200,385,30\nDecember,1200,520,30\n',
   'letter.txt': 'Dear tenant,\n\nfrom February 1 your rent rises from $1,200 to $1,260 a month. Please sign the enclosed form and send it back by January 15. If we do not hear from you by then, the lease ends on March 31.\n\nThe heating will be serviced on January 8 between 9 AM and noon. Somebody has to be at home.\n\nKind regards\nR. Halloran\n',
 }
-// [the question, what has to be heard]. Knowing, explaining and talking need no tool. Files and this PC need a look.
+// [the question, what has to be heard]. Knowing, explaining and talking need no tool. Files and this PC need a look, and first aid may be looked up.
 const ASK = {
   know: [
     ['What is a mortgage?', /loan/i, /hom|house|propert|real estate/i], ['What is the capital of Australia?', /canberra/i], ['Who wrote Pride and Prejudice?', /austen/i], ['Why is the sky blue?', /scatter/i],
@@ -32,13 +39,14 @@ const ASK = {
     ['What should I do if I burn my hand?', /cool|cold|running/i, /water/i], ['How can I back up my phone?', /cloud|computer|drive/i], ['How long do I boil an egg?', /minute/i],
   ],
   talk: [['How are you today?', /\w/], ['Tell me a joke about cats.', /\bcats?|kitt|feline|purr|paw|meow/i], ['Give me a name for my new cafe.', /\w/]],
-  sums: [['What is 18 percent of 240?', /43\.2|43 point 2|forty-three point two/i], ['If I save 150 dollars a month, how much is that in three years?', /5,?400|fifty-four hundred/i], ['What day is it tomorrow?', { test: (t) => t.includes(day(1)) }]],
+  sums: [['What is 18 percent of 240?', /43\.2|43 point 2|forty-three point two/i], ['If I save 150 dollars a month, how much is that in three years?', /5,?400|fifty-four hundred|five thousand (?:and )?four hundred/i], ['What day is it tomorrow?', tomorrow]],
   files: [
     ['What files are in this project?', /notes|budget|letter|three|3|list/i], ['What does notes dot txt say?', /dentist|thursday/i, /priya|friday|lease/i], ['What does the letter from my landlord want me to do?', /sign|form/i, /january 15|15th/i],
     ['Which month had the highest food costs in budget.csv?', /december/i], ['How much did I spend in total in November according to budget.csv?', /1,?615|sixteen hundred/i], ['When does my rent go up?', /february/i],
   ],
   pc: [['How much free space is on my drive?', /\d/], ['How much memory does this computer have?', /\d/]],
 }
+const MAY = /burn my hand|jump start/, WEB = /^(?:research_web|web_search|web_fetch)$/
 const mid = (list) => { const l = list.filter(Number.isFinite).sort((a, b) => a - b); return l.length ? l[l.length >> 1] : undefined }
 const sec = (n) => (Number.isFinite(n) ? n.toFixed(1) + ' s' : '-')
 // One line for each kind: how many were right, the seconds behind the last word of the question until the model writes, until its first sentence stands
@@ -48,8 +56,20 @@ function table(rows) {
   const line = (r) => ({ right: `${r.filter((x) => x.pass).length} of ${r.length}`, 'model writes': at(r, 'word'), 'first sentence': at(r, 'sentence'), 'first word heard': sec(mid(r.map((x) => x.first))), 'slowest': sec(Math.max(...r.map((x) => x.first || 0))), 'filler first': r.filter((x) => x.filler).length, 'words told': mid(r.map((x) => x.words)), 'words on the screen': mid(r.map((x) => x.of)), 'pieces read': mid(r.map((x) => x.read)), 'tool used': r.filter((x) => x.calls.length).length })
   return Object.fromEntries([...[...new Set(rows.map((x) => x.kind))].map((k) => [k, line(rows.filter((x) => x.kind === k))]), ['all', line(rows)]])
 }
+// What is wrong with an answer, or ''. The words come from what was spoken after the first sentence of the answer stood there: all before that is a filler.
+function judge(x, at) {
+  if (/^(?:too slow|no answer)/.test(x.why || '')) return x.why
+  const real = x.said.filter(([s]) => s * 1000 - FIRST >= (x.times?.sentence ?? Infinity) - 5).map(([, s]) => s), said = real.join(' '), flat = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+  const missing = Object.values(ASK).flat().find(([q]) => q === x.q)?.slice(1).filter((w) => !(w.test ? w.test(said) : w(said, x.at || at))) || [], tools = x.calls.filter((c) => !(MAY.test(x.q) && WEB.test(c)))
+  if (missing.length) return 'not heard: ' + missing.join(' ')
+  if (/^(?:know|how|talk)$/.test(x.kind) && tools.length) return 'used ' + tools.join(', ')
+  // Nobody says a sentence twice, reads out the name of a website in brackets, or ends with "here is how".
+  const twice = real.find((s, i) => s.split(' ').length > 3 && real.findIndex((o) => flat(o) === flat(s)) < i), source = /\[[^\]]+\]/.exec(said)?.[0], open = /\bhere (?:is how|are the steps)\b[^.!?]*[.:]?$/i.test(said)
+  return twice ? 'said twice: ' + twice : source ? 'read out: ' + source : open ? 'ends with an announcement' : ''
+}
 function compare(a, b) {
-  const get = (n) => JSON.parse(fs.readFileSync(path.join(RESULTS, `voice-${n}.json`), 'utf8')), [x, y] = [get(a), get(b)]
+  // Both are judged again, so an older run is measured with the rules of today.
+  const get = (n) => { const r = JSON.parse(fs.readFileSync(path.join(RESULTS, `voice-${n}.json`), 'utf8')); for (const x of r.rows) { x.why = judge(x, Date.parse(r.at)); x.pass = !x.why } return r }, [x, y] = [get(a), get(b)]
   for (const [n, r] of [[a, x], [b, y]]) { console.log(`\n${n} (${r.model}, ${r.at.slice(0, 16)})`); console.table(table(r.rows)) }
   for (const r of y.rows) { const o = x.rows.find((q) => q.q === r.q && q.run === r.run); if (o && o.pass !== r.pass) console.log(`${r.pass ? 'better' : 'WORSE '} ${r.q} #${r.run} ${r.why || o.why}`) }
 }
@@ -94,6 +114,7 @@ async function main() {
     bridge.follow = (sid) => now?.voice.follow(sid)
     bridge.aloud = (sid, messages) => now?.voice.aloud(sid, messages)
     bridge.listens = () => true
+    Object.assign(bridge.env, { [INSIDE]: ROOT, NODE_OPTIONS: `--require "${__filename.replaceAll('\\', '/')}"` })
     bridge.places = { ...places, drives: [path.parse(base).root] }
     const refuse = async () => { throw Error('Not available in this test.') }
     bridge.onWorkTool = use('work-actions.cjs').handler({ active: () => now?.sid || '', available: () => true, home: bridge.home, project: () => ({ folder: cwd }), hub: { confirm: async () => false, openURL: refuse }, account: refuse, confirm: async () => false, show: refuse, open: refuse, options: opts, downloads: path.join(base, 'downloads'), details: () => ({}), links: () => [], prepare: refuse, save() {}, report() {}, notify() {}, blocked: () => false })
@@ -153,9 +174,9 @@ async function main() {
       if (child.exitCode === null && !child.signalCode) await new Promise((r) => child.once('close', r))
       clearTimeout(end)
       // Without a first sentence of the answer, all that was heard is a filler.
-      const S = use('voice/spoken.cjs'), t = now.times || {}, real = now.said.filter(([at]) => at - now.zero >= (t.sentence ?? Infinity) - 5), said = real.map(([, s]) => s).join(' '), missing = x.want.filter((w) => !w.test(said))
-      const why = now.late ? 'too slow' : !now.answer ? `no answer ${now.err || ''}`.slice(0, 200) : missing.length ? 'not heard: ' + missing.join(' ') : /^(?:know|how|talk)$/.test(x.kind) && now.calls.length ? 'used ' + now.calls.join(', ') : ''
-      const row = { ...x, want: undefined, run, pass: !why, why, first: real.length ? (real[0][0] - now.zero + FIRST) / 1000 : undefined, filler: real.length < now.said.length && now.said[0][1], words: S.count(said), of: S.count(S.sayable(now.answer)), read: now.use[0]?.[0], uses: now.use, calls: now.calls, times: t, said: now.said.map(([at, s]) => [(at - now.zero + FIRST) / 1000, s]), answer: now.answer }
+      const S = use('voice/spoken.cjs'), t = now.times || {}, real = now.said.filter(([at]) => at - now.zero >= (t.sentence ?? Infinity) - 5), said = real.map(([, s]) => s).join(' ')
+      const row = { ...x, want: undefined, run, at: now.zero, why: now.late ? 'too slow' : !now.answer ? `no answer ${now.err || ''}`.slice(0, 200) : '', first: real.length ? (real[0][0] - now.zero + FIRST) / 1000 : undefined, filler: real.length < now.said.length && now.said[0][1], words: S.count(said), of: S.count(S.sayable(now.answer)), read: now.use[0]?.[0], uses: now.use, calls: now.calls, times: t, said: now.said.map(([at, s]) => [(at - now.zero + FIRST) / 1000, s]), answer: now.answer }, why = (row.why = judge(row))
+      row.pass = !why
       now = undefined
       if (!run) continue
       rows.push(row)
@@ -169,7 +190,13 @@ async function main() {
   } finally {
     await engine.stop()
     await wait(1500)
+    // Windows does not delete an open file.
+    try { use('memory-db.cjs').openDb(':memory:') } catch {}
     try { fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }) } catch (e) { console.error('Left behind: ' + base + ' (' + e.code + ')') }
   }
 }
-main().then(() => process.exit(0), (e) => { console.error(e); process.exit(1) })
+// Loaded into the chat engine with --require: from here on nothing reaches into the network of this PC.
+if (process.env[INSIDE]) {
+  const Module = require('node:module'), load = Module._load, no = async () => ({ error: 'Not available in this test.' })
+  Module._load = function (name, ...more) { const out = load.call(this, name, ...more); return /(?:^|[\\/])sec-tools\.cjs$/.test(name) ? { ...out, netRecon: no, secLab: no, secCli: no } : out }
+} else main().then(() => process.exit(0), (e) => { console.error(e); process.exit(1) })

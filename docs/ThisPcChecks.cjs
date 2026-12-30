@@ -88,6 +88,18 @@ test('Only a question gets its answer at once: something to make, to look up or 
   for (const s of ['How do I fold a fitted sheet?', 'Okay, and how do I cook asparagus?', 'Can you explain how a black hole forms?', 'Give me a name for my new cafe.', 'Tell me a joke about cats.', 'Can dogs eat chocolate?', 'How do I ask my boss for a raise?', 'What happens when I crack my knuckles?', 'Calculate 18 percent of 240.', 'So, what’s a hard link?', 'Is it better to rent or to buy a house?']) assert.ok(need.question(s), s)
   for (const s of ['Make a presentation about volcanoes.', 'Can you make me a presentation about Rome?', 'Fix the typos in my essay.', 'Translate my letter into Spanish.', 'Look up how to fold a fitted sheet.', 'Search for a good pancake recipe.', 'Draw a picture of a cat.', 'Give me a picture of a dragon.', 'Could you write that down for me?', 'What is a mortgage and can you put that in a document?', 'What is my name?', 'What did I ask you last week?', 'What does the letter say?', 'How do I fix this error?']) assert.ok(!need.question(s), s)
 })
+test('How something is done on a phone, a television or a router is knowledge, because nothing here can see them', async () => {
+  // The model of the setup sorted each of these as something on this PC, the last one with 0.96.
+  for (const s of ['How do I reset my router?', 'How can I back up my phone?', 'How do I restart my smart TV?', 'So how do I recover a deleted photo on my iPhone?', 'How do I turn off my iPad?']) {
+    let told
+    assert.equal(await need.sort(engine({ L: 0.9, K: 0.1 }), s, undefined, (p) => { told = p }), '', s)
+    assert.ok(told.K > 0.99 && !told.L, s)
+  }
+  // Something on this PC or in its network is meant here, or may be.
+  for (const s of ['How do I update my graphics driver?', 'How do I turn off my microphone?', 'How do I move the photos of my phone to my computer?', 'How do I log in to my router?', 'How do I find the IP address of my router?', 'How do I connect my phone?', 'How do I print the letter from my phone?', 'Is my phone connected?', 'Restart my router.'])
+    assert.equal(await need.sort(engine({ L: 0.9, K: 0.1 }), s), 'look', s)
+  assert.equal(await need.sort(engine({ W: 0.9, K: 0.1 }), 'How do I unlock my phone abroad?'), 'web')
+})
 test('What has to be worked out keeps its thought', () => {
   for (const s of ['If all bloops are razzies and all razzies are lazzies, are all bloops lazzies?', 'Which is bigger, 9.11 or 9.9?', 'What is heavier, a pound of feathers or a pound of gold?', 'Write a function that reverses a list.', 'How many weeks are in a year?', 'One holds apples, one holds pears, and two of the three labels are wrong.', 'x'.repeat(300)]) assert.ok(need.works(s), s)
   for (const s of ['How does a mortgage work?', 'Should I lease or buy a car?', 'What should I do if I burn my hand?', 'How long do I boil an egg?', 'Tell me a joke about cats.', 'What is the difference between a Roth IRA and a traditional IRA?', 'Translate good night into Greek.']) assert.ok(!need.works(s), s)

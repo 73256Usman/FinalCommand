@@ -93,6 +93,19 @@ function zones(place) {
   // "Saint Louis" and "St. Louis" are one place.
   return table.get(short || key) || table.get(key.replace(/^saint /, 'st ')) || []
 }
+// "What day is it tomorrow?" Asked aloud on a real PC, the model searched the web for it twice and named the wrong day both times. So the app counts the days.
+const NUMBERS = ['', ...'one two three four five six seven eight nine ten'.split(' ')], N = String.raw`(?:\d{1,3}|an?|${NUMBERS.slice(1).join('|')})`
+const AWAY = new RegExp(String.raw`\b(?:(?:the )?day (?:after tomorrow|before yesterday)|tomorrow|yesterday|in ${N} (?:day|week)s?(?: time)?|${N} (?:day|week)s? (?:ago|from (?:now|today)))(?:'s)?(?![\p{L}\p{N}])`, 'iu')
+// Beside that, only the day is asked for. "What is due tomorrow?" is another question.
+const DAY = new RegExp(String.raw`^\W*${START}(?=.*(?:date|day)\b)(?:(?:what(?:'?s)?|which|is|was|will|it|be|going to|do we have|are we|a|the|of|on|and|or|today|date|day|week|weekday|exact|please|then|again|(?:mon|tues|wednes|thurs|fri|satur|sun)day)(?:'s)?(?:[\s,?.!]+|$))+$`, 'i')
+function away(s, at, here) {
+  const said = AWAY.exec(s)?.[0]
+  if (!said || !DAY.test(s.replace(said, ' '))) return ''
+  const words = said.toLowerCase().replace(/'s$/, ''), n = new RegExp(String.raw`\b${N}\b`).exec(words)?.[0]
+  const days = /after/.test(words) ? 2 : /before/.test(words) ? -2 : words === 'tomorrow' ? 1 : words === 'yesterday' ? -1 : (+n || Math.max(1, NUMBERS.indexOf(n))) * (/week/.test(words) ? 7 : 1) * (/ago$/.test(words) ? -1 : 1)
+  const now = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: here, day: 'numeric', month: 'numeric', year: 'numeric' }).formatToParts(at).map((p) => [p.type, +p.value]))
+  return ` ${words[0].toUpperCase()}${words.slice(1)} ${days < 0 ? 'was' : 'is'} ${say(new Date(Date.UTC(now.year, now.month - 1, now.day + days)), 'UTC').replace(/^.* on /, '')}.`
+}
 const offset = (at, zone) => (new Intl.DateTimeFormat('en', { timeZone: zone, timeZoneName: 'longOffset' }).formatToParts(at).find((p) => p.type === 'timeZoneName')?.value || 'GMT').replace('GMT', 'UTC')
 function say(at, zone) {
   const half = new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hour12
@@ -124,11 +137,13 @@ const ready = (at) => [...new Map(Intl.supportedValuesOf('timeZone').map((z) => 
 function answer(ask, at = new Date(), here = HERE()) {
   const s = String(ask || '').trim().replace(/[’‘]/g, "'")
   if (!s || s.length > 140) return ''
-  const m = ASK.exec(s)
-  if (!m && !OTHER.test(s)) return ''
-  const own = `The clock of this PC shows ${say(at, here)} (${named(at, here)}).`
-  const place = m?.groups?.place?.trim()
+  // "In two weeks" is no place.
+  const other = away(s, at, here), m = !other && ASK.exec(s)
+  if (!m && !other && !OTHER.test(s)) return ''
+  const own = `The clock of this PC shows ${say(at, here)} (${named(at, here)}).${other}`
   const end = ' Answer in one short sentence with only the part that was asked for. No tool is needed.'
+  if (other) return own + end
+  const place = m?.groups?.place?.trim()
   if (!place || /^(?:here|my (?:area|city|town|place|zone|time ?zone)|this (?:area|city|place))$/i.test(place)) return own + ' That is the local time of the person. Say this time and not UTC.' + end
   const several = each(place, at)
   if (several.length) return `${own} ${several.map(([p, z]) => `In ${p} it is ${say(at, z)} (${offset(at, z)}).`).join(' ')} Say each of these times.` + end
