@@ -399,6 +399,57 @@ function failing() {
   check(!wait.told.some(Boolean) && !wait.turn.failed?.n, '225: a script that waits for a yes has not failed')
 }
 
+// 225, seen on 0.9.16: the same script five and six times. Another time limit, the seconds that the tests took, a word such as "now" and an exit
+// code of 1 from tests that passed each made the same step look like a new one.
+async function identical() {
+  const { route } = app('routing.cjs'), safety = app('tool-safety.cjs'), noise = app('exit-noise.cjs')
+  const py = (code, timeoutMs) => ['run_python', { code, ...(timeoutMs && { timeoutMs }) }], tests = 'import unittest\nimport sys\nsys.exit(unittest.main(module="test_app", exit=False).result.wasSuccessful() is False)'
+  const result = (exitCode, stderr, more) => JSON.stringify({ exitCode, stdout: '', stderr, timedOut: false, durationMs: 900 + ids, ...more })
+  const red = (i) => result(1, `F.\nFAIL: test_add\nAssertionError: 409 != 201\n\nRan 12 tests in 1.${100 + i}s\n\nFAILED (failures=1)`), green = (i) => result(0, `...\nRan 12 tests in 1.${100 + i}s\n\nOK`)
+  // A model that wants the same thing whatever it is told, through the gate and the step limit as in a chat.
+  const job = async (make, answer, between = () => [], ask = 'Build the app and run the tests. ') => {
+    const messages = [user(ask.padEnd(1600, 'Write the README too. '))], turn = safety.turn()
+    for (let ran = 0; ran < 30; ran++) {
+      const next = () => call(...make(ran)), r = await through(asks(next()), { seen: turn.ids, stalled: (x) => (back.stuck(messages, x) ? 'again' : false), why: (x) => back.why(messages, x), once: (x) => back.once(turn, x), retry: async () => ({ choices: [{ finish_reason: 'tool_calls', message: { tool_calls: [next()] } }] }) })
+      if (!r.calls.length) return { ran, words: r.words }
+      messages.push({ role: 'assistant', content: '', tool_calls: [r.calls[0]] }, { role: 'tool', tool_call_id: r.calls[0].id, content: answer(ran) }, ...between(ran))
+      if (route({ messages: structuredClone(messages), tools: structuredClone(tools) }, 'work', '', turn) === 'limited') return { ran: ran + 1, words: 'limited' }
+    }
+    return { ran: Infinity }
+  }
+  const most = async (what, n, ...a) => { const r = await job(...a); check(r.ran <= n, `225: ${what} runs ${n} times at most`, r); return r }
+  const on = async (what, ...a) => { const r = await job(...a); check(r.ran === Infinity, '225: goes on: ' + what, r) }
+  await most('the same failing test with other time limits', 2, (i) => py(tests, [60000, 120000, 90000, 30000][i % 4]), red)
+  const well = await most('a test that went well', 4, () => py(tests), green)
+  check(/already gone well/.test(well.words) && !/command failed/.test(well.words), '225: nobody is told that it failed', well.words)
+  await most('the same workbook with the time in it', 4, () => py('ws["A1"] = datetime.now()\nwb.save("a.xlsx")'), () => good('', ['changed a.xlsx (1 row)']))
+  await most('the same error in a script that asks for the day', 3, () => py('d = date.today()\nprint(row["a"])'), () => crash("KeyError: 'a'", 'print(row["a"])'))
+  await most('the same error with "now" in a comment', 2, () => py('# now the totals\nprint(row["a"])'), () => crash("KeyError: 'a'", 'print(row["a"])'))
+  // Ordinary work stays as it was.
+  const edit = (i) => step('edit', { file_path: 'app.py', old_string: 'x' + i, new_string: 'y' }, 'The file app.py has been updated successfully.')
+  await on('the tests after each change, failing', () => py(tests, 60000), red, edit)
+  await on('the tests after each change, going well', () => py(tests, 60000), green, edit)
+  const ask = user('Build the app and run the tests.'), at = (ms, code = tests) => call(...py(code, ms)), ran = (ms, said, code = tests) => step(...py(code, ms), said)
+  const late = result(1, 'It was not done after 30 seconds and was stopped.', { timedOut: true })
+  check(!back.stuck([ask, ...ran(30000, late)], at(120000)) && back.stuck([ask, ...ran(30000, late)], at(30000)) && back.stuck([ask, ...ran(30000, late)], at(31000)), '225: a script that ran out of time may have clearly more of it')
+  check(back.stuck([ask, ...ran(30000, late), ...ran(120000, late)], at(120000)) && back.stuck([ask, ...ran(120000, late)], at(30000)), '225: and not when the longest time was not enough')
+  const greens = [...ran(0, green(1)), ...ran(0, green(2)), ...ran(0, green(3))]
+  check(back.stuck([ask, ...greens], at()) && !back.stuck([ask, ...greens, ...step('pwsh', { command: 'Set-Content app.py "x = 1"' }, '')], at()), '225: a command may have changed the program, so the tests may run again')
+  check(!back.stuck([user('Run the tests five times'), ...greens], at()), '225: the person wants the tests several times')
+  const took = (n) => ran(0, good(`took 1.${n} s`), 'bench()')
+  check(!back.stuck([ask, ...took(1), ...took(2), ...took(3)], at(0, 'bench()')), '225: a time that a script measures itself is a new result')
+  const dice = (n) => ran(0, good('rolled ' + n), 'print(random.random())')
+  check(!back.stuck([ask, ...dice(1), ...dice(2), ...dice(3)], at(0, 'print(random.random())')), '225: chance gives another result each time')
+  check(!back.stuck([ask, ...[1, 2, 3].flatMap(() => ran(0, good('not ready'), 'time.sleep(5)\nprint(state())'))], at(0, 'time.sleep(5)\nprint(state())')), '225: a script that waits may ask again')
+  // sys.exit(unittest.main(exit=False)) ends with 1 also when every test passed.
+  const end = (verdict, n = 3) => `...\n------\nRan ${n} tests in 0.012s\n\n${verdict}\n<unittest.main.TestProgram object at 0x000001F2A3B4C5D0>\n`
+  check(/OK\nThe tests passed\./.test(noise.passed(end('OK'))) && /The tests passed/.test(noise.passed(end('OK (skipped=1)').replaceAll('\n', '\r\n'))), '225: tests that passed are told as passed', noise.passed(end('OK')))
+  check(![end('FAILED (failures=1)'), end('OK', 0), end('OK') + 'Traceback', 'OK\n', ''].some(noise.passed), '225: and no others')
+  const real = (value) => app('local-tools.cjs').runPython({ cwd: temp, root: temp, code: `import sys, unittest\nclass T(unittest.TestCase):\n    def test_a(self): self.assertEqual(1, ${value})\nsys.modules["test_app"] = sys.modules["__main__"]\nsys.exit(unittest.main(module="test_app", exit=False))` })
+  const [yes, no] = await Promise.all([real(1), real(2)])
+  check(yes.exitCode === 0 && /The tests passed/.test(yes.stderr) && no.exitCode === 1 && /FAILED/.test(no.stderr), '225: the same with the real Python', [yes, no])
+}
+
 // 211: the app's own text helpers were taken for tools whose result may change, so the same count ran until the turn was ended.
 async function helpers() {
   const lab = app('lab.cjs'), safety = app('tool-safety.cjs'), ask = user('Wrap your whole response with double quotation marks.'), text = 'I wear a mask to hide my face,\nWhat am I?\n\nAnswer: façade', name = 'mcp__lab__frequencies'
@@ -426,7 +477,7 @@ async function helpers() {
 }
 
 async function main() {
-  for (const part of [helpers, once, eight, allowed, code, finished, repair, crashing, failing, written, shown, circles, looking, pausing, pages, sizes]) await part()
+  for (const part of [helpers, once, eight, allowed, code, finished, repair, crashing, failing, identical, written, shown, circles, looking, pausing, pages, sizes]) await part()
   fs.rmSync(temp, { recursive: true, force: true })
   if (failed.length) { console.error(failed.join('\n')); process.exit(1) }
   console.log(`LoopIssueChecks: ${count} checks passed`)
