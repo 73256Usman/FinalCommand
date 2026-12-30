@@ -1,0 +1,1483 @@
+/* The page on the phone. The same grays as the app on the PC, and the light or dark look that the phone has right now. */
+:root {
+  --back: #161617;
+  --clear: #16161700;
+  --box: #232326;
+  --high: #2d2d31;
+  --line: #ffffff1a;
+  --text: #f4f4f5;
+  --dim: #a9a9ad;
+  --mark: #c9c9cc;
+  --shine: #ffffff;
+  --light: #ffffff;
+  --main: #f4f4f5;
+  --on-main: #161617;
+  --red: #ff8a80;
+  --green: #7fd6a2;
+  --veil: #000000a6;
+  --in: cubic-bezier(0.2, 0.8, 0.2, 1);
+  /* The largest letters of iOS are three times as large. From some point on they grow no further, or nothing fits. */
+  --body: min(1rem, 29px);
+  --small: min(0.882rem, 25px);
+  --tiny: min(0.8rem, 22px);
+  --title: min(1.65rem, 40px);
+  --bar: min(0.882rem, 19px);
+  --side: 16px;
+  --top: env(safe-area-inset-top, 0px);
+  --left: env(safe-area-inset-left, 0px);
+  --right: env(safe-area-inset-right, 0px);
+  --bottom: max(12px, env(safe-area-inset-bottom, 0px));
+  color-scheme: dark light;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --back: #f6f6f7;
+    --clear: #f6f6f700;
+    --box: #ffffff;
+    --high: #e9e9ec;
+    --line: #0000001a;
+    --text: #1c1c1e;
+    --dim: #5f5f64;
+    --mark: #48494b;
+    --shine: #1c1c1e;
+    --light: #48494b;
+    --main: #1c1c1e;
+    --on-main: #ffffff;
+    --red: #b3261e;
+    --green: #1b7a45;
+    --veil: #00000052;
+  }
+}
+/* From the Home Screen the page begins right below the clock, and the strip needs a little room there. */
+:root.home {
+  --top: max(4px, env(safe-area-inset-top, 0px));
+}
+* {
+  box-sizing: border-box;
+  margin: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+[hidden] {
+  display: none !important;
+}
+html {
+  height: 100%;
+  background: var(--back);
+  font-size: 17px;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  overscroll-behavior: none;
+}
+/* On an iPhone the letters are as large as the person has set them for all apps. */
+@supports (font: -apple-system-body) {
+  @media (hover: none) {
+    html {
+      font: -apple-system-body;
+    }
+  }
+}
+body {
+  min-height: 100dvh;
+  background: var(--back);
+  color: var(--text);
+  font-family: -apple-system, 'SF Pro Text', system-ui, 'Segoe UI', Roboto, sans-serif;
+  font-size: var(--body);
+  line-height: 1.45;
+  overscroll-behavior: none;
+}
+button,
+input,
+textarea {
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+button {
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+}
+button:active {
+  opacity: 0.6;
+}
+button:disabled {
+  opacity: 0.4;
+}
+:focus-visible {
+  outline: 3px solid var(--dim);
+  outline-offset: 2px;
+}
+textarea:focus-visible,
+input:focus-visible,
+[tabindex='-1']:focus-visible {
+  outline: none;
+}
+#signs {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+.icon {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#i-more {
+  stroke-width: 2.8;
+}
+#i-stop rect {
+  fill: currentColor;
+  stroke: none;
+}
+.mark {
+  fill: var(--mark);
+}
+#i-mark .shine {
+  fill: var(--shine);
+}
+.round {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 50%;
+}
+/* A finger needs a little more room than these two buttons have. */
+#down::after,
+.count .round::after {
+  position: absolute;
+  inset: -4px;
+  content: '';
+}
+/* Behind this button the PC waits for the person. */
+.dot {
+  position: relative;
+}
+.dot::before {
+  content: '';
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--light);
+}
+
+/* ---- Before the page is open: one thing at a time, and the button where the thumb is. */
+#gate {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  max-width: 480px;
+  margin: 0 auto;
+  padding: calc(var(--top) + 24px) max(24px, var(--right)) calc(env(safe-area-inset-bottom, 0px) + 24px) max(24px, var(--left));
+  text-align: center;
+}
+#gate .middle {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+}
+#gate .mark {
+  width: 76px;
+  height: 76px;
+  margin-bottom: 14px;
+}
+#title {
+  font-size: var(--title);
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.022em;
+  text-wrap: balance;
+}
+#text {
+  max-width: 34ch;
+  color: var(--dim);
+  text-wrap: pretty;
+}
+#number {
+  margin-top: 10px;
+  min-width: 2.4em;
+  padding: 6px 26px;
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  background: var(--box);
+  font-size: 64px;
+  font-weight: 650;
+  line-height: 1.25;
+  letter-spacing: 3px;
+  font-variant-numeric: tabular-nums;
+}
+#gate .foot {
+  display: grid;
+  gap: 6px;
+}
+#gate button,
+.pair button {
+  min-height: 52px;
+  padding: 0 20px;
+  border-radius: 16px;
+  font-weight: 550;
+}
+#gate button.main {
+  background: var(--main);
+  color: var(--on-main);
+}
+#slip {
+  min-height: 1.45em;
+  margin-bottom: 8px;
+  color: var(--red);
+  font-size: var(--small);
+  text-wrap: balance;
+}
+body.busy #gate .mark {
+  animation: breathe 1.6s ease-in-out infinite;
+}
+
+/* ---- Open. Two sheets lie on each other, the list and the chat, and the message box stays in its place below both. */
+#inside {
+  --below: 130px;
+  /* Not fixed, although it fills the screen. Behind its own bars Safari would then keep the colour of a sheet that was open. */
+  position: absolute;
+  inset: 0 0 auto;
+  height: max(100%, 100dvh);
+  overflow: clip;
+}
+#views,
+#list,
+#chat {
+  position: absolute;
+  inset: 0;
+  background: var(--back);
+}
+#list {
+  z-index: 0;
+}
+#chat {
+  z-index: 1;
+}
+#inside[data-at='list'] #chat {
+  translate: 100% 0;
+  visibility: hidden;
+}
+#inside[data-at='chat'] #list {
+  translate: -24% 0;
+  visibility: hidden;
+}
+#views header {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: calc(var(--top) + 56px);
+  padding: var(--top) calc(var(--right) + 8px) 0 calc(var(--left) + 8px);
+}
+/* What lies below the head fades out, as it does on the PC. */
+#views header::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 -14px;
+  z-index: -1;
+  background: linear-gradient(var(--back) calc(100% - 24px), var(--clear));
+  pointer-events: none;
+}
+#list header .mark {
+  width: 26px;
+  height: 26px;
+  margin: 0 9px;
+}
+#areas {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--box);
+}
+#areas button {
+  position: relative;
+  min-width: 84px;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 10px;
+  color: var(--dim);
+  font-size: var(--bar);
+  font-weight: 550;
+}
+/* A finger needs more room than the drawing. */
+#areas button::after {
+  position: absolute;
+  inset: -5px 0;
+  content: '';
+}
+#areas .dot::before {
+  top: 4px;
+  right: 6px;
+}
+#areas button[aria-pressed='true'] {
+  background: var(--main);
+  color: var(--on-main);
+}
+#name {
+  flex: 1;
+  overflow: hidden;
+  font-size: min(1rem, 22px);
+  font-weight: 600;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.scroll {
+  position: absolute;
+  inset: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  padding: calc(var(--top) + 64px) calc(var(--right) + var(--side)) calc(var(--below) + 20px) calc(var(--left) + var(--side));
+  scroll-padding: calc(var(--top) + 64px) 0 calc(var(--below) + 20px);
+}
+/* Behind an open keyboard the page goes on, so a finger that finds nothing to move would push all of it. The head and the
+   message box give it nothing, and the chats always have a little to move. */
+#views header,
+#below,
+#words {
+  touch-action: none;
+}
+#words.long {
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+}
+.scroll::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: calc(100% + 1px);
+  pointer-events: none;
+}
+
+/* ---- The list */
+#find {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 42px;
+  margin-bottom: 6px;
+  padding: 0 12px;
+  border-radius: 14px;
+  background: var(--box);
+  color: var(--dim);
+}
+#find .icon {
+  width: 20px;
+  height: 20px;
+}
+#query {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  color: var(--text);
+  font-size: clamp(16px, 1rem, 24px);
+  outline: none;
+  appearance: none;
+}
+#query::placeholder,
+#words::placeholder {
+  color: var(--dim);
+  opacity: 1;
+}
+#query::-webkit-search-decoration {
+  display: none;
+}
+#rows h2 {
+  margin: 22px 0 4px;
+  color: var(--dim);
+  font-size: var(--small);
+  font-weight: 550;
+}
+.row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+  column-gap: 14px;
+  width: calc(100% + 16px);
+  min-height: 48px;
+  margin: 0 -8px;
+  padding: 11px 8px;
+  border-radius: 14px;
+  text-align: start;
+}
+.row:active {
+  background: var(--box);
+  opacity: 1;
+}
+.row .what {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.row .time,
+.row .where {
+  color: var(--dim);
+  font-size: var(--small);
+}
+.row .where {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.row:is(.run, .done) .time {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+}
+/* The small light of a chat that works. When it is done, the light stays on until somebody has looked. */
+.row:is(.run, .done) .time::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--light);
+}
+.row.run .time::before {
+  box-shadow: 0 0 10px 2px color-mix(in srgb, var(--light) 55%, transparent);
+}
+.none {
+  padding: 28vh 24px 0;
+  color: var(--dim);
+  text-align: center;
+  text-wrap: balance;
+}
+#hint {
+  position: relative;
+  display: grid;
+  gap: 8px;
+  margin: 12px 0 4px;
+  padding: 16px 48px 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--box);
+  font-size: var(--small);
+}
+#hint ol {
+  display: grid;
+  gap: 4px;
+  padding-left: 1.3em;
+  color: var(--dim);
+}
+#hint .round {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  color: var(--dim);
+}
+#hint .round .icon {
+  width: 20px;
+  height: 20px;
+}
+
+/* ---- One chat */
+#welcome {
+  position: absolute;
+  inset: calc(var(--top) + 56px) 0 var(--below);
+  display: grid;
+  place-content: safe center;
+  padding: 14px calc(var(--right) + 32px) 24px calc(var(--left) + 32px);
+  font-size: var(--title);
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.022em;
+  text-align: center;
+  text-wrap: balance;
+}
+#welcome:empty {
+  display: none;
+}
+#welcome.tight {
+  visibility: hidden;
+}
+#older {
+  display: block;
+  min-height: 44px;
+  margin: 0 auto 8px;
+  padding: 0 16px;
+  color: var(--dim);
+  font-size: var(--small);
+}
+#flow {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.when,
+.end {
+  color: var(--dim);
+  font-size: var(--tiny);
+  text-align: center;
+}
+.end {
+  font-size: var(--small);
+  text-align: start;
+}
+.you {
+  display: grid;
+  justify-items: end;
+  gap: 4px;
+  align-self: flex-end;
+  max-width: 86%;
+}
+.you p {
+  max-width: 100%;
+  padding: 10px 15px;
+  border-radius: 20px;
+  background: var(--box);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+p.cut {
+  max-height: 15.6em;
+  overflow: hidden;
+  -webkit-mask: linear-gradient(#000 70%, transparent);
+  mask: linear-gradient(#000 70%, transparent);
+}
+.you small {
+  padding: 0 6px;
+  color: var(--dim);
+  font-size: var(--tiny);
+  text-align: end;
+}
+.you button {
+  min-height: 44px;
+  padding: 0 6px;
+  font-size: var(--small);
+  font-weight: 550;
+}
+.you small + button {
+  margin-top: -10px;
+}
+.you.fail p {
+  opacity: 0.6;
+}
+.you.fail small {
+  color: var(--red);
+}
+
+/* What the model writes. */
+.say {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.say > div > * + * {
+  margin-top: 0.75em;
+}
+.say :is(h2, h3, h4, h5, h6) {
+  font-size: 1em;
+  font-weight: 650;
+  line-height: 1.3;
+  text-wrap: pretty;
+}
+.say h2 {
+  font-size: 1.3em;
+  letter-spacing: -0.015em;
+}
+.say h3 {
+  font-size: 1.14em;
+  letter-spacing: -0.01em;
+}
+.say > div > * + :is(h2, h3, h4, h5, h6) {
+  margin-top: 1.3em;
+}
+.say :is(ul, ol) {
+  padding-inline-start: 1.5em;
+}
+.say li + li,
+.say li > :is(ul, ol, p, .code, .table) {
+  margin-top: 0.4em;
+}
+.say li::marker {
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+.say li.task {
+  list-style: none;
+}
+.say .box {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  margin: 0 0.5em 0 -1.5em;
+  border: 1.5px solid var(--dim);
+  border-radius: 0.3em;
+  vertical-align: -0.14em;
+}
+.say .box.on {
+  background: var(--dim);
+}
+.say .box .icon {
+  display: block;
+  width: 100%;
+  height: 100%;
+  color: var(--back);
+  stroke-width: 4;
+}
+.say blockquote {
+  padding-inline-start: 14px;
+  border-inline-start: 3px solid var(--line);
+  color: var(--dim);
+}
+.say blockquote > * + * {
+  margin-top: 0.6em;
+}
+.say hr {
+  height: 1px;
+  border: 0;
+  background: var(--line);
+}
+.say a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--dim);
+  text-underline-offset: 3px;
+}
+.say strong {
+  font-weight: 650;
+}
+.say :not(pre) > code {
+  padding: 0.12em 0.36em;
+  border-radius: 6px;
+  background: var(--high);
+  font: 0.86em/1.4 ui-monospace, 'SF Mono', Menlo, monospace;
+}
+.code {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--box);
+}
+.codeTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 44px;
+  padding: 0 0 0 14px;
+  color: var(--dim);
+  font-size: var(--tiny);
+}
+.code pre {
+  overflow-x: auto;
+  padding: 0 14px 14px;
+  font: var(--tiny) / 1.5 ui-monospace, 'SF Mono', Menlo, monospace;
+  white-space: pre;
+}
+.copy {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  color: var(--dim);
+}
+.copy .icon {
+  width: 19px;
+  height: 19px;
+}
+.say > .copy {
+  margin: 2px 0 -10px -12px;
+}
+.table {
+  overflow-x: auto;
+  margin-inline: calc(-1 * var(--side));
+  padding-inline: var(--side);
+}
+.table table {
+  border-collapse: collapse;
+  font-size: var(--small);
+  font-variant-numeric: tabular-nums;
+}
+.table :is(th, td) {
+  min-width: 4em;
+  max-width: 16em;
+  padding: 9px 16px 9px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: start;
+  vertical-align: top;
+  overflow-wrap: break-word;
+}
+.table th {
+  color: var(--dim);
+  font-weight: 550;
+}
+.table .mid {
+  text-align: center;
+}
+.table .end {
+  text-align: end;
+}
+.sum {
+  overflow: auto hidden;
+  margin-inline: calc(-1 * var(--side));
+  padding: 4px var(--side);
+}
+math {
+  font-family: 'STIX Two Math', 'Latin Modern Math', math;
+  font-size: 1.08em;
+}
+math .lines > mtr > mtd {
+  padding: 0.25em 0.4em;
+}
+math .cases > mtr > mtd {
+  padding: 0.2em 0.6em 0.2em 0;
+  text-align: start;
+}
+math .bold {
+  font-weight: 700;
+}
+math .boxed {
+  padding: 0.3em 0.5em;
+  border: 1px solid var(--dim);
+}
+
+/* What the PC waits for. The light that runs around the message box while it works stands still around this card. */
+.ask {
+  display: grid;
+  gap: 12px;
+  margin: 6px 0 4px;
+  padding: 18px 16px 14px;
+  border-radius: 24px;
+  background: var(--box);
+  box-shadow:
+    0 0 0 1.5px color-mix(in srgb, var(--light) 62%, transparent),
+    0 0 32px color-mix(in srgb, var(--light) 17%, transparent);
+}
+.ask > * {
+  min-width: 0;
+}
+.ask h2 {
+  font-size: min(1.14rem, 32px);
+  font-weight: 650;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+.ask :is(h2, p, small, b) {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.ask :is(.about, .warn, .screen) {
+  font-size: var(--small);
+}
+.ask small,
+.ask .count {
+  color: var(--dim);
+  font-size: var(--small);
+}
+/* Letter by letter what will run. Long lines go on below, so nothing hides behind the edge of the screen. */
+.ask .run {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--back);
+  font: var(--tiny) / 1.5 ui-monospace, 'SF Mono', Menlo, monospace;
+}
+.part {
+  display: grid;
+  gap: 6px;
+}
+.part.in .run {
+  border-inline-start: 3px solid var(--green);
+}
+.part.out .run {
+  border-inline-start: 3px solid var(--red);
+}
+.part button {
+  justify-self: start;
+  min-height: 44px;
+  margin: -4px 0;
+  padding: 0 2px;
+  font-size: var(--small);
+  font-weight: 550;
+}
+.warn,
+.screen {
+  display: flex;
+  gap: 10px;
+}
+.warn .icon,
+.screen .icon {
+  width: 22px;
+  height: 22px;
+}
+.warn {
+  font-weight: 550;
+}
+.warn .icon {
+  color: var(--red);
+}
+.ask .mid {
+  text-align: center;
+}
+.count {
+  display: flex;
+  align-items: center;
+}
+.count .round {
+  position: relative;
+  margin: -8px 0 -8px -12px;
+}
+.ask .choices {
+  gap: 8px;
+}
+.ask .choices button {
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.ask .choices button:not([aria-checked='true']) > .icon {
+  visibility: hidden;
+}
+.ask .choices i {
+  margin-inline-start: 6px;
+  color: var(--dim);
+  font-size: var(--small);
+  font-style: normal;
+  font-weight: 400;
+}
+.ask textarea {
+  display: block;
+  width: 100%;
+  max-height: min(30vh, 0.42 * var(--room, 100vh));
+  padding: 13px 14px;
+  border-radius: 14px;
+  background: var(--back);
+  font-size: max(16px, var(--body));
+  line-height: 1.4;
+  outline: none;
+  resize: none;
+}
+.ask textarea:focus {
+  box-shadow: inset 0 0 0 1.5px var(--dim);
+}
+/* The own words lie ready below what was chosen instead. */
+.ask textarea.off {
+  opacity: 0.5;
+}
+/* Two boxes for words above the keyboard are one too many. On its side the phone has no room for anything else there. */
+#inside:has(.ask textarea:focus) #box,
+.slim:has(.ask textarea:focus) #below {
+  display: none;
+}
+.slim .ask textarea {
+  max-height: calc(var(--room) - 24px);
+}
+
+/* What it does on the way there. */
+.steps {
+  color: var(--dim);
+  font-size: var(--small);
+}
+.steps ul {
+  display: grid;
+  gap: 8px;
+  padding: 0;
+  list-style: none;
+}
+.steps li,
+.steps button,
+.now {
+  display: flex;
+  gap: 10px;
+}
+.steps li > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.steps :is(b, i) {
+  font-style: normal;
+  font-weight: 400;
+}
+.steps b {
+  color: var(--text);
+}
+.steps .bad b {
+  color: var(--red);
+}
+.steps .off b {
+  color: var(--dim);
+}
+.steps button {
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  margin: -8px 0;
+  padding: 0;
+  color: var(--dim);
+}
+.steps button > span {
+  margin-inline-start: 4px;
+}
+.steps button .icon {
+  width: 18px;
+  height: 18px;
+  rotate: -90deg;
+}
+.steps button[aria-expanded='true'] .icon {
+  rotate: 0deg;
+}
+.steps button + ul {
+  margin-top: 8px;
+}
+.draw {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.45;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.draw .c {
+  fill: currentColor;
+  stroke: none;
+}
+.steps .run .draw,
+.now .draw {
+  color: var(--shine);
+}
+.now {
+  align-items: center;
+  color: var(--dim);
+  font-size: var(--small);
+}
+
+/* ---- Below: the message box, and what has to be said right now */
+#below {
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 3;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 26px calc(var(--right) + 12px) var(--bottom) calc(var(--left) + 12px);
+  background: linear-gradient(var(--clear), var(--back) 30px);
+  pointer-events: none;
+}
+#below > * {
+  pointer-events: auto;
+}
+.keys #below {
+  padding-bottom: 8px;
+}
+/* A phone that lies on its side leaves only a strip above its keyboard. The newest line and a box of one line fit there, or the
+   search and what it finds. */
+.slim :is(#views header, .chips, #project, .say:last-child > .copy, #hint, #rows h2),
+.slim[data-at='list'] #below {
+  display: none;
+}
+.slim .none {
+  padding-top: 12px;
+}
+.slim .scroll {
+  padding-top: 8px;
+  padding-bottom: calc(var(--below) + 2px);
+  scroll-padding: 12px 0;
+}
+.slim #below {
+  padding-top: 14px;
+}
+.slim #box .card {
+  display: flex;
+  align-items: flex-end;
+}
+.slim #words {
+  max-height: calc(var(--room) - 26px);
+  padding: 10px 0 10px 18px;
+}
+.slim .tools {
+  padding: 0 4px;
+}
+#down {
+  position: absolute;
+  top: -30px;
+  left: calc(50% - 20px);
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--line);
+  background: var(--box);
+  box-shadow: 0 6px 20px #00000033;
+}
+#down.dot::before {
+  top: 0;
+  right: 0;
+}
+#line,
+#toast {
+  padding: 0 8px;
+  color: var(--dim);
+  font-size: var(--small);
+  text-align: center;
+  text-wrap: balance;
+}
+#toast {
+  color: var(--red);
+}
+#toast.calm {
+  color: var(--text);
+}
+/* Only read aloud. Its height tells inside.js when the letters have become larger or smaller. */
+#said {
+  position: absolute;
+  width: 1px;
+  height: 1em;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+#project {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  justify-self: start;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 0 10px;
+  color: var(--dim);
+  font-size: var(--small);
+}
+#project span,
+.chips span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#project .icon {
+  width: 18px;
+  height: 18px;
+}
+#project .icon:last-child,
+.chips .icon:last-child {
+  width: 14px;
+  height: 14px;
+  margin-left: -2px;
+}
+#full {
+  display: grid;
+  gap: 14px;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  background: var(--box);
+}
+#full p {
+  font-size: var(--small);
+}
+/* Side by side, or one below the other when the letters are very large. */
+.pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.6em), 1fr));
+  gap: 10px;
+}
+.pair button {
+  padding: 0 10px;
+  background: var(--high);
+}
+.pair button.main {
+  background: var(--main);
+  color: var(--on-main);
+}
+.pair button.red {
+  color: var(--red);
+}
+#box {
+  position: relative;
+  z-index: 0;
+  container-type: inline-size;
+  font-size: var(--bar);
+}
+#box .card {
+  border-radius: 24px;
+  background: var(--box);
+  box-shadow: 0 0 0 1px var(--line);
+}
+#words {
+  display: block;
+  width: 100%;
+  max-height: min(12.5em, 0.42 * var(--room, 100vh));
+  padding: 14px 18px 4px;
+  font-size: max(16px, var(--body));
+  line-height: 1.4;
+  outline: none;
+  resize: none;
+  scrollbar-width: none;
+}
+.tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 8px 8px;
+}
+.chips {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+.chips button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 44px;
+  height: 44px;
+  padding: 0 10px;
+  color: var(--dim);
+  font-size: var(--bar);
+}
+/* What it may do by itself is always written out. On a narrow phone the other two get shorter first. */
+#mode {
+  flex: none;
+}
+@container (max-width: 21.5em) {
+  .chips button {
+    padding: 0 7px;
+  }
+  .chips .icon:last-child {
+    display: none;
+  }
+}
+.chips .icon {
+  width: 18px;
+  height: 18px;
+}
+#send {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--main);
+  background-clip: content-box;
+  color: var(--on-main);
+  padding: 3px;
+}
+#send .icon {
+  width: 22px;
+  height: 22px;
+  stroke-width: 2;
+}
+#send:disabled {
+  background-color: var(--high);
+  color: var(--dim);
+  opacity: 1;
+}
+/* A phone that lies on its side is wide and low, so the message box is one row there, also without a keyboard. */
+@media (min-width: 560px) and (max-height: 480px) {
+  .scroll {
+    padding-bottom: calc(var(--below) + 8px);
+  }
+  #below {
+    padding-top: 18px;
+  }
+  #box .card {
+    display: flex;
+    align-items: flex-end;
+  }
+  #words {
+    flex: 1;
+    min-width: 40%;
+    padding: 10px 0 10px 18px;
+  }
+  .tools {
+    min-width: 0;
+    padding: 0 4px;
+  }
+}
+
+/* The light around the message box, the same as on the PC. It is on while the PC works, and for a new chat. */
+.halo,
+.edge {
+  position: absolute;
+  z-index: -1;
+  opacity: 0;
+  pointer-events: none;
+}
+.edge {
+  inset: -1px;
+  overflow: hidden;
+  border-radius: 25px;
+  background: color-mix(in srgb, var(--light) 34%, transparent);
+}
+.halo {
+  --curve: transparent, rgb(0 0 0 / 0.03) 4px, rgb(0 0 0 / 0.08) 8px, rgb(0 0 0 / 0.18) 12px, rgb(0 0 0 / 0.34) 17px, rgb(0 0 0 / 0.57) 21px, rgb(0 0 0 / 0.73) 24px, rgb(0 0 0 / 0.87) 27px, rgb(0 0 0 / 0.96) 30px, #000 34px;
+  inset: -22px;
+  overflow: clip;
+  background: color-mix(in srgb, var(--light) 30%, transparent);
+  -webkit-mask:
+    linear-gradient(to right, var(--curve)),
+    linear-gradient(to left, var(--curve)),
+    linear-gradient(to bottom, var(--curve)),
+    linear-gradient(to top, var(--curve));
+  mask:
+    linear-gradient(to right, var(--curve)),
+    linear-gradient(to left, var(--curve)),
+    linear-gradient(to bottom, var(--curve)),
+    linear-gradient(to top, var(--curve));
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
+}
+.lit :is(.halo, .edge) {
+  opacity: 1;
+}
+.lit .card {
+  box-shadow: none;
+}
+
+/* The upper edge of an app on the Home Screen. See strip() in inside.js. It ends where the title row begins. */
+#strip {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 4;
+  height: calc(var(--top) + 7px);
+  background: var(--back);
+  pointer-events: none;
+}
+
+/* ---- Choices come up from below */
+#sheet {
+  width: 100%;
+  max-width: 480px;
+  max-height: calc(100dvh - var(--top) - 40px);
+  margin: auto auto 0;
+  padding: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 0;
+  border-radius: 28px 28px 0 0;
+  background: var(--box);
+  color: var(--text);
+}
+#sheet::backdrop {
+  background: var(--veil);
+}
+#sheet > div {
+  display: grid;
+  gap: 12px;
+  padding: 10px 16px calc(var(--bottom) + 8px);
+}
+#sheet header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-right: -6px;
+}
+#sheetTitle {
+  padding-left: 4px;
+  font-size: min(1.14rem, 32px);
+  font-weight: 650;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+#shut {
+  color: var(--dim);
+}
+#sheetBody {
+  display: grid;
+  gap: 14px;
+}
+.note {
+  padding: 0 4px;
+  color: var(--dim);
+  font-size: var(--small);
+}
+.choices {
+  display: grid;
+  gap: 2px;
+}
+.choices button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 52px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  text-align: start;
+}
+.choices button[aria-checked='true'] {
+  background: var(--high);
+}
+.choices button > span {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.choices b {
+  font-weight: 550;
+}
+.choices small {
+  color: var(--dim);
+  font-size: var(--small);
+}
+.choices .red b {
+  color: var(--red);
+}
+
+/* When the phone comes back to the page after a while, nothing of a chat flashes up before the page is locked. */
+#cover {
+  position: fixed;
+  inset: 0;
+  z-index: 9;
+  display: none;
+  background: var(--back);
+}
+body.away #cover {
+  display: block;
+}
+/* An open sheet lies above everything else, so it has to go as well. */
+body.away #sheet,
+body.away #sheet::backdrop {
+  visibility: hidden;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  #gate.new .middle > * {
+    animation: rise 0.42s var(--in) backwards;
+  }
+  #gate.new .middle > :nth-child(3) {
+    animation-delay: 0.05s;
+  }
+  #gate.new .middle > :nth-child(4) {
+    animation-delay: 0.1s;
+  }
+  #gate button,
+  #send,
+  .round {
+    transition:
+      opacity 0.12s linear,
+      scale 0.16s var(--in);
+  }
+  :is(#gate button, #send, .round):active {
+    scale: 0.95;
+  }
+  #inside:not(.still) :is(#list, #chat) {
+    transition:
+      translate 0.4s var(--in),
+      visibility 0.4s;
+  }
+  .steps button .icon {
+    transition: rotate 0.2s var(--in);
+  }
+  .halo,
+  .edge {
+    transition: opacity 0.6s linear;
+  }
+  .row.run .time::before,
+  .steps .run .draw,
+  .now .draw {
+    animation: breathe 1.7s ease-in-out infinite;
+  }
+  #sheet {
+    transition: translate 0.36s var(--in);
+  }
+  #sheet::backdrop {
+    transition: opacity 0.24s linear;
+  }
+  @starting-style {
+    #sheet[open] {
+      translate: 0 100%;
+    }
+    /* iOS takes the colour under the clock from here in the first moment, and leaves out what can hardly be seen. */
+    #sheet[open]::backdrop {
+      opacity: 0.2;
+    }
+  }
+  @supports (offset-path: inset(0 round 24px)) {
+    .edge {
+      background: color-mix(in srgb, var(--light) 22%, transparent);
+    }
+    .halo {
+      background: color-mix(in srgb, var(--light) 10%, transparent);
+    }
+    :is(.halo, .edge)::before {
+      content: '';
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 240px;
+      aspect-ratio: 1;
+      opacity: 0.85;
+      offset-path: inset(0 round 24px);
+      offset-anchor: 50% 50%;
+      offset-rotate: 0deg;
+      background: radial-gradient(
+        closest-side,
+        var(--light),
+        color-mix(in srgb, var(--light) 93%, transparent) 11%,
+        color-mix(in srgb, var(--light) 77%, transparent) 23%,
+        color-mix(in srgb, var(--light) 56%, transparent) 36%,
+        color-mix(in srgb, var(--light) 36%, transparent) 50%,
+        color-mix(in srgb, var(--light) 19%, transparent) 65%,
+        color-mix(in srgb, var(--light) 8%, transparent) 80%,
+        transparent
+      );
+      animation: along 14s linear infinite paused;
+    }
+    .halo::before {
+      opacity: 0.6;
+      offset-path: inset(22px round 24px);
+    }
+    .lit :is(.halo, .edge)::before {
+      will-change: transform;
+      animation-play-state: running;
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  body.busy #gate .mark {
+    animation: none;
+    opacity: 0.6;
+  }
+}
+@media (prefers-contrast: more) {
+  :root {
+    --line: var(--dim);
+    --dim: var(--text);
+  }
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    translate: 0 10px;
+  }
+}
+@keyframes breathe {
+  50% {
+    opacity: 0.45;
+  }
+}
+@keyframes along {
+  from {
+    offset-distance: 0%;
+  }
+  to {
+    offset-distance: 100%;
+  }
+}

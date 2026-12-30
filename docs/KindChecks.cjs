@@ -64,6 +64,51 @@ const pass = (name) => { n++; console.log('PASS ' + name) }
   ]) assert.equal(kinds(ask), '', ask)
   pass('A file that is asked for is recognised whatever its content is about, and a question about files is none')
 }
+// 227: "Put the result in A6:C6 and save the finished workbook as an .xlsx file" with a workbook attached. The app named build_spreadsheet first, which
+// makes a new file, and all that stood in the workbook of the person was gone. Now that one is opened and changed, and only what is new is made anew.
+async function attachedBooks() {
+  const { prepare } = require('../app/truth.cjs'), { resume } = require('../app/final-check.cjs'), folder = path.join(home, 'project'), copy = path.join(home, 'kept', 'sales.xlsx').replaceAll('\\', '/')
+  fs.mkdirSync(folder, { recursive: true }); fs.mkdirSync(path.dirname(copy), { recursive: true }); fs.writeFileSync(copy, 'x')
+  const tools = ['run_python', 'read', 'doc_analytics', 'write', 'glob'].map((name) => ({ function: { name } }))
+  const go = async (ask, { attached = ['sales.xlsx'], tables = [{ name: 'sales.xlsx', file: copy }], ...more } = {}) => {
+    const turn = {}, body = { messages: [{ role: 'system', content: '' }, { role: 'user', content: ask }], tools: [...tools] }
+    await prepare({ engine: { state: {}, json: async () => ({}) }, body, turn, ask, folder, mode: 'work', used: 0, selected: attached.length ? { question: '' } : undefined, attached, tables, ...more })
+    return { ...turn.truth, choice: body.tool_choice, told: turn.truth?.note || '' }
+  }
+  const tail = (at) => `\n\nThe workbook is attached. Put the result in ${at} and save the finished workbook as an .xlsx file. Write the results as values.`
+  const reported = `hey can you fix this sheet for me? How can I apply the formula '=COUNTBLANK(A3:C3)' to multiple cells in a pattern where the cell range shifts by three columns each time?` + tail('A6:C6')
+  for (const ask of [reported, 'I have a column (A) in my Excel spreadsheet, and I would like to delete all values in this column that are not equal to the word "comments". I attempted to use a Find/Replace macro, but it did not work.' + tail('Sheet1!A1:A19'),
+    'I want to create a new Excel list of all pairs.' + tail('G1:G2'), 'update the attached sales.xlsx to fill column D with row totals and save it as a new .xlsx', 'Sort the attached workbook by date and save it as an .xlsx file', 'Clean up my spreadsheet and export it as an Excel file',
+    'Please update sales.xlsx with the new prices and return it as an Excel file', 'Remove duplicates from column B and save the finished workbook as an .xlsx file', 'Fill in the attached template and save it as an Excel file', 'Fix this file and save it into fixed.xlsx',
+    'I have an Excel table with different IDs in column A and their corresponding turnover amounts in column B across different months in column C. In column D, I want to display the maximum turnover for each ID, but only show the value in the row where that maximum occurs. All other rows for that ID should be blank/empty (""). Have no header for column D and no formatting. Please do this without the MAXIFS formula. Use the MAX formula.' + tail('D2:D13'),
+    "I am currently stuck on my spread sheet trying to find the sum of data in multiple columns. I'm working on a spreadsheet and need to create a formula in cell M2 that sums up the quantities of a part number listed in cell A2. If you come up with a formula, please break it down for me if you can." + tail('M2')]) {
+    const t = await go(ask)
+    assert.match(t.told, /openpyxl\.load_workbook\("sales\.xlsx"\)/, ask); assert.match(t.told, /Never use doc_analytics build_spreadsheet/, ask); assert.doesNotMatch(t.told, /make the file in the project folder with doc_analytics|pandas/, ask)
+    assert.deepEqual([t.tool, t.act, t.choice], ['run_python', true, 'required'], ask)
+  }
+  for (const ask of ['make me a budget spreadsheet with the same layout as this', 'Using the attached sales workbook, create a new Excel summary report', 'Create a new workbook from the attached one and sort the rows by revenue', 'Build an Excel model from the attached data. Add a column for margin.',
+    'Do not change the attached workbook. Create a new Excel file with the totals per region.', 'Add up the rows of this file and put the totals in a new spreadsheet', 'Make budget.xlsx from this and add a chart to the workbook', 'clean and sort all my files into a budget spreadsheet', 'Deliverables:\n- A reconciliation workbook (.xlsx)\n- A memo to the CFO (.docx)', 'Review the ledger and prepare an Excel workbook with your corrections']) {
+    const t = await go(ask)
+    assert.match(t.told, /doc_analytics with build_spreadsheet, or run_python/, ask); assert.doesNotMatch(t.told, /load_workbook/, ask)
+  }
+  assert.doesNotMatch((await go('Fix this table and save it as an Excel file', { attached: ['sales.csv'], tables: [{ name: 'sales.csv', file: copy }] })).told, /load_workbook/, 'a csv is no workbook')
+  assert.doesNotMatch((await go('how do i sort this sheet?')).told, /load_workbook/, 'a question changes nothing')
+  assert.match((await go(reported, { tables: [] })).told, /load_workbook\("sales\.xlsx"\)/, 'a workbook of a few rows counts, too')
+  // A table that stands among other text brings its own step for questions. A workbook that is to be changed keeps this one.
+  const among = await go('Sort the attached workbook by date and save it as an .xlsx file', { tables: [{ name: 'sales.xlsx', file: copy, among: true }] })
+  assert.match(among.told, /load_workbook\("sales\.xlsx"\)/); assert.doesNotMatch(among.told, /What is attached/); assert.equal(among.tool, 'run_python')
+  const both = await go('Sort the attached workbook by date and save it as an Excel file. Then write a one page Word memo about it.')
+  assert.match(both.told, /load_workbook[^]*The person wants a Word file/); assert.equal(both.tool, undefined, 'a memo needs other tools as well')
+  fs.writeFileSync(path.join(folder, 'sales.xlsx'), 'another one')
+  assert.ok((await go(reported)).told.includes(`load_workbook("${copy}")`), 'a file of that name in the project is another one')
+  fs.unlinkSync(path.join(folder, 'sales.xlsx'))
+  // The answer came without a file: the reminder must not lead to a new workbook either.
+  const sort = 'Sort the attached workbook by date and save it as an .xlsx file', t = await go(sort), messages = [{ role: 'user', content: sort }, { role: 'tool', tool_call_id: 'q', content: 'date,amount' }]
+  let told = ''
+  await resume({ json: async (_u, b) => ((told ||= b.messages.at(-1).content), {}) }, { messages, tools }, { messages }, { folder, turn: { ids: new Set(['q']), at: Date.now(), truth: t }, said: 'The rows are sorted by date now.', room: 9000 })
+  assert.match(told, /does not exist[^]*load_workbook/); assert.doesNotMatch(told, /with doc_analytics with build_spreadsheet/)
+  pass('An attached workbook that is to be changed is opened and never made anew, and a new one still is')
+}
 const MAKE = String.raw`
 import base64, io, mailbox, os, sqlite3, sys, zipfile
 from email.message import EmailMessage
@@ -158,6 +203,7 @@ for shown, to in (('https://www.bank.example.com', 'http://198.51.100.23/doc?a=1
 w.save('led.docx')
 `
 async function main() {
+  await attachedBooks()
   const work = path.join(home, 'work')
   fs.mkdirSync(work, { recursive: true }); fs.mkdirSync(path.join(home, 'home'), { recursive: true })
   fs.writeFileSync(path.join(home, 'make.py'), MAKE)

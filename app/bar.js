@@ -112,7 +112,7 @@ async function storagePanel() {
         esc((i.free / 1073741824).toFixed(1)) +
         ' GB free</strong>' + window.updateLine(conf) + '<p>A backup saves your chats with their files, your memories and settings. It is on this drive as well, so copy it to another drive with Open backups. Your project files are not part of it. Keep a copy of those too.</p><p>FinalCommand also makes one by itself before a new version opens your chats for the first time. It keeps the last three of those.</p><small id="savedBackup" role="status">' +
         (i.last ? 'Last backup: ' + esc(i.last) : 'No backup yet') +
-        '</small><details><summary>Bring a backup back</summary><small>1. Close FinalCommand and open its folder.<br>2. Rename the folder “data” to “data old”. If there is one already, call it “data old 2”.<br>3. Open “backups”. Copy the folder you want, its name starts with “chats-”, to where “data” was, and rename the copy to “data”.<br>4. Open FinalCommand. Everything is as it was on the day of the backup. What came later is still in “data old”.</small></details><small>Close FinalCommand before you unplug this drive.</small><button id="fcCheckStart">Check installation</button></div>',
+        '</small><details><summary>Bring a backup back</summary><small>1. Close FinalCommand and open its folder. With a connected phone, quit it near the clock too.<br>2. Rename the folder “data” to “data old”. If there is one already, call it “data old 2”.<br>3. Open “backups”. Copy the folder you want, its name starts with “chats-”, to where “data” was, and rename the copy to “data”.<br>4. Open FinalCommand. Everything is as it was on the day of the backup. What came later is still in “data old”.</small></details><small>Close FinalCommand before you unplug this drive.</small><button id="fcCheckStart">Check installation</button></div>',
       [
         btn('Check last backup', null, async (e) => {
           const b = e.currentTarget,
@@ -412,7 +412,9 @@ async function voicePanel() {
       '<label>Volume<input id="f_voiceVolume" type="range" min="10" max="100" value="' + o.voiceVolume + '"></label></div>' +
       '<div class="level" title="Microphone"><i></i></div>' +
       toggle('voiceWake', '<span id="wakeText"></span>', o.voiceWake) +
-      '<small>The microphone then stays open while the app runs. Without this it only opens when you press the button or the key.</small></div></div>',
+      '<small>The microphone then stays open while the app runs. Without this it only opens when you press the button or the key.</small>' +
+      toggle('voiceFlow', 'Keep the talk going', o.voiceFlow) +
+      '<small>After an answer you can go on without the name, and you can talk over the voice. Eight quiet seconds or “that’s all” end the talk.</small><p id="voiceTeach"><small></small> <button type="button"></button></p></div></div>',
     [
       btn('Remove', null, async () => { await api.voiceRemove().catch((e) => toast(err(e))); void voicePanel() }, 'softRed'),
       btn('Turn off', null, () => set({ voice: false })),
@@ -459,6 +461,10 @@ async function voicePanel() {
       $('voiceGet').querySelector('small').textContent = s.getting.unpack ? 'Unpacking' : mb(s.getting.done) + ' of ' + mb(s.getting.total) + '. You can go on using the app.'
     }
     $('wakeText').textContent = 'Listen for “Hey ' + s.name + '”'
+    const teach = $('voiceTeach')
+    teach.hidden = !s.wake
+    teach.firstChild.textContent = s.teaching ? 'Now say “Hey ' + s.name + '”. ' + (s.teaching > 1 ? s.teaching + ' times to go.' : 'Once more.') : 'It does not always react to the name? Say it three times, and it learns how you say it.'
+    teach.lastChild.textContent = s.teaching ? 'Stop' : 'Teach the name'
     $('voiceHint').textContent =
       s.problem || (s.ready ? (s.wake ? 'Say “Hey ' + s.name + '”, ' : 'Press ') + (s.wake ? 'or press ' : '') + 'the microphone in the message box' + ($('f_voiceKey').value === 'off' ? '.' : ' or ' + first.keys[$('f_voiceKey').value] + '.') + (s.key ? '' : ' Another program uses this key already, so choose a different one.')
         : $('f_voiceKind').value === 'natural' ? 'The natural voice sounds like a person. It uses 1.3 GB of graphics memory while it talks, and leaves again by itself.' : 'The light voices need no graphics card.')
@@ -471,7 +477,15 @@ async function voicePanel() {
       void api.voiceTest(true).catch(() => {})
     }
   }
+  $('voiceTeach').lastChild.onclick = () => api.voiceTeach().catch((e) => toast(err(e)))
+  // A new name counts as soon as the typing stops. Nobody presses Enter in a box without a button.
+  let typed
+  $('f_voiceName').oninput = (e) => {
+    clearTimeout(typed)
+    typed = setTimeout(() => { if (own.isConnected && voiceNow.on && /^\p{L}[\p{L}\p{M}' -]+$/u.test(e.target.value.trim())) void set({ voiceName: e.target.value }) }, 700)
+  }
   own.onchange = async (e) => {
+    clearTimeout(typed)
     const f = e.target, key = f.id.slice(2), value = f.type === 'checkbox' ? f.checked : /Speed|Volume/.test(key) ? Number(f.value) : f.value
     if (!(await set({ [key]: value })) && /Name$|Call$/.test(key)) f.value = key === 'voiceName' ? voiceNow.name : voiceNow.call
     if (key === 'voiceKind' && voiceNow.on && !voiceNow.ready && !voiceNow.getting) await api.voiceGet()
@@ -733,7 +747,7 @@ $('moreBtn').onclick = () => {
     }),
   )
 }
-const direct = { project: () => showProjects(), unload: () => switchModel('unload'), load: () => switchModel('load'), projectOwn: () => projectPanel(), look: () => lookPanel(), voice: () => voicePanel(), device: () => panelPrefs(), memory: () => api.openMemory(), browser: () => $('browserBtn').click(), changes: () => $('changesBtn').click(), models: () => window.modelWindows?.manage(), research: () => webPanel(), library: () => showLibrary(), reports: () => exportPanel(), sources: () => sourcePanel(), github: () => githubPanel('home'), storage: () => storagePanel(), notifications: () => notificationPanel() }
+const direct = { project: () => showProjects(), unload: () => switchModel('unload'), load: () => switchModel('load'), projectOwn: () => projectPanel(), look: () => lookPanel(), voice: () => voicePanel(), phone: () => window.showPhone(), device: () => panelPrefs(), memory: () => api.openMemory(), browser: () => $('browserBtn').click(), changes: () => $('changesBtn').click(), models: () => window.modelWindows?.manage(), research: () => webPanel(), library: () => showLibrary(), reports: () => exportPanel(), sources: () => sourcePanel(), github: () => githubPanel('home'), storage: () => storagePanel(), notifications: () => notificationPanel() }
 api.onMore((id) => (more[id]?.[3] || direct[id])?.())
 // A picture of the chat stays behind a dialog, so the window never turns black.
 api.onBehind((s) => {
@@ -775,6 +789,8 @@ api.onPanel((which) =>
                             ? lookPanel()
                           : which === 'voice'
                             ? voicePanel()
+                          : which === 'phone'
+                            ? window.showPhone()
                           : panelPrefs(),
 )
 $('retry').onclick = () => api.retry()
@@ -858,6 +874,7 @@ const sections = {
   Personalize: ['M12 3a9 9 0 1 0 0 18zM12 3a9 9 0 0 1 0 18M12 8h7M12 12h9M12 16h7', () => lookPanel()],
   'Model and device': ['M3 18a10 10 0 1 1 18 0M12 14l5-6M3 18h18', () => panelPrefs()],
   Voice: ['M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5.5 11.500a6.500 6.500 0 0 0 13 0M12 18v3', () => voicePanel()],
+  Phone: ['M8 3h8a1.500 1.500 0 0 1 1.500 1.500v15A1.500 1.500 0 0 1 16 21H8a1.500 1.500 0 0 1-1.500-1.500v-15A1.500 1.500 0 0 1 8 3zM11 18h2', () => window.showPhone()],
   Plugins: ['M7 8H17v5a5 5 0 0 1-10 0zM9 8V3m6 5V3m-3 15v4', () => (hide(), api.integrations('Installed'))],
   Connectors: ['M9 14l6-6m-4 0L7 12a4 4 0 0 0 6 6l3-3m-3 1 4-4a4 4 0 1 0-6-6l-3 3', () => (hide(), api.integrations('Connectors'))],
   Memory: ['M6 3h13v18H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM5 17h14M9 7h6M9 11h4', () => api.openMemory()],

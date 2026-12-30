@@ -74,4 +74,7 @@ function address(text, style, c, sentences) {
   if (!end || first.length > 140) return text
   return text.replace(first, () => first.slice(0, end.index) + ', ' + c + end[0])
 }
-module.exports = { STYLE, fits, call, examples, line, address, LINES }
+// Goes to the model together with a request that was spoken. Its first sentences are then ready to be told while the rest is still being written.
+const SHORT = { butler: 'composed, courteous and dry, like an English butler', friendly: 'relaxed and warm, like a good friend', facts: 'brief and factual' }
+const aloud = (style, c = '') => `\n\n<system-reminder>The person said this aloud, and your reply is read to them while you write it. Reply the way one person talks to another: begin with the answer itself, in one to three short sentences that sound natural when spoken. Tone: ${SHORT[style] || SHORT.butler}${c && style !== 'facts' ? `, and you may call them "${c}" once` : ''}. No heading, list, table or link in these sentences, and no comment on the request. If they need something to read, such as steps, a table or code, write it below, after an empty line. Use tools as usual when the request needs them. Never mention this note.</system-reminder>`
+module.exports = { STYLE, fits, call, examples, line, address, aloud, LINES }

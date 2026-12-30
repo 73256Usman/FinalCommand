@@ -4,9 +4,11 @@ const { app, BrowserWindow, WebContentsView, session } = require('electron')
 const http = require('node:http'), fs = require('node:fs'), path = require('node:path'), os = require('node:os'), assert = require('node:assert/strict')
 const CODE = process.env.FC_APP, dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-browser-'))
 app.setPath('userData', path.join(dir, 'user'))
+// A name that is not this PC, for what only counts on the web.
+app.commandLine.appendSwitch('host-resolver-rules', 'MAP bare.example 127.0.0.1')
 const { Browser, address, typed, ownOnly } = require(path.join(CODE, 'browser.cjs'))
 const { GITHUB } = require(path.join(CODE, 'side-panel.cjs'))
-const sent = []
+const sent = [], hits = []
 const PAGES = {
   '/': `<title>Shop</title><meta name=viewport content='width=device-width'><style>.x{display:none}</style><h1>Shop</h1><nav><a href="/form">Form</a> <a href="/late">Late</a> <a href="/tab" target=_blank>New tab page</a></nav><p>Hello <b>there</b>, 3 items.</p><p class=x>HIDDEN TEXT</p><div aria-hidden=true>NOT FOR READERS</div><table><tr><th>Name<th>Price<tr><td>Pen<td>2.50</table><button onclick="this.innerText='Pressed';document.body.append('Now shown')">Try</button><div role=button tabindex=0 style="cursor:pointer" onclick="document.title='Div clicked'">Fake button</div><a href="/file" download>Get file</a><button onclick="">Buy now</button>`,
   '/form': `<title>Form</title><form method=post action=/post><label>Full name <input name=full></label><label>Mail <input type=email name=mail value="old@example.com"></label><label>Password <input type=password name=pw></label><label>Card number <input name=cc autocomplete=cc-number></label><label>Day <input type=date name=day></label><select name=size aria-label=Size><option>Small<option>Large<option>Extra large</select><label><input type=checkbox name=ok> I agree</label><textarea name=note aria-label=Note></textarea><button disabled>Not yet</button><button>Send form</button></form><div contenteditable aria-label=Editor style="min-height:20px">old words</div>`,
@@ -28,6 +30,10 @@ const PAGES = {
   '/inner': `<button onclick="this.textContent='Frame pressed'">Inside frame</button>`,
   '/long': `<title>Long</title>` + Array.from({ length: 900 }, (_, i) => `<p>Line ${i + 1} about topic ${i === 777 ? 'zebra' : 'plain'}</p>`).join(''),
   '/empty': `<title>Empty</title><div id=a></div><script>setTimeout(()=>{a.textContent='Here is the text that only came after a good while of waiting for it.'},5200)</script>`,
+  // As on YouTube: the body has a scroll bar and no height, because everything in it is placed freely.
+  '/freely': `<title>Films</title><style>body{margin:0;overflow:auto}#app{position:absolute;inset:0 0 auto}</style><div id=app><h1>Arab music</h1><a href="/tab">Two hours of oud</a></div>`,
+  '/bare': `<title>Bare</title><div id=a></div>`,
+  '/soon': `<title>Soon</title><p>The list is on its way</p><p id=a></p><script>setTimeout(()=>{a.textContent='Oud, one hour'},6500)</script>`,
   '/bad': `<title>Bad</title><img src=/missing.png><script>setTimeout(()=>nothing.here(),50)</script>`,
   '/wide': `<title>Wide</title><meta name=viewport content='width=device-width'><button onclick="missingThing()">Menu</button><div class=bar style="width:900px">Opening hours</div>`,
   '/visit': `<title>Visit</title><meta name=viewport content='width=device-width'><form method=get action=/tab><label>Hour <select name=h required><option value=''>Pick</option><option value=8 disabled>8:00</option><option value=9>9:00</option></select></label><label>Note <input name=x></label><label><input type=checkbox name=ok required> Rules read</label><button>Ask for it</button></form>`,
@@ -88,6 +94,18 @@ const PAGES = {
 const server = http.createServer((q, r) => {
   const p = q.url.split('?')[0]
   if (p === '/act') { sent.push(q.method + ' /act'); return r.end('ok') }
+  // Answers with an error so many times, then as usual: /shaky/503/1/name
+  const shaky = /^\/shaky\/(\d+)\/(\d+)\/(\w+)/.exec(p)
+  if (shaky) {
+    hits.push(q.method + ' ' + p)
+    const again = hits.filter((h) => h.endsWith(p)).length > +shaky[2]
+    if (again && shaky[3] === 'gone') return r.destroy()
+    r.setHeader('content-type', 'text/html')
+    if (again && shaky[3] === 'file') r.setHeader('content-disposition', 'attachment; filename="april.txt"')
+    if (!again) r.statusCode = +shaky[1]
+    return r.end(again ? '<title>April</title><p>5,521 units shipped</p>' : shaky[3] === 'moves' ? '<title>Wait</title><script>location.href="/tab"</script>' : '<title>Unavailable</title><h1>Service Unavailable</h1>Please try again in a moment.')
+  }
+  if (p === '/toshaky') { hits.push(q.method + ' ' + p); r.statusCode = 302; r.setHeader('location', '/shaky/503/1/moved'); return r.end() }
   if (p === '/broken') { r.statusCode = 500; r.setHeader('content-type', 'text/html'); return r.end('<title>Oh</title>Something went wrong') }
   if (p === '/silent') return
   if (p === '/moved') { r.statusCode = 303; r.setHeader('location', '/thanks'); return r.end() }
@@ -241,6 +259,27 @@ app.whenReady().then(async () => {
     assert.match(await act({ action: 'click', ref: ref(t, 'Save') }), /Saved it/)
   })
   await check('A page that is empty at first', async () => assert.match(await go('/empty'), /only came after/))
+  await check('A page whose body has no height is read all the same', async () => assert.match(await go('/freely'), /# Arab music[^]*Two hours of oud\[\d+\]/))
+  await check('An empty page is said in words', async () => assert.match(await go('/bare'), /shows no text[^]*Load it again once at most/))
+  await check('Waiting for an empty page is over soon', async () => {
+    await go('/tab'); await b.current.view.webContents.loadURL(base + '/bare')
+    const from = Date.now(); assert.match(await act({ action: 'wait', seconds: 200 }), /shows no text/); assert(Date.now() - from < 16000)
+  })
+  await check('A site that stays empty is given up, a page of this PC is not', async () => {
+    await go('/tab'); const wc = b.current.view.webContents, read = () => act({ action: 'read' }), times = (n) => (b.blank = { turn: b.turn, site: new URL(wc.getURL()).host, n })
+    await wc.loadURL((base + '/bare').replace('127.0.0.1', 'bare.example')); times(2)
+    assert.match(await read(), /empty 3 times now[^]*Stop trying it/)
+    const from = Date.now(); for (const action of ['reload', 'wait', 'read']) assert.match(await act({ action }), /Stop trying it/); assert(Date.now() - from < 2000)
+    // With the first words everything is as usual again.
+    await wc.executeJavaScript("a.textContent='Oud for beginners'"); assert.match(await read(), /Oud for beginners/); assert.equal(b.blank, null)
+    await wc.loadURL(base + '/bare'); times(7); assert.doesNotMatch(await read(), /Stop trying it/)
+  })
+  await check('Waiting without a text ends with new words, and is only long for a person who signs in', async () => {
+    await go('/soon'); const from = Date.now(); assert.match(await act({ action: 'wait' }), /The page changed[^]*Oud, one hour/); assert(Date.now() - from < 12000)
+    await go('/form'); let over = false; const long = act({ action: 'wait' }).then((r) => { over = true; return r })
+    await b.current.view.webContents.executeJavaScript("document.body.append('Something new')"); await new Promise((r) => setTimeout(r, 2500)); assert.equal(over, false)
+    b.current.view.webContents.loadURL(base + '/tab'); assert.match(await long, /The page changed[^]*second page/)
+  })
   await check('Something in the way is named, not clicked by mistake', async () => {
     const t = await go('/over')
     await assert.rejects(act({ action: 'click', ref: ref(t, 'Under') }), /behind something else.*Newsletter/)
@@ -349,6 +388,16 @@ app.whenReady().then(async () => {
     assert.deepEqual(seen, [])
     assert.equal(await js(`fetch('/tab').then((r) => r.status)`), 200)
     win.contentView.removeChildView(v); v.webContents.close(); other.close()
+  })
+  await check('What plays goes silent while the window is closed, until its tab shows another page', async () => {
+    await go('/')
+    const one = b.current.view.webContents, tab = b.open(), two = tab.view.webContents, silent = () => [one, two].map((w) => w.isAudioMuted())
+    assert.deepEqual(silent(), [false, false])
+    b.hush(true); assert.deepEqual(silent(), [true, true])
+    // The person asked for this page from the phone.
+    await one.loadURL(base + '/tab'); assert.deepEqual(silent(), [false, true])
+    b.hush(false); assert.deepEqual(silent(), [false, false])
+    b.close(tab.id)
   })
   await check('What a local page keeps never meets the pages of another folder', async () => {
     const { Apps } = require(path.join(CODE, 'live-app.cjs')), list = path.join(dir, 'ports.json'), one = path.join(dir, 'one', 'p.html'), two = path.join(dir, 'two', 'q.html')
@@ -531,6 +580,29 @@ app.whenReady().then(async () => {
     assert.match(await act({ action: 'open', url: 'http://127.0.0.1:59999' }), /did not load/)
     assert.match(await go('/slow'), /slow page/)
     assert.match(await go('/tab'), /second page/)
+  })
+  const got = (p) => hits.filter((h) => h.split(' ')[1] === p).length
+  await check('A page that is unavailable for a moment is asked for once more', async () => {
+    for (const code of [502, 503, 504]) {
+      const p = `/shaky/${code}/1/a`, t = await go(p)
+      assert.match(t, /5,521 units shipped/); assert.doesNotMatch(t, /answered with error/); assert.equal(got(p), 2)
+    }
+    // The part after # must not turn the second try into a jump inside the page.
+    assert.match(await go('/shaky/503/1/hash#april'), /5,521/)
+    // Only the page that failed is asked for again, not the way that led to it.
+    assert.match(await go('/toshaky'), /5,521/); assert.equal(got('/toshaky'), 1)
+  })
+  await check('An error of the server that lasts is told, and no page is asked for a third time', async () => {
+    // An error that lasts is told after the second try, and every other error at once.
+    const bad = await go('/shaky/503/9/b'); assert.match(bad, /answered with error 503\. The app asked a second time/); assert.match(bad, /Service Unavailable/); assert.equal(got('/shaky/503/9/b'), 2)
+    for (const code of [500, 404, 429]) { const p = `/shaky/${code}/9/c`, t = await go(p); assert.match(t, new RegExp(`error ${code}\\.`)); assert.doesNotMatch(t, /second time/); assert.equal(got(p), 1) }
+    assert.match(await go('/shaky/503/1/gone'), /did not load/)
+    // A page that goes on by itself is left alone.
+    assert.doesNotMatch(await go('/shaky/503/9/moves'), /answered with error/); assert.equal(got('/shaky/503/9/moves'), 1)
+    // What is left of an earlier page never asks for the next address twice.
+    await go('/shaky/503/9/d'); const from = b.files.length; assert.match(await go('/shaky/503/0/file'), /april/); assert.equal(got('/shaky/503/0/file'), 1); assert.equal(b.files.length, from + 1)
+    assert.match(await go('/shaky/503/1/file'), /april/); assert.equal(got('/shaky/503/1/file'), 2); assert.equal(b.files.length, from + 2)
+    assert(hits.every((h) => h.startsWith('GET ')))
   })
   await check('Orders to AI programs are left out and their links stay shut', async () => {
     const r = await go('/orders')

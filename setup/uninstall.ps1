@@ -39,7 +39,7 @@ if (!$answer -and !(Ask 'Remove FinalCommand from this PC?' 'Your projects stay 
 $all = if ($answer) { $answer } elseif (Ask 'Also remove your chats, backups, settings and models?' 'This cannot be undone. Keep them if you may use FinalCommand again.' 'Keep them', 'Remove them too' -red) { 'Yes' } else { 'No' }
 # A running copy would hold its own files.
 $busy = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith("$root\", 'OrdinalIgnoreCase') })
-if ($busy -and !$answer -and !(Ask 'FinalCommand is still open' 'Close it first, then go on.' 'Cancel', 'Go on')) { return }
+if ($busy -and !$answer -and !(Ask 'FinalCommand is still open' 'Close it first, then go on. If you see no window of it, right-click its sign near the clock, often behind the small arrow, and choose "Quit FinalCommand".' 'Cancel', 'Go on')) { return }
 $gone = @('app', 'docs', 'runtime', 'scripts', '.setup', 'FinalCommand.exe', 'START HERE.txt', 'README.md', 'LICENSE', '.gitignore', '.gitattributes')
 # START HERE.txt lets people keep an earlier data folder as "data old" when they bring a backup back.
 if ($all -eq 'Yes') { $gone += @('data', 'backups', 'models', 'logs') + @(Get-ChildItem -LiteralPath $root -Directory -Filter 'data old*' | ForEach-Object Name) }
@@ -61,6 +61,12 @@ if (!$left) {
   if ((Test-Path $k) -and (Get-ItemProperty $k).InstallLocation -eq $root) { Remove-Item $k -Recurse -Force }
   $k = 'HKCU:\Software\Classes\AppUserModelId\FinalCommand.Portable.Desktop'
   if ((Test-Path $k) -and (Get-ItemProperty $k).IconUri -eq "$root\app\mark.png") { Remove-Item $k -Recurse -Force }
+  # Windows starts it after the sign-in when the person has asked for that. Another copy of the app may stand there instead.
+  $k = 'HKCU:\Software\Microsoft\Windows\CurrentVersion'; $n = 'FinalCommand.Portable.Desktop'
+  $entry = (Get-ItemProperty "$k\Run" -ErrorAction SilentlyContinue).$n
+  if ($entry -and $entry.IndexOf("$root\FinalCommand.exe", [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+    foreach ($x in 'Run', 'Explorer\StartupApproved\Run') { Remove-ItemProperty -Path "$k\$x" -Name $n -ErrorAction SilentlyContinue }
+  }
   if (!(Get-ChildItem -LiteralPath $root -Force)) { Remove-Item -LiteralPath $root -Force }
 }
 if ($answer) { "left: $($left -join ', ')" }

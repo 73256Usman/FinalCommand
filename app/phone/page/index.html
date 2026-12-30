@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>FinalCommand</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#161617" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f6f6f7" media="(prefers-color-scheme: light)" />
+    <meta name="format-detection" content="telephone=no" />
+    <meta name="apple-mobile-web-app-title" content="FinalCommand" />
+    <link rel="apple-touch-icon" href="/icon.png" />
+    <link rel="icon" type="image/png" href="/icon.png" />
+    <link rel="manifest" href="/app.webmanifest" />
+    <link rel="stylesheet" href="/page.css" />
+    <!-- No script is named here in advance. Safari would take it out of its memory after an update, next to new ones. -->
+    <script type="module" src="/page.js"></script>
+  </head>
+  <body>
+    <svg id="signs" aria-hidden="true">
+      <symbol id="i-mark" viewBox="0 0 512 512">
+        <path d="M56 44H470L390 155H188V228H360L275 339H188V470H56Z" />
+        <path d="M464 222V470H268Z" />
+        <path class="shine" d="M56 44H232L56 128Z" />
+      </symbol>
+      <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></symbol>
+      <symbol id="i-more" viewBox="0 0 24 24"><path d="M5.500 12h.01M12 12h.01M18.500 12h.01" /></symbol>
+      <symbol id="i-new" viewBox="0 0 24 24"><path d="M12 4H7a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-5M18.400 3.600a1.900 1.900 0 0 1 2.700 2.700L13 14.400l-3.600.900.900-3.600z" /></symbol>
+      <symbol id="i-find" viewBox="0 0 24 24"><path d="M10.500 4a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM15.300 15.300L20 20" /></symbol>
+      <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9.500l6 6 6-6" /></symbol>
+      <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5m-6 6l6-6 6 6" /></symbol>
+      <symbol id="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2" /></symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24"><path d="M9 9h9a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2zM15 5.500V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h.5" /></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.500l4.500 4.500L19 7.500" /></symbol>
+      <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.500 7a2 2 0 0 1 2-2h4l2 2.500h7a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" /></symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7.500 3v5.500c0 4.500-3 7.500-7.500 9.500-4.500-2-7.500-5-7.500-9.500V6z" /></symbol>
+      <symbol id="i-warn" viewBox="0 0 24 24"><path d="M10.300 4.900a2 2 0 0 1 3.400 0l7 12a2 2 0 0 1-1.700 3H5a2 2 0 0 1-1.700-3zM12 9.500v4M12 16.500h.01" /></symbol>
+      <symbol id="i-screen" viewBox="0 0 24 24"><path d="M5.500 5h13a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM12 16v3.500M8.500 19.500h7" /></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="M6.500 6.500l11 11m0-11l-11 11" /></symbol>
+    </svg>
+
+    <section id="gate" aria-live="polite">
+      <div class="middle">
+        <svg class="mark" aria-hidden="true"><use href="#i-mark" /></svg>
+        <h1 id="title">FinalCommand</h1>
+        <p id="text"></p>
+        <output id="number" hidden></output>
+      </div>
+      <div class="foot">
+        <p id="slip" role="alert"></p>
+        <button id="go" class="main" hidden></button>
+        <button id="other" hidden></button>
+      </div>
+    </section>
+
+    <main id="inside" data-at="list" hidden>
+      <div id="views">
+        <section id="list" aria-label="Your chats">
+          <header>
+            <svg class="mark" aria-hidden="true"><use href="#i-mark" /></svg>
+            <div id="areas" role="group" aria-label="Which chats">
+              <button type="button" data-area="chat">Chat</button>
+              <button type="button" data-area="work">Work</button>
+            </div>
+            <button type="button" id="more" class="round" aria-label="Lock or sign out"><svg class="icon" aria-hidden="true"><use href="#i-more" /></svg></button>
+          </header>
+          <div class="scroll" id="listScroll">
+            <label id="find"><svg class="icon" aria-hidden="true"><use href="#i-find" /></svg><input id="query" type="search" placeholder="Search" aria-label="Search your chats" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" /></label>
+            <div id="hint" hidden></div>
+            <div id="rows"></div>
+          </div>
+        </section>
+        <section id="chat" aria-label="Chat">
+          <header>
+            <button type="button" id="back" class="round" aria-label="Back to your chats"><svg class="icon" aria-hidden="true"><use href="#i-back" /></svg></button>
+            <h1 id="name"></h1>
+            <button type="button" id="new" class="round" aria-label="New chat"><svg class="icon" aria-hidden="true"><use href="#i-new" /></svg></button>
+          </header>
+          <div class="scroll" id="chatScroll">
+            <p id="welcome" dir="auto"></p>
+            <button type="button" id="older" hidden>Show older messages</button>
+            <div id="flow"></div>
+          </div>
+        </section>
+      </div>
+      <div id="below">
+        <button type="button" id="down" class="round" aria-label="To the newest message" hidden><svg class="icon" aria-hidden="true"><use href="#i-down" /></svg></button>
+        <p id="toast" role="alert" hidden></p>
+        <p id="line" role="status" hidden></p>
+        <p id="said" role="status"></p>
+        <div id="full" hidden>
+          <p></p>
+          <div class="pair">
+            <button type="button" id="halt">Stop</button>
+            <button type="button" id="useAsk">Use Ask</button>
+          </div>
+        </div>
+        <button type="button" id="project" hidden><svg class="icon" aria-hidden="true"><use href="#i-folder" /></svg><span></span><svg class="icon" aria-hidden="true"><use href="#i-down" /></svg></button>
+        <form id="box">
+          <i class="halo" aria-hidden="true"></i>
+          <i class="edge" aria-hidden="true"></i>
+          <div class="card">
+            <textarea id="words" rows="1" aria-label="Your message" placeholder="Start a new chat"></textarea>
+            <div class="tools">
+              <div class="chips">
+                <button type="button" id="mode"><svg class="icon" aria-hidden="true"><use href="#i-shield" /></svg><span></span><svg class="icon" aria-hidden="true"><use href="#i-down" /></svg></button>
+                <button type="button" id="model"><span></span><svg class="icon" aria-hidden="true"><use href="#i-down" /></svg></button>
+                <button type="button" id="level"><span></span><svg class="icon" aria-hidden="true"><use href="#i-down" /></svg></button>
+              </div>
+              <button type="submit" id="send" aria-label="Send"><svg class="icon" aria-hidden="true"><use href="#i-send" /></svg></button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </main>
+
+    <div id="strip" aria-hidden="true" hidden></div>
+    <dialog id="sheet" aria-labelledby="sheetTitle">
+      <div>
+        <header>
+          <h2 id="sheetTitle" tabindex="-1" autofocus></h2>
+          <button type="button" id="shut" class="round" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close" /></svg></button>
+        </header>
+        <div id="sheetBody"></div>
+      </div>
+    </dialog>
+    <div id="cover" aria-hidden="true"></div>
+    <noscript>This page needs JavaScript. Switch it on for Safari in the settings of your iPhone.</noscript>
+  </body>
+</html>

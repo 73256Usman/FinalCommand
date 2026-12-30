@@ -76,6 +76,10 @@ You see how far it is and how long it still takes. Then FinalCommand opens and h
 
 Turn on **Voice** in the settings, say "Hey Alfred" and ask. It writes down what you say, does the work in the open chat, and tells you the answer aloud. It also hears its name from across the room, and "open Spotify" or "open my downloads" does just that. Give it any name you like, pick a voice and a character, and choose what it calls you. It is off until you turn it on, and everything it hears stays on your PC. It understands English.
 
+## On your iPhone
+
+Turn on **Phone** in the settings, and your iPhone gets a page of its own with your chats on it. Read along while an answer is written, send a message, stop a job, choose the model, or allow a single step with Face ID. The page comes straight from your PC, through a private network that only your own devices are in (Tailscale, free for personal use). Nobody else can open it, and no chat is stored on the phone. The PC has to be on: FinalCommand keeps it awake during a job, and goes on when you close its window. How all of this is protected is in [docs/phone](docs/phone/README.md).
+
 ## What it is not good at yet
 
 We would rather tell you now than have you find out later.

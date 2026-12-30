@@ -768,7 +768,7 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
     const messages = [
       ...sent.messages,
       ...(said?.trim() ? [{ role: 'assistant', content: said.trim().slice(0, own ? 6000 : 1200) }] : []),
-      { role: 'user', content: `<system-reminder>That answer was not shown to the person, because it is not true yet: ${kinds.list(lacks)} ${lacks.length > 1 ? 'do' : 'does'} not exist. ${own ? 'The code in it was only text, nothing of it ran. ' : ''}${kinds.note(lacks, ask)} Do it now with a tool call that makes the file, and take every value from what was read above.</system-reminder>` },
+      { role: 'user', content: `<system-reminder>That answer was not shown to the person, because it is not true yet: ${kinds.list(lacks)} ${lacks.length > 1 ? 'do' : 'does'} not exist. ${own ? 'The code in it was only text, nothing of it ran. ' : ''}${kinds.note(lacks, ask, lacks.some((k) => k.ext[0] === '.xlsx') ? turn.truth?.books : null)} Do it now with a tool call that makes the file, and take every value from what was read above.</system-reminder>` },
     ]
     const free = measure ? capacity - (await measure(messages)) - 128 : room
     if (free >= 900) {
@@ -788,7 +788,7 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
         const next = reply?.choices?.[0]?.message?.tool_calls?.[0]
         if (next && same(next)) {
           // A third time the same script: then another tool makes the file, and no script at all.
-          const way = lacks.some((k) => /excel/i.test(k.name || k)) ? ['doc_analytics', 'doc_analytics build_spreadsheet: type the headings and the rows yourself, and give a formula for each figure that is worked out'] : lacks.some((k) => /power/i.test(k.name || k)) ? ['doc_analytics', 'doc_analytics build_slides: type the title and the content of each slide yourself'] : lacks.some((k) => /word|pdf/i.test(k.name || k)) ? ['write', 'write: put the whole content into a .md file with # and ## for the headings, and turn it into the file that is wanted with doc_analytics convert_doc after that'] : null
+          const way = turn.truth?.books && lacks.some((k) => k.ext?.[0] === '.xlsx') ? null : lacks.some((k) => /excel/i.test(k.name || k)) ? ['doc_analytics', 'doc_analytics build_spreadsheet: type the headings and the rows yourself, and give a formula for each figure that is worked out'] : lacks.some((k) => /power/i.test(k.name || k)) ? ['doc_analytics', 'doc_analytics build_slides: type the title and the content of each slide yourself'] : lacks.some((k) => /word|pdf/i.test(k.name || k)) ? ['write', 'write: put the whole content into a .md file with # and ## for the headings, and turn it into the file that is wanted with doc_analytics convert_doc after that'] : null
           if (!way || !engine.url || !(body.tools || []).some((t) => t.function?.name === way[0])) return null
           const plainly = { ...request, messages: [...messages, { role: 'user', content: `<system-reminder>The same script came once more, and it does not work. Do not write a script now. Use ${way[1]}. Take every value from what was read above.</system-reminder>` }] }
           if (measure && capacity - (await measure(plainly.messages)) - 128 < 900) return null

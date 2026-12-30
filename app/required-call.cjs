@@ -39,6 +39,7 @@ const ASKED = {
   sec_lab: /\b(?:virus(?:es)?|malware|infected|hacked|trojans?|spyware|suspicious|connections?|listening|open ports?|ports? (?:is|are|\d+)|security)\b|(?<!\p{L})(?:infiziert|gehackt|schadsoftware)/iu,
   pwsh: { test: (ask) => ERASES.test(ask) || /\b(?:run|execute|start|stop|kill|close|restart|install|uninstall|delete|remove|erase|move|rename|copy|sort|tidy|organi[sz]e|clean|zip|unzip|unpack|extract|compress|back ?up|turn|switch|enable|disable|open|launch|shut ?down|reboot|print|mute|connect|disconnect|(?:update|upgrade)(?! (?:on|about|for)\b))\b|\b(?:make|create|add|new|put)\b[^.!?\n]{0,30}\b(?:folders?|director(?:y|ies))\b|\b(?:build|compile|test|deploy) (?:the|this|my|it)\b|(?<!\p{L})(?:(?:benenn|umbenenn|verschieb|kopier|start|stopp|beend|installier|entpack|öffn|schalt|druck|aktualisier|räum|führ|fahr)(?:en?)?(?!\p{L})|erstell\p{L}*[^.!?\n]{0,30} ordner)/iu.test(ask) },
   run_app: /\b(?:run|start|launch|open|serve|host|preview|play|test|try)\b|(?<!\p{L})(?:starte|öffne)n?(?!\p{L})/iu,
+  run_python: { test: (ask) => deeds(ask).some(code) },
   desktop_ide: { test: (ask) => /\b(?:vs ?code|cursor|terminal|explorer|editor)\b|\bopen\b[^.!?\n]{0,40}\b(?:folder|project)\b/i.test(ask) || !!require('./open-thing.cjs').wants(ask) },
   memory_save: /\b(?:remember(?! to)|memori[sz]e)\b|(?<!\p{L})merke? dir\b/iu,
   workspace_undo: /\b(?:undo|revert|roll ?back|restore|(?:take|put|bring) (?:\w+ ){1,3}back)\b|(?<!\p{L})rückgängig/iu,
@@ -51,7 +52,18 @@ const ASKS = new RegExp(FIRST + String.raw`(?:what|which|who|whose|when|where|wh
 // "Show me what starts with Windows" and "find where delete is called" only look.
 const SHOWS = new RegExp(FIRST + String.raw`(?:show|list|find|tell|explain|describe|summari[sz]e|compare|look|search|read|check|count|see|give|zeig\p{L}*|finde|such\p{L}*|liste|sag|erklär\p{L}*|lies|prüf\p{L}*|vergleich\p{L}*|schau)(?!\p{L})`, 'iu')
 const parts = (ask) => ask.split(/[.!?;,]+(?=\s|$)|\n+|\b(?:and|then|but|und|dann|aber)\b/i).filter((s) => !ASKS.test(s))
-const told = (ask) => parts(ask).join('. '), acts = (ask) => parts(ask).filter((s) => !SHOWS.test(s)).join('. ')
+const deeds = (ask) => parts(ask).filter((s) => !SHOWS.test(s)), told = (ask) => parts(ask).join('. '), acts = (ask) => deeds(ask).join('. ')
+// "Run a tiny python snippet" is code that runs once and ends, and no app to start. "The python script" may be a server, so that one can be both.
+const RUNS = /\b(?:run|execute|eval(?:uate)?|start|launch|test|try|use|do)\b|(?<!\p{L})(?:führ|start|teste|nutz|benutz|verwend)(?:en?)?(?!\p{L})/iu
+const ONCE = /\b(?:snippets?|one-?liners?|calculations?|computations?)\b|\bpython3? -c\b|(?<!\b(?:the|this|that|these|those|my|our|your) (?:[\w-]+ ){0,3})\bpython3?[ -](?:code|scripts?|commands?|lines?)\b(?! (?:file|in|from)\b)|(?<!\p{L})(?:(?:code|python)-?)?(?:schnipsel|einzeiler|berechnung)(?!\p{L})|(?<!(?<!\p{L})(?:das|dieses|mein|unser) (?:[\p{L}-]+ ){0,3})(?<!\p{L})python-?(?:skript|code|befehl)(?!\p{L})/iu
+const CODE = /\bpython3?\b[^.!?\n]{0,20}\b(?:code|scripts?|programs?|commands?|files?)\b|\b[\w-]+\.py\b|(?<!\p{L})python-?(?:skript|code|programm|befehl|datei)(?!\p{L})/iu
+const OTHER = /\b(?:node(?:\.?js)?|javascript|js|typescript|powershell|pwsh|bash|shell|batch|cmd|sql|ruby|perl|php|html|css)\b/i
+const LIVE = /\b(?:apps?|\w*servers?|serv(?:e|es|ing)|web\w*|sites?|pages?|games?|gui|ui|windows?|dashboards?|projects?|browser|preview|host(?:s|ing)?|localhost|ports?|html|css|flask|django|fastapi|uvicorn|streamlit|gradio|pygame|tkinter|manager|library|editor|viewer)\b/i
+// What the code is to find out says nothing about its kind: "a snippet to check if port 8080 is open".
+const kind = (s) => s.replace(/\b(?:to|that|which)\b (?:(?:just|only|quickly) )?(?:prints?|checks?|tests?|shows?|tells?|sees?|lists?|counts?|calculates?|computes?|finds?|reads?|gets?|verif(?:y|ies))\b.*/is, ' ')
+const once = (s) => RUNS.test(s) && ONCE.test(s) && !LIVE.test(kind(s)), code = (s) => (once(s) && !OTHER.test(kind(s))) || (RUNS.test(s) && CODE.test(s) && !LIVE.test(kind(s)))
+// Then "run it" means the snippet as well.
+const starts = (ask) => { const all = deeds(ask), bit = all.some((s) => ONCE.test(s) && !LIVE.test(kind(s))); return all.filter((s) => !once(s) && !(bit && /^\W*(?:(?:please|then|just) )*(?:run|execute|test|try|start) (?:it|this|that|them)(?: (?:out|once|now|for me|please))*\W*$/i.test(s))).join('. ') }
 const makes = (ask) => { const w = require('./wanted-kind.cjs'); return DOES.test(acts(ask)) || w.wanted(ask).length > 0 || !!w.script(ask) }
 // "Commit my changes" is an order to Git. "The last commit", "merge the two tables" and "pull the numbers from sales.csv" are none.
 const GIT = /\b(?:git|github|pull requests?|repo(?:s|sitory|sitories)?|branch(?:es)?|commit|origin|upstream)\b|^\W*(?:(?:please|now|ok(?:ay)?|then) )*(?:push|pull)(?: (?:it|this|them|everything|again|now|please|(?:my|the)(?: latest| newest)?(?: changes)?))*\W*$/i
@@ -72,8 +84,8 @@ function can(name, ask, home) {
   if (name === 'git_ops') return [...PARTS[name], ...orders(ask)]
   // The whole network only for those words. Who asks about one site or computer gets no more than a look at that one.
   if (name === 'net_recon') return lan(ask) || (PROBE.test(ask) && (SITE.test(ask) || HOST.test(ask)) && ['port_scan', 'dns_lookup', 'tls_inspect', 'http_audit', 'ip_intel'])
-  if (/^(?:write|edit|run_python|doc_analytics)$/.test(name) && makes(ask)) return true
-  return ASKED[name]?.test(/^(?:sec_lab|engagement_findings)$/.test(name) ? ask : /^(?:pwsh|run_app)$/.test(name) ? acts(ask) : told(ask)) || PARTS[name] || false
+  if (WRITES.test(name) && makes(ask)) return true
+  return ASKED[name]?.test(/^(?:sec_lab|engagement_findings)$/.test(name) ? ask : name === 'run_app' ? starts(ask) : /^(?:pwsh|run_python)$/.test(name) ? acts(ask) : told(ask)) || PARTS[name] || false
 }
 // Whether this very call may run. An address, a computer or a page has to stand in the request itself.
 function fine(name, a, { ask, folder, home } = {}) {
@@ -96,14 +108,15 @@ function fine(name, a, { ask, folder, home } = {}) {
 const only = (name, open) => (name ? ` Use the tool ${name} for it.` : open ? ' Nobody has to be asked for this: make the file now, and leave the cells empty that only the person can fill in.' : ' Only look, search or calculate, unless the request itself asks for more.')
 const REMIND = 'This step needs a tool before any answer. You have not seen the needed facts yet, so do not answer and do not guess. Make the tool call now that finds out or does what the user asked for.'
 // Asks once more in the model's own form and stops reading as soon as it writes an answer instead of a call.
-// "seen" takes how much of the chat the engine still knew, also when the reply is broken off.
-async function again(engine, request, signal, max, how, seen = {}) {
+// "room" says how long a call of this tool may be, and "most" is the longest of them.
+// "seen" takes how much of the chat the engine still knew, also when the reply is broken off, and whether a call filled all of its room.
+async function again(engine, request, signal, { room, most, how, seen = {} }) {
   const stop = new AbortController()
   const res = await fetch(engine.url + '/v1/chat/completions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + engine.key },
     body: JSON.stringify({
-      ...request, ...(engine.state?.places && { id_slot: 0 }), stream: true, stream_options: { include_usage: true }, temperature: 0, max_tokens: max, tool_choice: 'required', parallel_tool_calls: false, timings_per_token: true,
+      ...request, ...(engine.state?.places && { id_slot: 0 }), stream: true, stream_options: { include_usage: true }, temperature: 0, max_tokens: most, tool_choice: 'required', parallel_tool_calls: false, timings_per_token: true,
       messages: [...request.messages, { role: 'user', content: '<system-reminder>' + REMIND + how + '</system-reminder>' }],
       chat_template_kwargs: { enable_thinking: false }, reasoning_budget_tokens: 0,
     }),
@@ -111,7 +124,7 @@ async function again(engine, request, signal, max, how, seen = {}) {
   })
   if (!res.ok) return
   const call = { id: '', type: 'function', function: { name: '', arguments: '' } }
-  let said = 0, rest = '', usage, end
+  let said = 0, count = 0, rest = '', usage, end
   const dec = new TextDecoder()
   try {
     for await (const chunk of res.body) {
@@ -123,6 +136,7 @@ async function again(engine, request, signal, max, how, seen = {}) {
         const p = JSON.parse(line.slice(6)), c = p.choices?.[0]
         if (p.usage) usage = p.usage
         if (p.timings) seen.kept = p.timings.cache_n
+        count = p.timings?.predicted_n ?? count + 1
         if (c?.finish_reason) end = c.finish_reason
         said += c?.delta?.content?.length || 0
         const piece = c?.delta?.tool_calls?.[0]
@@ -136,16 +150,23 @@ async function again(engine, request, signal, max, how, seen = {}) {
         stop.abort()
         return
       }
+      if (!end && count > room(call.function.name)) {
+        stop.abort()
+        return
+      }
     }
   } catch (e) {
     signal.throwIfAborted()
     return
   }
+  if (end === 'length') seen.full = call.function.name
   try { JSON.parse(call.function.arguments) } catch { return }
   if (!call.function.name || end === 'length') return
   call.id ||= 'call_' + crypto.randomUUID().replaceAll('-', '')
   return { choices: [{ index: 0, finish_reason: 'tool_calls', message: { role: 'assistant', content: null, tool_calls: [call] } }], usage }
 }
+// A page, a script or a table is written inside the call itself. A look is only a few words.
+const WRITES = /^(?:write|edit|run_python|doc_analytics)$/
 // Returns a chat reply with one call, or undefined. "prefer" names the tool that the step is about. Without one the request decides, see fine().
 async function insist(engine, request, signal, { prefer, max = 1200, ...given } = {}) {
   const all = (request.tools || []).filter((t) => t.function?.name)
@@ -153,10 +174,13 @@ async function insist(engine, request, signal, { prefer, max = 1200, ...given } 
   const tools = all, wish = all.length === 1 ? all[0].function.name : all.some((t) => t.function.name === prefer) ? prefer : ''
   if (!tools.length) return
   const open = !wish && require('./wanted-kind.cjs').blank(given.ask), how = only(wish, open)
-  // A whole table is longer than a look.
-  if (open) max = Math.max(max, Math.min(request.max_tokens || 0, 3000))
-  const seen = {}, own = await again(engine, request, signal, max, how, seen), first = own?.choices[0].message.tool_calls[0].function
+  // What the request wants to have made gets the room of any other step. Everything else keeps to "max".
+  const names = tools.map((t) => t.function.name), long = new Set(names.filter((n) => (!wish || n === wish) && WRITES.test(n) && can(n, plain(given.ask), given.home) === true))
+  const room = (name) => (long.has(name) ? Math.max(max, request.max_tokens || 3000) : max)
+  const seen = {}, own = await again(engine, request, signal, { room, most: Math.max(...names.map(room)), how, seen }), first = own?.choices[0].message.tool_calls[0].function
   if (own && (wish ? first.name === wish : fine(first.name, JSON.parse(first.arguments), given))) return own
+  // It would be just as long a second time.
+  if (long.has(seen.full)) return
   const { prompt } = await engine.json('/apply-template', {
     messages: [...request.messages, { role: 'user', content: '<system-reminder>This step needs a tool before any answer. Do not answer yet. Write the one tool call that finds out or does what the user asked for, as JSON: {"tool": name, "arguments": {...}}' + how + '</system-reminder>' }],
     tools, chat_template_kwargs: { enable_thinking: false },
@@ -172,16 +196,16 @@ async function insist(engine, request, signal, { prefer, max = 1200, ...given } 
   let name = wish, spent = 0, r, args
   if (!name) {
     // The small text helpers look at nothing: the model would have to type the whole text in once more.
-    const names = tools.map((t) => t.function.name).filter((n) => !n.startsWith('mcp__lab__') && can(n, plain(given.ask), given.home))
-    if (!names.length) return
-    r = await ask({ tool: { enum: names } }, 40)
+    const may = names.filter((n) => !n.startsWith('mcp__lab__') && can(n, plain(given.ask), given.home))
+    if (!may.length) return
+    r = await ask({ tool: { enum: may } }, 40)
     try { name = JSON.parse(r.content).tool } catch { return }
   }
   const tool = tools.find((t) => t.function.name === name)
   if (!tool) return
   const schema = simple(tool.function.parameters), some = !wish && can(name, plain(given.ask), given.home)
   if (Array.isArray(some) && schema.properties?.action) schema.properties.action = { enum: some.filter(Boolean) }
-  r = await ask({ tool: { const: name }, arguments: schema.properties ? schema : { type: 'object' } }, max)
+  r = await ask({ tool: { const: name }, arguments: schema.properties ? schema : { type: 'object' } }, room(name))
   try { args = JSON.parse(r.content).arguments } catch { return }
   if (!wish && !fine(name, args, given)) return
   const read = r?.tokens_evaluated || 0

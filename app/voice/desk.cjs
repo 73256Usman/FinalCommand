@@ -4,7 +4,7 @@
 const { app, BrowserWindow, ipcMain, globalShortcut, session } = require('electron')
 const fs = require('node:fs'), path = require('node:path')
 const KEYS = { 'Alt+Shift+V': 'Alt + Shift + V', 'Control+Alt+V': 'Ctrl + Alt + V', 'Control+Shift+Space': 'Ctrl + Shift + Space', F9: 'F9' }
-const CHOICES = ['voice', 'voiceName', 'voiceKind', 'voiceMic', 'voiceSpeaker', 'voiceSpeed', 'voiceVolume', 'voiceWake', 'voiceKey', 'voiceStyle', 'voiceCall']
+const CHOICES = ['voice', 'voiceName', 'voiceKind', 'voiceMic', 'voiceSpeaker', 'voiceSpeed', 'voiceVolume', 'voiceWake', 'voiceKey', 'voiceStyle', 'voiceCall', 'voiceSounds', 'voiceFlow']
 // host: at, options, view(), win, engine(), bridge(), home, online(), models(), save, apply, problems
 function desk(host) {
   const { at, options } = host
@@ -16,7 +16,7 @@ function desk(host) {
     return (voice = new Voice({
       root: at('.'), dir: at('models', 'voice'), temp: app.getPath('temp'), engine: at('runtime', 'harness', 'node_modules', 'sherpa-onnx-node'), options,
       node: at('runtime', 'harness', 'node.exe'), python: require('../platform-env.cjs').pythonBin(at('.')),
-      page, put, tell, card,
+      page, put, halt, tell, card, record: (x) => require('../logger.cjs').logTalk(x), save: () => host.save(),
       answer: (sid) => answer(sid),
       ask,
       note: (text) => chat()?.send('fc-note', text),
@@ -46,7 +46,7 @@ function desk(host) {
     return { send: (m) => !wc.isDestroyed() && wc.send('voice', m), close }
   }
   // Writes the words into the open chat and sends them, exactly like a person who types.
-  async function put(text) {
+  async function put(text, over = false) {
     const wc = chat()
     if (!wc) return { problem: 'The chat is not ready yet. Please say it again in a moment.' }
     const id = ++puts
@@ -56,14 +56,16 @@ function desk(host) {
       const got = (e, n, r) => {
         if (e.sender !== wc || e.senderFrame !== wc.mainFrame || n !== id) return
         const sid = /^[a-zA-Z0-9_.-]{1,144}$/.test(r?.sid || '') ? r.sid : ''
-        end({ sid, problem: typeof r?.problem === 'string' ? r.problem.slice(0, 200) : '' })
+        end({ sid, queued: r?.queued === true, problem: typeof r?.problem === 'string' ? r.problem.slice(0, 200) : '' })
       }
       ipcMain.on('fc-voice-put', got)
       // In a small window the page nearly stands still. For this moment it has to work at full speed.
       wc.setBackgroundThrottling(false)
-      wc.send('fc-voice-put', id, text, !!require('../open-thing.cjs').wants(text))
+      wc.send('fc-voice-put', id, text, !!require('../open-thing.cjs').wants(text), over)
     })
   }
+  // Presses Stop in the chat, when it is still the one on the screen.
+  function halt(sid) { chat()?.send('fc-voice-halt', sid) }
   // The finished answer lies in the chat file, sometimes a moment later.
   async function answer(sid) {
     for (let i = 0; i < 8; i++) {
@@ -113,6 +115,9 @@ function desk(host) {
     // What the engine asks before it uses the memory of the card.
     guest: { held: () => !!voice?.held(), speaking: () => !!voice?.speaking(), leave: async () => { await voice?.leave() } },
     event: (kind, sid) => voice?.event(kind, sid),
+    follow: (sid) => voice?.follow(sid),
+    aloud: (sid, messages) => voice?.aloud(sid, messages),
+    level: (sid, mode, level) => voice?.level(sid, mode, level),
     act: (what) => { if (what === 'talk') { if (voice?.ready) void voice.talk(); else host.win.webContents.send('fc-panel', 'voice') } else if (what === 'stop') voice?.stop() },
     show: () => voice?.show(),
     ready: () => !!voice?.ready,
@@ -125,6 +130,8 @@ function desk(host) {
       },
       voiceSet: async (p) => {
         const v = make(), before = { ...options }
+        // Only the voice itself learns how a name sounds.
+        if (p?.voiceSounds !== undefined) p = { ...p, voiceSounds: options.voiceSounds }
         if (typeof p?.voiceName === 'string') {
           const words = require('./words.cjs')
           if (!words.usable(p.voiceName)) throw Error('Use letters only for the name, between 2 and 24 of them.')
@@ -145,6 +152,7 @@ function desk(host) {
       voiceGet: () => { void make().get().then(keys) },
       voiceCancel: () => make().cancel(),
       voiceSample: () => make().sample(),
+      voiceTeach: () => make().teach(),
       // The level of the microphone, while its settings are open.
       voiceTest: (on) => make().test(on && ((level) => { if (Date.now() - metering > 80 && !host.win.isDestroyed()) { metering = Date.now(); host.win.webContents.send('fc-voice-level', level) } })),
       voiceRemove: async () => { const v = make(); options.voice = false; host.save(); await sync(); v.parts.drop(); v.show() },

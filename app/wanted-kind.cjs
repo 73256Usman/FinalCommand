@@ -71,6 +71,29 @@ const byName = (line, k) => [...line.matchAll(/(?:^|[\s"'(\x60])([\w-][\w .-]{0,
   const before = line.slice(0, m.index + m[0].length - name[0].length)
   return meant(before, line) && lastOf(NEW, before) > lastOf(USED, before)
 })
+// "Turn the sales file into a chart i can put in an email": a workbook cannot be put into a mail, and a picture can. So this kind counts only where no
+// other file is wanted, the chart itself is what is to be made, and the request says that it goes somewhere or that a whole file becomes a chart.
+const PICTURE = { name: 'a picture of the chart', ext: ['.png', '.svg', '.jpg', '.jpeg'], how: 'run_python and matplotlib (savefig with dpi=200 and bbox_inches="tight", with a title, names on the axes and readable labels), never as a workbook that the person has to copy the chart out of' }
+const CHART = String.raw`(?:(?!(?:an?|i|we|you|it|is|are|excel|word|power ?point|of|from|in|into|for|with|without|about|and|or|to|on|by|as|that|which|the|my|our|your|his|her|their|story|novel|book|movie|film|garden|land|comparison|conversion|reference|habits?|behaviou?r|feelings?|cleaning|meal|feeding|potty)\b)[\p{L}\d'’-]+,?\s+){0,5}?(?:(?:bar|pie|line|column|area|donut|doughnut)\s?(?:charts?|graphs?|diagrams?)|charts?|graphs?|plots?|histograms?)` + END
+const DRAWN = new RegExp(String.raw`\b(?:make|create|build|generate|prepare|produce|draw|plot|design|render|give|get|need|want)\s+(?:me\s+|us\s+)?(?:(?:an?|another|one|some|two|three|the)\s+)?${CHART}|\b(?:turn|convert|transform|put|make|visuali[sz]e|show|plot|summari[sz]e|export|save|render|draw)\b[^!?;\n]*?\s(?:into|as|in|to)\s+(?:(?:an?|one|some)\s+)?${CHART}|(?:^|[,;:]|\b(?:please|pls|and|then|can you|could you))\s*(?:plot|chart|graph|visuali[sz]e)\s+(?:me\s+)?(?:the|my|our|this|these|all)\b`, 'iu')
+const MAIL = String.raw`(?:e-?mails?|mails?|newsletters?|messages?|messengers?|chats?|whats ?app|slack|teams|discord|outlook|gmail|linkedin|instagram|facebook|twitter|tweets?|posts?|texts?|documents?|docs?|reports?|articles?|letters?)`
+const PLACED = new RegExp(String.raw`\b(?:put|puts|paste|drop|insert|use|stick|embed|include|add|attach|place|send)\b[^.,;!?\n]{0,20}?\s(?:in|into|to|on|by|via|with|inside)\s+(?:(?:an?|the|my|our|this|that|his|her|their)\s+)?(?:[\p{L}-]+\s+){0,2}?${MAIL}\b`, 'iu')
+const SENT = new RegExp(PLACED.source + String.raw`|\b(?:for|in|by|via|to)\s+(?:(?:an?|the|my|our|this|that)\s+)?(?:[\p{L}-]+\s+){0,2}?(?:e-?mail|mail|newsletter|message|whats ?app|slack|tweet|(?:linkedin|instagram|facebook|twitter|social media) post)\b|\b(?:i|we|that|to|can)\s+(?:(?:can|could|will|want to|need to|have to|must|just|then|easily|directly)\s+)*(?:e-?mail|send|share|paste|post|forward|attach)\b|\be-?mail(?:able|[- ](?:ready|friendly))\b|\b(?:an?|as|the)\s+(?:[\p{L}-]+\s+){0,2}?(?:png|jpe?g|svg|image|picture)\b`, 'iu')
+const WHOLE = /\b(?:turn|convert|transform)\s+(?:(?:the|my|our|this|these|that|all)\s+)?(?:(?:[\p{L}-]+\s+){0,3}?(?:file|csv|data|export|numbers|figures)|[\w-]+\.(?:csv|tsv|txt|json))\s+into\b/iu
+// "A chart in my workbook", "a graph on slide 3" and "an interactive chart" are no picture. Neither is a chart whose file has a name already.
+const HELD = /\b(?:in|into|inside|on|onto|to|within)\s+(?:[^\s,;]+\s+){0,3}?(?:excel|xlsx|[^\s,;]+\.(?:xls[xm]|docx|pptx|pdf)|(?:spread|work)? ?sheets?|(?:work ?)?books?|tabs?|cells?|slides?|decks?|presentations?|power ?point|word|pdf|(?:web ?)?page|(?:web ?)?site|dashboard|documents?|docs?|reports?)\b/i
+const LIVE = /\b(?:interactive|animated|clickable|gifs?|html|web ?(?:page|site|app)s?|dashboard|artifact|canvas|ascii|mermaid|chart\.js|react|d3|plotly)\b|[\p{L}\d_-]\.(?:png|jpe?g|svg|gif|webp|html?|docx|pptx|pdf)\b/iu
+function picture(all) {
+  if (LIVE.test(all)) return false
+  return all.split(/(?<=[.!?;])\s+|\n+/).some((line) => {
+    const m = DRAWN.exec(line), end = m && m.index + m[0].length, after = m && line.slice(end)
+    if (!m || !meant(line.slice(0, m.index), line) || CODE.test(m[0]) || TOOL.test(after)) return false
+    // "Chart of accounts", "seating chart" and "graph paper" are something else. "Plot the sales" has no such word.
+    if (/(?:charts?|graphs?)$/i.test(m[0]) && !require('./sheet-charts.cjs').REAL.test(m[0] + after.slice(0, 20))) return false
+    if (/\bplots?$/i.test(m[0]) && /^\s+(?:of land|(?:for|of) (?:\S+ ){0,3}(?:story|novel|book|movie|film|play|garden))\b/i.test(after)) return false
+    return !HELD.test(after.replace(PLACED, ' ').replace(/\b(?:not|no|without|instead of|rather than)\b[^,;.]*/gi, ' ')) && (SENT.test(all) || WHOLE.test(m[0]))
+  })
+}
 // The kinds of file that a request wants to have made. Only the clear ones.
 function wanted(ask) {
   // Of a very long text only the start and the end are read, and a list of what to hand in. The rest is mostly material.
@@ -111,6 +134,7 @@ function wanted(ask) {
       if (!out.includes(k)) out.push(k)
     }
   }
+  if (!out.length && picture(all)) out.push(PICTURE)
   return out
 }
 // "Make me a spreadsheet for youtube": a table to fill in. It needs no facts, so nobody has to be asked before it is made. A fact is what the
@@ -139,7 +163,7 @@ const blank = (ask) => unknown(ask) || !!(limit(ask) && unknown(limit(ask).rest)
 function unknown(ask) {
   const s = spelled(require('./required-call.cjs').plain(ask)).replace(/\b(?:19|20)\d\d\b/g, ' '), kinds = wanted(ask)
   if (budget(String(ask || ''), s, kinds)) return true
-  return kinds.length > 0 && s.length <= 200 && !POINTS.test(s) && !GIVEN.test(s) && !HOLDS.test(s) && (OPEN.test(s) || (kinds.every((k) => k.ext[0] === '.xlsx') && PURPOSE.test(s) && !OWED.test(s)))
+  return kinds.length > 0 && !kinds.includes(PICTURE) && s.length <= 200 && !POINTS.test(s) && !GIVEN.test(s) && !HOLDS.test(s) && (OPEN.test(s) || (kinds.every((k) => k.ext[0] === '.xlsx') && PURPOSE.test(s) && !OWED.test(s)))
 }
 // A new file of this kind: in the project, or anywhere a step of this turn speaks of.
 function made(kind, folder, since, said = '') {
@@ -171,7 +195,12 @@ const missing = (ask, folder, since, said) => (folder && since ? wanted(ask).fil
 const list = (kinds) => kinds.map((k) => k.name).join(' and ')
 // Who asks to compare or to find out something wants to hear the result, too, and not only the name of the file.
 const TELLS = /\b(?:compar\w*|versus|vs\.?|analy[sz]\w*|which (?:one|is|has|of|\w+ (?:is|has|costs?|makes?))|(?:best|cheapest|worst|better) (?:one|option|deal|choice)|recommend\w*|find out|how (?:much|many)|calculate|work out|figure out|reconcil\w*)\b|(?<!\p{L})(?:vergleich|berechn|auswert)\p{L}*/iu
-const note = (kinds, ask) =>
+// "books" are attached workbooks that the person wants to have changed, see attached-book.cjs. No new one is made then.
+const note = (all, ask, books) => {
+  const kinds = books ? all.filter((k) => k.ext[0] !== '.xlsx') : all
+  return [books && require('./attached-book.cjs').way(books) + (kinds.length ? '' : ' At the end say its name and what you changed in one sentence, and answer what else the request asks.'), kinds.length && fresh(kinds, ask)].filter(Boolean).join('\n')
+}
+const fresh = (kinds, ask) =>
   `The person wants ${list(kinds)} (${kinds.map((k) => k.ext[0]).join(', ')}) that can be opened, not text in the chat. Look at the sources first if there are any. Then make the file in the project folder with ${kinds.map((k) => k.how).join('; ')}, under a short clear name. At the end say its name in one sentence${TELLS.test(String(ask || '')) ? ', and then in one to three more what comes out of it, with the numbers of each thing that the request asks about' : ''}.${blank(ask) ? ' What is not known yet needs no question: leave those cells empty for the person to fill in, and make the file now.' + (kinds.some((k) => k.ext[0] === '.xlsx') ? ' Its totals and everything that follows from other cells are formulas from the start: "=SUM(ABOVE)" in each amount column of a total row, and for example =B2-C2 under "Remaining".' : '') : ''}`
 // "Write a python script that ...": the person wants to keep the script, not only its result.
 const SCRIPT = /\b(?:write|make|create|build|code|generate|give me|need|want)\b.{0,30}?\b(?:(python|powershell|batch|bash|shell|node(?:\.?js)?|javascript|js|autohotkey|ahk) (?:script|program|tool)|(?:script|program) in (python|powershell|batch|bash|node(?:\.?js)?|javascript))\b/i

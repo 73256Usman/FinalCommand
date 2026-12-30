@@ -316,7 +316,7 @@ class Bridge {
         if (!res.headersSent) res.writeHead(200, { 'content-type': 'application/json' })
         res.write(' ')
       }
-      const answer = await require('./asking.cjs').run({ current, beat }, () => this.onWorkTool({
+      const answer = await require('./asking.cjs').run({ chat: sid, current, beat }, () => this.onWorkTool({
         sid,
         name,
         args,
@@ -425,6 +425,9 @@ class Bridge {
     res.on('close', () => cancel.abort())
     const signal = AbortSignal.any([this.abort.signal, cancel.signal, AbortSignal.timeout(6 * 3600000)])
     const session = req.headers['x-fc-session'] || ''
+    // Whoever wants the words while they are written gets them from here.
+    const follow = body.stream && session && !req.headers['x-fc-purpose'] && this.follow?.(session)
+    if (follow) require('./overhear.cjs').overhear(res, follow)
     const o = { ...this.opts(session) },
       eng = this.engine
     this.requests++
@@ -982,6 +985,7 @@ class Bridge {
       if (session) left.set(session, gone)
       if (left.size > 100) left.delete(left.keys().next().value)
       if (!compress) require('./overflow.cjs').again(body.messages, { kept, gone })
+      if (body.stream && !compress && !lookup) this.aloud?.(session, body.messages)
       let used = await measurePrompt(body.messages)
       // Close to the end of the room, old pictures are the first to go. They have been looked at.
       if (images.count && used + 1280 > capacity) {
@@ -1464,6 +1468,13 @@ class Bridge {
                     reasoning_budget_tokens: 0,
                   }
                   delete reqBody.stream_options
+                  // After its own small look at a table the model has to run the script that it shows. Any other call that comes is left out.
+                  const mine = wantExec && !own && harnessIntel.shownScript(proseText)
+                  if (mine && harnessIntel.afterLook(body.messages, mine, activeFolder)) {
+                    const ask = { role: 'user', content: '<system-reminder>You showed a Python script and did not run it, so the person has no result. Call run_python now with exactly this script.</system-reminder>' }
+                    const made = await require('./required-call.cjs').insist(eng, { ...reqBody, messages: [...reqBody.messages.slice(0, -1), ask] }, signal, { prefer: targetToolName, max: reqBody.max_tokens })
+                    if (harnessIntel.sameScript(made, mine, activeFolder, body.messages)) return made
+                  }
                   const reply = await eng.json('/v1/chat/completions', reqBody, signal)
                   if (written || bare || reply?.choices?.[0]?.message?.tool_calls?.[0]?.function?.name === targetToolName || (wantWrite && reply?.choices?.[0]?.message?.tool_calls?.[0]?.function?.name === 'edit')) return reply
                   return (own && (await require('./required-call.cjs').insist(eng, reqBody, signal, { prefer: targetToolName, max: reqBody.max_tokens }))) || null
