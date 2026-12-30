@@ -41,9 +41,49 @@ The list is in `app/phone/acts.cjs`. What is not in it does not exist for a phon
 | From the phone | Only at the PC |
 | --- | --- |
 | Read chats and write messages | Full access |
-| Start and stop jobs in Ask or Auto | Terminal and safety settings |
-| Choose the model and how long it thinks | Installing programs, connecting services |
-| Sign this phone out | Payments, sign-ins, publishing, deleting, pairing a phone |
+| Take back a message that still waits | Terminal and safety settings |
+| Start and stop jobs in Ask or Auto | Installing programs, connecting services |
+| Choose the model and how long it thinks | Payments, sign-ins, publishing, deleting, pairing a phone |
+| Sign this phone out | The yes before a step (the phone shows the question) |
+
+## The page
+
+`page/` is plain text, styles and scripts. Nothing in it comes from elsewhere, and the rules that the door sends along
+(`Content-Security-Policy`) forbid it. Whatever stands in a chat becomes text and never a part of the page, so an answer
+of the model or a file cannot bring in a script or a picture. Links lead out only with a tap, and only to the web or to mail.
+
+- **Live answers.** `api/chat` stays open and sends one line of JSON for each small change. An empty line comes every 15
+  seconds, so the page knows when the way is gone. It asks again by itself then. While a finger rests on the chat, nothing
+  new is drawn for a moment, so a tap meets what the person sees.
+- **Messages.** Each one carries a number that the page makes. The page sends it again when the answer got lost, and the
+  engine takes a number only once. While a job runs, a message waits at the PC, and "Take back" fetches it from there.
+- **The lock.** The page covers itself in the background and locks after five minutes without a touch. Then every chat leaves
+  the screen and the memory. Words that were typed and not sent yet are the only thing that waits for the next Face ID. The
+  small picture among the open apps of the iPhone still shows the chat, because iOS takes it before the page hears that it
+  went into the background. No page can change that.
+- **The keyboard.** iOS lays it over the page and tells how much of the page can still be seen. The head, the chat and the
+  message box then share that part, and they go there together with the keyboard. Safari would push the whole page up as well,
+  so the page takes the tap on the message box itself, and a finger always finds something else to move. Safari may also make
+  the page smaller by itself. So the page remembers how tall it is without a keyboard, and only what can be seen counts. On its
+  side the phone leaves about 110 points above the keyboard. The page then shows only the newest line and a box of one line, or
+  the search and what it finds. The message box is one row on such a wide and low screen, also without a keyboard.
+  A keyboard from outside brings only a narrow bar at the lower edge. iOS often says nothing about it, so on the Home Screen the
+  page makes room for it by itself.
+- **A turned phone.** Every line gets longer or shorter, and iOS moves the lines by itself for a moment. For one second, or until a
+  finger comes, that does not count as the person moving. Whoever was at the end of the chat stays at the end. Whoever was reading
+  further up keeps the same lines below the head. iOS tells the page about the turn only when it is over, so the page looks at its
+  own width.
+- **The upper edge.** Nothing is fixed to the whole screen, because Safari paints the space behind its bars in the colour of
+  whatever was last fixed there. On the Home Screen iOS blurs the place under the clock, and a part of the title with it. A
+  strip in the colour of the page prevents that. iOS only heeds it when it is as wide as the screen and more than 10 points
+  high. It makes way for a sheet, which darkens this place too.
+- **What stays on the phone.** The empty page (`worker.js` keeps it, so it opens without the PC too), one half of the
+  sign-in until the page closes, and two settings: Chat or Work, and Ask or Auto. No chat, no name of a chat, no password.
+  "Sign out this iPhone" removes all of it.
+- **A new version.** Every answer names the version of the page on the PC. When it is another one, the page throws away what
+  it kept and loads itself once an hour at most, but never while somebody writes or while words wait that were not sent. The
+  page must not name its scripts in advance (`modulepreload`): Safari takes those out of its memory when a page loads anew, so
+  old scripts would run next to new ones.
 
 ## The files
 
@@ -60,10 +100,19 @@ The list is in `app/phone/acts.cjs`. What is not in it does not exist for a phon
 | `tailscale.cjs` | Asks the Tailscale program how things stand, and opens and closes the way |
 | `pair.cjs` | Connects a new phone: the code, the number, the yes at the PC |
 | `qr.cjs` | Draws the code for the camera |
-| `page/` | What the iPhone loads. It is text, styles and one script, without anything from elsewhere |
+| `page/page.js` | Face ID, the lock, the connection to the PC |
+| `page/inside.js` | The list of the chats, one chat, the message box and the choices |
+| `page/text.js`, `page/formula.js` | Draw the answers: text, tables, code, formulas |
+| `page/worker.js` | Keeps the empty page on the phone |
 
 The settings page itself is `app/phone.js` with `app/phone.css`.
+
+## The tests
 
 `docs/PhoneChecks.cjs` tests the door, and `docs/PhonePairChecks.cjs` the connecting, with a phone made of code and small
 stand-ins for the engine and for Tailscale (`docs/phone/stand-in.cjs`). Every way of breaking in is in there, and each of them
 has to fail.
+
+`docs/PhonePageChecks.cjs` opens the real page in a small separate copy of the window program. It has the size of an iPhone,
+fingers and Face ID, and behind it is a PC with chats that are made up (`docs/phone/pc.cjs`). A check can cut the connection,
+lose an answer or start FinalCommand anew. `FC_ONLY` runs only the checks with these words in their name.

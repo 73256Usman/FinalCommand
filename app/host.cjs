@@ -1548,7 +1548,7 @@ if (!app.requestSingleInstanceLock()) {
       phone = require('./phone/desk.cjs').desk({
         options, home, work, areas, save, confirm: hub.confirm, outside: (url) => shell.openExternal(url), problem: (e) => problems.slip(e) && problems.note('phone', e),
         models: () => catalog, removed: () => bridge?.removed?.list() || [], level: (n) => calls.level(n), change: (quant) => calls.change({ quant, reload: !engine.state.loaded }),
-        state: () => ({ model: options.quant, level: options.level, busy: busy(), loaded: !!engine.state.loaded, phase: engine.state.phase }),
+        state: () => ({ model: options.quant, actual: engine.state.quant, level: options.level, busy: busy(), loaded: !!engine.state.loaded, phase: engine.state.phase }),
       })
       Object.assign(calls, voice.calls, phone.calls)
       for (const [k, f] of Object.entries(calls))

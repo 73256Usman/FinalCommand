@@ -1,7 +1,7 @@
 'use strict'
 // Joins the phone page with the app: its switch, the way through the private network, the pairing and the settings page.
 // While the phone page is off, only this file is there. It listens nowhere and starts nothing.
-const fs = require('node:fs'), path = require('node:path')
+const fs = require('node:fs'), path = require('node:path'), { createHash } = require('node:crypto')
 // phone: the switch. phoneHost: the name that the person agreed to, because it becomes public. phoneGuard: a step on the
 // iPhone that nobody can see from here, so the person ticks it off.
 const CHOICES = ['phone', 'phoneHost', 'phoneGuard']
@@ -12,7 +12,21 @@ const LINKS = {
   guard: 'https://support.apple.com/120340', home: 'https://support.apple.com/guide/iphone/iphea86e5236/ios',
 }
 // The parts of the page. Nothing else on the drive can be reached, because everything is looked up in this list.
-const PAGE = { '/': ['index.html', 'text/html; charset=utf-8'], '/page.css': ['page.css', 'text/css; charset=utf-8'], '/page.js': ['page.js', 'text/javascript; charset=utf-8'], '/icon.png': ['icon.png', 'image/png'], '/app.webmanifest': ['app.webmanifest', 'application/manifest+json'] }
+const JS = 'text/javascript; charset=utf-8'
+const PAGE = {
+  '/': ['index.html', 'text/html; charset=utf-8'], '/page.css': ['page.css', 'text/css; charset=utf-8'], '/page.js': ['page.js', JS], '/inside.js': ['inside.js', JS], '/text.js': ['text.js', JS],
+  '/formula.js': ['formula.js', JS], '/worker.js': ['worker.js', JS], '/icon.png': ['icon.png', 'image/png'], '/app.webmanifest': ['app.webmanifest', 'application/manifest+json'],
+}
+// The page as it is served, with two parts that are made here: the drawings of the steps, which come from the chat page of
+// the PC, and the print of everything together. By that print a phone sees that the page it kept is an older one.
+function parts() {
+  const files = new Map(Object.entries(PAGE).map(([at, [file, type]]) => [at, { type, body: fs.readFileSync(path.join(__dirname, 'page', file)) }]))
+  files.set('/steps.json', { type: 'application/json', body: Buffer.from(JSON.stringify(require('./story.cjs').names().drawings)) })
+  const print = createHash('sha256')
+  for (const { body } of files.values()) print.update(body)
+  const version = print.digest('base64url').slice(0, 12)
+  return { version, files: files.set('/version.js', { type: JS, body: Buffer.from(`export const version = '${version}'\n`) }) }
+}
 const pause = (ms) => new Promise((r) => setTimeout(r, ms).unref())
 // host: options, home, work, areas, save(), models(), state(), change(id), level(n), removed(), confirm(title, text, yes, signal, no),
 // outside(url), problem(e). net, Book and pace only change in the tests.
@@ -33,13 +47,14 @@ function desk(host) {
   async function make() {
     if (door) return
     const kept = await list(), { Door } = require('./door.cjs'), { Link } = require('./link.cjs'), { Pairing } = require('./pair.cjs')
-    files = new Map(Object.entries(PAGE).map(([at, [file, type]]) => [at, { type, body: fs.readFileSync(path.join(__dirname, 'page', file)) }]))
+    const page = parts()
+    files = page.files
     link = new Link()
     link.at(url)
     way = new net.Way(moved)
     pairing = new Pairing({ book: kept, device: net.who, question })
     const acts = require('./acts.cjs')({ link, areas: host.areas, work: host.work, models: host.models, state: host.state, change, level: host.level, removed: host.removed })
-    door = new Door({ book: kept, owner: () => owner, device: net.who, pairing, acts, files, problem })
+    door = new Door({ book: kept, owner: () => owner, device: net.who, pairing, acts, ...page, problem })
   }
   // The way changed: it stands, it needs a yes on the website of Tailscale, or it is gone.
   function moved(state) {
@@ -188,4 +203,4 @@ function desk(host) {
     },
   }
 }
-module.exports = { desk, CHOICES, LINKS, PAGE }
+module.exports = { desk, parts, CHOICES, LINKS, PAGE }

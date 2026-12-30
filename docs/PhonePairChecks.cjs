@@ -373,7 +373,10 @@ function pages() {
   assert.deepEqual(fs.readdirSync(at('page')).sort(), Object.values(PAGE).map(([f]) => f).sort(), 'Nothing lies there that cannot be opened')
   // The door forbids all of this, so a page that needs it would not work.
   assert(!/<script(?![^>]*\bsrc=)|\son\w+=|\sstyle=|https?:/i.test(read('index.html')))
-  assert(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\b|new Function|localStorage|indexedDB/.test(read('page.js')), 'Text is only shown as text, and nothing stays on the phone')
+  const scripts = fs.readdirSync(at('page')).filter((f) => f.endsWith('.js')).map(read).join('\n')
+  assert(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\b|new Function|srcdoc|indexedDB|document\.cookie/.test(scripts), 'Text is only shown as text')
+  // The phone remembers two choices, its half of the sign-in, and which new page it has tried to load. No words of a chat.
+  assert.deepEqual([...new Set([...scripts.matchAll(/(?:kept\.set|Storage\.setItem)\((?:'(\w+)')?/g)].map((m) => m[1] || 'kept'))].sort(), ['area', 'half', 'kept', 'mode', 'tried'])
   assert(!/https?:|@import|url\(/.test(read('page.css')))
   const manifest = JSON.parse(read('app.webmanifest'))
   assert.deepEqual([manifest.start_url, manifest.scope, manifest.display], ['/', '/', 'standalone'])

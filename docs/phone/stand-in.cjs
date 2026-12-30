@@ -1,6 +1,6 @@
 'use strict'
 // What the checks of the phone page need instead of the real thing: an iPhone, the sealed list of Windows, a visitor
-// that Tailscale brings to the door, and Tailscale itself.
+// that Tailscale brings to the door, Tailscale itself, and the engine with its chats.
 const crypto = require('node:crypto'), fs = require('node:fs'), http = require('node:http'), path = require('node:path')
 const { b64 } = require('../../app/phone/passkey.cjs')
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -130,4 +130,175 @@ class Tailscale {
 // The two answers of Tailscale that the app reads, as short as they can be.
 const status = (self = {}, more = {}) => ({ BackendState: 'Running', CertDomains: [SITE], Self: { DNSName: SITE + '.', UserID: 7, TailscaleIPs: OWNER.addresses, OS: 'windows', ...self }, User: { 7: { LoginName: OWNER.login }, 8: { LoginName: 'you@example.com' } }, Peer: { a: { DNSName: 'iphone-17.example-net.ts.net.', HostName: 'localhost', OS: 'iOS', UserID: 7, Online: true }, b: { DNSName: 'theirs.example-net.ts.net.', OS: 'iOS', UserID: 8 }, c: { DNSName: 'mac.example-net.ts.net.', OS: 'macOS', UserID: 7 } }, ...more })
 const device = (node = {}, login = OWNER.login) => ({ Node: { StableID: 'n1', Name: 'iphone-17.example-net.ts.net.', ComputedName: 'iPhone 17', Addresses: [PHONE + '/32', PHONE6 + '/128'], ...node }, UserProfile: { LoginName: login }, CapMap: null })
-module.exports = { wait, until, OWNER, HOST, ORIGIN, SITE, PHONE, PHONE6, COOKIE, Phone, accounts, visitor, from, Tailscale, status, device }
+// A small stand-in for the engine: the same way of signing in, asking and listening. What it knows is up to the check.
+// answers: what a question gives back, by its name. streams: what somebody hears who listens, (args, item, fail) => end.
+function engine({ answers, streams, calls = [] }) {
+  const token = b64(crypto.randomBytes(24)), key = 'dsh=' + b64(crypto.randomBytes(24)), sockets = new Set()
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://x')
+    if (url.pathname === '/connect') { const ok = url.searchParams.get('token') === token; calls.push('sign-in ' + ok); res.writeHead(ok ? 302 : 401, ok ? { 'set-cookie': key + '; HttpOnly' } : {}); return res.end() }
+    if (req.headers.cookie !== key) { res.writeHead(401); return res.end() }
+    let text = ''
+    req.on('data', (d) => (text += d)).on('end', async () => {
+      const { rpcId, method, payload } = JSON.parse(text)
+      if (req.url !== '/api/' + method) return res.destroy()
+      calls.push([method, payload.args])
+      let result
+      try { result = { ok: true, value: await answers[method](payload.args) } } catch (e) { result = { ok: false, error: { code: e.code || 'gateway/bad-request', message: e.message } } }
+      res.end(JSON.stringify({ type: 'server-response', rpcId, result }))
+    })
+  })
+  const frame = (o) => { const b = Buffer.from(JSON.stringify(o)), n = b.length, h = Buffer.alloc(n < 126 ? 2 : n < 65536 ? 4 : 10); h[0] = 0x81; h[1] = n < 126 ? n : n < 65536 ? 126 : 127; if (h.length === 4) h.writeUInt16BE(n, 2); if (h.length === 10) h.writeBigUInt64BE(BigInt(n), 2); return Buffer.concat([h, b]) }
+  server.on('upgrade', (req, socket) => {
+    if (req.headers.cookie !== key || req.url !== '/api/remote.mux') return socket.destroy()
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + crypto.createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64') + '\r\n\r\n')
+    const ends = new Map()
+    sockets.add(socket)
+    socket.on('error', () => {}).on('close', () => { sockets.delete(socket); for (const end of ends.values()) end?.() })
+    let rest = Buffer.alloc(0)
+    socket.on('data', (d) => {
+      for (rest = Buffer.concat([rest, d]); rest.length >= 6; ) {
+        const short = rest[1] & 127, from = short === 126 ? 4 : 2, n = short === 126 ? rest.readUInt16BE(2) : short
+        if (rest.length < from + 4 + n) return
+        const mask = rest.subarray(from, from + 4), body = Buffer.from(rest.subarray(from + 4, from + 4 + n).map((x, i) => x ^ mask[i % 4])), kind = rest[0] & 15
+        rest = rest.subarray(from + 4 + n)
+        if (kind === 8) return socket.destroy()
+        if (kind !== 1) continue
+        const m = JSON.parse(body), { streamId } = m, tell = (o) => socket.destroyed || socket.write(frame({ ...o, streamId }))
+        calls.push([m.type, m.endpoint])
+        if (m.type === 'cancel') { ends.get(streamId)?.(); ends.delete(streamId) }
+        else ends.set(streamId, streams[m.endpoint]?.(m.payload.args, (value) => tell({ type: 'item', value }), (code) => tell({ type: 'error', error: { code, message: 'no', details: {} } })))
+      }
+    })
+  })
+  return {
+    calls, sockets, token, server,
+    /** Where it is, with the word that signs in. */
+    async open() { return `http://127.0.0.1:${await require('../../app/ports.cjs').listen(server)}/?token=${token}` },
+    close() { for (const s of sockets) s.destroy(); server.closeAllConnections(); server.close() },
+  }
+}
+/** Chats that live: whoever listens to one hears what is said in it, letter by letter, as from the engine. */
+class Chats {
+  constructor() { Object.assign(this, { all: new Map(), places: [], pinned: [], hears: new Set(), made: 0, reply: null }) }
+  add(id, { title = '', preset = 'read-only', at = Date.now(), pin = false, place } = {}) {
+    const c = { id, title, preset, at, records: [], seq: 0, turn: 0, live: null, run: false, inbox: [] }
+    this.all.set(id, c)
+    if (pin) this.pinned.push(id)
+    this.places.find((p) => p.workspaceId === place)?.sessionIds.push(id)
+    return c
+  }
+  tell(c, frame) { for (const h of this.hears) if (h.id === c.id) h.item(frame) }
+  write(c, type, data, more, time = Date.now()) {
+    const event = { type, seq: ++c.seq, time, data, ...more }
+    c.records.push({ type: 'event', event })
+    this.tell(c, { type: 'event', event })
+  }
+  /** One step of an answer. parts: words, or a step as [name, arguments, result, failed, question]. pace: how long a word takes. */
+  async step(c, parts, pace = 0, time) {
+    const n = ++c.step, attemptId = c.id + '.' + c.turn + '.' + n, at = { turn: c.turn, step: n }, send = (frame) => this.tell(c, { type: 'assistant-stream', frame: { attemptId, ...frame } })
+    const live = (c.live = { attemptId, ...at, stream: [] }), chunk = (chunk) => { live.stream.push({ type: 'chunk', chunk }); send({ type: 'chunk', chunk }) }
+    send({ type: 'start', ...at })
+    const content = [], calls = []
+    for (const [index, p] of parts.entries()) {
+      if (typeof p === 'string') {
+        content.push({ type: 'text', text: p })
+        if (!pace) continue
+        chunk({ type: 'block-start', index, blockType: 'text' })
+        content.at(-1).text = ''
+        for (const text of p.split(/(?<=\s)/)) { if (c.stop) break; content.at(-1).text += text; chunk({ type: 'text-delta', index, text }); await wait(pace) }
+      } else if (p.think) {
+        if (pace) { chunk({ type: 'block-start', index, blockType: 'reasoning' }); await wait(p.think) }
+      } else {
+        const id = 'c' + n + '.' + index
+        calls.push([id, ...p])
+        content.push({ type: 'tool-call', id, name: p[0], arguments: JSON.stringify(p[1]) })
+        if (pace) chunk({ type: 'tool-call-delta', index, id, name: p[0], argumentsDelta: JSON.stringify(p[1]) })
+      }
+    }
+    // After a stop the engine keeps the words that were written so far, and no step.
+    const left = content.filter((b) => b.type === 'text' && b.text.trim()), type = c.stop && !left.length ? 'assistant/attempt' : 'assistant/message'
+    this.write(c, type, { ...at, ...(type === 'assistant/message' && { message: { content: c.stop ? left : content } }), ...(c.stop && { interrupted: true }) }, {}, time)
+    c.live = null
+    send({ type: 'end', outcome: { kind: 'committed', eventType: type, seq: c.seq } })
+    if (c.stop) return
+    for (const [callId, name, args, result = 'done', bad, ask] of calls) {
+      this.write(c, 'tool/call', { ...at, callId, name, arguments: JSON.stringify(args) }, {}, time)
+      if (ask) {
+        // The job waits until a check gives the answer, or until a stop.
+        const id = 'y' + ++this.made
+        this.write(c, 'approval/asked', { id, toolName: name, callId, reason: ask })
+        this.write(c, 'approval/decided', { id, outcome: await new Promise((ok) => (c.answer = ok)) })
+        c.answer = null
+      }
+      for (let i = 0; pace && i < 25 && !c.stop; i++) await wait(pace)
+      if (!c.stop) this.write(c, 'tool/result', { ...at, message: { toolCallId: callId, content: [{ type: 'text', text: result }], isError: !!bad } }, {}, time)
+    }
+  }
+  /** A question of the person and what is done about it. m: the message, when it lay in the inbox before. */
+  async turn(id, text, steps = [], { pace = 0, m, time, end = 'completed' } = {}) {
+    const c = this.all.get(id)
+    Object.assign(c, { turn: c.turn + 1, step: 0, run: true, stop: false, at: time || Date.now() })
+    this.write(c, 'turn/start', { turn: c.turn }, {}, time)
+    if (m) {
+      this.write(c, 'agent/inbox/spliced', { target: 'next-turn', start: 0, removedCount: 1, inserted: [] })
+      c.inbox.shift()
+      // The engine may sum up a long chat first. The message has left the inbox then and is in no record yet.
+      if (this.before) { this.write(c, 'compaction/start', { compactionId: 'k', turn: c.turn }); await wait(this.before); this.write(c, 'compaction/end', { compactionId: 'k', turn: c.turn }) }
+    }
+    this.write(c, 'user/message', m || { id: 'm' + ++this.made, content: [{ type: 'text', text }], source: { kind: 'user' } }, { surfaceOp: 'append' }, time)
+    for (const s of steps) if (!c.stop) await this.step(c, s, pace, time)
+    Object.assign(c, { run: false, live: null })
+    this.write(c, 'turn/end', { turn: c.turn, reason: { kind: c.stop ? 'aborted' : end } }, {}, time)
+  }
+  /** Answers what waits, one after the other. After a stop the rest stays there until somebody writes again. */
+  async drive(c) {
+    while (c.inbox.length) {
+      const m = c.inbox[0], text = m.content[0].text
+      await this.turn(c.id, text, this.reply?.(text) || [['You said: ' + text]], { pace: this.pace || 0, m })
+      if (c.stop) return
+    }
+  }
+  /** The same as the engine: its questions and what can be listened to. */
+  get answers() {
+    const get = (r) => { const c = this.all.get(r.sessionId ?? r.address?.sessionId); if (!c) throw Error('no such session'); return c }
+    return {
+      'session/list': () => ({ items: [...this.all.values()].map((c) => ({ sessionId: c.id, updatedAt: c.at, running: c.run, projections: { values: { title: c.title, permissions: { currentValue: c.preset }, sessionListMetadata: { blank: false, lastPromptAt: c.at }, subagent: null } } })) }),
+      'session/create': ({ request }) => ({ sessionId: this.add('new' + ++this.made, { preset: 'full-files', place: request.workspaceId }).id }),
+      'permissionPresets/set': ({ request }) => { const c = get(request); c.preset = request.preset; this.write(c, 'permission/preset', { preset: request.preset }); return {} },
+      'session/prompt': async ({ request }) => {
+        // late: a promise that a check holds back, for an engine that takes its time.
+        await this.late
+        const c = get(request), text = request.content[0].text, m = { id: 'm' + ++this.made, role: 'user', content: request.content, source: { kind: 'user', rpcId: request.requestId } }
+        this.write(c, 'agent/inbox/spliced', { target: 'next-turn', start: c.inbox.length, inserted: [m] })
+        c.inbox.push(m)
+        if (!c.run) void this.drive(c)
+        if (!c.title) setTimeout(() => { c.title = text.slice(0, 40); this.write(c, 'session/title', { title: c.title }) }, 50)
+        return { accepted: true }
+      },
+      'session/updateQueue': ({ request }) => {
+        const c = get(request), start = c.inbox.findIndex((m) => m.id === request.itemId)
+        if (start < 0 || request.action.kind !== 'remove') throw Object.assign(Error('queued item is no longer pending'), { code: 'session/queue-item-not-found' })
+        c.inbox.splice(start, 1)
+        this.write(c, 'agent/inbox/spliced', { target: 'next-turn', start, removedCount: 1, inserted: [], outcome: 'canceled' })
+        return { accepted: true }
+      },
+      'session/cancel': ({ request }) => { const c = get(request); c.stop = true; c.answer?.('cancelled'); return {} },
+      'session/state': ({ request }) => ({ running: get(request).run }),
+      'session/events': ({ request }) => { const c = get(request), before = c.records.filter((r) => r.event.seq < request.beforeSeq); return { records: before.slice(-request.maxMessages), hasMore: before.length > request.maxMessages } },
+    }
+  }
+  get streams() {
+    return {
+      'workspace/follow': (_args, item) => { item({ type: 'baseline', value: { items: this.places, archivedSessionIds: [], pinnedSessionIds: this.pinned } }) },
+      'session/follow': ({ request }, item, fail) => {
+        const c = this.all.get(request.address.sessionId), hears = { id: c?.id, item }
+        if (!c) return void fail('session/not-found')
+        item({ type: 'snapshot', records: c.records.slice(-request.maxMessages), hasMore: c.records.length > request.maxMessages, projections: { values: { title: c.title, permissions: { currentValue: c.preset }, inbox: { 'next-turn': [...c.inbox], 'next-step': [] } } }, ...(c.live && { assistantStream: { activeAttempt: { ...c.live, stream: [...c.live.stream] } } }) })
+        this.hears.add(hears)
+        return () => this.hears.delete(hears)
+      },
+    }
+  }
+}
+module.exports = { engine, Chats, wait, until, OWNER, HOST, ORIGIN, SITE, PHONE, PHONE6, COOKIE, Phone, accounts, visitor, from, Tailscale, status, device }
