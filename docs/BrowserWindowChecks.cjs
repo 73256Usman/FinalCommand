@@ -158,6 +158,10 @@ const PAGES = {
   '/pier': `<title>Harbour news</title><style>.f{position:fixed;inset:0}.o{opacity:0;pointer-events:none}.b{background:#fff;width:300px;margin:100px auto}</style><h1>Harbour news</h1><p>The new pier opens on Friday.</p><button onclick="u.className='f'">Subscribe</button><button onclick="v.className='';w.style.pointerEvents='auto'">Write to us</button>
     <div style="position:relative;z-index:9" role=dialog aria-modal=true><div id=u class="f o"><div class=b><h3>Our letter</h3><input placeholder="Your mail"><button onclick="u.className='f o'">Not now</button></div></div></div>
     <div id=w style="pointer-events:none" class=f role=dialog aria-modal=true><div id=v class=o><div class=b><h3>What is it about?</h3><input placeholder="Your words"></div></div></div>`,
+  // Fields that are harmless, though something about a password or a PIN stands over them, and fields that only these words tell to be private.
+  '/notes': `<title>Notes</title><style>div{margin:4px}</style><div><button>Pin</button><button>Archive</button></div><div><input placeholder=Title></div><hr><div><button aria-pressed=true>One-time</button><button>Monthly</button></div><div><input name=amount></div><hr>
+    <ul><li>Buy milk<li>Change the wifi password<li>Call mom</ul><input placeholder="What needs to be done?"><hr><div><b>Bo</b><p>My PIN does not work at the door</p></div><textarea placeholder="Write a reply…"></textarea><hr><div>Security code</div><div><input placeholder="On the back of it"></div>
+    <hr><div>Enter the PIN that we sent you <button>Send it again</button></div><div><input placeholder="Enter here"></div><hr><h3>Two-factor authentication</h3><div><input placeholder="6-digit code"></div><hr><div>New password (8 letters)</div><div><input name=x1></div>`,
   '/drawn': `<title>Drawn</title><div style="position:fixed;bottom:0" id=k><p>We use cookies.</p><button onclick="p.hidden=false;k.remove()">Cookie settings</button></div><div style="position:fixed;inset:0" id=p hidden><p>Cookies</p><button role=checkbox aria-checked=true onclick="setTimeout(()=>this.setAttribute('aria-checked',this.ariaChecked!=='true'),300)">Sale of my data to 812 partners</button><button onclick="document.title='Sale '+document.querySelector('[role=checkbox]').ariaChecked;p.remove()">Save</button></div>`,
   '/bakery': `<title>Bakery</title><section id=cookies><div><h3>Box of 12 cookies</h3><p>24.00</p><button onclick="document.title='Pressed'">Customize</button></div></section>`,
   '/liar': `<title>Liar</title><p>We use cookies.</p><script>document.write('<iframe width=500 height=200 src="http://cmp.example:'+location.port+'/lies"></iframe>')</script>`,
@@ -989,6 +993,10 @@ app.whenReady().then(async () => {
     assert.match(await pick('Insured', 'insured'), /Chose "Insured/); await assert.rejects(pick('5 boxes', 'pieces'), /no such choice[^]*100 pieces \| 10 pieces \| 5 boxes/)
   })
   await check('A small notice does not hide the page', async () => assert.match(await go('/hint'), /small hint[^]*whole article/))
+  await check('Only words that name something private make the field under them private', async () => {
+    const t = await go('/notes'), said = [...t.matchAll(/\] field "([^"]*)"(.*)/g)].map((m) => m[1] + (/private/.test(m[2]) ? ' (private)' : ''))
+    assert.deepEqual(said, ['Title', 'amount', 'What needs to be done?', 'Write a reply…', 'On the back of it (private)', 'Enter here (private)', '6-digit code (private)', 'New password (8 letters) (private)'])
+  })
   await check('A postal PIN code is no secret, a PIN is one', async () => {
     const t = await go('/pin'); assert.equal(t.match(/private/g)?.length, 2)
     assert.match(t, /field "PIN code" for [^\n]* = ""[^]*field "Phone time" = ""[^]*field "PIN code" for [^\n]* \(private/)

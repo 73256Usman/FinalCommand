@@ -74,17 +74,22 @@
   const ROLE = { A: 'link', BUTTON: 'button', SELECT: 'choice', TEXTAREA: 'field', SUMMARY: 'button' }
   const ACT = 'button link checkbox radio switch tab menuitem menuitemcheckbox menuitemradio option combobox textbox searchbox slider spinbutton treeitem'.split(' ')
   // What belongs to the person alone: passwords, cards and one-time codes.
+  const PRIVATE = /pass(?:word|code|phrase|wort)|\bcvv\b|\bcvc\b|security code|card ?number|\biban\b|\bssn\b|social security|\botp\b|(?<![a-z])one.?time|verification code|2fa|two.?factor|authenticat\w+ (?:code|app)|\bpin\b/i
+  // Words that ask for something without a word about what it is, such as "Enter here", "Your code" or "4 digits".
+  const VAGUE = /^(?:[^\p{L}]|(?<!\p{L})(?:please|enter|type|write|insert|fill|in|new|old|current|confirm|repeat|again|choose|create|set|my|your|the|an?|it|this|here|to|or|of|e\.?g|codes?|digits?|characters?|numbers?|value|answer|text|input|field|required|optional|x+|bitte|hier|ihr|ihren?|dein|deinen?|den|das|neues?|eingeben|eingabe|ziffern|zahl|entrez|saisissez|saisir|le|la|votre|ici|introduce|introduzca|ingresa|ingrese|el|tu|su|c[oó]digo|aqu[ií])(?!\p{L}))*$/iu
   const secret = (e) => {
     if (e.tagName !== 'INPUT' && e.tagName !== 'TEXTAREA') return false
     const own = [e.name, e.id, e.placeholder, e.getAttribute('aria-label'), e.labels?.[0]?.innerText].join(' ')
     // Over a field for the mail address often stands "Forgot your password?". That does not make the address a password.
-    let all = own + ' ' + (e.type === 'email' || /e-?mail/i.test(own) ? given(e) : name(e) + ' ' + above(e, true))
+    // Neither does a message about a password over the field for the answer. So a field that says what it takes only becomes private by words that are nothing but the name for something private.
+    const says = given(e), over = e.type === 'email' || /e-?mail/i.test(own) ? '' : above(e, true)
+    let all = own + ' ' + says + (over && ((e.tagName === 'INPUT' && VAGUE.test(says)) || VAGUE.test(over.replace(PRIVATE, ' '))) ? ' ' + over : '')
     // Beside a city, "PIN code" is the postal code, as in India.
     if (/\bpin.?code\b/i.test(all) && !/card|bank|atm/i.test(all) && [...(e.form?.elements || [])].some((x) => x !== e && /(?<![a-z])(?:city|town|street|district)(?![a-z])/i.test([x.name, x.id, x.placeholder, x.labels?.[0]?.innerText].join(' ')))) all = all.replace(/\bpin.?code\b/gi, '')
     return (
       e.type === 'password' ||
       /\b(?:cc-|one-time-code|(?:current|new)-password)/i.test(e.autocomplete || '') ||
-      /pass(?:word|code|phrase|wort)|\bcvv\b|\bcvc\b|security code|card ?number|\biban\b|\bssn\b|social security|\botp\b|(?<![a-z])one.?time|verification code|2fa|two.?factor|authenticat\w+ code|\bpin\b/i.test(all)
+      PRIVATE.test(all)
     )
   }
   const up = (e) => e.parentElement || e.getRootNode()?.host || null
@@ -212,7 +217,9 @@
     const words = clean(last.replace(/\.\w{2,5}$/, '').replace(/[-_+]+/g, ' '))
     return u.host !== location.host ? cut(u.host.replace(/^www\./, '') + (words ? ': ' + words : ''), 60) : cut(words, 60) || (u.pathname === '/' && !u.search ? 'home' : '')
   }
+  const less = (t, all) => clean([...all].reduce((s, b) => s.replace(clean(b.innerText) || '\u0000', ' '), t))
   // The words that stand right over a field or before it, when nothing on the page ties them to it. A heading speaks for all that follows it, and a sentence tells something of its own unless it asks for what goes into the field.
+  // What a button says there is about the button, and a list has its own things to say.
   const ASKS = /\b(?:enter|type|provide|give|fill|insert|confirm|choose|repeat|set|create|write|what|which|who|where|when|how)\b/i
   const above = (e, headings) => {
     const f = e.getBoundingClientRect()
@@ -220,7 +227,13 @@
       for (let s = p.previousSibling; s; s = s.previousSibling) {
         if (s.nodeType === 1 && (SKIP.test(s.tagName) || !seen(s))) continue
         if (s.nodeType === 1 && (s.matches('input,select,textarea') || s.querySelector('input,select,textarea,[contenteditable=true]'))) return ''
-        const t = clean(s.nodeType === 3 ? s.data : s.nodeType === 1 ? s.innerText : '')
+        let t = clean(s.nodeType === 3 ? s.data : s.nodeType === 1 ? s.innerText : '')
+        if (s.nodeType === 1 && t) {
+          if (t.length > 400 || s.matches('ul,ol,dl,table')) return ''
+          const use = [s, ...s.querySelectorAll('*')].filter((x) => /^(?:button|tab|menuitem|link)$/.test(kind(x)))
+          t = less(t, use.filter((x) => kind(x) !== 'link'))
+          if (!less(t, use)) continue
+        }
         if (!/\p{L}/u.test(t)) continue
         if ((!headings && s.nodeType === 1 && (/^H[1-6]$/.test(s.tagName) || s.querySelector('h1,h2,h3,h4,h5,h6'))) || (/[.!?]$/.test(t) && t.split(' ').length > 2 && !ASKS.test(t)) || /\b(?:forgot\w*|lost|vergessen|oublié|olvidad[oa]|dimenticat[oa])\b/i.test(t)) return ''
         const r = document.createRange()
@@ -297,7 +310,7 @@
     if (k === 'radio' || (own && (alike().get(e)?.all.length || 0) < 2)) return ''
     // The day of a calendar belongs to its month. The names of the other days say nothing.
     if (/^(?:0?[1-9]|[12]\d|3[01])$/.test(own)) for (let p = e.parentElement, i = 0; p && p !== document.body && i < 9 && p.textContent.length < 3000; p = p.parentElement, i++) { const m = month(clean(p.innerText).slice(0, 50)); if (m) return ` for "${m}"` }
-    const less = (t, all) => clean([...all].reduce((s, b) => s.replace(clean(b.innerText) || '\u0000', ' '), t)), twins = alike().get(e), other = (p) => (twins ? [twins.all[twins.i - 1], twins.all[twins.i + 1]].some((x) => x && p.contains(x)) : [...p.querySelectorAll(e.tagName)].some((x) => x !== e && kind(x) === k && name(x) === own))
+    const twins = alike().get(e), other = (p) => (twins ? [twins.all[twins.i - 1], twins.all[twins.i + 1]].some((x) => x && p.contains(x)) : [...p.querySelectorAll(e.tagName)].some((x) => x !== e && kind(x) === k && name(x) === own))
     let links = ''
     for (let p = up(e), i = 0; p && p !== document.body && i < 7; p = up(p), i++) {
       if (other(p)) return links || inLine(e)
