@@ -14,7 +14,9 @@
   const nth = (e) => { const p = e.parentNode, all = once().rows; if (!p) return 0; let m = all.get(p); if (!m) { all.set(p, (m = new Map())); let i = 0; for (const x of p.children) m.set(x, i++) } return m.get(e) ?? 0 }
   // Words that stand apart on the screen stay apart in the text, also where the page has nothing between them.
   const rect = (x) => { const r = document.createRange(); r.selectNodeContents(x); const b = r.getBoundingClientRect(); return b.width || x.nodeType !== 1 ? b : x.getBoundingClientRect() }
-  const apart = (e) => { const p = e.previousSibling; if (!p || p.nodeType > 3 || p.nodeType === 2) return false; const a = rect(p), b = rect(e); return a.width > 0 && (b.left - a.right > 2 || a.left - b.right > 2 || b.top > a.bottom - 2 || a.top > b.bottom - 2) }
+  // Words that are only there to be read out loud, such as "Sale price" before "$15", have a box of their own without a size.
+  const aloud = (x) => x.nodeType === 1 && x.offsetWidth < 2 && /absolute|fixed/.test(getComputedStyle(x).position)
+  const apart = (e) => { const p = e.previousSibling; if (!p || p.nodeType > 3 || p.nodeType === 2) return false; if (aloud(p) || aloud(e)) return !/^[).,;:!?%\]]/.test(e.textContent); const a = rect(p), b = rect(e); return a.width > 0 && (b.left - a.right > 2 || a.left - b.right > 2 || b.top > a.bottom - 2 || a.top > b.bottom - 2) }
   // The boxes around a part, without and with their places.
   const way = (e) => { if (!e || e === document.body) return ['', '']; const all = once().ways; let w = all.get(e); if (!w) { const [a, b] = way(up(e)); all.set(e, (w = [`${a}${e.tagName}/`, `${b}${e.tagName}${nth(e)}/`])) } return w }
   // The first or the last words of a part, however long it is.
@@ -271,7 +273,7 @@
     const by = e.getAttribute('aria-labelledby')
     const said = by ? by.split(/\s+/).filter((k) => k !== e.id || !drawn(e)).map((k) => e.getRootNode().getElementById?.(k)?.innerText || '').join(' ') : ''
     const own = (filled(e)
-      ? [[...(e.labels || [])].map(label).join(' '), e.placeholder, e.getAttribute('data-placeholder'), /^(?:submit|button|reset)$/.test(e.type) ? e.value : '']
+      ? [[...new Set([...(e.labels || [])].map(label))].join(' '), e.placeholder, e.getAttribute('data-placeholder'), /^(?:submit|button|reset)$/.test(e.type) ? e.value : '']
       : [e.innerText, e.querySelector('img[alt]:not([alt=""])')?.alt, e.querySelector(e.tagName === 'svg' ? 'title' : 'svg title')?.textContent]).map(clean).find(Boolean) || ''
     // A star or a cross alone says nothing. The note that a person sees over it does.
     return [e.getAttribute('aria-label') || said, /[\p{L}\p{N}]/u.test(own) ? '' : e.title, own, e.title, e.alt].map(clean).find(Boolean) || ''
@@ -469,7 +471,7 @@
     shown = null
     let line = ''
     const end = () => {
-      const t = clean(line)
+      const t = clean(line).replace(/\(crossed out\) (?=[).,;:!?])/g, '(crossed out)')
       if (t) out.push(t)
       line = ''
     }
@@ -523,7 +525,7 @@
       const block = BLOCK.test(n.tagName), parts = soft && !!n.querySelector(PARTS) && within(n).length > 0
       if (block || parts) end()
       else if (line && !/\s$/.test(line) && apart(n)) line += ' '
-      const h = /^H([1-6])$/.exec(n.tagName)
+      const h = /^H([1-6])$/.exec(n.tagName), begun = out.length
       if (h) line += '#'.repeat(+h[1]) + ' '
       if (n.tagName === 'LI') line += '- '
       if (n.tagName === 'IMG' && clean(n.alt)) line += ` (picture: ${cut(clean(n.alt), 120)}) `
@@ -542,6 +544,8 @@
       const kids = n.shadowRoot ? n.shadowRoot.childNodes : n.tagName === 'SLOT' && n.assignedNodes().length ? n.assignedNodes({ flatten: true }) : n.childNodes
       if (n.tagName === 'PRE') { end(); for (const l of n.innerText.split('\n')) out.push(l.trimEnd()) }
       else for (const c of kids) walk(c)
+      // An old price is struck through, which its words alone do not say.
+      if (out.length === begun && /[\p{L}\p{N}]/u.test(line) && getComputedStyle(n).textDecorationLine.includes('line-through') && !/crossed out\) *$/.test(line)) line = line.trimEnd() + ' (crossed out) '
       if (parts) {
         // With other parts in it, the number stands behind the first words of the card itself, and these come before the heart in its corner.
         end()
@@ -569,7 +573,7 @@
       })
     }
     // The words of a box to tick stand in its name already.
-    const twice = (l, i) => /^\[\d+\] (?:checkbox|radio|switch) "([^"]+)"/.exec(out[i - 1] || '')?.[1] === l
+    const twice = (l, i) => /^\[\d+\] (?:checkbox|radio|switch) "([^"]+)"/.exec(out[i - 1] || '')?.[1] === l.replace(' (crossed out)', '')
     return { over: !!over, lines: days(out.filter((l, i) => !twice(l, i) && /[^\s|\-#]/.test(l) && !/^(?:advertisement|advertising|adverti[sz]ing)$/i.test(l))) }
   }
   // Some sites put a cleverer field in place of a plain one as soon as somebody goes to it, as Wikipedia does. For a person that is still the same field, so within a step it takes over the number.

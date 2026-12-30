@@ -38,8 +38,8 @@ const MONEY = /\b(?:pay|buy|purchase|place (?:your )?order|order now|complete (?
 // What the button of a search is called. Enter in a field presses the first button of its form, and that can be another one.
 const SEEK = /^\(?(?:(?:click|press|tap|hit|start|run|submit|begin|enter|site|quick) (?:\w+ ){0,2}?)?(?:search|find|look ?up|suchen?|finden|buscar|rechercher|cerca|zoeken)\b|^\(?(?:go|ok|show|submit|apply|filter)\b/i
 // Parts of an address that count visitors, and the long signs of a visit that only machines read. What names a thing, such as an id, stays: without it an address leads somewhere else.
-const COUNTS = /^(?:utm_\w+|fbclid|gclid|gbraid|wbraid|msclkid|dclid|yclid|mc_[ce]id|igshid?|sca_esv|sxsrf|ei|ved|uact|oq|gs_lp|gs_lcrp|sclient|cvid|_ga|_gl|spm|rlz|iflsig|biw|bih|dpr)$/i
-const VISIT = /^(?:(?:\w+[-_])?(?:csrf|xsrf|access|auth|security|edge|cf_chl\w*)[-_]?(?:token|tk)|(?:php|j|asp)sess(?:ion)?id\w*|sig|signature|o?auth|jwt|nonce|x-\w+-\w+|__\w+|srsltid)$/i
+const COUNTS = /^(?:utm_\w+|fbclid|gclid|gbraid|wbraid|msclkid|dclid|yclid|mc_[ce]id|igshid?|sca_esv|sxsrf|s?ei|js_challenge|ved|uact|oq|gs_lp|gs_lcrp|sclient|cvid|_ga|_gl|spm|rlz|iflsig|biw|bih|dpr)$/i
+const VISIT = /^(?:(?:\w+[-_])?(?:csrf|xsrf|access|auth|security|edge|cf_chl\w*)[-_]?(?:token|tk)|(?:php|j|asp)sess(?:ion)?id\w*|sig|signature|\w*auth|jwt|nonce|solution|jsc_\w+|sgst|x-\w+-\w+|__\w+|srsltid)$/i
 // These belong to a visit as well, but on other sites they name a thing, such as a talk of a conference.
 const PERHAPS = /^(?:\w*session\w*|s?sid|state|expires|policy|credential)$/i
 const SIGN = /^(?:[0-9a-f-]{24,}|[^]*[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[^]*|(?=[^]*[a-z])(?=[^]*[A-Z])(?=[^]*\d)(?:[\w.~=/-]|%(?:2[BF]|3D)){24,})$/

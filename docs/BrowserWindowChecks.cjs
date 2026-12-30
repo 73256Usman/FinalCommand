@@ -154,6 +154,9 @@ const PAGES = {
   // A plain field that the page puts a cleverer one in the place of, as soon as somebody goes to it or scrolls there. And a row that goes away, with a field of the same name in the next one.
   '/shelf': `<title>Shelf</title><div style="height:1500px">Open from ten to six</div><div id=b><form action="/none"><input id=q placeholder="Search the shelf"><button>Search</button></form></div><p id=o></p><script>let d;const s=(ms)=>{if(!d){d=1;setTimeout(()=>{const f=document.activeElement===q;b.innerHTML='<div><form id=f><input id=z placeholder="Search the shelf"><button>Search</button></form></div>';if(f)z.focus();document.getElementById('f').onsubmit=()=>{o.textContent='On the shelf: '+z.value;return false}},ms)}};if(location.search)onscroll=()=>s(0);else q.onfocus=()=>s(300)</script>`,
   '/pantry': `<title>Pantry</title><div id=a><label>Amount <input id=x></label> Rice</div><div><label>Amount <input id=y></label> Beans</div><script>x.onfocus=()=>a.remove()</script>`,
+  // A shop with words that are only read out loud, prices that are struck through, and a field that has the same label twice.
+  '/lampshop': `<title>Lamps</title><style>.r{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0,0,0,0)}.old{text-decoration:line-through}</style><p>Desk lamp <span class=r>Sale price</span>$15<span class=r>Regular price</span><s>$20</s></p><p>4.5<span class=r>out of 5 stars</span> (120<span class=r>reviews</span>)</p>
+    <div><span class=old>$24.99</span><span>$12.49</span></div><p>Was <del>30 euros</del>, now 25 euros.</p><ul><li class=old><input type=checkbox id=a checked><label for=a>Walk the dog</label><li>Milk</ul><label for=q>Find a lamp</label> <label for=q class=r>Find a lamp</label><input id=q>`,
   // Answers that come late and always into the same spot, and a site that has one address for everything, quick or slow.
   '/program': `<title>Program</title><button>Monday</button><button>Tuesday</button><button>Wednesday</button><button>Thursday</button><ul id=l><li>Choose a day</ul><script>onclick=(e)=>{const d=e.target.textContent;if(e.target.tagName==='BUTTON')setTimeout(()=>l.innerHTML='<li>Films of '+d+'<li>Doors at 18:00',700)}</script>`,
   '/office': `<title>Office</title><p id=o>Choose something</p><button>Orders</button><button>Report</button><button>Stock</button><script>onclick=async(e)=>{if(e.target.tagName==='BUTTON')o.textContent=await(await fetch('/inquire?'+e.target.textContent)).text()}</script>`,
@@ -353,6 +356,11 @@ app.whenReady().then(async () => {
     const r = await act({ action: 'type', ref: l, text: 'garden, plums' }); assert.match(r, /^Typed\. The page took it, and the field is empty again\./); assert.equal(r.match(/Remove garden/g).length, 1)
     assert.match(await act({ action: 'type', ref: k, text: '4711' }), /Rake \| 1 pieces/)
     await go('/fruit'); assert.match(await act({ action: 'search', text: 'plums' }), /= "plums"\nHits for plums$/m)
+  })
+  await check('Words that are only read out loud stand apart, and an old price is told from the new one', async () => {
+    const t = await go('/lampshop')
+    for (const l of ['Desk lamp Sale price $15 Regular price $20 (crossed out)', '4.5 out of 5 stars (120 reviews)', '$24.99 (crossed out) $12.49', 'Was 30 euros (crossed out), now 25 euros.', '[1] checkbox "Walk the dog" (on)', '- Milk', '[2] field "Find a lamp" = ""']) assert(t.split('\n').includes(l), `"${l}" is missing in\n${t}`)
+    assert.equal(t.match(/Walk the dog/g).length, 1)
   })
   await check('A field that the page puts in the place of another one keeps the number and gets the words', async () => {
     for (const u of ['/shelf', '/shelf?scroll']) { await go(u); assert.match(await act({ action: 'search', text: 'atlas' }), /field "Search the shelf"[^]*On the shelf: atlas/, u) }
@@ -732,6 +740,9 @@ app.whenReady().then(async () => {
       const u = (n) => `${base}/tab?view=${'y'.repeat(90)}&${k}=${n}-e29b-41d4-a716-446655440000&day=2`, said = async (x) => /^http.*/m.exec(await act({ action: 'open', url: x }))[0], one = await said(u('550e8400')), two = await said(u('6ba7b810'))
       assert.notEqual(one, two); for (const [x, n] of [[one, '550e8400'], [two, '6ba7b810']]) { await said(x); assert.equal(b.current.view.webContents.getURL(), u(n)) }
     }
+    // The signs of a visit that large sites hang on their addresses.
+    const sign = '41c6c8b6c733804741c6c8b6c7338047', full = `${base}/tab?view=ferry&sei=gb00a6DXDt7W18cPyLuliQ0&solution=${sign}&js_challenge=1&jsc_token=${sign}&edgeauth=${sign}`
+    const less = /^http.*/m.exec(await act({ action: 'open', url: full }))[0]; assert.equal(less, `${base}/tab?view=ferry (shortened)`); await act({ action: 'open', url: less }); assert.equal(b.current.view.webContents.getURL(), full)
   })
   await check('A page that never rests holds up nothing', async () => {
     await go('/tab')
