@@ -808,6 +808,7 @@ class Browser {
     const was = open ? '' : await this.run(t, `fcPage.holds(${n})`).catch(() => '')
     const offers = () => this.run(t, `fcPage.offers(${n}, ${JSON.stringify(want)}, ${first}, ${JSON.stringify(was || '')})`).catch(() => ({ all: [] })), at = (k) => this.run(t, `fcPage.at(${k})`)
     let o = await offers(), said = '', typed = false
+    const had = o.all?.length
     if (o.error) return o
     // Some lists drop what is chosen when it is clicked once more.
     if (want && !open && !o.open && o.now?.toLowerCase() === want.toLowerCase()) return { chosen: o.now, all: [], fits: 1, said, same: true }
@@ -847,7 +848,14 @@ class Browser {
         else if (beside?.x) this.poke(t, beside)
         else if (beside?.keys) await this.key(t, 'Escape')
         else await this.run(t, 'fcPage.blur()').catch(() => {})
-      } else await this.key(t, 'Escape')
+      } else {
+        await this.key(t, 'Escape')
+        // Some only close with a second click on their button.
+        let up = o.all.length > had
+        for (let i = 0; i < 6 && up; i++) { await nap(100); up = (await offers()).all.length >= o.all.length }
+        const r = up && (await at(n).catch(() => null))
+        if (r && !r.error && !r.covered && r.kind !== 'field') await this.tap(t, n, r)
+      }
       await this.settled(t, 2000)
       return { all: o.all, fits: o.fits, chosen: o.n ? o.name : '', off: o.off, said, typed, same: !!o.on }
     }
@@ -1868,7 +1876,7 @@ class Browser {
           if (p.covered) throw Error(`${p.said || ''}${p.say} is behind something else: "${p.covered}". Close or answer that first.`)
           if (p.off) throw Error(`"${p.chosen}" is greyed out and cannot be chosen.`)
           if (!p.chosen) throw Error(!p.all?.length ? (p.typed ? `The site suggests nothing for "${short(text, 100)}", so nothing was chosen. Try fewer letters or other words.` : 'The list did not open. Click it, then click the choice.') : (text ? (p.fits > 1 ? 'More than one choice fits, so none was taken. It offers: ' : 'There is no such choice. It offers: ') : `This is a list, and the call did not say what to choose. Use action "choose" again with ref ${n} and text set to one of these: `) + p.all.join(' | '))
-          return args.quiet ? '' : `${p.said || ''}${p.same ? `"${p.chosen}" was chosen already, so nothing changed.` : `Chose "${p.chosen}".`}\n` + (await waits(n)) + (await shown(t))
+          return args.quiet ? '' : `${p.said || ''}${p.same ? `"${p.chosen}" was chosen already, so nothing changed.` : `Chose "${p.chosen}".`}\n` + (await waits(n)) + (await shown(t, { known: !!p.same }))
         }
         if (r.press !== undefined) {
           if (r.press) await this.run(t, `fcPage.press(${r.press})`)
@@ -1876,7 +1884,7 @@ class Browser {
         }
         if (args.quiet) return ''
         await this.settled(t)
-        if (r.press === 0) return `${r.chosen}: it was like that already, nothing changed. To turn a box off, use text "off".\n` + (await waits(n)) + (await shown(t))
+        if (r.press === 0) return `${r.chosen}: it was like that already, nothing changed. To turn a box off, use text "off".\n` + (await waits(n)) + (await shown(t, { known: true }))
         return `Chose "${r.chosen}".${r.now ? ` Chosen now: ${r.now}. To leave one out, choose again and give all the others, with commas between them.` : ''}\n` + (await waits(n)) + (await shown(t))
       }
       if (action === 'press' || action === 'key') {
