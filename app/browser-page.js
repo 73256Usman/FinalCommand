@@ -11,7 +11,7 @@
   const once = () => { if (!look) { look = { kinds: new WeakMap(), names: new WeakMap(), ways: new WeakMap(), rows: new WeakMap() }; queueMicrotask(() => (look = null)) } return look }
   const nth = (e) => { const p = e.parentNode, all = once().rows; if (!p) return 0; let m = all.get(p); if (!m) { all.set(p, (m = new Map())); let i = 0; for (const x of p.children) m.set(x, i++) } return m.get(e) ?? 0 }
   // Words that stand apart on the screen stay apart in the text, also where the page has nothing between them.
-  const rect = (x) => { if (x.nodeType === 1) return x.getBoundingClientRect(); const r = document.createRange(); r.selectNodeContents(x); return r.getBoundingClientRect() }
+  const rect = (x) => { const r = document.createRange(); r.selectNodeContents(x); const b = r.getBoundingClientRect(); return b.width || x.nodeType !== 1 ? b : x.getBoundingClientRect() }
   const apart = (e) => { const p = e.previousSibling; if (!p || p.nodeType > 3 || p.nodeType === 2) return false; const a = rect(p), b = rect(e); return a.width > 0 && (b.left - a.right > 2 || a.left - b.right > 2 || b.top > a.bottom - 2 || a.top > b.bottom - 2) }
   // The boxes around a part, without and with their places.
   const way = (e) => { if (!e || e === document.body) return ['', '']; const all = once().ways; let w = all.get(e); if (!w) { const [a, b] = way(up(e)); all.set(e, (w = [`${a}${e.tagName}/`, `${b}${e.tagName}${nth(e)}/`])) } return w }
@@ -182,6 +182,8 @@
   const tokens = (s) => String(s || '').replace(/([a-z\d])([A-Z])/g, '$1-$2').toLowerCase().replace(/__+/g, ' ').replace(/_/g, '-').split(/[\s.]+/).filter((t) => t && !/[^a-z\d-]/.test(t) && !/^(?:no|non|not|has|is|with|without|hide|hidden|d)-/.test(t)).map((t) => t.replace(/([a-z]{3})\d{1,2}(?=-|$)/g, '$1').replace(/-(?=[a-z]*\d)(?=\d*[a-z])[a-z\d]{5,}$/, '').replace(/-{2,}/g, '-').replace(/^-+|-+$/g, ''))
   const signOf = (t) => {
     const set = SETS.test(t), rest = t.replace(FRONT, '').replace(SETS, '').replace(FRONT, ''), bare = SIGNS.some(([, is]) => { const m = is.exec(rest); return m && !m[1] }) ? rest : rest.replace(LOOKS, '')
+    const to = /(?:^|-)(prev|previous|next)-(month|year|week|day|slide|page|step|image|photo|item)s?$/.exec(rest)
+    if (to) return `${to[1] === 'next' ? 'next' : 'previous'} ${to[2]}`
     for (const [word, is] of SIGNS) { const m = is.exec(bare); if (m && (!m[1] || (!set && !TINY.test(m[2])))) return word }
     return ''
   }
@@ -284,6 +286,15 @@
   const YEAR = /(?<!\d)20\d\d(?!\d)/, OF_MONTH = /(?<![\d:.$€£])(0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th|\.)?(?![\d:])/
   // In "you may choose 5" stands no month.
   const month = (s) => { const m = MONTH.exec(s); return m && m[0] !== 'may' ? [m[0], YEAR.exec(s)?.[0]].filter(Boolean).join(' ') : '' }
+  // The month that a part of the page begins with. What stands on a button there is mostly another month, the one to which it leads.
+  const titled = (p) => {
+    const all = (once().months ||= new Map())
+    let m = all.get(p), t = ''
+    if (m !== undefined) return m
+    for (let w = document.createTreeWalker(p, 4), n; t.length < 60 && (n = w.nextNode()); ) if (/\S/.test(n.data) && !n.parentElement.closest('button,a,select,script,style,[role=button]') && seen(n.parentElement)) t += ' ' + clean(n.data)
+    all.set(p, (m = month(t.slice(0, 50)) || month(clean(p.innerText).slice(0, 50))))
+    return m
+  }
   // Many buttons can carry the same word. Then the row it stands in tells which one it is.
   const alike = () => {
     const l = once()
@@ -309,7 +320,7 @@
     const own = name(e)
     if (k === 'radio' || (own && (alike().get(e)?.all.length || 0) < 2)) return ''
     // The day of a calendar belongs to its month. The names of the other days say nothing.
-    if (/^(?:0?[1-9]|[12]\d|3[01])$/.test(own)) for (let p = e.parentElement, i = 0; p && p !== document.body && i < 9 && p.textContent.length < 3000; p = p.parentElement, i++) { const m = month(clean(p.innerText).slice(0, 50)); if (m) return ` for "${m}"` }
+    if (/^(?:0?[1-9]|[12]\d|3[01])$/.test(own)) for (let p = e.parentElement, i = 0; p && p !== document.body && i < 9 && p.textContent.length < 3000; p = p.parentElement, i++) { const m = titled(p); if (m) return ` for "${m}"` }
     const twins = alike().get(e), other = (p) => (twins ? [twins.all[twins.i - 1], twins.all[twins.i + 1]].some((x) => x && p.contains(x)) : [...p.querySelectorAll(e.tagName)].some((x) => x !== e && kind(x) === k && name(x) === own))
     let links = ''
     for (let p = up(e), i = 0; p && p !== document.body && i < 7; p = up(p), i++) {
@@ -404,33 +415,50 @@
       if (!d || (!of && s !== d)) return null
       const week = /(?<!\p{L})(?:mon|tue|wed|thu|fri|sat|sun)(?=\p{L}*day|[^\p{L}]|$)/iu.exec(rest)?.[0] || '', more = clean(rest.replace(OF_MONTH, ' ').replace(/(?<!\p{L})(?:mon|tue|wed|thu|fri|sat|sun)\p{L}*/iu, ' ').replace(/[\s,]+/g, ' '))
       if (more.length > 28) return null
-      return { n: m[1], d: +d, of, say: (week ? week + ' ' : '') + +d + (more ? ` (${more})` : ''), off: /greyed out/.test(m[4]), state: m[4].replace(' (off)', '') }
+      return { n: m[1], d: +d, of, own: !!month(s), say: (week ? week + ' ' : '') + +d + (more ? ` (${more})` : ''), off: /greyed out/.test(m[4]), state: m[4].replace(' (off)', '') }
     }
     // A month and nothing else. It stands right above its days, or the arrows and the names of the week days are in between.
-    const alone = (l) => { const s = String(l || '').replace(/^\[\d+\] \w+ "([^"]*)".*$/, '$1'); return s.length < 40 && !/[\p{L}\p{N}]/u.test(s.replace(MONTH, '').replace(YEAR, '')) ? month(s) : '' }
+    const bare = (s) => s.length < 40 && !/[\p{L}\p{N}]/u.test(s.replace(MONTH, '').replace(YEAR, '')), alone = (l) => (bare(l || '') ? month(l || '') : '')
+    // A row between the days and what stands above them: the months in it, or only a year. plain: not on something that leads to another month.
+    const NAMED = new RegExp(`(?:${MONTH.source})(?:[\\s,]+20\\d\\d(?!\\d))?`, 'giu'), LEADS = new RegExp(`(?:${NAMED.source}|\\(?(?:go to |show )?(?:the )?(?:prev(?:ious)?|next|back|today)(?: (?:month|year|week))?\\)?)\\[\\d+\\]`, 'giu')
+    const title = (l) => {
+      const p = /^\[\d+\] (\w+) "([^"]*)"(?: for "[^"]*")?(?: = "([^"]*)")?/.exec(l), set = p && /^(?:choice|field)$/.test(p[1])
+      const all = p ? (set ? p[3] || '' : p[2]) : l, free = p ? all : all.replace(LEADS, ' '), s = month(free) ? free : all.replace(/\[\d+\]/g, ' ')
+      if (s.length > 80 || /[\p{L}\p{N}]/u.test(s.replace(NAMED, ' ').replace(YEAR, ' '))) return null
+      const m = [...s.matchAll(NAMED)].map((x) => month(x[0])).filter(Boolean), y = YEAR.exec(s)?.[0]
+      return m.length || y ? { m, y, plain: set || !p } : null
+    }
     const between = (l) => /^\[\d+\] (?:button|link) "\(?(?:go to |show )?(?:the )?(?:prev|next|back|today|[‹›«»<>←→])[^"]{0,40}"/i.test(l) || (l.length < 90 && !/[\p{L}\p{N}]/u.test(l.replace(/(?<!\p{L})(?:(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?|mo|tu|we|th|fr|sa|su|[mtwfs])(?!\p{L})/giu, '')))
     const out = []
     for (let i = 0; i < rows.length; i++) {
       const run = []
       for (let j = i, d; j < rows.length && (d = day(rows[j])); j++) run.push(d)
-      let near = '', b = 1
-      if (run.length > 1) for (; b < 12 && b <= out.length && !(near = alone(out.at(-b))) && between(out.at(-b)); ) b++
-      if (run.length < (near ? 2 : 10)) { out.push(rows[i]); continue }
+      let found = [], year = ''
+      if (run.length > 1) for (let b = 1; b < 12 && b <= out.length; b++) { const t = title(out.at(-b)); if (t?.m.length) found.push(...t.m.reverse().map((m) => ({ m, plain: t.plain }))); else if (t) year ||= t.y; else if (!between(out.at(-b))) break }
+      // An arrow can carry the name of the month to which it leads. A plain line goes before that.
+      if (found.some((x) => x.plain)) found = found.filter((x) => x.plain)
       // Where two months lie side by side, their names can both stand before the days of the first one.
-      const names = []
-      for (let c = b; near && c < b + 4 && c <= out.length; c++) { const m = alone(out.at(-c)); if (!m) break; names.unshift(m) }
+      const names = found.slice(0, 4).reverse().map((x) => x.m + (year && !YEAR.test(x.m) ? ' ' + year : '')), near = names.at(-1) || ''
+      if (run.length < (near ? 2 : run.every((x) => x.own) ? 4 : 10)) { out.push(rows[i]); continue }
       i += run.length - 1
-      if (near && b === 1 && !/^\[/.test(out.at(-1)) && near === (run[0].of || near)) out.pop()
       const parts = []
       // A new month begins with its name, or where the days begin again.
       while (run.length) { const k = run.findIndex((x, j) => j && (x.of !== run[0].of || (!x.of && x.d < run[j - 1].d))); parts.push(run.splice(0, k < 0 ? run.length : k)) }
-      // The last days of the month before and the first ones of the next month often stand there as well.
-      const main = parts.reduce((m, p, j) => (p.length > parts[m].length ? j : m), 0)
-      parts.forEach((part, j) => {
+      // The last days of the month before and the first ones of the next month often stand there as well. The long rows are the months themselves.
+      const main = names.length > 1 && names.length === parts.length ? parts.map((_, j) => j) : names.length > 1 ? parts.map((_, j) => j).filter((j) => parts[j].length > 19) : near ? [parts.reduce((m, p, j) => (p.length > parts[m].length ? j : m), 0)] : []
+      const sure = main.length === names.length && !!near, called = (j) => {
+        if (!sure) return 'Numbers'
+        const at = main.indexOf(j), next = main.findIndex((k) => k > j)
+        return at >= 0 ? names[at] : next >= 0 && (parts[j][0].d > 15 || next === 0) ? 'Before ' + names[next] : 'After ' + names[next < 0 ? names.length - 1 : next - 1]
+      }
+      const made = parts.map((part, j) => {
         const free = part.filter((x) => !x.off), no = part.filter((x) => x.off).map((x) => x.d)
         const shut = no.reduce((l, d) => { const a = l.at(-1); if (a && d === a[1] + 1) a[1] = d; else l.push([d, d]); return l }, []).map(([a, b]) => (a === b ? a : b === a + 1 ? `${a} ${b}` : `${a} to ${b}`)).join(', ')
-        out.push(`${part[0].of || (names.length > 1 && names.length === parts.length ? names[j] : near ? (j < main ? 'Before ' : j > main ? 'After ' : '') + near : 'Numbers')}: ${free.map((x) => `${x.say}[${x.n}]${x.state}`).join(' ')}${shut ? `${free.length ? ' ' : ''}(greyed out: ${shut})` : ''}`)
+        return `${part[0].of || called(j)}: ${free.map((x) => `${x.say}[${x.n}]${x.state}`).join(' ')}${shut ? `${free.length ? ' ' : ''}(greyed out: ${shut})` : ''}`
       })
+      // The names right above are said in the lines themselves now.
+      for (let t; !/^\[/.test(out.at(-1) || '[') && (t = title(out.at(-1)))?.m.length && t.m.every((m) => made.some((l) => l.startsWith(m))); ) out.pop()
+      out.push(...made)
     }
     return out
   }
@@ -477,7 +505,8 @@
       // Its words stay text like any other, with the number behind them, so that a list of such boxes can still be read and added up.
       // The same goes for a link or a button that holds more words than a name can have.
       const k = kind(n), words = k && clean(n.innerText), from = out.length
-      const soft = words && ((k === 'button' && !n.matches('button,summary,input,[onclick],[tabindex]:not([tabindex="-1"])') && !ACT.includes(n.getAttribute('role'))) || (words.length > 110 && /^(?:button|link|option|menuitem|tab)$/.test(k)))
+      // Where the page has a longer name for it than what stands there, as for the days of a calendar, that name is worth more.
+      const soft = words && !(clean(n.getAttribute('aria-label')).length > words.length) && ((k === 'button' && !n.matches('button,summary,input,[onclick],[tabindex]:not([tabindex="-1"])') && !ACT.includes(n.getAttribute('role'))) || (words.length > 110 && /^(?:button|link|option|menuitem|tab)$/.test(k)))
       if (k && !soft) {
         // Many links in a row stay on one line. Everything else gets its own.
         if (k === 'link' && line.length < 400) line += ` ${name(n) || leads(n) || (n.querySelector('img,svg') ? '(picture)' : '(link)')}[${id(n)}]${/ \([^()]*\)$/.exec(state(n))?.[0] || ''} `

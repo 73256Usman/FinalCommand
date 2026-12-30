@@ -981,7 +981,8 @@ class Browser {
     const all = lines.join('\n')
     // "More" beside every row, or one that has opened a menu, turns no page.
     const own = /\] button "more"(?: for "| \(open\))/i.test(all) || all.match(/\] button "more"/gi)?.length > 1
-    const m = new RegExp(String.raw`\[(\d+)\] button "((?:go to )?(?:next|more${own ? '(?!")' : ''}|load more|show more|see more|weiter|suivant|siguiente)\b[^"]{0,30}|[›»>]+)"(?! \(greyed out\))`, 'i').exec(all) || /((?:Next|Load more|Show more|More results)(?: page)?|[›»])\s?\[(\d+)\](?! \(greyed out\))/.exec(all)
+    // The next month or the next picture is no further page of a list.
+    const m = new RegExp(String.raw`\[(\d+)\] button "((?:go to )?(?:next(?! (?:month|week|year|day|slide|photo|image|picture|song|track|video|question|lesson)\b)|more${own ? '(?!")' : ''}|load more|show more|see more|weiter|suivant|siguiente)\b[^"]{0,30}|[›»>]+)"(?! \(greyed out\))`, 'i').exec(all) || /((?:Next|Load more|Show more|More results)(?: page)?|[›»])\s?\[(\d+)\](?! \(greyed out\))/.exec(all)
     return m && (/^\d+$/.test(m[1]) ? { ref: +m[1], name: m[2], button: true } : { ref: +m[2], name: m[1] })
   }
   // Counting by eye goes wrong. Words of the request that stand in several lines are counted here.

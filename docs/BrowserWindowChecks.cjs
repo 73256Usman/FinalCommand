@@ -162,6 +162,11 @@ const PAGES = {
   '/notes': `<title>Notes</title><style>div{margin:4px}</style><div><button>Pin</button><button>Archive</button></div><div><input placeholder=Title></div><hr><div><button aria-pressed=true>One-time</button><button>Monthly</button></div><div><input name=amount></div><hr>
     <ul><li>Buy milk<li>Change the wifi password<li>Call mom</ul><input placeholder="What needs to be done?"><hr><div><b>Bo</b><p>My PIN does not work at the door</p></div><textarea placeholder="Write a reply…"></textarea><hr><div>Security code</div><div><input placeholder="On the back of it"></div>
     <hr><div>Enter the PIN that we sent you <button>Send it again</button></div><div><input placeholder="Enter here"></div><hr><h3>Two-factor authentication</h3><div><input placeholder="6-digit code"></div><hr><div>New password (8 letters)</div><div><input name=x1></div>`,
+  // Calendars: the arrows carry the names of other months, two months have their names in front of both, and each day is a plain box with its whole date as its name.
+  '/seats': `<title>Seats</title><style>.t{display:flex}.g{display:grid;width:210px;grid-template-columns:repeat(7,30px)}</style><div class=t><button>February</button><h2>March 2027</h2><button aria-label="April 2027">›</button></div><div class=g>${[...Array(31).keys(), 0, 1].map((i) => `<button>${i + 1}</button>`).join('')}</div>
+    <hr><p>Two months</p><div class=t><b>May 2027</b><b style="margin-left:150px">June 2027</b></div><div class=t><div class=g>${[...Array(31).keys()].map((i) => `<button>${i + 1}</button>`).join('')}</div><div class=g>${[29, 30, ...Array(30).keys()].map((i) => `<button>${i + 1}</button>`).join('')}</div></div>`,
+  '/pickup': `<title>Pick up</title><style>i{font-style:normal;display:inline-block;width:30px;text-align:center}.y,.p-prev-month{cursor:pointer}</style><span class=p-prev-month><svg width=9 height=9><path d="M5 8l7 7"/></svg></span> <b>July </b><input aria-label=Year type=number value=2027>
+    <div style="width:210px">${[...Array(31).keys()].map((i) => `<i class=${i < 3 ? 'n' : 'y'} aria-label="July ${i + 1}, 2027">${i + 1}</i>`).join('')}</div>`,
   '/drawn': `<title>Drawn</title><div style="position:fixed;bottom:0" id=k><p>We use cookies.</p><button onclick="p.hidden=false;k.remove()">Cookie settings</button></div><div style="position:fixed;inset:0" id=p hidden><p>Cookies</p><button role=checkbox aria-checked=true onclick="setTimeout(()=>this.setAttribute('aria-checked',this.ariaChecked!=='true'),300)">Sale of my data to 812 partners</button><button onclick="document.title='Sale '+document.querySelector('[role=checkbox]').ariaChecked;p.remove()">Save</button></div>`,
   '/bakery': `<title>Bakery</title><section id=cookies><div><h3>Box of 12 cookies</h3><p>24.00</p><button onclick="document.title='Pressed'">Customize</button></div></section>`,
   '/liar': `<title>Liar</title><p>We use cookies.</p><script>document.write('<iframe width=500 height=200 src="http://cmp.example:'+location.port+'/lies"></iframe>')</script>`,
@@ -713,6 +718,12 @@ app.whenReady().then(async () => {
   })
   await check('The cookie settings of a page are opened once', async () => {
     const t = await go('/policy'); assert.match(t, /cookie question with "Save preferences"/); assert.match(await act({ action: 'click', ref: ref(t, 'Mail me the policy') }), /Mail sent/); assert.match(await act({ action: 'read' }), /Opened 1 times/)
+  })
+  await check('The days of a calendar stand under their own month', async () => {
+    const t = await go('/seats'); assert.match(t, /\nMarch 2027: 1\[\d+\] [^\n]* 31\[\d+\]\nAfter March 2027: 1\[\d+\] 2\[\d+\]\n/); assert.match(t, /Two months\nMay 2027: 1\[\d+\] [^\n]* 31\[\d+\]\nBefore June 2027: 30\[\d+\] 31\[\d+\]\nJune 2027: 1\[\d+\] [^\n]* 30\[\d+\]$/)
+    // The arrow to the next month is no sign that a list goes on.
+    assert.doesNotMatch(t, /The list goes on/)
+    assert.match(await go('/pickup'), /button "\(previous month\)"\nJuly\n[^\n]*\n1 2 3\nJuly 2027: 4\[\d+\] [^\n]* 31\[\d+\]$/)
   })
   await check('Two months side by side keep their days', async () => {
     const t = await go('/stay'), april = /April 2027: (.*)/.exec(t)[1]; assert.match(t, /March 2027: 1\[\d+\] 2\[/)
