@@ -249,12 +249,17 @@ const aloud = (text) => String(text)
   .replace(/(?<=\w)\.(?=(?:com|org|net|gov|edu|io|dev|ai|py|js|cjs|mjs|ts|tsx|jsx|css|html?|json|xml|yml|yaml|toml|ini|txt|md|csv|pdf|docx?|xlsx?|pptx?|png|jpe?g|gif|svg|webp|mp[34]|wav|zip|exe|dll|bat|ps1|sh|log|db|sql|java|cpp|cs|go|rs|rb|php)\b)/g, ' dot ')
   .replace(/ ?& ?/g, ' and ').replace(/(?<=\d) ?[\u00d7x] ?(?=\d)/g, ' by ').replace(/(?<=\d) ?\+ ?(?=\d)/g, ' plus ').replace(/ = /g, ' is ')
   .replace(/\band\/or\b/gi, 'or').replace(/(?<=\p{L})[\\/](?=\p{L})/gu, ' or ').replace(/(\d) ?[\u2013-] ?(?=\d+ (?:percent|degrees|dollars|euros|pounds|\w+bytes))/g, '$1 to ')
+// The light voice read "9-1-1", "112" and "1-800-222-1222" wrongly. A number to call is written out digit by digit, so it is right in every voice.
+const DIGIT = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'], single = (n) => n.split(/\D+/).filter(Boolean).map((part) => [...part].map((d) => DIGIT[d]).join(' '))
+const PHONE = /(?<![\w.,$\u20ac\u00a3-]|\d )(?:(?:\+?1[ .-]?)?\(?\d{3}\)?[ .-]?\d{3}[ .-]\d{4}|\+\d{1,3}(?:[ -]\d{2,5}){2,4}|0\d{2,4}[ -]\d{3,4}(?:[ -]\d{3,4})?)(?![\w-]|[.,]\d)/g
+const HELP = /(?<![\w.,$\u20ac\u00a3-]|\d )(?:9-1-1|911|999|112|111|000|988)(?![\w-]|[.,:]\d| (?:\d|percent|people|times|dollars|euros|pounds|degrees)\b)/g, CALLS = /\b(?:call|dial|ring|phone|emergency)/i
+const callable = (text) => text.replace(PHONE, (n) => (n[0] === '+' ? 'plus ' : '') + single(n).join(', ')).split(/(?<=[.!?\n])(?=\s)/).map((s) => (CALLS.test(s) ? s.replace(HELP, (n) => single(n).join(' ')) : s)).join('')
 // Sentences that are spoken in one breath sound like one person. Each made by itself begins at another height, and that sounds
 // like a machine. So a piece for the natural voice holds as many as it can carry. Its memory ends after about 29 seconds of speech, and
 // a digit takes as long to say as four letters.
 const LONG = 300, size = (t) => t.length + 3 * (t.match(/\d/g) || []).length
 function pieces(text, most = 0) {
-  const all = sentences(aloud(text)).flatMap((s) => {
+  const all = sentences(callable(aloud(text))).flatMap((s) => {
     const out = []
     while (s.length > 220) { const near = Math.max(s.lastIndexOf(', ', 220), s.lastIndexOf('; ', 220)), at = near > 60 ? near + 1 : Math.max(60, s.lastIndexOf(' ', 220)); out.push(s.slice(0, at)); s = s.slice(at).trim() }
     return s ? [...out, s] : out
