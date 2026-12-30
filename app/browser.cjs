@@ -10,7 +10,13 @@ const WIDE = `(() => { const w = document.documentElement.clientWidth, inBox = (
 const fs = require('node:fs'), path = require('node:path')
 // Adverts and counters. Nothing that the person wants comes from there, so no step waits for them and their frames are left out of the text.
 const ADS = /^https?:\/\/(?:[\w-]+\.)*(?:doubleclick\.net|googlesyndication\.com|googleadservices\.com|google-analytics\.com|googletag(?:manager|services)\.com|adservice\.google\.\w+|amazon-adsystem\.com|adnxs\.com|criteo\.(?:com|net)|taboola\.com|outbrain\.com|pubmatic\.com|rubiconproject\.com|openx\.net|casalemedia\.com|indexww\.com|adsrvr\.org|smartadserver\.com|sharethrough\.com|teads\.tv|33across\.com|media\.net|moatads\.com|adsafeprotected\.com|doubleverify\.com|scorecardresearch\.com|quantserve\.com|chartbeat\.(?:com|net)|hotjar\.com|clarity\.ms|bat\.bing\.com|ads-twitter\.com|adform\.net|bidswitch\.net|3lift\.com|gumgum\.com|connatix\.com|primis\.tech|nitropay\.com|segment\.(?:com|io)|mixpanel\.com|amplitude\.com|nr-data\.net|sentry\.io)(?:[:/]|$)|^https?:\/\/(?:ads?\d*|adserv\w*|pixel|telemetry|metrics|analytics)\./i
-const SCRIPT = `globalThis.fcAds ??= ${ADS};\n` + fs.readFileSync(path.join(__dirname, 'browser-page.js'), 'utf8')
+// The buttons of a question about cookies: what turns it down, what opens its settings, and what saves them.
+const COOKIE = {
+  no: /^(?:(?:use |allow |accept )?(?:only )?(?:strictly )?(?:necessary|essential|required)(?: cookies)?(?: only)?|(?:reject|decline|refuse|deny)(?: all| optional| non-essential| cookies| all cookies)?|continue without (?:accepting|agreeing)|(?:alle )?ablehnen|nur notwendige(?: cookies)?|tout refuser|rechazar(?: todo)?)$/i,
+  more: /^(?:(?:manage|customi[sz]e|change|edit|adjust|choose|set|view|show|open|review)(?: (?:my|your|all|the|cookies?|privacy|consent))*(?: (?:options?|settings?|preferences?|choices?|purposes?))?|(?:cookies?|privacy|consent|more) (?:options?|settings?|preferences?|choices?)|preferences|settings|options|let me choose|(?:cookie-)?einstellungen(?: (?:verwalten|anpassen|ändern))?|gérer (?:les |mes )?(?:cookies|options|préférences|choix)|personnaliser|configurar(?: cookies)?|gestionar (?:las )?(?:opciones|cookies)|personalizar)$/i,
+  save: /^(?:(?:save|confirm|submit|apply)(?: (?:and|&) (?:exit|close|continue))?(?: (?:my|your|these|the|current|cookie|privacy))*(?: (?:choices?|settings?|preferences?|selection|options?))?(?: (?:and|&) (?:exit|close|continue))?|allow (?:my |the )?(?:current )?selection|auswahl (?:bestätigen|speichern|erlauben)|(?:einstellungen |auswahl )?speichern(?: (?:und|&) schließen)?|enregistrer(?: (?:mes|les|et) .{0,24})?|confirmer(?: mes choix)?|guardar(?: .{0,24})?|confirmar(?: .{0,24})?)$/i,
+}
+const SCRIPT = `globalThis.fcAds ??= ${ADS};globalThis.fcCookie ??= {${Object.entries(COOKIE).map(([k, v]) => k + ':' + v)}};\n` + fs.readFileSync(path.join(__dirname, 'browser-page.js'), 'utf8')
 // Runs in the page's own world, the only one that sees on which boxes its scripts have hung a click: as a plain handler, or in the way
 // of React, Vue, Svelte, Solid, Preact, Angular and jQuery. Each such box is pointed out with an event whose name nobody else knows.
 const ACTS = (name) => `(() => {
@@ -29,6 +35,8 @@ const WORLD = 1207, ROOM = 7000, HOME = 'about:blank'
 // A click on one of these does something that cannot be taken back.
 const FINAL = /\b(?:send|submit|post|publish|delete|remove|erase|confirm|sign ?up|register|create account|accept|agree|authori[sz]e|allow|grant|transfer|book|reserve|apply now|unsubscribe|cancel (?:plan|subscription|order))\b/i
 const MONEY = /\b(?:pay|buy|purchase|place (?:your )?order|order now|complete (?:order|purchase)|checkout and pay|donate|subscribe now|start (?:paid )?(?:plan|subscription)|send money|(?:submit|confirm|complete|make|send) (?:my |your |the |a )?(?:order|payment)|(?:be)?zahlen|zahlungspflichtig|kostenpflichtig|kaufen|acheter|payer|passer (?:la |ma )?commande|comprar|pagar)\b/i
+// What the button of a search is called. Enter in a field presses the first button of its form, and that can be another one.
+const SEEK = /^\(?(?:search|find|look ?up|go|ok|show|submit|apply|filter|suchen?|finden|buscar|rechercher|cerca|zoeken)\b/i
 // Parts of an address that count visitors, and long signs that only machines read.
 const COUNTS = /^(?:utm_\w+|fbclid|gclid|gbraid|wbraid|msclkid|dclid|yclid|mc_[ce]id|igshid?|sca_esv|sxsrf|ei|ved|uact|oq|gs_lp|gs_lcrp|sclient|cvid|_ga|_gl|spm|rlz|iflsig|biw|bih|dpr)$/i
 const SIGN = /^(?:[0-9a-f-]{24,}|[^]*[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[^]*|(?=[^]*[a-z])(?=[^]*[A-Z])(?=[^]*\d)(?:[\w.~=/-]|%(?:2[BF]|3D)){24,})$/
@@ -83,6 +91,12 @@ function answered(s) {
   }
   return found.size === 1 ? [...found][0] : found.size ? '' : quoted(free)
 }
+const squash = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+// Whether these words are in what a page sends, in whatever way it writes them.
+function carries(d, words) {
+  const sent = Buffer.concat((d.uploadData || []).map((x) => x.bytes || Buffer.alloc(0))).subarray(0, 100000).toString('utf8')
+  try { return squash(decodeURIComponent(sent.replace(/\+/g, ' '))).includes(words) } catch { return squash(sent).includes(words) }
+}
 class Browser {
   // own(): addresses of FinalCommand itself, which no page and no model may open.
   constructor({ View, partition, changed = () => {}, own = () => [], downloads, askDownload = async () => true, note = () => {}, serve }) {
@@ -93,7 +107,6 @@ class Browser {
     this.count = 0
     this.files = []
     this.allowed = new Map()
-    this.sign = 'fc' + require('node:crypto').randomUUID().replaceAll('-', '')
   }
   tab(id) {
     return this.tabs.find((t) => t.id === id) || null
@@ -123,7 +136,7 @@ class Browser {
     session.webRequest.onBeforeRequest((d, done) => {
       const t = writes(d) && from(d)
       if (d.resourceType === 'xhr' && !ADS.test(d.url)) from(d)?.asks.set(d.id, Date.now())
-      if (own(d)) t.wrote = (t.wrote || 0) + 1
+      if (own(d)) { t.wrote = (t.wrote || 0) + 1; if (t.words && !t.carried) t.carried = carries(d, t.words) }
       // While a page is tried out, nothing that it wants to send or delete leaves it.
       if (t?.held) { t.held.push(`${d.method} ${short(d.url, 160)}`); return done({ cancel: true }) }
       done({ cancel: /^(?:https?|wss?):/i.test(d.url) ? this.blocked(d.url.replace(/^ws/i, 'http')) : /^file:/i.test(d.url) })
@@ -144,10 +157,11 @@ class Browser {
   }
   open(url = HOME, { show = true } = {}) {
     const view = new this.View({
-      webPreferences: { partition: this.place(), sandbox: true, backgroundThrottling: false, contextIsolation: true, nodeIntegration: false, spellcheck: true, devTools: false, plugins: true },
+      // The model opens pages while the person writes in the chat. No page takes the keys away from there.
+      webPreferences: { partition: this.place(), sandbox: true, backgroundThrottling: false, contextIsolation: true, nodeIntegration: false, spellcheck: true, devTools: false, plugins: true, focusOnNavigation: false },
     })
     view.setBackgroundColor('#161617')
-    const wc = view.webContents, t = { id: ++this.count, view, title: 'New tab', url: '', loading: false, error: '', trouble: [], lines: [], asks: new Map(), open: new Set(), ready: 0, step: 0 }
+    const wc = view.webContents, t = { id: ++this.count, view, title: 'New tab', url: '', loading: false, error: '', trouble: [], lines: [], asks: new Map(), open: new Set(), ready: 0, step: 0, own: this.working ? 0 : Date.now() }
     this.prepare(wc.session)
     // The first tab was made before its session lost the name of the app.
     wc.setUserAgent(wc.session.getUserAgent())
@@ -161,6 +175,9 @@ class Browser {
     wc.on('dom-ready', () => (t.ready = Date.now()))
     // What the next page sends says nothing any more about the form that led to it.
     wc.on('did-navigate', (_e, u, status) => { for (const off of t.open) off(); t.open.clear(); if (t.hushed) wc.setAudioMuted((t.hushed = false)); t.refused ||= null; t.status = status >= 400 ? status : 0; t.twice = false; if (siteOf(u) !== siteOf(t.url)) t.icon = ''; t.url = u === HOME ? '' : u; t.error = ''; t.trouble = []; t.looked = t.told = t.asked = ''; t.looks = 0; if (u !== HOME) view.setBackgroundColor('#ffffff'); tell() })
+    // Where the person went themselves, their next keys are for the page.
+    wc.on('did-navigate', () => { const own = !this.working && this.active === t.id && Date.now() - t.own < 20000; t.own = 0; if (own) this.keys?.(wc) })
+    wc.on('focus', () => this.working || this.rest(t))
     wc.on('did-navigate-in-page', (_e, u, main) => { if (main) { t.url = u; tell() } })
     wc.on('did-fail-load', (_e, code, why, u, main) => { if (main && code !== -3) { t.error = why || 'error ' + code; t.url = u; tell() } })
     wc.on('page-favicon-updated', async (_e, list) => {
@@ -180,7 +197,7 @@ class Browser {
       wc.removeAllListeners('-run-dialog')
       wc.on('-run-dialog', (info, done) => {
         if (!this.working) return own.forEach((f) => f.call(wc, info, done))
-        const text = short(String(info.messageText || ''), 300), kind = info.dialogType
+        const text = short(String(info.messageText || '').replace(/\s+/g, ' '), 300), kind = info.dialogType
         t.dialogs ??= []
         if (kind === 'alert') { t.dialogs.push(`The page said: "${text}"`); return done(true, '') }
         const say = (ok, by) => { t.dialogs.push(`The page asked: "${text}" The answer was ${ok ? 'yes' : 'no'}${by}.`); done(ok, '') }
@@ -196,9 +213,14 @@ class Browser {
     // A new window becomes a new tab. Sign-in windows need their link to the page that opened them.
     wc.setWindowOpenHandler(({ url: u, disposition }) => {
       if (u !== HOME && (!/^https?:/i.test(u) || this.blocked(u))) return { action: 'deny' }
-      // A page that is open in another tab already does not need a second one. It is loaded there again.
+      // A page that is open in another tab already does not need a second one. It is not loaded there again: something that nobody has sent yet may stand on it.
       const has = this.working && u !== HOME && disposition !== 'new-window' && this.tabs.find((x) => x !== t && x.url && x.url.split('#')[0] === u.split('#')[0])
-      if (has) { this.active = has.id; has.ready = 0; has.view.webContents.loadURL(u).catch(() => {}); tell(); return { action: 'deny' } }
+      if (has) {
+        this.active = has.id
+        if (/#./.test(u) && has.url !== u) has.view.webContents.loadURL(u).catch(() => {}) // Only another place on the same page.
+        tell()
+        return { action: 'deny' }
+      }
       if (this.tabs.length >= 20) { if (this.working) (t.dialogs ??= []).push('20 tabs are open already, so no new one was opened. Close some first.'); return { action: 'deny' } }
       if (disposition === 'new-window' || u === HOME)
         return { action: 'allow', overrideBrowserWindowOptions: { width: 560, height: 720, autoHideMenuBar: true, backgroundColor: '#161617', webPreferences: { partition: this.place(), sandbox: true, contextIsolation: true, nodeIntegration: false, devTools: false } } }
@@ -208,8 +230,32 @@ class Browser {
     wc.on('did-create-window', (win) => (t.popup = win).once('closed', () => (t.popup = null)))
     if (show || !this.active) this.active = t.id
     if (url !== HOME) wc.loadURL(String(url)).catch(() => {})
+    if (this.working) void this.front(t)
     tell()
     return t
+  }
+  // Behind the chat or behind another program, a page hears nothing of a field being chosen or left, and the lists that open with it
+  // stay shut. So a page that the model works on is told that it is in front. The person's keys stay where they are.
+  async front(t) {
+    try {
+      const d = t.view.webContents.debugger
+      clearTimeout(t.resting)
+      if (t.front && d.isAttached()) return
+      t.front = true
+      if (!d.isAttached()) d.attach('1.3')
+      // Before its first page a tab has nobody who could answer.
+      await Promise.race([d.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true }), new Promise((r) => setTimeout(r, 700))])
+    } catch {}
+  }
+  async rest(t) {
+    clearTimeout(t.resting)
+    if (!t.front) return
+    t.front = false
+    try {
+      const d = t.view.webContents.debugger
+      if (!t.size) d.detach()
+      else await d.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: false })
+    } catch {}
   }
   // The window was closed. What plays here goes silent until it is back, or until the tab shows another page: that one was
   // asked for from the phone.
@@ -224,6 +270,7 @@ class Browser {
     const i = this.tabs.findIndex((t) => t.id === id)
     if (i < 0) return
     const [t] = this.tabs.splice(i, 1)
+    clearTimeout(t.resting)
     if (this.active === id) this.active = (this.tabs[i] || this.tabs[i - 1])?.id ?? null
     this.gone?.(t.view)
     try { t.view.webContents.close() } catch {}
@@ -236,6 +283,7 @@ class Browser {
     if (this.blocked(u)) throw Error('FinalCommand itself does not open in its browser.')
     const t = this.tab(id) || this.open()
     t.url = u.href
+    if (!this.working) t.own = Date.now()
     t.view.webContents.loadURL(u.href).catch(() => {})
     this.changed()
     return t
@@ -256,6 +304,7 @@ class Browser {
   press(what, id = this.active) {
     const t = this.tab(id), wc = t?.view.webContents
     if (!wc) return
+    if (!this.working) t.own = Date.now()
     if (what === 'back') wc.navigationHistory.goBack()
     if (what === 'forward') wc.navigationHistory.goForward()
     if (what === 'reload') t.error && t.url ? wc.loadURL(t.url).catch(() => {}) : wc.reload()
@@ -341,6 +390,7 @@ class Browser {
     const wc = t.view.webContents, d = wc.debugger
     if (!t.size) {
       if (d.isAttached()) d.detach()
+      if (t.front) await this.front(t)
       return
     }
     if (!d.isAttached()) d.attach('1.3')
@@ -403,8 +453,10 @@ class Browser {
   // The page as text. Before that, its own scripts point out the boxes that wait for a click.
   async sight(t, all = false) {
     for (let i = 0; ; i++) try {
-      await this.run(t, `fcPage.hear(${JSON.stringify(this.sign)})`)
-      await Promise.race([this.inPage(t, ACTS(this.sign)).catch(() => {}), nap(1500)])
+      // A new name every time, so that no two sites can tell from it that the same person visits them.
+      const sign = 'e' + require('node:crypto').randomUUID().replaceAll('-', '')
+      await this.run(t, `fcPage.hear(${JSON.stringify(sign)})`)
+      await Promise.race([this.inPage(t, ACTS(sign)).catch(() => {}), nap(1500)])
       return await this.run(t, `fcPage.read(${all})`)
     } catch (e) {
       // Some sites load themselves once more after a first check.
@@ -424,8 +476,8 @@ class Browser {
       const cookies = await this.cookies(t)
       if (cookies) { await this.settled(t, 4000); said = cookies + '\n'; r = await at(n) }
     }
-    const x = r.covered && r.leave && (await at(r.leave).catch(() => null))
-    if (x && !x.error && !x.covered && !x.hidden) {
+    const x = r.covered && r.leave && (await at(r.leave).catch(() => null)), here = (u) => u.split('#')[0] === t.view.webContents.getURL().split('#')[0]
+    if (x && !x.error && !x.covered && !x.hidden && !MONEY.test(x.name) && !FINAL.test(x.name) && (!/^https?:/i.test(x.link) || here(x.link))) {
       said += `"${r.covered}" lay over it, so the app closed that first with ${x.say.replace(/^\[\d+\] /, '')}.\n`
       await this.tap(t, r.leave, x)
       await this.settled(t, 4000)
@@ -437,25 +489,14 @@ class Browser {
   async lines(t) { return (await this.run(t, 'fcPage.read()').catch(() => ({ lines: [] }))).lines }
   // The mouse leaves the page. Where it still lies from the last click, a list of suggestions would open under it, and Enter would take the one that it points at.
   leave(t) { try { t.view.webContents.sendInputEvent({ type: 'mouseLeave', x: 0, y: 0 }) } catch {} }
-  // The address at which a site says that it searches, with the words in it.
+  // The address at which a site says that it searches, with the words in it. A site can only name one of its own.
   async template(t, text) {
-    const x = await this.run(t, 'fcPage.template()').catch(() => null), here = new URL(t.view.webContents.getURL()), all = [...(x?.all || [])]
-    if (!all.length && x?.file) try {
-      const u = new URL(x.file)
-      if (u.origin === here.origin) {
-        const r = await t.view.webContents.session.fetch(u.href, { signal: AbortSignal.timeout(4000) }), told = r.ok ? (await r.text()).slice(0, 400000) : ''
-        for (const [, a, inner] of told.matchAll(/<(?:\w+:)?Url\b([^>]*[^>/])(?:\/>|>([^]*?)<\/(?:\w+:)?Url>)/gi)) if (/type=["']text\/html/i.test(a) && !/method=["']post/i.test(a)) {
-          // Some keep the gap in a line of its own: <Param name="query" value="{searchTerms}"/>.
-          const m = /template=["']([^"']+)["']/i.exec(a)?.[1]?.replace(/&amp;/g, '&'), more = [...(inner || '').matchAll(/<(?:\w+:)?Param\b[^>]*\bname=["']([^"']+)["'][^>]*\bvalue=["']([^"']*)["']/gi)].map(([, k, v]) => `${k}=${v}`).join('&')
-          if (m) all.push(m + (more ? (m.includes('?') ? '&' : '?') + more : ''))
-        }
-      }
-    } catch {}
-    const words = encodeURIComponent(text), site = (h) => h.split('.').slice(-2).join('.')
-    for (const s of all) try {
+    const all = await this.run(t, 'fcPage.template()').catch(() => []), here = new URL(t.view.webContents.getURL()), own = here.hostname.replace(/^www\./, '')
+    const words = encodeURIComponent(text)
+    for (const s of Array.isArray(all) ? all : []) try {
       // Only the gap for the words is filled. One that asks for more than that is left alone.
-      const filled = s.replace(/\{(?:search_?terms?(?:_string)?|query|q|keywords?|term|text|search)\}/i, words).replace(/\{[^{}]*\?\}/g, ''), u = new URL(filled, here)
-      if (!/[{}]/.test(filled) && filled !== s && /^https?:$/.test(u.protocol) && (u.host === here.host || site(u.host) === site(here.host)) && u.href.includes(words)) return u.href
+      const filled = s.slice(0, 2000).replace(/\{(?:search_?terms?(?:_string)?|query|q|keywords?|term|text|search)\}/i, words).replace(/\{[^{}]*\?\}/g, ''), u = new URL(filled, here)
+      if (!/[{}]/.test(filled) && filled !== s && /^https?:$/.test(u.protocol) && u.port === here.port && (u.hostname.replace(/^www\./, '') === own || (/[a-z]/i.test(own) && u.hostname.endsWith('.' + own))) && u.href.includes(words)) return u.href
     } catch {}
     return ''
   }
@@ -472,7 +513,8 @@ class Browser {
   // Lines that were not there before, apart from the field that was just filled in.
   news(now, before, n) { const known = new Set(before.map((l) => l.replace(/\[\d+\]/g, ''))); return now.filter((l) => !l.startsWith(`[${n}] `) && !known.has(l.replace(/\[\d+\]/g, ''))) }
   // A list that the page draws itself: it is opened, the choice is looked up in it and clicked, the way a person does it.
-  async pick(t, n, want, first = false, open = false) {
+  // may: asks the person before something is pressed that does more than choose.
+  async pick(t, n, want, { first = false, open = false, may } = {}) {
     const offers = () => this.run(t, `fcPage.offers(${n}, ${JSON.stringify(want)}, ${first})`).catch(() => ({ all: [] })), at = (k) => this.run(t, `fcPage.at(${k})`)
     let o = await offers(), said = ''
     if (o.error) return o
@@ -481,6 +523,7 @@ class Browser {
       const r = await this.reach(t, n)
       if (r.error || r.covered) return r
       said = r.said
+      if (r.kind === 'button') await may?.(r)
       await this.run(t, 'fcPage.mark()')
       await this.tap(t, n, r)
       for (let i = 0; i < 15 && !(o = await offers()).all.length; i++) await nap(100)
@@ -501,24 +544,36 @@ class Browser {
     }
     const r = await at(o.n)
     if (r.error || r.covered) return r
+    // An entry of a menu does something at once, one of a list is only chosen.
+    if (o.acts || r.kind !== 'option' || /\d/.test(r.name)) await may?.(r)
     await this.tap(t, o.n, r)
     await this.settled(t)
     return { chosen: o.name, all: o.all, fits: o.fits, said }
   }
-  // Some sites leave that question to a service, which shows it in a frame of its own over the page.
-  asking(t) { try { return t.view.webContents.mainFrame.framesInSubtree.filter((f) => f.parent && /^https:|^http:/.test(f.url) && /consent|cookie|privacy|gdpr|cmp|trustarc|truste/i.test(f.url)).slice(0, 4) } catch { return [] } }
+  // Some sites leave that question to a service, which shows it in a frame of its own over the page. Only the name of its host tells that: in the rest of an address such words can mean anything.
+  asking(t) {
+    const asks = (u) => { try { return /^https?:$/.test(new URL(u).protocol) && !ADS.test(u) && /(?:^|[.-])(?:cmp\w{0,3}|consent|cookies?|cookie(?:bot|law|first|yes|pro)|privacy|sourcepoint|sp|truste|trustarc|onetrust|didomi|usercentrics|quantcast|consensu)(?=[.-])/i.test(new URL(u).hostname) } catch { return false } }
+    try { return t.view.webContents.mainFrame.framesInSubtree.filter((f) => f.parent && asks(f.url)).slice(0, 4) } catch { return [] }
+  }
   // The question about cookies is answered for the person: only what the site cannot do without. What it said is put into words for the model.
   async cookies(t) {
+    // A frame runs its own scripts and can answer anything. Only the words of such a button go on from there.
+    const known = (s, ...k) => (typeof s === 'string' && s.length < 90 && k.some((x) => COOKIE[x].test(s)) ? s : '')
     const ask = async (further) => {
       const said = await this.run(t, `fcPage.noCookies(${further})`).catch(() => null)
       if (said) return said
-      for (const f of this.asking(t)) { const r = await Promise.race([f.executeJavaScript(SCRIPT + `\n;fcPage.noCookies(${further}, true)`).catch(() => null), nap(1500)]); if (r) return r }
+      for (const f of this.asking(t)) {
+        const r = await Promise.race([f.executeJavaScript(SCRIPT + `\n;fcPage.noCookies(${further}, true)`).catch(() => null), nap(1500)])
+        const is = r && { said: known(r.said, 'no', ...(further ? ['save'] : [])), more: known(r.more, 'more'), left: r.left === true, frame: true }
+        if (is && (is.said || is.more || is.left)) return is
+      }
       return null
     }
     let r = await ask(false)
-    const way = r?.more
-    for (let i = 0; way && !r?.said && i < 12; i++) { await nap(200); r = await ask(true) }
-    return r?.said ? `The app answered the cookie question with "${r.said}".` : way ? `The app opened "${way}" of the cookie question. Turn down there what is optional and save it.` : ''
+    const way = r?.more, frame = r?.frame
+    for (let i = 0; way && !r?.said && !r?.left && i < 15; i++) { await nap(200); r = await ask(true) }
+    if (r?.said) return `The app answered the cookie question with "${r.said}".`
+    return !way ? '' : `The app opened "${way}" of the cookie question. ` + (frame ? 'The person can answer it in the browser panel. What stands behind it can be read all the same.' : 'Turn off there only what is about optional cookies, and then save it.')
   }
   // Scrolls down until these words are there or nothing more arrives. The page remembers which of both it was.
   async seek(t, word) {
@@ -538,6 +593,11 @@ class Browser {
     }
     await roll('top')
   }
+  // How much of the page the text covers that the model has.
+  whole(t) {
+    if (t.over) return 'This was only the text of the window that lies over the page. The rest can be read when it is closed'
+    return 'This was the text of the whole page' + (t.lines.some((l) => /^\[\d+\] part "|\(part from another site: /.test(l)) ? ', without the parts from other sites on it' : '')
+  }
   // How often this site came up without any text during the request.
   blanks(t) { return this.blank && this.blank.turn === this.turn && this.blank.site === siteOf(t.view.webContents.getURL()) ? this.blank.n : 0 }
   // An empty page is said in words. A model that only gets the address waits, reloads and reads again for minutes.
@@ -548,13 +608,15 @@ class Browser {
     return 'This page shows no text, also after a few seconds. Load it again once at most. If it stays empty, take a screenshot or get the information another way.'
   }
   // The whole page the first time, afterwards only what is new. That keeps long jobs small.
-  // An address without what only counts visitors or holds a long sign for machines: such letters cost the model more than a whole paragraph. The full one is kept for when it is opened again.
+  // An address without what only counts visitors. A long sign for machines costs the model more than a whole paragraph, so three points stand for it. The full address is kept for when it is opened again.
   brief(url) {
     if (url.length < 120 || !url.includes('?')) return url
-    const [, page, asks, rest] = /^([^?]*)\?([^#]*)(#.*)?$/.exec(url), kept = asks.split('&').filter((x) => { const [k, ...v] = x.split('='); return !COUNTS.test(k) && !SIGN.test(v.join('=')) }).join('&')
+    const [, page, asks, rest] = /^([^?]*)\?([^#]*)(#.*)?$/.exec(url)
+    let cut = false
+    const kept = asks.split('&').map((x) => { const [k, ...v] = x.split('='); return COUNTS.test(k) ? '' : SIGN.test(v.join('=')) ? ((cut = true), k + '=…') : x }).filter(Boolean).join('&')
     const short = page + (kept ? '?' + kept : '') + (rest || '')
     if (short !== url) { const all = (this.longer ||= new Map()); all.set(short, url); if (all.size > 300) all.delete(all.keys().next().value) }
-    return short
+    return short + (cut ? ' (shortened)' : '')
   }
   async look(t, { full = false, part = 1, find = '', all = false, waited = false } = {}) {
     if (this.turn) this.given = { turn: this.turn, id: t.id }
@@ -604,6 +666,7 @@ class Browser {
     const broken = (always) => fresh.length && (always || local({ hostname: new URL(p.url).hostname })) ? '\nErrors on the page:\n' + fresh.slice(-4).join('\n') : ''
     t.seen = p.url.split('#')[0]
     t.lines = p.lines
+    t.over = !!p.over
     // Some sites let nobody in before a person has shown to be one. Trying it again changes nothing.
     const gate = !p.over && p.lines.join(' ').length < 1500 && GATE.test(p.title + ' ' + p.lines.join(' ')) ? '\nThis site first checks whether a person is there, or keeps this browser out. Do not try to get around that and do not load it again. Only the person can answer such a check, in the browser panel: say so, then use action "wait". Or get the information from another site.' : ''
     const more = !gate && t.view.webContents.isLoadingMainFrame() && p.lines.join('').length < 600 ? '\nParts of the page are still loading. Action "wait" shows what else arrives.' : ''
@@ -621,7 +684,7 @@ class Browser {
       list = `This is the whole list, put together from ${t.whole.pages} pages.${t.whole.stopped ? ' It is even longer: the app stopped there. Say so.' : ''} To click something on it, use action "reload" first.\n`
     } else t.whole = null
     const kept = t.whole || !this.pages(p.lines) ? within(p.lines, this.want || '') : ''
-    list += [kept ? '' : this.counted(p.lines, this.want || ''), this.rounded(p.lines, this.want || ''), t.whole || !this.pages(p.lines) ? [kept, totals(p.lines, this.want || ''), ranked(p.lines, this.want || '')].filter(Boolean).join('\n') : ''].filter(Boolean).map((x) => x + '\n').join('')
+    list += [kept ? '' : this.counted(p.lines, this.want || ''), await this.rounded(t, p.lines, this.want || ''), t.whole || !this.pages(p.lines) ? [kept, totals(p.lines, this.want || ''), ranked(p.lines, this.want || '')].filter(Boolean).join('\n') : ''].filter(Boolean).map((x) => x + '\n').join('')
     const secret = p.lines.some((l) => /\(private, only the person fills this in\)/.test(l))
     const goes = (secret && !find ? 'The person signs in or pays on this page themselves, in the browser panel. Never ask for a password, code or card number in the chat.\n' : '') + (find || t.whole ? '' : bare || this.pages(p.lines))
     const say = (rows, note) => head + '\n' + list + (note ? note + '\n' : '') + '\n' + rows.join('\n') + (goes ? '\n\n' + goes : '')
@@ -632,7 +695,7 @@ class Browser {
         const words = [...new Set(w.match(/[\p{L}\p{N}]{3,}/gu) || [])], score = (l) => words.filter((x) => l.toLowerCase().includes(x)).length, best = Math.max(0, ...p.lines.map(score))
         const near = words.length > 1 && best ? p.lines.filter((l) => score(l) === best).slice(0, 6).map((l) => short(l, 300)) : []
         const fields = near.length ? [] : await this.run(t, 'fcPage.fields()').catch(() => [])
-        const rest = bare ? ' ' + bare : t.more === t.view.webContents.getURL() ? ' The app scrolled down for a while, and the page still loads more. Use action "find" once more to go on from there.' : ' This was the text of the whole page, so scrolling does not help.'
+        const rest = bare ? ' ' + bare : t.more === t.view.webContents.getURL() ? ' The app scrolled down for a while, and the page still loads more. Use action "find" once more to go on from there.' : ` ${this.whole(t)}, so scrolling does not help.`
         return head + `\n\n"${find}" is not on this page${near.length ? ` word for word. These lines come closest:\n${near.join('\n')}` : '.' + rest + (fields.length ? `\nWhat can be filled in here:\n${fields.join('\n')}` : '')}`
       }
       const show = new Set(hits.slice(0, 20).flatMap((i) => [i - 1, i, i + 1]))
@@ -753,14 +816,16 @@ class Browser {
     return 'Counted by the app: ' + hit.map((x) => `"${x.w}" stands in ${x.on.size} lines`).join(', ') + (both ? `, all of them together in ${both} lines` : '') + '.'
   }
   // "Tell me exactly how many views": a list only says 1.2M, and the exact number stands on the page of the thing itself.
-  rounded(lines, want) {
+  async rounded(t, lines, want) {
     if (!/\b(?:exact(?:ly)?|precise(?:ly)?|exakt\w*|genaue?\w*)\b/i.test(want)) return ''
     const all = lines.join('\n'), short = new Map()
     for (const [said, of] of all.matchAll(/(?<![\p{L}\p{N}.,])\d{1,3}(?:[.,]\d{1,2})?\s?(?:[KMB]|k|thousand|million|billion|Tsd\.?|Mio\.?|Mrd\.?)\s+(\p{L}{3,})/gu)) if (!short.has(said)) short.set(said, of)
-    const open = [...short].filter(([, of]) => !new RegExp(String.raw`\d(?:[,.’' ]\d{3})+\s+${of}`, 'iu').test(all)).map(([said]) => said)
+    const open = [...short].slice(0, 30).filter(([, of]) => !new RegExp(String.raw`\d(?:[,.’' ]\d{3})+\s+${of}`, 'iu').test(all)).map(([said]) => said)
     if (!open.length) return ''
     const more = /(?:(?:\.{3}|…)\s?more|\b(?:show|read|see) more|\b(?:show|more) details)\s?\[(\d+)\]/i.exec(all)?.[1] || /\[(\d+)\] button "(?:(?:\.{3}|…)\s?more|(?:show|read|see) more|(?:show |more )?details)[^"]{0,20}"/i.exec(all)?.[1]
-    return `Rounded on this page: ${open.slice(0, 3).join(', ')}. The request wants the exact number. It ${more ? `may stand behind ref ${more}, so click that` : 'mostly stands on the page of the thing itself, so open that'} before you answer.`
+    // The words of a page can hold a number in brackets as well. What really has it tells its name.
+    const behind = more && /\bmore\b|\bdetails\b/i.test((await this.run(t, `fcPage.what(${more})`).catch(() => null))?.name || '')
+    return `Rounded on this page: ${open.slice(0, 3).join(', ')}. The request wants the exact number. It ${behind ? `may stand behind ref ${more}, so click that` : 'mostly stands on the page of the thing itself, so open that'} before you answer.`
   }
   // Long lists come in pages of their own. Without a word a model takes the first one for all of it.
   pages(lines) {
@@ -858,7 +923,7 @@ class Browser {
       if (t.error || this.arriving(t)) return await this.look(t, how)
       await permit(u)
       const asked = await this.inPage(t, '(window.fcAsked || []).splice(0)').catch(() => [])
-      for (const m of Array.isArray(asked) ? asked.slice(0, 5) : []) (t.dialogs ??= []).push(`The page asked for a text: "${short(String(m), 300)}" ` + (args.answer ? `The answer was "${short(String(args.answer), 200)}".` : 'It got none, so the step counts as cancelled and what the page shows now is not the result. Do it again now: ' + JSON.stringify({ action, ...(args.ref ? { ref: args.ref } : {}), ...(args.key ? { key: args.key } : {}), answer: answered(want) || 'the text' })))
+      for (const m of Array.isArray(asked) ? asked.slice(0, 5) : []) (t.dialogs ??= []).push(`The page asked for a text: "${short(String(m).replace(/\s+/g, ' '), 300)}" ` + (args.answer ? `The answer was "${short(String(args.answer), 200)}".` : 'It got none, so the step counts as cancelled and what the page shows now is not the result. Do it again now: ' + JSON.stringify({ action, ...(args.ref ? { ref: args.ref } : {}), ...(args.key ? { key: args.key } : {}), answer: answered(want) || 'the text' })))
       const said = (t.dialogs || []).splice(0).map((x) => x + '\n').join('')
       const before = t.typed || t.lines, from = t.seen
       t.typed = null
@@ -887,6 +952,15 @@ class Browser {
     }
     // Paying is always the person's own yes, whatever the chat may do otherwise.
     const pays = async (name) => MONEY.test(name) && (await ask('Let FinalCommand press "' + short(name, 60) + '"?', host(t0().url) + '\n\nThis may cost money. Check the amount in the browser panel first.', 'Press it'), true)
+    // Every press asks the same questions, whatever step it belongs to: before money is spent, before something is sent for good, and before another site is used.
+    const may = async (r) => {
+      const here = t0().view.webContents.getURL()
+      // A link only leads to a page where something can be bought, unless it stays here and is a button in truth, or says pay.
+      const leads = r.kind === 'link' && /^https?:/i.test(r.link) && r.link.split('#')[0] !== here.split('#')[0] && !/^(?:pay|(?:jetzt )?(?:be)?zahlen|payer|pagar)\b/i.test(r.name)
+      const paid = !leads && (await pays(r.name))
+      if (!paid && !full && r.kind !== 'link' && (FINAL.test(r.name) || r.submit) && !/\b(?:search|find|filter|sign ?in|log ?in|next|continue)\b/i.test(r.name)) await ask('Press "' + short(r.name || 'this button', 60) + '"?', host(here) + '\n\nThis can send something or change it for good.', 'Press it')
+      if (r.link && !full && host(r.link) !== host(here)) await permit(r.link)
+    }
     // What is only filled in changes nothing yet.
     const waits = async (n) => {
       const b = await this.run(t0(), `fcPage.unsent(${n})`).catch(() => '')
@@ -894,13 +968,15 @@ class Browser {
     }
     const t0 = () => this.current
     // A click that did nothing is mostly tried again and again. The second time it is said plainly.
-    const vain = async (t, n, got, was) => {
+    const vain = async (t, n, got, was, wrote) => {
       const same = /\n\nNothing on the page changed\.$/
       // Many pages show only by its look that something was chosen now.
       const now = was && (await this.run(t, `fcPage.marks(${n})`).catch(() => null))
       const say = !now || now.look === was.look ? '' : now.chosen > was.chosen ? 'It is marked as chosen now.' : now.chosen < was.chosen ? 'It is no longer marked as chosen.' : same.test(got) ? 'It looks different now, so the click did something.' : ''
       if (say) { t.vain = null; return same.test(got) ? got.replace(same, `\n\n${say} Nothing else on the page changed.`) : `${say}\n${got}` }
       if (!same.test(got)) { t.vain = null; return got }
+      // It shows nothing, but something went out. Whoever clicks once more may send it twice.
+      if ((t.wrote || 0) > wrote) { t.vain = null; return got.replace(same, '\n\nNothing on the page changed, but the page sent something when this was clicked. Do not click it again, unless it is meant to happen twice.') }
       t.vain = { n, times: t.vain?.n === n ? t.vain.times + 1 : 1 }
       return got + (t.vain.times > 1 ? ` That was click ${t.vain.times} there without any effect, so do not click it again. Use another part of the page.` : ' The click did arrive.')
     }
@@ -1009,10 +1085,10 @@ class Browser {
       }
       // Searching on a site is one step: go there, find its field, type and send. Most requests about a site begin that way.
       if (action === 'search' && args.url) {
-        const u = address(args.url)
+        const u = address(args.url), files = this.files.length
         if (!this.current || siteOf(this.current.view.webContents.getURL()).replace(/^www\./, '') !== u.host.replace(/^www\./, '') || (u.pathname + u.search).length > 1) {
           const first = await this.act({ action: 'open', url: args.url, new_tab: args.new_tab, quiet: true }, { sid, full, want, decide, ask, current, folder, show })
-          if (!this.current || this.current.error || this.arriving(this.current)) return first
+          if (!this.current || this.current.error || this.arriving(this.current) || this.files.length > files) return first
         }
       }
       // A step for another tab that is open goes there first.
@@ -1021,6 +1097,7 @@ class Browser {
       const t = need()
       await permit(t.url)
       await show()
+      await this.front(t)
       const wc = t.view.webContents
       const nothing = async () => !(await this.run(t, 'fcPage.read()').catch(() => ({ lines: [''] }))).lines.length
       if (/^(?:wait|reload|read|find|scroll)$/.test(action) && this.blanks(t) >= 3 && !local({ hostname: new URL(wc.getURL()).hostname }) && !wc.isLoadingMainFrame() && await nothing()) return `${wc.getURL()}\n\n${this.empty(t)}`
@@ -1060,7 +1137,7 @@ class Browser {
         }
         // Without this a model scrolls on and on for something that is simply not there.
         const got = await this.look(t), none = /\n\nNothing on the page changed\.$/.test(got)
-        return `Scrolled ${at.at <= 0 ? 'to the top' : at.at >= at.of - 2 ? 'to the end of the page' : `to ${Math.round((at.at / at.of) * 100)}% of the page`}.\n` + (none ? got.replace(/Nothing on the page changed\.$/, 'Nothing new came up. The text that you have is the text of the whole page, so scrolling shows nothing more. Use action "find", or a part with a number.') : got)
+        return `Scrolled ${at.at <= 0 ? 'to the top' : at.at >= at.of - 2 ? 'to the end of the page' : `to ${Math.round((at.at / at.of) * 100)}% of the page`}.\n` + (none ? got.replace(/Nothing on the page changed\.$/, `Nothing new came up. ${this.whole(t).replace(/^This was/, 'You have')}, so scrolling shows nothing more. Use action "find", or a part with a number.`) : got)
       }
       if (action === 'click') {
         // Without a number, the words on it will do as long as only one part carries them.
@@ -1084,16 +1161,12 @@ class Browser {
         }
         if (r.kind === 'file') throw Error(`This field takes a file. Use action "type" with ref ${n} and text set to the path of the file.`)
         if (/^(?:mailto|tel):/i.test(r.link)) return `${r.say.replace(/^\[\d+\] /, '')} opens no page. It is the address ${short(r.link, 200)}. Nothing was written or sent.`
-        // A link only leads to a page where something can be bought, unless it stays here and is a button in truth, or says pay.
-        const leads = r.kind === 'link' && /^https?:/i.test(r.link) && r.link.split('#')[0] !== wc.getURL().split('#')[0] && !/^(?:pay|(?:jetzt )?(?:be)?zahlen|payer|pagar)\b/i.test(r.name)
-        const paid = !leads && (await pays(r.name))
-        if (!paid && !full && r.kind !== 'link' && (FINAL.test(r.name) || r.submit) && !/\b(?:search|find|filter|sign ?in|log ?in|next|continue)\b/i.test(r.name)) await ask('Press "' + short(r.name || 'this button', 60) + '"?', host(t.url) + '\n\nThis can send something or change it for good.', 'Press it')
+        await may(r)
         // One look before a form goes out saves a wrong or half empty one. The second press counts.
         if (r.submit && !/\b(?:search|find|filter|sign ?in|log ?in)\b/i.test(r.name)) { const l = await last(t, n, `click ref ${n} again`); if (l) return l }
         // The choices of such a list open outside the page, where no click can reach them.
         const list = r.kind === 'choice' && (await this.run(t, `fcPage.options(${n})`).catch(() => null))
         if (list) throw Error(`This is a list to choose from, not a button. Use action "choose" with ref ${n} and text set to one of these: ${list.join(' | ') || 'nothing can be chosen right now'}`)
-        if (r.link && !full && host(r.link) !== host(t.url)) await permit(r.link)
         if (!current()) throw Error('The request ended.')
         // What stands in a closed menu can still be followed as a link. Anything else that nobody can see is not pressed.
         if (r.hidden && !r.link) throw Error(`${r.say} is not visible right now, so it was not clicked. Open the menu or the part in which it stands first.`)
@@ -1121,7 +1194,7 @@ class Browser {
         const tick = ['checkbox', 'radio', 'switch'].includes(r.kind) ? '\n' + (await waits(n)).trimEnd() : ''
         const moved = sent.length && !(await this.run(t, 'window.fcSame === true').catch(() => true)), no = t.refused || (moved && t.status && `The server answered with error ${t.status}`)
         const fate = no && t.took && !moved ? `${no} for one thing that the page sent, but another got through. Go by what the page says now. The form held` : no ? `${no}, so this was probably not accepted` : moved || t.wrote > wrote ? 'This was sent' : 'The app did not see this being sent. Go by what the page says now. The form held'
-        return did + tick + (need.length ? '\nIt was not sent. This is still missing:\n' + need.join('\n') : sent.length ? `\n${fate}: ` + sent.map((x) => x.name + ' = ' + (x.empty ? '(empty)' : '"' + x.value + '"')).join(', ') + (sent.some((x) => x.empty) ? '. What is empty was not given. Say so, and do not report a value for it.' : '') : '') + (await gone(t, others)) + '\n' + (await vain(t, n, await shown(t, need.length || no ? { known: true } : {}), was))
+        return did + tick + (need.length ? '\nIt was not sent. This is still missing:\n' + need.join('\n') : sent.length ? `\n${fate}: ` + sent.map((x) => x.name + ' = ' + (x.empty ? '(empty)' : '"' + x.value + '"')).join(', ') + (sent.some((x) => x.empty) ? '. What is empty was not given. Say so, and do not report a value for it.' : '') : '') + (await gone(t, others)) + '\n' + (await vain(t, n, await shown(t, need.length || no ? { known: true } : {}), was, wrote))
       }
       // Several fields in one step.
       if (args.fields && ['type', 'fill', 'choose', 'select'].includes(action)) {
@@ -1134,7 +1207,7 @@ class Browser {
           const n = Number(String(k).replace(/\D/g, ''))
           const what = await this.run(t, `fcPage.what(${n})`)
           if (!what) { said.push(`${k}: not on the page`); continue }
-          if (what.kind === 'field' && String(v ?? '').trim()) typed.push({ n, name: what.name, text: String(v).replace(/\s+/g, ' ').trim(), at: said.length })
+          const near = what.kind === 'field' ? await this.run(t, `fcPage.beside(${n})`).catch(() => []) : []
           try {
             await this.act({ action: /^(?:choice|radio|checkbox|switch)$/.test(what.kind) ? 'choose' : 'type', ref: n, text: String(v === true ? 'on' : v === false ? 'off' : v ?? ''), quiet: true }, { sid, full, want, decide, ask, current, folder, show })
             // Where a window with a field of its own came up for it, only a click on one of its entries counts, and it lies over the next fields.
@@ -1143,8 +1216,9 @@ class Browser {
             // Where the entries come up right below the field, the only one that fits is what a person would click.
             let own = null
             if (!other && what.kind === 'field' && String(v ?? '').trim() && (await this.run(t, `fcPage.suggests(${n}, true)`).catch(() => false))) for (let i = 0; i < 6 && !own?.all?.length; i++) { await nap(120); own = await this.run(t, `fcPage.offers(${n}, ${JSON.stringify(String(v).trim())})`).catch(() => null) }
-            if (other || (own?.n && own.fits === 1 && !own.off)) { const p = await this.pick(t, other || n, String(v).trim(), !!other, true).catch(() => null); if (p?.chosen && !p.off) took = ` (chosen from what the site suggests${p.fits > 1 ? `, the first of ${p.fits} that fit` : ''}: "${p.chosen}")` }
+            if (other || (own?.n && own.fits === 1 && !own.off)) { const p = await this.pick(t, other || n, String(v).trim(), { first: !!other, open: true, may }).catch(() => null); if (p?.chosen && !p.off) took = ` (chosen from what the site suggests${p.fits > 1 ? `, the first of ${p.fits} that fit` : ''}: "${p.chosen}")` }
             else if (own?.all?.length) took = ` (it suggests: ${own.all.slice(0, 6).map((x) => short(x, 60)).join(' | ')})`
+            if (what.kind === 'field' && String(v ?? '').trim()) typed.push({ n, name: what.name, text: String(v).replace(/\s+/g, ' ').trim(), at: said.length, near })
             said.push(`${what.name}: ${await this.run(t, `fcPage.now(${n})`).catch(() => 'done')}${took}`)
           } catch (e) { said.push(`${what.name}: NOT DONE. ${e.message}`) }
         }
@@ -1152,8 +1226,12 @@ class Browser {
         // Some fields forget what was typed unless one of their suggestions is clicked, such as the towns of a flight search.
         if (typed.length) { await this.run(t, 'fcPage.blur()').catch(() => {}); await nap(300) }
         for (const x of typed) {
-          if ((await this.run(t, `fcPage.value(${x.n})`).catch(() => x.text)) || !(await this.run(t, `fcPage.suggests(${x.n})`).catch(() => false))) continue
-          const p = await this.pick(t, x.n, x.text, true).catch(() => null)
+          if (await this.run(t, `fcPage.value(${x.n})`).catch(() => x.text)) continue
+          // Others make a sign of their own out of it, which stands beside the field, such as the people that a mail goes to.
+          const part = squash(x.text).split(' ').filter((w) => w.length > 2), sign = (await this.run(t, `fcPage.beside(${x.n})`).catch(() => [])).find((w) => !x.near.includes(w) && (squash(w) === squash(x.text) || part.some((k) => squash(w).split(' ').includes(k))))
+          if (sign) { said[x.at] = `${x.name}: "${short(sign, 90)}" (it stands beside the field now)`; continue }
+          if (!(await this.run(t, `fcPage.suggests(${x.n})`).catch(() => false))) continue
+          const p = await this.pick(t, x.n, x.text, { first: true, may }).catch(() => null)
           said[x.at] = p?.chosen && !p.off ? `${x.name}: ${await this.run(t, `fcPage.now(${x.n})`).catch(() => 'done')} (this field only takes its own suggestions, so the app chose "${p.chosen}"${p.fits > 1 ? ` of ${p.fits} that fit` : ''})` : `${x.name}: NOT DONE. This field only takes its own suggestions${p?.all?.length ? ': ' + p.all.slice(0, 8).join(' | ') + '. Use action "choose" with one of them' : ', and nothing fitted'}.`
         }
         const first = Number(String(list[0][0]).replace(/\D/g, ''))
@@ -1187,51 +1265,65 @@ class Browser {
         const wait1 = args.enter ? await last(t, n, 'press Enter') : ''
         if (wait1) return 'Typed. ' + wait1
         const others = args.enter ? await this.run(t, `fcPage.others(${n})`).catch(() => []) : []
-        const was = t.lines
+        const was = t.lines, wrote = t.wrote || 0
         // What the field suggested while it was typed is no answer to Enter.
         if (args.enter) { t.typed = await this.lines(t); await this.key(t, 'Enter') }
         // The words that a field suggests come a moment after the last letter.
         else if (await this.run(t, `fcPage.suggests(${n})`).catch(() => false)) await nap(500)
         await this.settled(t)
         const meant = text.replace(/\s+/g, ' ').trim(), url = wc.getURL(), got = await shown(t)
-        // In a field for several lines, Enter only begins the next one, and in some others it does nothing at all.
-        const more = args.enter && (await this.run(t, `fcPage.lined(${n})`).catch(() => false)), by = args.enter && url === t.url && (more || this.news(t.lines, was, n).length === 0) ? await this.run(t, `fcPage.sender(${n})`).catch(() => null) : null
+        // In a field for several lines, Enter only begins the next one, and in some others it does nothing at all. Neither is said when something went out.
+        const kept = args.enter && (t.wrote || 0) === wrote, more = kept && (await this.run(t, `fcPage.lined(${n}, ${JSON.stringify(text)})`).catch(() => false)), by = kept && url === t.url && (more || this.news(t.lines, was, n).length === 0) ? await this.run(t, `fcPage.sender(${n})`).catch(() => null) : null
         const hint = more ? `Enter only began a new line in this field, so nothing was sent. ${by ? `For that, click ref ${by.n} ("${by.name}").` : 'It needs a button.'}\n` : by ? `Enter did nothing here. The button for this field is ref ${by.n} ("${by.name}").\n` : ''
         const hints = !args.enter && (await this.run(t, `fcPage.hints(${n})`).catch(() => 0)) ? ' The field suggests entries now. Click the one that fits: many fields only keep what was clicked there.' : ''
         // Nothing on a page says that a line without a button is sent with Enter.
         const alone = text && !args.enter && !hints && url === t.url && !this.news(t.lines, was, n).length && !this.news(was, t.lines, n).length && (await this.run(t, `fcPage.alone(${n})`).catch(() => false)) ? 'Not sent yet. No button belongs to this field, so Enter sends it. With enter true, typing and sending are one step.\n' : ''
-        return (now === null || now === meant ? 'Typed.' : `The field now holds "${short(now, 200)}", which is not exactly what was typed.`) + hints + (args.enter ? ' Pressed Enter.' + (await gone(t, others)) + '\n' + hint : '\n' + alone + (await waits(n))) + got
+        const out = args.enter && (t.wrote || 0) > wrote && /\n\nNothing on the page changed\.$/.test(got) ? got.replace(/\.$/, ', but the page sent something when Enter was pressed. Do not send it again.') : got
+        return (now === null || now === meant ? 'Typed.' : `The field now holds "${short(now, 200)}", which is not exactly what was typed.`) + hints + (args.enter ? ' Pressed Enter.' + (await gone(t, others)) + '\n' + hint : '\n' + alone + (await waits(n))) + out
       }
       if (action === 'search') {
         const text = String(args.text ?? args.value ?? args.find ?? args.query ?? '').trim()
         if (!text) throw Error('Give text, the words to search for on this site.')
-        const tried = [], ways = [], look = () => this.run(t, `fcPage.searcher(${JSON.stringify(tried)})`).catch(() => null)
+        const tried = [], ways = [], files = this.files.length, look = () => this.run(t, `fcPage.searcher(${JSON.stringify(tried)})`).catch(() => null)
         let f = await look()
         if (!f?.n) {
           // Without a field on the page, the address at which the site searches is the short way.
           const u = await this.template(t, text), from = wc.getURL()
-          if (u) {
-            const got = await this.act({ action: 'open', url: u }, { sid, full, want, decide, ask, current, folder, show, turn }).catch(() => '')
-            if (got && !(t.status >= 400) && !t.error && wc.getURL().replace(/[?#].*$/, '').length > new URL(u).origin.length + 1) return `Searched this site for "${short(text, 100)}" with the address that it gives for that.\n` + got
+          if (u && !this.blocked(u)) {
+            const got = await this.act({ action: 'open', url: u, quiet: true }, { sid, full, want, decide, ask, current, folder, show, turn })
+            if (this.files.length > files) return got
+            if (!(t.status >= 400) && !t.error && wc.getURL().replace(/[?#].*$/, '').length > new URL(u).origin.length + 1) return `Searched this site for "${short(text, 100)}" with the address that it gives for that.\n` + got
             await wc.loadURL(from).catch(() => {})
             await this.settled(t)
             f = await look()
           }
         }
-        // Many sites only show a sign with a glass, or keep the field in the menu. A click brings it up.
-        for (; f?.open && tried.length < 3; ) {
+        // Many sites only show a sign with a glass, or keep the field in the menu. A click brings it up. A button that buys or sends something is never tried for that.
+        while (f?.open && tried.length < 3) {
           const r = await this.reach(t, f.open)
           tried.push(f.open)
-          if (!r.error && !r.covered) { ways.push(`"${f.name}"`); await this.tap(t, f.open, r) }
-          for (let i = 0; i < 12; i++) { await nap(150); f = await look(); if (f?.n) break }
+          if (r.error || r.covered || MONEY.test(r.name) || FINAL.test(r.name)) { f = await look(); continue }
+          await may(r)
+          ways.push(`"${f.name}"`)
+          await this.tap(t, f.open, r)
+          for (let i = 0; i < 12 && this.files.length === files && this.current === t; i++) { await nap(150); if (this.arriving(t)) await this.settled(t, 8000); f = await look(); if (f?.n) break }
+          if (this.files.length > files) return `Clicked ${ways.at(-1)}.\n` + (await this.downloaded(files))
+          if (this.current !== t) { await this.settled(this.current); return args.again ? await shown(this.current, { full: true }) : await this.act({ action: 'search', text, tab: this.current.id, again: true, quiet: args.quiet }, { sid, full, want, decide, ask, current, folder, show }) }
         }
         const first = ways.length ? ' after a click on ' + ways.join(' and ') : ''
+        // Such a click can lead to another site.
+        await permit(wc.getURL())
         if (!f?.n) return `No field to search in was found on this page${first}, so nothing was searched. Look for it in the text below, or use research_web.\n` + (await shown(t, { full: true }))
+        // A field that does not call itself one for a search can belong to a message.
+        if (!full && !f.own) await ask('Send this text?', host(wc.getURL()) + '\n\n' + short(text, 500), 'Send')
         const over = await this.reach(t, f.n), before = await this.lines(t)
         let was, said, went
         for (let i = 0; i < 2; i++) {
           this.leave(t)
           lost(await this.run(t, `fcPage.ready(${f.n})`), f.n)
+          // On some sites the whole page is one form, and Enter presses its first button, which buys something. Then only the button of the search itself will do.
+          const goes = await this.run(t, `fcPage.enters(${f.n})`).catch(() => ''), by = await this.run(t, `fcPage.sender(${f.n}, true)`).catch(() => null), enter = !f.lines && (!goes || SEEK.test(goes))
+          if (!enter && !by && !f.lines) throw Error(`Enter in the field "${f.name}" would press "${short(goes, 60)}", and no button for a search belongs to it, so nothing was typed or sent.`)
           await wc.insertText(text)
           // The suggestions of the site arrive a moment later. They are only needed when it does nothing on Enter.
           await nap((await this.run(t, `fcPage.suggests(${f.n})`).catch(() => false)) ? 500 : 0)
@@ -1244,11 +1336,14 @@ class Browser {
           let how = 'pressed Enter'
           went = false
           await this.run(t, 'globalThis.fcHere = true').catch(() => {})
-          if (!f.lines) { await this.key(t, 'Enter'); t.step = Date.now(); await this.settled(t); went = await moved() }
+          t.carried = false
+          t.words = squash(text)
+          if (enter) { await this.key(t, 'Enter'); t.step = Date.now(); await this.settled(t); went = await moved() }
           if (!went) {
-            const by = await this.run(t, `fcPage.sender(${f.n}, true)`).catch(() => null), b = by && (await this.run(t, `fcPage.at(${by.n})`).catch(() => null))
+            const b = by && !MONEY.test(by.name) && (await this.run(t, `fcPage.at(${by.n})`).catch(() => null))
             if (b && !b.error && !b.covered) { await this.tap(t, by.n, b); t.step = Date.now(); await this.settled(t); how = `clicked "${by.name}"`; went = await moved() }
           }
+          t.words = ''
           said = `${over.said || ''}Typed "${short(text, 100)}" into ${f.name ? `the field "${f.name}"` : 'the search field'}${first} and ${how}.`
           if (!went) break
           // In its first moments a page may load itself once more, or its scripts take over the field, and what was typed is gone with that.
@@ -1256,7 +1351,8 @@ class Browser {
           const plain = (x) => x.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim(), named = (x) => { try { return plain(decodeURIComponent(x.replace(/\+/g, ' '))).includes(plain(text)) } catch { return false } }
           let now = await look()
           for (let k = 0; anew && !now?.n && k < 20; k++) { await nap(200); now = await look() }
-          if (!i && stays && now?.n && !now.holds && !named(wc.getURL())) {
+          // Only what plainly got lost is typed again. A message that was sent leaves an empty field as well, but its words went out or stand on the page.
+          if (!i && stays && f.own && now?.n && !now.holds && !named(wc.getURL()) && !t.carried && !(await this.run(t, `fcPage.has(${JSON.stringify(text)})`).catch(() => true))) {
             for (let k = 0; wc.isLoadingMainFrame() && k < 20; k++) await nap(200)
             f = now
             continue
@@ -1285,7 +1381,7 @@ class Browser {
           const text = String(args.text ?? args.value ?? '').trim(), box = await this.run(t, `fcPage.what(${n})`).catch(() => null)
           if (box?.kind === 'field' && text && !(await this.run(t, `fcPage.suggests(${n})`).catch(() => false))) return await this.act({ ...args, action: 'type', text }, { sid, full, want, decide, ask, current, folder, show })
           if (!box?.list) throw Error('This is not a list. Click it, then click the choice.')
-          const p = await this.pick(t, n, text)
+          const p = await this.pick(t, n, text, { may })
           lost(p, n)
           if (p.covered) throw Error(`${p.say} is behind something else: "${p.covered}". Close or answer that first.`)
           if (p.off) throw Error(`"${p.chosen}" is greyed out and cannot be chosen.`)
@@ -1381,7 +1477,10 @@ class Browser {
     } finally {
       if (!args.quiet) {
         this.working = null
-        for (const t of this.tabs) t.held = null
+        for (const t of this.tabs) {
+          t.held = null
+          if (t.front) { clearTimeout(t.resting); t.resting = setTimeout(() => this.rest(t), 120000) }
+        }
         this.changed()
       }
     }

@@ -714,7 +714,9 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
   // A form that was filled in but never sent. The words "is now saved" would be false.
   const steps = new Map(body.messages.slice(start).filter((m) => m.role === 'tool').map((m) => [m.tool_call_id, text(m)]))
   const page = body.messages.slice(start).flatMap((m) => m.tool_calls || []).filter((c) => c.function?.name === 'web_browser' && /"action"\s*:\s*"(?:click|type|choose|press|search)"/.test(c.function.arguments)).map((c) => steps.get(c.id) || '').at(-1)
-  const waits = /^Not sent yet\. It only counts after a click on (.+)\.$/m.exec(page || '')?.[1] || (/^(?:Typed\. )?Not sent yet\. (?:Compare|The request)/m.test(page || '') && (/\bclick (ref \d+) again\b/.exec(page)?.[1] || 'the button that sends it'))
+  // Only the words of the tool count. They stand above the title and the address of the page, and a page can hold such a line as well.
+  const rows = (page || '').split('\n'), at = rows.findIndex((l) => /^https?:\/\//.test(l)), own = rows.slice(0, at < 0 ? rows.length : Math.max(0, at - 1)).join('\n')
+  const waits = /^Not sent yet\. It only counts after a click on (.+)\.$/m.exec(own)?.[1] || (/^(?:Typed\. )?Not sent yet\. (?:Compare|The request)/m.test(own) && (/\bclick (ref \d+) again\b/.exec(own)?.[1] || 'the button that sends it'))
   if (waits && (turn.toldUnsent || 0) < 3 && !/\(private, only the person/.test(page) && !HOLD.test(ask)) {
     turn.toldUnsent = (turn.toldUnsent || 0) + 1
     const request = { ...body, stream: false, tool_choice: 'required', max_tokens: Math.min(body.max_tokens || 512, 512), messages: [...sent.messages, { role: 'user', content: `<system-reminder>The form is filled in but not sent, so nothing has changed yet and there is no result to report. Correct what differs from the request. If all of it is right, click ${waits} now.</system-reminder>` }] }

@@ -36,7 +36,7 @@
   // What belongs to the person alone: passwords, cards and one-time codes.
   const secret = (e) => {
     if (e.tagName !== 'INPUT' && e.tagName !== 'TEXTAREA') return false
-    let all = [e.name, e.id, e.placeholder, e.getAttribute('aria-label'), e.labels?.[0]?.innerText].join(' ')
+    let all = [e.name, e.id, e.placeholder, e.getAttribute('aria-label'), e.labels?.[0]?.innerText, name(e)].join(' ')
     // Beside a city, "PIN code" is the postal code, as in India.
     if (/\bpin.?code\b/i.test(all) && !/card|bank|atm/i.test(all) && [...(e.form?.elements || [])].some((x) => x !== e && /(?<![a-z])(?:city|town|street|district)(?![a-z])/i.test([x.name, x.id, x.placeholder, x.labels?.[0]?.innerText].join(' ')))) all = all.replace(/\bpin.?code\b/gi, '')
     return (
@@ -184,6 +184,7 @@
     if (k === 'field') s += secret(e) ? (e.value ? ' (private, filled in)' : ' (private, only the person fills this in)') : ` = "${cut(clean(e.isContentEditable ? e.innerText : e.value), 90)}"`
     if (k === 'field' && !e.value && SHAPE[e.type]) s += ` (written like ${SHAPE[e.type]})`
     if (k === 'choice' && e.options) s += ` = "${clean(e.selectedOptions[0]?.text)}" of ${e.options.length}: ${cut([...e.options].slice(0, 60).map(option).join(' | '), 900)}`
+    else if (k === 'choice' && secret(e)) s += e.value ? ' (private, filled in)' : ' (private, only the person fills this in)'
     else if (k === 'choice') { const v = clean(e.tagName === 'INPUT' ? e.value : e.innerText); if (v && v !== name(e)) s += ` = "${cut(v, 90)}"` }
     if (['checkbox', 'radio', 'switch'].includes(k)) s += (e.checked ?? e.getAttribute('aria-checked') === 'true') ? ' (on)' : ' (off)'
     else if (e.getAttribute('aria-pressed') === 'true') s += ' (on)'
@@ -379,7 +380,7 @@
   }
   const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   // What a person would call the way out of a window: a cross, or words that turn its offer down. "Cancel" is none of them: it can end what the request is about.
-  const LEAVE = /^\(?(?:close|dismiss|no,? thanks?\b.*|no thank you|not now|maybe later|later|skip(?: (?:ad|this|for now))?|got it|continue (?:to (?:the )?(?:site|page|article)|without .{3,40})|remind me later|schließen|nein danke|fermer|non merci|cerrar|no gracias|[x×✕✖⨯╳])\)?(?: (?:this )?(?:ad|dialog|modal|popup|pop-up|window|banner|message))?[.!]?$/i
+  const LEAVE = /^\(?(?:close|dismiss|no,? thanks?(?:[,.!:] ?.{0,80})?|no thank you|not now|maybe later|later|skip(?: (?:ad|this|for now))?|got it|continue (?:to (?:the )?(?:site|page|article)|without (?:accepting|agreeing|subscribing|registering|signing (?:in|up)|logging in|(?:an? )?(?:account|subscription)|ads?|supporting(?: us)?))|remind me later|schließen|nein danke|fermer|non merci|cerrar|no gracias|[x×✕✖⨯╳])\)?(?: (?:this )?(?:ad|dialog|modal|popup|pop-up|window|banner|message))?[.!]?$/i
   const spots = [[0.5, 0.5], [0.25, 0.5], [0.75, 0.5], [0.5, 0.2], [0.5, 0.8], [0.08, 0.5], [0.92, 0.5]]
   const hit = (doc, x, y) => {
     let top = doc.elementFromPoint(x, y)
@@ -406,9 +407,9 @@
   globalThis.fcPage = {
     // The page's own scripts know which boxes wait for a click. They are pointed out with an event of this name.
     hear(name) {
-      if (globalThis.fcHears) return
-      globalThis.fcHears = true
-      addEventListener(name, (e) => acts.add(e.composedPath()[0]), true)
+      globalThis.fcEar ??= (e) => acts.add(e.composedPath()[0])
+      if (globalThis.fcHears) removeEventListener(globalThis.fcHears, globalThis.fcEar, true)
+      addEventListener((globalThis.fcHears = name), globalThis.fcEar, true)
     },
     read: (all) => { globalThis.fcAll = !!all; return { title: document.title, url: location.href, top: Math.round(scrollY), height: document.documentElement.scrollHeight, view: innerHeight, ...lines() } },
     // Settled means that nothing on the page changed for a moment.
@@ -596,8 +597,20 @@
       const rows = all.map((x) => ({ x, t: clean(bare ? plain(x) : name(x) || plain(x)) })).filter((r) => r.t), w = clean(want).toLowerCase()
       const whole = new RegExp('(?<![\\p{L}\\p{N}])' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\p{L}\\p{N}])', 'u')
       const one = (f) => { const l = w ? rows.filter((r) => f(r.t.toLowerCase())) : []; return l.length === 1 ? l[0] : null }
-      const same = w && rows.find((r) => r.t.toLowerCase() === w), got = same || one((t) => t.startsWith(w)) || one((t) => whole.test(t)) || one((t) => t.includes(w)) || (first && w && (rows.find((r) => r.t.toLowerCase().startsWith(w)) || rows.find((r) => whole.test(r.t.toLowerCase()))))
-      return { n: got ? id(got.x) : 0, name: got?.t || '', off: got ? got.x.getAttribute('aria-disabled') === 'true' : false, on: got ? got.x.getAttribute('aria-selected') === 'true' || got.x.getAttribute('aria-checked') === 'true' : false, all: rows.map((r) => r.t).slice(0, 40), fits: w ? rows.filter((r) => r.t.toLowerCase().includes(w)).length : 0, open: e.getAttribute('aria-expanded') === 'true' || inner(e)?.getAttribute('aria-expanded') === 'true' || !!at }
+      const same = w && rows.find((r) => r.t.toLowerCase() === w), got = same || one((t) => t.startsWith(w)) || one((t) => whole.test(t)) || one((t) => t.includes(w)) || (first && w && !this.whom(n) && !rows.some((r) => r.t.includes('@')) && (rows.find((r) => r.t.toLowerCase().startsWith(w)) || rows.find((r) => whole.test(r.t.toLowerCase()))))
+      return { n: got ? id(got.x) : 0, name: got?.t || '', acts: kind(e) === 'button', off: got ? got.x.getAttribute('aria-disabled') === 'true' : false, on: got ? got.x.getAttribute('aria-selected') === 'true' || got.x.getAttribute('aria-checked') === 'true' : false, all: rows.map((r) => r.t).slice(0, 40), fits: w ? rows.filter((r) => r.t.toLowerCase().includes(w)).length : 0, open: e.getAttribute('aria-expanded') === 'true' || inner(e)?.getAttribute('aria-expanded') === 'true' || !!at }
+    },
+    // A field for people or an account. Which one of several is meant there, only the person can say.
+    whom(n) {
+      const e = find(n), said = e ? [name(e), e.name, e.id, e.type, e.autocomplete].join(' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[-_]+/g, ' ') : ''
+      return /\b(?:recipients?|cc|bcc|attendees?|guests?|invit\w*|people|persons?|members?|assign\w*|shar\w*|contacts?|users?|friends?|accounts?|payees?|beneficiar\w*|e-?mails?|empfänger|konto|destinataires?|compte|destinatarios?|cuenta)\b/i.test(said) || /^\(?(?:send|invite|share|transfer|pay|assign|senden|teilen|überweisen|envoyer|partager|enviar|compartir)\b/i.test(this.sender(n)?.name || '')
+    },
+    // The words that stand beside a field, within the frame that only belongs to it.
+    beside(n) {
+      const e = find(n)
+      let box = null
+      for (let p = e && up(e), i = 0; p && p !== document.body && p.tagName !== 'FORM' && i < 5; p = up(p), i++) { if ([...p.querySelectorAll('input,select,textarea,[contenteditable=true]')].some((x) => x !== e && !x.contains(e) && kind(x) && seen(x))) break; box = p }
+      return box ? [...box.querySelectorAll('*')].filter((x) => x !== e && !x.firstElementChild && !x.closest('[role=listbox],[role=option],[role=menu],datalist,label') && seen(x)).map((x) => cut(clean(x.innerText), 120)).filter((t) => /[\p{L}\p{N}]/u.test(t)).slice(0, 60) : []
     },
     // How many entries the field suggests right now. Some sites move on to a field of their own as soon as somebody types.
     hints(n) {
@@ -615,15 +628,21 @@
       return !!e && (e.getAttribute('role') === 'combobox' || /list|both/.test(e.getAttribute('aria-autocomplete')) || !!e.getAttribute('aria-controls') || !!e.getAttribute('aria-owns') || !!e.closest('[role=combobox]') || !!e.list || (!sure && /search|suche|buscar|recherche|cerca|where|from|to|city|address|name/i.test(e.type + ' ' + name(e))))
     },
     // The field in which this site searches, or what brings it up: a sign with a glass, else the menu, where a narrow window has it. tried: what was clicked for that already.
+    // own: the field itself says so, not only the button beside it.
     searcher(tried = []) {
-      const word = /\b(?:search|find|look ?up|suche\w*|finden|buscar|busca|recherche\w*|chercher|cerca|zoek\w*|keywords?|query)\b/i
+      const FIND = 'search|find|look ?up|suche\\w*|finden|buscar|busca|recherche\\w*|chercher|cerca|zoek\\w*', is = (more) => new RegExp(`\\b(?:${FIND}${more})\\b`, 'i'), word = is('|keywords?|query'), plain = is('')
       const said = (e) => [name(e), e.placeholder, e.getAttribute('aria-label'), e.title, e.name, e.id, e.getAttribute('data-testid')].join(' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[-_]+/g, ' ')
-      const all = every('input,textarea,[contenteditable=true],[role=searchbox],[role=combobox]').filter((e) => seen(e) && kind(e) === 'field' && !secret(e) && !e.disabled && !e.readOnly && /^(?:|text|search|textarea|url)$/.test(e.tagName === 'INPUT' ? e.type : ''))
-      // A sign with a glass right beside a field says it as well, whatever the field is called.
-      const glassy = (e) => { for (let p = up(e), i = 0; p && i < 4; p = up(p), i++) { const near = [...p.querySelectorAll('button,a,[role=button],input[type=submit],input[type=image],svg,i,span')].filter((x) => seen(x) && /^(?:button|link)$/.test(kind(x))); if (near.length) return near.length < 5 && near.some((x) => word.test(name(x))) } return false }
-      const rate = (e) => (glassy(e) ? 4 : 0) + (e.type === 'search' || e.getAttribute('role') === 'searchbox' ? 6 : 0) + (word.test(said(e)) ? 5 : 0) + (/^(?:q|query|s|k|p|kw|search\w*)$/i.test(e.name || '') ? 4 : 0) + (e.closest('[role=search],search,form[action*="search" i],[class*="search" i],[id*="search" i]') ? 3 : 0) + (e.closest('header,[role=banner]') ? 1 : 0) - (/mail|newsletter|subscribe|phone|zip|password|coupon|comment|reply|message/i.test(said(e)) ? 9 : 0) - (e.closest('footer') ? 2 : 0)
+      const own = (e) => e.type === 'search' || e.getAttribute('role') === 'searchbox' || !!e.closest('[role=search],search') || plain.test(said(e)) || /^(?:q|query|kw|search\w*)$/i.test(e.name || '')
+      const all = every('input,textarea,[contenteditable=true],[role=searchbox],[role=combobox]').filter((e) => seen(e) && kind(e) === 'field' && !secret(e) && !e.disabled && !e.readOnly && /^(?:|text|search|textarea|url)$/.test(e.tagName === 'INPUT' ? e.type : '') && ((e.tagName !== 'TEXTAREA' && !e.isContentEditable) || own(e)))
+      // A sign with a glass right beside a field says it as well, whatever the field is called. A button that finds a picture for a message does not.
+      const glass1 = (x) => new RegExp(`^\\(?(?:${FIND})\\b.{0,30}$`, 'i').test(name(x)) && !/\b(?:gifs?|emojis?|stickers?|photos?|pictures?|images?|files?|friends?|stores?|shops?|us)\b/i.test(name(x))
+      const glassy = (e) => { for (let p = up(e), i = 0; p && i < 4; p = up(p), i++) { const near = [...p.querySelectorAll('button,a,[role=button],input[type=submit],input[type=image],svg,i,span')].filter((x) => seen(x) && /^(?:button|link)$/.test(kind(x))); if (near.length) return near.length < 5 && near.some(glass1) } return false }
+      // A form that also wants a mail address or a longer text is a message to somebody.
+      const letter = (e) => !!e.form && [...e.form.elements].some((x) => x !== e && (x.tagName === 'TEXTAREA' || /^(?:email|tel|password)$/.test(x.type)) && seen(x))
+      const other = (e) => (new RegExp(`^\\W*(?:${FIND})\\b`, 'i').test(said(e)) ? 0 : /mail|newsletter|subscribe|phone|zip|password|coupon|voucher|comment|reply|message|feedback|\b(?:write|chat|your (?:query|question)|ask (?:us|me|our|a question))\b/i.test(said(e)) ? 9 : 0) + (!own(e) && letter(e) ? 9 : 0)
+      const rate = (e) => (glassy(e) ? 4 : 0) + (e.type === 'search' || e.getAttribute('role') === 'searchbox' ? 6 : 0) + (word.test(said(e)) ? 5 : 0) + (/^(?:q|query|s|k|p|kw|search\w*)$/i.test(e.name || '') ? 4 : 0) + (e.closest('[role=search],search,form[action*="search" i],[class*="search" i],[id*="search" i]') ? 3 : 0) + (e.closest('header,[role=banner]') ? 1 : 0) - other(e) - (e.closest('footer') ? 2 : 0)
       const best = all.map((e) => ({ e, r: rate(e) })).filter((x) => x.r > 2).sort((a, b) => b.r - a.r)[0]
-      if (best) return { n: id(best.e), name: name(best.e), lines: best.e.tagName === 'TEXTAREA' && best.e.getAttribute('role') !== 'combobox' && best.e.rows > 1, holds: clean(best.e.isContentEditable ? best.e.innerText : best.e.value) }
+      if (best) return { n: id(best.e), name: name(best.e), own: own(best.e), lines: best.e.tagName === 'TEXTAREA' && best.e.getAttribute('role') !== 'combobox' && best.e.rows > 1, holds: clean(best.e.isContentEditable ? best.e.innerText : best.e.value) }
       const done = tried.map(find), signs = every('a,button,[role=button],summary,[onclick],svg,i,span,div').filter((e) => seen(e) && /^(?:button|link)$/.test(kind(e)) && !done.includes(e))
       const glass = signs.find((e) => /^\(?(?:open |show |toggle |go to )?(?:the )?(?:site |website )?(?:search|suche|buscar|recherche|zoeken|cerca)\b.{0,24}$/i.test(name(e))) || signs.find((e) => name(e).length < 40 && /\b(?:open|show|toggle|expand|display)\b.{0,16}\bsearch\b/i.test(name(e)))
       // A field that waits in a closed part of the page: the button that opens this part says which one it is.
@@ -634,7 +653,7 @@
       return way ? { open: id(way), name: name(way), menu: !glass && !door } : null
     },
     // Many sites tell browsers themselves at which address they search: one with a gap for the words.
-    template() {
+    async template() {
       const all = [], gap = /\{[^{}]*\}/
       const look = (x, depth) => {
         if (!x || typeof x !== 'object' || depth > 6) return
@@ -642,7 +661,19 @@
         for (const y of Object.values(x)) look(y, depth + 1)
       }
       for (const e of [...document.querySelectorAll('script[type="application/ld+json"]')].slice(0, 20)) try { look(JSON.parse(e.textContent), 0) } catch {}
-      return { all: all.slice(0, 3), file: document.querySelector('link[rel~=search][type="application/opensearchdescription+xml"]')?.href || '' }
+      // Others keep it in a small file. It is read here, so that a broken one only holds up its own page.
+      const file = !all.length && document.querySelector('link[rel~=search][type="application/opensearchdescription+xml"]')?.href
+      if (file && file.startsWith(location.origin + '/')) try {
+        const told = await new Promise((done) => { const x = new XMLHttpRequest(); x.open('GET', file); x.overrideMimeType('text/xml'); x.responseType = 'document'; x.timeout = 4000; x.onloadend = () => done(x.status === 200 && x.responseURL.startsWith(location.origin + '/') ? x.responseXML : null); x.send() })
+        for (const u of told?.getElementsByTagNameNS('*', 'Url') || []) {
+          const m = u.getAttribute('template')
+          if (!m || !/^text\/html/i.test(u.getAttribute('type')) || /^post$/i.test(u.getAttribute('method'))) continue
+          // Some keep the gap in a line of its own: <Param name="query" value="{searchTerms}"/>.
+          const more = [...u.getElementsByTagNameNS('*', 'Param')].map((x) => `${x.getAttribute('name')}=${x.getAttribute('value') || ''}`).join('&')
+          all.push(m + (more ? (m.includes('?') ? '&' : '?') + more : ''))
+        }
+      } catch {}
+      return all.slice(0, 3)
     },
     // The button that belongs to a field: the one of its form, or the nearest one behind it.
     sender(n, search) {
@@ -661,11 +692,13 @@
     // The part that carries these words, for a click that names no number.
     called(words) {
       const w = clean(words).toLowerCase(), all = w ? every('a,button,input,select,textarea,summary,[role],[onclick],[tabindex],label,li,td,div,span,svg').filter((e) => seen(e) && kind(e)) : []
-      const same = all.filter((e) => name(e).toLowerCase() === w), some = same.length ? same : all.filter((e) => name(e).toLowerCase().includes(w))
+      // "No" is not in "Publish now".
+      const whole = new RegExp('(?<![\\p{L}\\p{N}])' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\p{L}\\p{N}])', 'u')
+      const same = all.filter((e) => name(e).toLowerCase() === w), some = same.length ? same : all.filter((e) => whole.test(name(e).toLowerCase()))
       return { n: some.length === 1 ? id(some[0]) : 0, all: some.slice(0, 8).map((e) => about(e, kind(e))) }
     },
-    // Enter begins a new line here, and what was typed still stands in the field.
-    lined: (n) => { const e = find(n); return !!e && (e.tagName === 'TEXTAREA' || e.isContentEditable) && !!clean(e.isContentEditable ? e.innerText : e.value) && !/^(?:combobox|searchbox)$/.test(e.getAttribute('role')) },
+    // Enter begins a new line here, and what was typed still stands in the field. Some keep a hint of their own in it, which is no text of anybody.
+    lined: (n, text) => { const e = find(n), t = clean(text); return !!e && !!t && (e.tagName === 'TEXTAREA' || e.isContentEditable) && clean(e.isContentEditable ? e.innerText : e.value).includes(t) && !/^(?:combobox|searchbox)$/.test(e.getAttribute('role')) },
     // Whether the keys go into a field right now, such as the one inside of an open list.
     types() { let e = document.activeElement; while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement; if (!e || !typing(e) || secret(e)) return false; if (e.select) try { e.select() } catch {} return true },
     what: (n) => { const e = find(n); return e && { kind: kind(e), name: name(e) || kind(e), typed: kind(e) === 'choice' && !e.options && e.isContentEditable, list: drawn(e) || kind(e) === 'field' || (kind(e) === 'button' && (e.hasAttribute('aria-haspopup') || e.hasAttribute('aria-expanded'))) } },
@@ -675,8 +708,8 @@
       const box = [document.scrollingElement, ...document.querySelectorAll('main,[role=main],div,section')].filter((e) => e && e.scrollHeight > e.clientHeight + 40 && (e === document.scrollingElement || /auto|scroll/.test(getComputedStyle(e).overflowY))).sort((a, b) => b.clientHeight * b.clientWidth - a.clientHeight * a.clientWidth)[0] || document.scrollingElement
       const step = box.clientHeight * 0.85
       box.scrollTo({ top: to === 'top' ? 0 : to === 'bottom' ? box.scrollHeight : box.scrollTop + (to === 'up' ? -step : step), behavior: 'instant' })
-      // A page that is not on the screen does not hear that it was scrolled.
-      if (document.hidden || !document.hasFocus()) (box === document.scrollingElement ? document : box).dispatchEvent(new Event('scroll', { bubbles: true }))
+      // A page that is not on the screen does not hear that it was scrolled, so it is told. Hearing it twice does no harm.
+      ;(box === document.scrollingElement ? document : box).dispatchEvent(new Event('scroll', { bubbles: true }))
       return { at: Math.round(box.scrollTop), of: box.scrollHeight - box.clientHeight }
     },
     // A form that is not complete does not send. The browser says why in a small bubble outside the page.
@@ -689,7 +722,7 @@
       const f = find(n)?.form
       const all = f ? [...f.elements].filter((e) => kind(e) && kind(e) !== 'button' && !e.disabled && (e.type !== 'radio' || e.checked)) : []
       return all.slice(0, 20).map((e) => {
-        const k = kind(e), v = k === 'checkbox' ? (e.checked ? 'on' : 'off') : secret(e) ? (e.value ? '(private)' : '') : k === 'choice' ? (e.value ? clean(e.selectedOptions?.[0]?.text) : '') : clean(e.value)
+        const k = kind(e), v = k === 'checkbox' ? (e.checked ? 'on' : 'off') : secret(e) ? (e.value ? '(private)' : '') : k === 'choice' ? (e.value ? clean(e.options ? e.selectedOptions[0]?.text : e.value) : '') : clean(e.value)
         return { name: name(e) || k, value: cut(v, 120), empty: !v }
       })
     },
@@ -711,7 +744,7 @@
           rows.push(`${clean(e.closest('fieldset')?.querySelector('legend')?.innerText) || e.name}: ${on ? name(on) : 'NOTHING CHOSEN' + need + ', possible: ' + g.map((x) => `[${id(x)}] ${name(x)}`).join(' | ')}`)
         } else if (k === 'checkbox' || k === 'switch') { open++; rows.push(`[${id(e)}] ${name(e)}: ${(e.checked ?? e.getAttribute('aria-checked') === 'true') ? 'on' + (e.checked && e.defaultChecked ? ' (the page had ticked this by itself; if the person does not want it, choose it with text "off")' : '') : 'off'}`) }
         else {
-          const v = k === 'choice' ? (e.value ? clean(e.selectedOptions?.[0]?.text) : '') : k === 'file' ? [...e.files].map((x) => x.name).join(', ') : clean(e.isContentEditable ? e.innerText : e.value)
+          const v = k === 'choice' ? (e.value ? clean(e.options ? e.selectedOptions[0]?.text : e.value) : '') : k === 'file' ? [...e.files].map((x) => x.name).join(', ') : clean(e.isContentEditable ? e.innerText : e.value)
           if (!v) open++
           rows.push(`[${id(e)}] ${name(e) || k}: ${v ? '"' + cut(v, 90) + '"' : 'EMPTY' + need}`)
         }
@@ -782,15 +815,18 @@
     // Optional cookies are turned down for the person, the way they would do it themselves. Many sites hide that one step further, behind the settings.
     // alone: the question fills a frame of its own, which another site shows over the page.
     noCookies(further, alone) {
-      const whole = alone && /cookie|consent|personal data|privacy/i.test(document.body?.innerText || '')
+      const is = globalThis.fcCookie, full = document.body?.innerText || ''
+      const whole = alone && /\bcookies?\b/i.test(full) && full.length < 30000 && !every('input').some((e) => /^(?:email|tel|password|number)$/.test(e.type) && seen(e))
       // The kinds of cookies to tick are no words about them either.
       const words = (b) => [...b.querySelectorAll('a,button,[role=button],label')].reduce((t, x) => t.replace(clean(x.innerText) || '\u0000', ' '), clean(b.innerText))
+      // A baker writes about cookies as well, but not about consent, partners or visits.
+      const talks = (s) => /cookie/i.test(s) && /\b(?:us(?:e|es|ing)|consent|accept\w*|agree|allow|reject|declin\w+|privacy|polic(?:y|ies)|partners?|third.part\w+|vendors?|analy\w+|traffic|track\w*|advert\w*|ads|personali[sz]\w*|essential|necessary|browser|device|verwenden|nutzen|setzen|datenschutz|utili[sz]\w+|partenaires|usamos|privacidad|socios|usiamo|utilizziamo|gebruiken)\b|confidentialit|zustimm|akzept|einwillig|notwendig|accepter|acepta|rechaza|accett/iu.test(s)
       // "Decline" also stands on offers and invoices. The words right beside the button have to be about cookies, in a layer or a box of that name.
-      const asks = (e) => {
+      const asks = (e, sure) => {
         if (alone) return whole
         let box = e.parentElement, own = false
         for (let i = 0; box && i < 7 && !/\p{L}/u.test(words(box)); i++) box = box.parentElement
-        if (!box || box === document.body || !/cookie/i.test(words(box)) || words(box).length > 1500 || box.querySelector('h1,main,nav,footer')) return false
+        if (!box || box === document.body || !/cookie/i.test(words(box)) || (sure && !talks(words(box))) || words(box).length > 1500 || box.querySelector('h1,main,nav,footer')) return false
         for (let x = box; x && x !== document.body && !own; x = x.parentElement) own = /fixed|sticky/.test(getComputedStyle(x).position) || x.matches('dialog,[role=dialog],[role=alertdialog]') || /cookie|consent/i.test([x.id, x.getAttribute('class'), x.getAttribute('aria-label')].join(' '))
         return own
       }
@@ -799,18 +835,28 @@
       const stays = (e) => e.tagName !== 'A' || !e.getAttribute('href') || /^(?:#|javascript:)/i.test(e.getAttribute('href'))
       const all = every('button,[role=button],a,input[type=button],input[type=submit],span,div').filter((e) => (!/^(?:SPAN|DIV)$/.test(e.tagName) || e.textContent.length < 50) && seen(e) && !e.disabled)
       const pick = (re, fits) => all.find((e) => re.test(name(e)) && (/^(?:BUTTON|A|INPUT)$/.test(e.tagName) || kind(e) === 'button') && fits(e))
-      const NO = /^(?:(?:use |allow |accept )?(?:only )?(?:strictly )?(?:necessary|essential|required)(?: cookies)?(?: only)?|(?:reject|decline|refuse|deny)(?: all| optional| non-essential| cookies| all cookies)?|continue without (?:accepting|agreeing)|(?:alle )?ablehnen|nur notwendige(?: cookies)?|tout refuser|rechazar(?: todo)?)$/i
-      const no = pick(NO, (e) => asks(e) || (further && about(e)))
+      const no = pick(is.no, (e) => asks(e) || (further && about(e)))
       if (no) { no.click(); return { said: name(no) } }
       if (!further) {
-        const more = pick(/^(?:(?:manage|customi[sz]e|change|edit|adjust|choose|set|view|show|open|review)(?: (?:my|your|all|the|cookies?|privacy|consent))*(?: (?:options?|settings?|preferences?|choices?|purposes?))?|(?:cookies?|privacy|consent|more) (?:options?|settings?|preferences?|choices?)|preferences|settings|options|let me choose|(?:cookie-)?einstellungen(?: (?:verwalten|anpassen|ändern))?|gérer (?:les |mes )?(?:cookies|options|préférences|choix)|personnaliser|configurar(?: cookies)?|gestionar (?:las )?(?:opciones|cookies)|personalizar)$/i, (e) => stays(e) && asks(e))
+        const more = pick(is.more, (e) => stays(e) && asks(e, true))
         more?.click()
         return more ? { more: name(more) } : null
       }
-      const save = pick(/^(?:(?:save|confirm|submit|apply)(?: (?:and|&) (?:exit|close|continue))?(?: (?:my|your|these|the|current|cookie|privacy))*(?: (?:choices?|settings?|preferences?|selection|options?))?(?: (?:and|&) (?:exit|close|continue))?|allow (?:my |the )?(?:current )?selection|auswahl (?:bestätigen|speichern|erlauben)|(?:einstellungen |auswahl )?speichern(?: (?:und|&) schließen)?|enregistrer(?: (?:mes|les|et) .{0,24})?|confirmer(?: mes choix)?|guardar(?: .{0,24})?|confirmar(?: .{0,24})?)$/i, about)
+      const save = pick(is.save, about)
       if (!save) return null
-      // Nothing that can be left out stays ticked.
-      for (const x of (alone ? document : layer(save)).querySelectorAll('input[type=checkbox]:checked:not(:disabled),[role=switch][aria-checked=true]:not([aria-disabled=true]):not(:disabled)')) x.click()
+      // Nothing that can be left out stays ticked. An account or an order can keep its own boxes in such a window, so it is only saved when every box that is on in it is plainly about cookies.
+      const box = alone ? document : layer(save), BOXES = 'input[type=checkbox],[role=switch],[role=checkbox]'
+      const on = () => [...box.querySelectorAll(BOXES)].filter((x) => (x.checked ?? x.getAttribute('aria-checked') === 'true') && !x.disabled && x.getAttribute('aria-disabled') !== 'true')
+      const says = (x) => { const s = name(x); if (/\p{L}{3}/u.test(s) && !/^(?:on|off|toggle|switch|checkbox|active|enabled|allow|consent|yes|no)$/i.test(s)) return s; for (let p = up(x), i = 0; p && i < 6; p = up(p), i++) { const t = clean(p.innerText || p.textContent); if (/\p{L}{3}/u.test(t.replace(s, ''))) return t.slice(0, 300) } return '' }
+      const mild = (x) => { const s = says(x); return /cookie|analy|stati?sti|measur|metric|performan|marketing|advert|werb|publi[cz]i|\bads?\b|target|personali|profil|preferen|präferen|function|funktion|funcional|fonction|funzional|social|sozial|media|medien|track|third.part|drittanbieter|partner|vendor|audience|legitimate|(?:store|access).{0,20}information|sale of|experience|comfort|komfort|optional|non.?essential|unclassified|research|embedded|geolocation|select .{0,20}content|improve services/i.test(s) && !/two.?factor|\bcodes?\b|password|sign.?in|log.?in|payment|alert|notif|newsletter|allerg|insur|deliver|\border|remind|backup/i.test(s) }
+      const ticked = on()
+      if (!box.querySelector(BOXES) || !ticked.every(mild)) return { left: true }
+      if (ticked.length && !globalThis.fcOff) { globalThis.fcOff = Date.now(); for (const x of ticked) x.click() }
+      // Some draw their boxes anew a moment later, and some do not let go of them at all.
+      const late = on().length > 0
+      if (late && Date.now() - globalThis.fcOff < 1200) return null
+      globalThis.fcOff = 0
+      if (late) return { left: true }
       save.click()
       return { said: name(save) }
     },
