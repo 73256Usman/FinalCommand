@@ -51,6 +51,7 @@ const PERHAPS = /^(?:\w*session\w*|s?sid|state|expires|policy|credential)$/i
 const SIGN = /^(?:[0-9a-f-]{24,}|[^]*[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[^]*|(?=[^]*[a-z])(?=[^]*[A-Z])(?=[^]*\d)(?:[\w.~=/-]|%(?:2[BF]|3D)){24,})$/
 // A page that stands in front of the real one and wants to see a person.
 const GATE = /verify(?:ing)? (?:that )?you(?:'re| are) (?:a )?human|are you (?:a )?(?:human|robot)|i'?m not a robot|checking (?:your browser|if the site connection is secure)|just a moment\.\.\.|unusual traffic|press (?:&|and) hold\b[^]{0,80}\b(?:human|robot|bot|verif\w+)|solve the challenge|client challenge|human verification|performing security verification|security checkpoint|(?:prove|confirm) (?:that )?you(?:'re| are) (?:not a (?:ro)?bot|(?:a )?human)|you have been blocked|pardon our interruption|enable javascript and cookies to continue|complete the (?:security check|captcha)/i
+const gated = (title, lines) => { const s = lines.join(' '); return s.length < 1500 && GATE.test(title + ' ' + s) }
 // This PC, a device of the home network by its number, or one word with a port such as nas:5000.
 const NEAR = /^(?:(?:localhost|\d{1,3}(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?|(?!tel:|sms:)[a-z][\w-]*:(?:80|443|\d{4,5}))(?:[/?#]|$)/i
 // A place that takes something away for good. ONLY: that is all of its name.
@@ -58,6 +59,18 @@ const BINS = String.raw`(?:trash(?: ?can)?|(?:recycl(?:e|ing) |rubbish |waste )b
 const BIN = new RegExp(`(?<!\\p{L})(?:${BINS}|delete|remove|erase|löschen|entfernen|supprimer|eliminar|borrar|elimina(?:re)?|excluir|apagar)(?!\\p{L})|^\\W*bin\\W*$`, 'iu'), ONLYBIN = new RegExp(`^\\W*(?:${BINS}|bin)[^\\p{L}]*$`, 'iu')
 // Words that say that pulling is how something is done there, such as "Slide to pay".
 const SWIPE = /(?<!\p{L})(?:slide|swipe|drag|drop|pull|wisch\p{L}*|schieb\p{L}*|zieh\p{L}*|gliss\p{L}*|desli[zc]\p{L}*|arrast\p{L}*|trascin\p{L}*|scorr\p{L}*)(?!\p{L})/iu
+const pulling = (s) => SWIPE.test(s.replace(/pull requests?/gi, ''))
+// Whether pulling does what these words of a list say: "Slide to pay 9 €". Not "Drag to see what you will pay", which only sets something. tied: only where that stands right behind the "to".
+const SETS = /(?<!\p{L})to (?:see|choose|set|change|adjust|select|pick|find|show|calculate|estimate|compare|view|sort|re-?order|move|arrange|filter|zoom|rotate|resize|explore|preview)(?!\p{L})/iu
+const deed = (s, re, tied) => pulling(s) && re.test(s) && (new RegExp(`(?<!(?<!\\p{L})(?:want|wish|like|have|need|able|going|much|prefer) )(?<!\\p{L})(?:to|zu[mr]?|pour|para|per)\\s+(?:\\p{L}+\\s+)?(?:${re.source})`, 'iu').test(s) || (!tied && s.length <= 60 && !SETS.test(s)))
+// The name of a list with things that are still to be done, such as "To buy" or "Ready to send": putting something there does none of it, so only its other words count.
+const LATER = /^(\W*(?:\p{L}+ ){0,3})to (?:be )?(?!trash|bin(?!\p{L}))\p{L}+(\W*\d*\W*)$/iu, NOW = /(?<!\p{L})(?:release|let go|hold|press|tap|click|here|now)(?!\p{L})/iu
+const does = (s) => (NOW.test(s) ? s : s.replace(LATER, '$1$2'))
+// What becomes of something that is pulled there, from the words that fcPage.signs gives: 'pay', 'final' for what is sent or gone for good, or nothing. The words of a card are about itself.
+const risky = (all, full) => {
+  const said = (re, long) => all.some((s) => s.words.some((w) => deed(w, re, s.entry) || (!(s.entry && /\s/.test(w)) && w.length <= long && re.test(does(w)))) || ((s.on || '').length <= long && re.test(does(s.on || ''))))
+  return said(MONEY, 60) ? 'pay' : !full && (said(FINAL, 60) || said(BIN, 200) || all.some((s) => [...s.words, s.on || ''].some((w) => ONLYBIN.test(w)))) ? 'final' : ''
+}
 const ONLYPERSON = 'This is a check that is only meant for a person, so nothing was moved. Say that the person has to do it in the browser panel, then use action "wait".'
 // A button that only takes something away.
 const OFF = /(?<!\p{L})(?:hide|close|less|collapse|dismiss|clear|remove|delete|discard|reset|cancel|got it|ausblenden|schließen|weniger|löschen|entfernen|zurücksetzen|fermer|masquer|effacer|supprimer|cerrar|ocultar|borrar|quitar)(?!\p{L})|^\W*[x×✕✖⨯]\W*$/iu
@@ -193,14 +206,23 @@ const toward = (s, only) => {
 // What a person says who wants something to stand elsewhere.
 const PLACES = /(?<!\p{L})(?:move|drag|pull|put|sort|re-?order|re-?arrange|swap|shift|to the (?:very )?(?:top|bottom|end|front|start|beginning)|verschieb\p{L}*|zieh\p{L}*|schieb\p{L}*|sortier\p{L}*|tausch\p{L}*|(?:nach|ganz) (?:oben|unten))(?!\p{L})/iu
 // Where a request names these words, or -1. "To do" is not what "to Done" speaks of, and an address such as example.com/files says nothing about the heading "Files".
-const namedAt = (want, words) => (words.length > 2 && words.length <= want.length ? want.replace(/\S+\/\S*/g, (x) => ' '.repeat(x.length)).search(new RegExp(`(?<![\\p{L}\\d])${words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\d])`, 'iu')) : -1)
+const namedAt = (want, words) => {
+  // This is asked for every line of a page, and most of them stand nowhere in the request.
+  if (words.length < 3 || words.length > want.length || !want.toLowerCase().includes(words.toLowerCase())) return -1
+  return want.replace(/\S+/g, (x) => (x.indexOf('/') > 0 ? ' '.repeat(x.length) : x)).search(new RegExp(`(?<![\\p{L}\\d])${words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\d])`, 'iu'))
+}
 // The lines without a number of which it speaks, in its order. How many entries there are can stand behind a name.
 const mentioned = (lines, want) => lines.filter((l) => !/\[\d+\]| \| /.test(l)).flatMap((l) => {
   const all = [l.replace(/^(?:#+|-|\d+\.) /, '').trim()], bare = all[0].replace(/\s*(?:\(\d+\)|\d+)$/, ''), hit = (bare === all[0] ? all : [...all, bare]).map((x) => ({ x, at: namedAt(want, x) })).find((x) => x.at >= 0)
   return hit ? [hit] : []
 }).sort((a, b) => a.at - b.at || a.x.length - b.x.length)
 // Of these, the place to which something is to go: "to Done", "into the column Done".
-const aim = (lines, want) => mentioned(lines, want).filter(({ at }) => /(?:^|\s)(?:to|into|onto|in|under|nach|zu[mr]?|auf|unter)\s+(?:(?:the|my|den|die|das|dem|der)\s+)?(?:(?:column|list|section|group|stage|lane|folder|spalte|liste|gruppe|ordner)\s+)?["'“„‘«]?$/iu.test(want.slice(0, at))).at(-1)?.x || ''
+const aim = (lines, want) => mentioned(lines, want).filter(({ at }) => /(?:^|\s)(?:to|into|onto|in|under|below|above|before|after|behind|beside|nach|zu[mr]?|auf|unter|über|vor|hinter|neben)\s+(?:(?:the|my|den|die|das|dem|der)\s+)?(?:(?:column|list|section|group|stage|lane|folder|spalte|liste|gruppe|ordner)\s+)?["'“„‘«]?$/iu.test(want.slice(0, at))).at(-1)?.x || ''
+// An example for a pull that fits the request: which of these numbers, or else which words, and where to. all: the numbers of what can be pulled.
+const example = (lines, want, all) => {
+  const to = aim(lines, want), n = all.find((n) => namedAt(want, unnumbered(lines.find((l) => l.includes(`[${n}]`)) || '')) >= 0), text = n ? '' : mentioned(lines.filter((l) => !l.startsWith('#')), want).filter((m) => m.x !== to).sort((a, b) => b.x.length - a.x.length)[0]?.x
+  return JSON.stringify({ action: 'drag', ...(n ? { ref: n } : text ? { text } : { ref: 'its number' }), to: to || 'words or number of that place' })
+}
 // The longest row of words of what is looked for that stands on one of these lines: "Spirit Rush" of "Spirit Rush mana cost".
 const partly = (sought, lines) => {
   const w = sought.split(/\s+/).slice(0, 12)
@@ -253,8 +275,8 @@ class Browser {
     session.setPermissionCheckHandler((_w, p) => fine(p))
     session.setUserAgent(session.getUserAgent().replace(/\s(?:Electron|FinalCommand|finalcommand[\w-]*)\/\S+/gi, ''))
     const from = (d) => this.tabs.find((x) => x.view.webContents?.id === d.webContentsId), writes = (d) => /^https?:/i.test(d.url) && !/^(?:GET|HEAD|OPTIONS)$/i.test(d.method)
-    // What a page tells a counting service says nothing about its form.
-    const own = (d) => writes(d) && from(d) && family(d.url) === family(from(d).url)
+    // What a page tells a counting service says nothing about its form, and neither does a beacon, for which it never waits.
+    const own = (d) => writes(d) && d.resourceType !== 'ping' && from(d) && family(d.url) === family(from(d).url)
     session.webRequest.onBeforeRequest((d, done) => {
       const t = writes(d) && from(d), x = from(d)
       if (d.resourceType === 'xhr' && x && !extra(d.url, x.view.webContents.getURL())) this.asked(x, d)
@@ -885,8 +907,8 @@ class Browser {
     await this.run(t, `fcPage.press(${n}${how && `, '${how}'`})`).catch(() => {})
   }
   // Pulls a part to another place with the button held down. A drag that the browser carries itself would take hold of the person's own mouse, so for that long the page hands it to the app. Where that can't be arranged, or where no mouse arrives, the page does all of it without one.
-  // ends: gives the places to let go, the likeliest first, and brings them into view once it is on its way. did: tells whether that had any effect.
-  async pull(t, n, ends, did) {
+  // seen: where it stood before. ends: gives the places to let go, the likeliest first, and brings them into view once it is on its way. may: whether it can be let go there. did: tells whether that had any effect.
+  async pull(t, n, seen, { ends, may, did }) {
     const wc = t.view.webContents, d = wc.debugger, late = (p, ms) => Promise.race([p.then((x) => x ?? true), nap(ms)]).catch(() => false)
     let data = null, at, held = false
     const hear = (_e, what, x) => { if (what === 'Input.dragIntercepted') data = x.data }
@@ -897,6 +919,8 @@ class Browser {
     d.on('message', hear)
     try {
       const safe = d.isAttached() && !!(await late(d.sendCommand('Input.setInterceptDrags', { enabled: true }), 900))
+      // Many a handle only shows while the mouse is on its line.
+      if (safe) { mouse('mouseMove', seen); await nap(100) }
       for (let i = 0, all = 1; i < all; i++) {
         const from = await this.run(t, `fcPage.pulls(${n})`)
         if (from.error) return
@@ -909,9 +933,11 @@ class Browser {
         }
         if (!safe || !(await this.arrived(t, 'pointerdown'))) {
           if (safe) mouse('mouseUp', from)
-          const places = await ends(true, from)
+          const places = await ends(true, from), rest = []
           all = places.length
-          await this.run(t, `fcPage.carry(${JSON.stringify(places.slice(i))})`)
+          for (const p of places.slice(i)) if (await may(p)) rest.push(p); else break
+          if (!rest.length && places.length > i) return
+          await this.run(t, `fcPage.carry(${JSON.stringify(rest)})`)
         } else {
           // Some wait for a moment, to be sure that it is no click.
           await nap(280)
@@ -933,8 +959,10 @@ class Browser {
               await nap(60)
               if ((takes = await this.run(t, 'fcPage.takes()').catch(() => false))) break
             }
-            await hang(takes ? 'drop' : 'dragCancel', at)
+            const fine = !takes || (await may(at))
+            await hang(takes && fine ? 'drop' : 'dragCancel', at)
             mouse('mouseUp', at)
+            if (!fine) return
             all = 0
           } else {
             const p = places[i] || to
@@ -943,7 +971,11 @@ class Browser {
             await nap(30)
             move(p)
             await nap(150)
-            mouse('mouseUp', p)
+            // Whoever changes their mind goes back before the button comes up.
+            const fine = await may(p)
+            if (!fine) { await go(from, 14, move); await nap(150) }
+            mouse('mouseUp', at)
+            if (!fine) return
           }
         }
         await nap(200)
@@ -1245,7 +1277,7 @@ class Browser {
     t.over = !!p.over
     t.long = !!p.long?.length
     // Some sites let nobody in before a person has shown to be one. Trying it again changes nothing.
-    const gate = !p.over && p.lines.join(' ').length < 1500 && GATE.test(p.title + ' ' + p.lines.join(' ')) ? '\nThis site first checks whether a person is there, or keeps this browser out. Do not try to get around that and do not load it again. Only the person can answer such a check, in the browser panel: say so, then use action "wait". Or get the information from another site.' : ''
+    const gate = !p.over && gated(p.title, p.lines) ? '\nThis site first checks whether a person is there, or keeps this browser out. Do not try to get around that and do not load it again. Only the person can answer such a check, in the browser panel: say so, then use action "wait". Or get the information from another site.' : ''
     const more = !gate && t.view.webContents.isLoadingMainFrame() && p.lines.join('').length < 600 ? '\nParts of the page are still loading. Action "wait" shows what else arrives.' : ''
     const head = `${p.title || 'Page without a title'}\n${this.brief(p.url)}${gate}${more}${t.status ? `\nThe server answered with error ${t.status}.${t.twice ? ' The app asked a second time after a moment, and it was still so.' : ''}` : ''}${p.over ? '\nA window lies over the page. Only it is shown here.' : ''}${cookies}${broken(false)}`
     // A list that was read to its end stays readable part by part until something else happens.
@@ -1332,7 +1364,7 @@ class Browser {
     const n = Math.max(1, Math.floor(part) || 1)
     // A quote that goes on in the next part is closed here and marked again there.
     for (const [i, p] of parts.entries()) { const s = p.join('\n'); if (s.lastIndexOf(orders.NOTE) > s.lastIndexOf('»)')) { p.push('»)'); parts[i + 1]?.unshift(orders.NOTE) } }
-    return say(parts[n - 1], parts.length > 1 ? `Part ${n} of ${parts.length}. Use action "read" with part ${n < parts.length ? n + 1 : 1}, or with find, for the rest.` : '', loose.length > 1 ? `\n\nWhat has the number ${ranges(loose.sort((a, b) => a - b))} can be pulled to another place, such as ${JSON.stringify({ action: 'drag', ref: loose.find((n) => namedAt(this.want, unnumbered(p.lines.find((l) => l.includes(`[${n}]`)) || '')) >= 0) || loose[0], to: aim(p.lines, this.want) || 'words or number of that place' })}` : '')
+    return say(parts[n - 1], parts.length > 1 ? `Part ${n} of ${parts.length}. Use action "read" with part ${n < parts.length ? n + 1 : 1}, or with find, for the rest.` : '', loose.length > 1 ? `\n\nWhat has the number ${ranges(loose.sort((a, b) => a - b))} can be pulled to another place, such as ${example(p.lines, this.want, loose)}` : '')
   }
   // An error alone names a line number. On a page under development the line itself is what helps.
   async explain(t, list) {
@@ -1544,8 +1576,8 @@ class Browser {
     const lost = (r, n, as = 'ref') => {
       const said = r?.said || ''
       // A number that is not there can also be a guess, mostly at a part that stands there without one. What was looked for just now, or a line of the page that the person spoke of, shows how it is done.
-      const lines = this.current?.lines || [], sought = this.current?.sought
-      const words = as === 'to' ? aim(lines, want) : sought && lines.some((l) => !/\[\d+\]/.test(l) && l.toLowerCase().includes(sought.toLowerCase())) ? sought : mentioned(lines, want).sort((a, b) => b.x.length - a.x.length)[0]?.x
+      const lines = r?.error === 'gone' ? this.current?.lines || [] : [], sought = this.current?.sought, other = (x) => x.toLowerCase() !== String(args.to || '').trim().toLowerCase()
+      const words = as === 'to' ? aim(lines, want) : sought && other(sought) && lines.some((l) => !/\[\d+\]/.test(l) && l.toLowerCase().includes(sought.toLowerCase())) ? sought : mentioned(lines, want).filter((m) => other(m.x)).sort((a, b) => b.x.length - a.x.length)[0]?.x
       const such = words ? `, such as ${JSON.stringify(as === 'to' ? { action, ...(args.ref ? { ref: args.ref } : { text: args.text }), to: words } : { action, text: words, ...(action === 'drag' && args.to && { to: args.to }) })}` : ''
       const by = /click$|^(?:hover|drag)$/.test(action) ? ` A part without a number is named by its words: ${as === 'to' ? 'give them as to' : 'leave out ref and give them as text'}${such}.` : ''
       if (r?.error === 'gone') throw Object.assign(Error(said + `Number ${n} is not on this page, so ${said ? 'it was not used' : 'nothing was done'}. It belongs to an earlier page or was never given.${by} This is on the page now, with its own numbers:`), { gone: true })
@@ -1878,17 +1910,20 @@ class Browser {
         // Whoever names the part by its number may well give the place as text.
         const to = String(args.to ?? args.target ?? (numbered ? args.text : '') ?? '').trim()
         if (!to) throw Error('Say with "to" where it goes: the number or the words of the place, or a direction with a distance such as "right 200".')
-        const goes = /^\[?\d+\]?$/.test(to) ? Number(to.replace(/\D/g, '')) : 0
+        let goes = /^\[?\d+\]?$/.test(to) ? Number(to.replace(/\D/g, '')) : 0
+        // The days of a month are figures as well. A number that is not there can be the words of one.
+        if (goes && !(await this.run(t, `fcPage.what(${goes})`))) goes = (await this.run(t, `fcPage.spot(${JSON.stringify(String(goes))})`).catch(() => null))?.n || goes
         if (!numbered && words) args = { ...args, ref: await named(words, true, 'ref', goes) }
         const n = ref()
         barred(n)
         let r = await again(n, await this.run(t, `fcPage.at(${n})`)), closed = ''
         lost(r, n)
         if (r.frame !== undefined) throw Error(`${r.say} belongs to another site. Use action "click" with ref ${n}: that opens it in a tab of its own, and there it works.`)
-        if (await this.run(t, `fcPage.riddle(${n})`)) throw Error(ONLYPERSON)
+        if (gated(t.title || '', await this.lines(t)) || (await this.run(t, `fcPage.riddle(${n})`))) throw Error(ONLYPERSON)
         if (/^(?:slider|spinbutton)$/.test(r.kind)) throw Error(`This needs no pulling. Use action "type" with ref ${n} and text set to a number: ${r.say}`)
         if (r.hidden) throw Error(`${r.say} is not visible right now. Open the part in which it stands first.`)
         let by = toward(to), goal = null, on = 0
+        if (by && Math.hypot(by.x, by.y) < 10 && !/px|pixel|point/i.test(to)) throw Error(`A distance counts pixels, so "${to}" is next to nothing. Give for example "down 120", or as to the words of the entry beside which it goes.`)
         if (!by) {
           on = goes || await named(to, true, 'to', n).catch((e) => { by = toward(to, true); if (!by) throw e; return 0 })
           if (on === n) throw Error('That is the part itself. Say with "to" where it goes.')
@@ -1910,11 +1945,15 @@ class Browser {
         // Where a pull by a distance ends. The window goes no further.
         const spot = (g) => ({ x: Math.min(Math.max(g.x + by.x, 3), g.wide - 3), y: Math.min(Math.max(g.y + by.y, 3), g.high - 3) }), stop = by && spot(hold), far = by && [stop.x - hold.x, stop.y - hold.y].map((x) => Math.round(Math.abs(x)))
         const of = (x) => (x.name ? `"${short(x.name, 80)}"` : plain(x)), name = of(r), place = goal ? of(goal) : to + (Math.abs(far[0] - Math.abs(by.x)) + Math.abs(far[1] - Math.abs(by.y)) > 5 ? ` (only ${far.filter(Boolean).join(' and ') || 0} px, because the page ends there)` : '')
-        // Pulled into the bin, or a handle that pays when it is pulled: the same questions as for a button. A card or a row only tells about itself, unless it is no more than the name of such a place.
-        const signs = goal ? [await this.run(t, `fcPage.signs(${on})`)] : [await this.run(t, `fcPage.signs(${n})`), await this.run(t, `fcPage.signs(0, ${stop.x}, ${stop.y})`)]
-        const said = (re, long) => signs.some((s) => s.words.some((w) => w.length <= long && re.test(w) && (!s.entry || !/\s/.test(w) || SWIPE.test(w))))
-        const pay = said(MONEY, 60), final = said(FINAL, 60) || said(BIN, 200) || signs.some((s) => s.words.some((w) => ONLYBIN.test(w)))
-        if (pay || (final && !full)) await ask(`Pull "${short(r.name || signs[0].words[0] || r.kind || 'this', 60)}" to "${short(goal ? goal.name || signs[0].words[0] : signs[1].words[0] || to, 60)}"?`, host(t.url) + (pay ? '\n\nThis may cost money. Check the amount in the browser panel first.' : '\n\nThis can send something or change it for good.'), 'Pull it')
+        // Pulled into the bin, or a handle that pays when it is pulled: the same questions as for a button. A card only tells about itself, unless it is no more than the name of such a place. But it can lie in one.
+        const mine = await this.run(t, `fcPage.signs(${n}, 0, 0, ${n})`), signs = [goal ? { ...mine, entry: true } : mine, await this.run(t, goal ? `fcPage.signs(${on}, 0, 0, ${n})` : `fcPage.signs(0, ${stop.x}, ${stop.y}, ${n})`)]
+        let asked = false, doubt = null
+        const consent = async (what, where) => {
+          await ask(`Pull "${short(r.name || mine.words[0] || r.kind || 'this', 60)}" to "${short(where, 60)}"?`, host(t.url) + (what === 'pay' ? '\n\nThis may cost money. Check the amount in the browser panel first.' : '\n\nThis can send something or change it for good.'), 'Pull it')
+          asked = true
+        }
+        const risk = risky(signs, full)
+        if (risk) await consent(risk, goal ? goal.name || signs[1].words[0] : signs[1].on || signs[1].words[0] || to)
         if (!current()) throw Error('The request ended.')
         // What only shows under the mouse does not count, neither before nor after.
         this.leave(t)
@@ -1927,10 +1966,17 @@ class Browser {
           if (!go) wish = p ? { x: p.x - g.x, y: p.y - g.y } : null
           return all
         }
-        await this.drawn(t, () => this.pull(t, n, ends, async () => {
+        // A bin can come up only now, or what lies under the mouse is another place than the one that was named. So the words there are read once more before it is let go.
+        const may = async (p) => {
+          if (asked) return true
+          const s = await this.run(t, `fcPage.signs(0, ${p.x}, ${p.y}, ${n})`).catch(() => null), what = s && risky([s], full)
+          if (what) doubt = { what, where: s.on || s.words[0] || place }
+          return !what
+        }
+        const did = async () => {
           if (!current()) return true
           this.leave(t)
-          const at = await this.run(t, 'fcPage.moved()').catch(() => 'anew')
+          const at = await this.run(t, `fcPage.moved(${JSON.stringify(r.name)})`).catch(() => 'anew')
           // Two things that only change places are no new lines, but another order.
           const now = await this.lines(t), lasts = this.steady(t, before, now), all = (lines) => lines.filter(lasts).map((l) => ago(unnumbered(l))).join('\n'), other = all(now) !== all(before)
           round++
@@ -1944,12 +1990,22 @@ class Browser {
           // In another column than the one that was meant.
           stray = moved && goal ? await this.run(t, `fcPage.lodged(${n}, ${on}, ${JSON.stringify(r.name)}, ${JSON.stringify(goal.name)})`).catch(() => '') : ''
           return (moved && !stray && (by || !bit)) || news || signs.some((s) => s.drawn)
-        }))
-        const did = (moved && !stray && (by || !bit)) || news, sent = (t.wrote || 0) > wrote, same = did ? null : t.stuck?.n === n && t.stuck.to === to
-        t.stuck = did ? null : { n, to }
+        }
+        const tug = () => this.drawn(t, () => this.pull(t, n, hold, { ends, may, did }))
+        await tug()
+        if (doubt && current()) {
+          await consent(doubt.what, doubt.where)
+          if (!current()) throw Error('The request ended.')
+          round = 0
+          await tug()
+        }
+        const done = (moved && !stray && (by || !bit)) || news, sent = (t.wrote || 0) > wrote, same = done ? null : t.stuck?.n === n && t.stuck.to === to
+        t.stuck = done ? null : { n, to }
         const got = await shown(t), no = t.refused ? ` ${t.refused}, so this was probably not kept.` : '', twice = same ? ' This is the second time, so do not try it again.' : ''
         if (stray) return `${closed}${name} was pulled to ${place}, but it stands in "${short(stray, 80)}" now.${no}${twice} Look for a button or a menu that moves it.\n` + got
-        if (did) return `${closed}Pulled ${name} to ${place}.${no}${bit ? ` It moved only ${bit} px.` : moved || SAME.test(got) ? '' : ' It stands where it was before, so go by what the page says now.'}\n` + got.replace(SAME, moved ? '\n\nIt stands in another place now. Nothing else on the page changed.' : sent ? '\n\nNothing on the page changed, but the page sent something. Do not pull it again, unless it is meant to happen twice.' : '\n\nNothing else on the page changed.')
+        // It went back, and all that is left of it is something that the page sent.
+        if (done && !moved && sent && SAME.test(got)) return `${closed}${name} was pulled to ${place} and stands where it was before, but the page sent something.${no} Do not pull it again, unless it is meant to happen twice. Use action "reload" to see whether it was kept.\n` + got
+        if (done) return `${closed}Pulled ${name} to ${place}.${no}${bit ? ` It moved only ${bit} px.` : moved ? '' : ' It stands where it was before, so go by what the page says now.'}\n` + got.replace(SAME, moved ? '\n\nIt stands in another place now. Nothing else on the page changed.' : sent ? '\n\nNothing on the page changed, but the page sent something. Do not pull it again, unless it is meant to happen twice.' : '\n\nNothing else on the page changed.')
         if (signs.some((s) => s.drawn)) return `${closed}Pulled ${name} to ${place}.${no}\n` + got.replace(SAME, '\n\nThe words on the page are the same as before. This is a drawing, and what changed in it cannot be read as text. Say that the person has to look at it in the browser panel.')
         return `${closed}${name} was pulled to ${place}, but ${anew ? 'the page shows the same as before' : bit ? `it moved only ${bit} px` : 'it went back to where it was'}.${twice} Look for a button or a menu that moves it, or for a handle beside it.\n` + got
       }
@@ -2073,7 +2129,13 @@ class Browser {
         const n = (bare && ((await this.run(t, 'fcPage.caret()').catch(() => 0)) || (fields.length === 1 ? +fields[0] : 0))) || ref(), text = String(args.text ?? args.value ?? '')
         const box = await this.run(t, `fcPage.what(${n})`)
         if (/^(?:choice|radio|checkbox|switch)$/.test(box?.kind || '') && !box.typed) return await this.act({ ...args, action: 'choose' }, { sid, full, want, decide, ask, current, folder, show })
-        if (/^(?:slider|spinbutton)$/.test(box?.kind || '')) {
+        const handle = /^(?:slider|spinbutton)$/.test(box?.kind || '')
+        // "Slide to pay" pays, no matter how the handle gets to its end.
+        if (handle || box?.range) {
+          const { words = [] } = await this.run(t, `fcPage.signs(${n}, 0, 0, ${n})`).catch(() => ({})), told = (re) => words.some((w) => deed(w, re)), pay = told(MONEY)
+          if (pay || (!full && (told(FINAL) || told(BIN)))) await ask(`Move "${short(box.name || words[0], 60)}" to ${short(text, 20)}?`, host(t.url) + (pay ? '\n\nThis may cost money. Check the amount in the browser panel first.' : '\n\nThis can send something or change it for good.'), 'Move it')
+        }
+        if (handle) {
           const said = await this.slide(t, n, text, lost)
           if (args.quiet) return ''
           await this.settled(t)
