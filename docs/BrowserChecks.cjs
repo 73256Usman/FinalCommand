@@ -3,7 +3,7 @@
 // a local test site. The user's own FinalCommand is never opened: the copy holds no app and no data.
 const fs = require('node:fs'), path = require('node:path'), { spawn } = require('node:child_process')
 const root = path.resolve(process.env.FINALCOMMAND_ROOT || path.join(__dirname, '..'))
-const PARTS = 6
+const PARTS = 9
 let from = path.join(root, 'runtime', 'desktop')
 // A new installation only has the window program under the name of the app. The copy never opens the app itself.
 const main = ['electron.exe', 'FinalCommand.Desktop.exe'].find((n) => fs.existsSync(path.join(from, n)))
