@@ -69,6 +69,8 @@ of the model or a file cannot bring in a script or a picture. Links lead out onl
   the search and what it finds. The message box is one row on such a wide and low screen, also without a keyboard.
   A keyboard from outside brings only a narrow bar at the lower edge. iOS often says nothing about it, so on the Home Screen the
   page makes room for it by itself.
+  While the phone is turned, iOS moves the lines by itself. For one second that does not count as the person going up, so whoever
+  was at the end of the chat is still there.
 - **The upper edge.** Nothing is fixed to the whole screen, because Safari paints the space behind its bars in the colour of
   whatever was last fixed there. On the Home Screen iOS blurs the place under the clock, and a part of the title with it. A
   strip in the colour of the page prevents that. iOS only heeds it when it is as wide as the screen and more than 10 points
