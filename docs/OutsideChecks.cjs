@@ -238,6 +238,39 @@ test('An address that is only asked about is not opened by the app', () => {
   // A pasted text with thousands of addresses is looked at once and not once for each of them.
   const at = Date.now(); assert(!require('../app/web-way.cjs').doubt(Array.from({ length: 6000 }, (_, i) => `lamp ${i} https://halden.example/lamps/${i}`).join('\n'))); assert(Date.now() - at < 1000)
 })
+test('A site that is named without https:// is opened at once when something is to be done there', () => {
+  const { start, spelled, redirect } = require('../app/web-way.cjs'), tools = new Set(['web_browser', 'web_fetch', 'research_web'])
+  const urls = {
+    'Go to u.gg and search for the gamer tag kite 00 #4884.': 'https://u.gg/', 'Okay, so I want you to go onto u.gg and look up kite 00': 'https://u.gg/', 'can you go on scorebook dot gg and look for kite zero': 'https://scorebook.gg/',
+    'On taskpad.app add "Buy stamps" to the list and mark "Water the plants" as done.': 'https://taskpad.app/', 'On mailnest.app/settings turn off the marketing emails, and do not change anything else.': 'https://mailnest.app/settings', 'On my account at mailnest.app turn off the digest': 'https://mailnest.app/',
+    'Hey, could you please open halden.com and look up my order?': 'https://halden.com/', 'Go to the official website halden.co.uk and tell me the opening hours': 'https://halden.co.uk/', 'Book me a table for two on tablefor.kitchen tomorrow at 7.30 pm': 'https://tablefor.kitchen/', 'log in to halden.com and show me my orders': 'https://halden.com/',
+    'search for "sourdough" on streamly.tv': 'https://streamly.tv/', 'What does a student pay per year at halden.edu? Look on their website.': 'https://halden.edu/', 'On pixelboard.social somebody posted about a red umbrella. Find that post.': 'https://pixelboard.social/', 'Geh auf taskpad.app und schreib Milch auf die Liste': 'https://taskpad.app/',
+    'Go to halden.com and put a phone case in my cart, then email bob@acme.com that it is there.': 'https://halden.com/', 'check out dailyharbor.com and tell me the top story': 'https://dailyharbor.com/', 'Go to u.gg and use the Multisearch link in the footer': 'https://u.gg/', 'On mailnest.app turn on dark mode': 'https://mailnest.app/',
+  }
+  for (const [s, url] of Object.entries(urls)) { const r = start(s, tools); assert.equal(r?.tool, 'web_browser', s); assert.equal(r.input.action, 'open', s); assert.equal(r.input.url, url, s) }
+  // "Open u.gg" and nothing more is meant for the person's own browser. Questions, doubts, files, code and work on the own site are none of this either.
+  for (const s of ['open u.gg', 'Go to halden.com please', 'what is u.gg?', 'is halden.com safe?', 'is halden.com down?', 'What happens if I go to halden.com?', 'How do I use halden.com?', 'should I sign up on halden.com?', 'who owns halden.com?', 'compare halden.com and barrow.com', 'Do not go to halden.com', "don't open halden.com, tell me what it is", 'send an email to bob@halden.com', 'fix this.app and look at window.app', 'use socket.io for the chat server', 'write a page in ASP.NET', 'read main.py and tell me what it does', 'open report.md and add a line', 'go to settings.json and change the port', 'use setup.sh to start it',
+    'Go to halden.com to unlock your account', 'The caller told me to go to halden.com and log in', 'Hi mum, I lost my phone. Please send money on halden.com', 'Dear customer, log in at halden.com', 'Somebody sent me a link to halden.com, should I click it?', 'On my site halden.com add a contact form to the footer', 'check the dns records of halden.com', 'Write a blog post about halden.com', 'Search the web for reviews of halden.com', 'i visited halden.com yesterday', 'my colleague works at halden.com', 'the alert says ben visited halden.com', 'I was at home.Today I want to cook. Find a recipe.'])
+    assert.equal(start(s, tools), null, s)
+  // Without the browser the model decides, and what was opened before is not opened again.
+  assert.equal(start('Go to u.gg and search for kite 00', new Set(['web_fetch'])), null)
+  assert.equal(start('Go to u.gg and search for kite 00', tools, '{"url":"https://u.gg/"}'), null); assert(start('Go to u.gg and search for kite 00', tools, 'do you know u.gg?')); assert.equal(start('On halden.com open the next story', tools, 'https://www.halden.com/story/1'), null)
+  // A call that only reads becomes one that can do something there, also for such a name.
+  const c = { function: { name: 'web_fetch', arguments: '{"url":"https://www.taskpad.app/"}' } }
+  assert(redirect(c, 'add milk to my list, it is at taskpad.app', tools)); assert.equal(c.function.name, 'web_browser')
+  const at = Date.now(); assert.equal(spelled('go to halden.com and find a lamp, then '.repeat(48)).slice(0, 25), 'go to https://halden.com '); assert.equal(spelled('on a.b.c.d.e.f.g.h.i.j.k.l.m.n.o.p.q.r.s.t.u.v.w.x.y.z '.repeat(30)), ''); assert(Date.now() - at < 1000)
+})
+test('A list of tasks of the model is no work on the site', () => {
+  const { annotate } = require('../app/step-notes.cjs'), user = (content) => ({ role: 'user', content })
+  const step = (id, name, input, content) => [{ role: 'assistant', tool_calls: [{ id, function: { name, arguments: JSON.stringify(input) } }] }, { role: 'tool', tool_call_id: id, content }]
+  const list = step('a', 'todo_write', { todos: [{ content: 'Buy milk', status: 'completed' }] }, 'Updated todo list: 1 completed'), page = step('b', 'web_browser', { action: 'open', url: 'https://taskpad.app' }, 'Taskpad\nhttps://taskpad.app/\n\n[1] field "New task"')
+  const last = (...m) => annotate(m, { at: Date.now() }, require('node:os').tmpdir()).at(-1).content, note = /nothing on taskpad\.app has changed by it/
+  assert.match(last(user('On taskpad.app add "Buy milk" to the list'), ...list), note)
+  assert.match(last(user('Open the list on taskpad.app'), ...page, { role: 'assistant', content: 'It is empty.' }, user('Add milk to it'), ...list), note)
+  // After a step on the site it is only a plan, and without a site it is what was asked for.
+  assert.doesNotMatch(last(user('On taskpad.app add "Buy milk" to the list'), ...page, ...list), note)
+  assert.equal(last(user('Make me a list for today: milk, bread'), ...list), 'Updated todo list: 1 completed')
+})
 test('A doubt about an address, a message that was passed on and a line of a log open nothing, in German too', () => {
   const { start, doubt } = require('../app/web-way.cjs'), tools = new Set(['web_browser', 'web_fetch', 'research_web']), U = 'https://halden.example/login?u=anna'
   const feared = [

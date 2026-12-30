@@ -621,7 +621,7 @@ class Browser {
       list = `This is the whole list, put together from ${t.whole.pages} pages.${t.whole.stopped ? ' It is even longer: the app stopped there. Say so.' : ''} To click something on it, use action "reload" first.\n`
     } else t.whole = null
     const kept = t.whole || !this.pages(p.lines) ? within(p.lines, this.want || '') : ''
-    list += [kept ? '' : this.counted(p.lines, this.want || ''), t.whole || !this.pages(p.lines) ? [kept, totals(p.lines, this.want || ''), ranked(p.lines, this.want || '')].filter(Boolean).join('\n') : ''].filter(Boolean).map((x) => x + '\n').join('')
+    list += [kept ? '' : this.counted(p.lines, this.want || ''), this.rounded(p.lines, this.want || ''), t.whole || !this.pages(p.lines) ? [kept, totals(p.lines, this.want || ''), ranked(p.lines, this.want || '')].filter(Boolean).join('\n') : ''].filter(Boolean).map((x) => x + '\n').join('')
     const secret = p.lines.some((l) => /\(private, only the person fills this in\)/.test(l))
     const goes = (secret && !find ? 'The person signs in or pays on this page themselves, in the browser panel. Never ask for a password, code or card number in the chat.\n' : '') + (find || t.whole ? '' : bare || this.pages(p.lines))
     const say = (rows, note) => head + '\n' + list + (note ? note + '\n' : '') + '\n' + rows.join('\n') + (goes ? '\n\n' + goes : '')
@@ -752,6 +752,16 @@ class Browser {
     const both = hit.length > 1 && lines.filter((_l, i) => hit.every((x) => x.on.has(i))).length
     return 'Counted by the app: ' + hit.map((x) => `"${x.w}" stands in ${x.on.size} lines`).join(', ') + (both ? `, all of them together in ${both} lines` : '') + '.'
   }
+  // "Tell me exactly how many views": a list only says 1.2M, and the exact number stands on the page of the thing itself.
+  rounded(lines, want) {
+    if (!/\b(?:exact(?:ly)?|precise(?:ly)?|exakt\w*|genaue?\w*)\b/i.test(want)) return ''
+    const all = lines.join('\n'), short = new Map()
+    for (const [said, of] of all.matchAll(/(?<![\p{L}\p{N}.,])\d{1,3}(?:[.,]\d{1,2})?\s?(?:[KMB]|k|thousand|million|billion|Tsd\.?|Mio\.?|Mrd\.?)\s+(\p{L}{3,})/gu)) if (!short.has(said)) short.set(said, of)
+    const open = [...short].filter(([, of]) => !new RegExp(String.raw`\d(?:[,.’' ]\d{3})+\s+${of}`, 'iu').test(all)).map(([said]) => said)
+    if (!open.length) return ''
+    const more = /(?:(?:\.{3}|…)\s?more|\b(?:show|read|see) more|\b(?:show|more) details)\s?\[(\d+)\]/i.exec(all)?.[1] || /\[(\d+)\] button "(?:(?:\.{3}|…)\s?more|(?:show|read|see) more|(?:show |more )?details)[^"]{0,20}"/i.exec(all)?.[1]
+    return `Rounded on this page: ${open.slice(0, 3).join(', ')}. The request wants the exact number. It ${more ? `may stand behind ref ${more}, so click that` : 'mostly stands on the page of the thing itself, so open that'} before you answer.`
+  }
   // Long lists come in pages of their own. Without a word a model takes the first one for all of it.
   pages(lines) {
     const m = this.page(lines.join('\n'))
@@ -869,7 +879,10 @@ class Browser {
         if (!old || this.news(await this.lines(t), before, 0).length) break
       }
       if (again) got = await this.look(t, moved ? { ...how, full: true } : how)
-      if (old && moved && !this.news(t.lines, before, 0).length) got += '\n\nThe address is a new one, but the page shows nothing new yet. If something is missing, use action "wait" once.'
+      // The hits of a search may all have stood on the page before, only with more around them.
+      const words = action === 'search' ? String(args.text || '').toLowerCase().match(/[\p{L}\p{N}]+/gu) || [] : []
+      const hits = words.length && t.lines.some((l) => !/^\[\d+\] field /.test(l) && words.every((w) => l.toLowerCase().includes(w)))
+      if (old && moved && !hits && !this.news(t.lines, before, 0).length) got += '\n\nThe address is a new one, but the page shows nothing new yet. If something is missing, use action "wait" once.'
       return said + got
     }
     // Paying is always the person's own yes, whatever the chat may do otherwise.

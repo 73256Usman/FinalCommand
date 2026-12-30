@@ -38,6 +38,8 @@ const PAGES = {
   '/wide': `<title>Wide</title><meta name=viewport content='width=device-width'><button onclick="missingThing()">Menu</button><div class=bar style="width:900px">Opening hours</div>`,
   '/visit': `<title>Visit</title><meta name=viewport content='width=device-width'><form method=get action=/tab><label>Hour <select name=h required><option value=''>Pick</option><option value=8 disabled>8:00</option><option value=9>9:00</option></select></label><label>Note <input name=x></label><label><input type=checkbox name=ok required> Rules read</label><button>Ask for it</button></form>`,
   '/cookies': `<title>Garden</title><h1>Tulips</h1><div style="position:fixed;inset:0;background:#fff" id=c><p>We use cookies for ads.</p><button onclick="c.remove();document.title='all'">Accept all</button><button onclick="c.remove()">Reject all</button></div>`,
+  '/clips': `<title>Clips</title><form action="/clips"><input name=q aria-label="Search clips"></form><script>const q=new URLSearchParams(location.search).get('q')||'',all=['Bread for beginners: the full guide|1.2M','Bread in 10 minutes|804K','A small boat|3.4K'];document.write(all.filter(x=>x.toLowerCase().includes(q)).map(x=>x.split('|')).map(([t,n],i)=>'<p><a href="/clip">'+t+'</a></p><p>'+n+' views</p>').join(''))</script>`,
+  '/clip': `<title>Clip</title><h1>Bread for beginners</h1><p id=n>1.2M views</p><button onclick="n.textContent='1,204,318 views, first shown in March';this.remove()">...more</button><p>Next: Bread in 10 minutes</p><p>804K views</p>`,
   '/more': `<title>More</title><h1>Boats</h1><div id=l></div><button id=m>Load more</button><script>const d=Array.from({length:23},(_,i)=>'Boat '+i+(i%3?' (red)':' (blue)'));let n=0;m.onclick=()=>{n+=6;l.innerHTML=d.slice(0,n).map(x=>'<p>'+x+'</p>').join('');m.hidden=n>=23};m.onclick()</script>`,
   '/scroll': `<title>Endless</title><div id=l></div><script>let n=0;const add=()=>{for(let i=0;i<20&&n<70;i++)l.insertAdjacentHTML('beforeend','<p style="height:60px">Entry '+(++n)+'</p>')};add();addEventListener('scroll',()=>{if(innerHeight+scrollY>document.body.scrollHeight-80)setTimeout(add,120)})</script>`,
   '/role': `<title>Role</title><form method=post action=/tab><label>Role <select name=r><option>viewer</option><option>editor</option></select></label><button>Save</button></form>`,
@@ -576,6 +578,16 @@ app.whenReady().then(async () => {
     const s = await act({ action: 'open', url: base + '/scroll', all: true })
     assert.match(s, /Entry 70/); assert.equal(s.match(/Entry \d+/g).length, 70)
     assert.doesNotMatch(await go('/tab'), /whole list/)
+  })
+  await check('A rounded number is not the exact one', async () => {
+    const wish = { want: 'tell me exactly how many views the guide has' }, l = await act({ action: 'search', url: base + '/clips', text: 'bread' }, wish)
+    assert.match(l, /Rounded on this page: 1\.2M views, 804K views\..*the page of the thing itself/)
+    // The hits stood on the page before, among others. They are what the search found.
+    assert.doesNotMatch(l, /shows nothing new yet|small boat/)
+    const c = await act({ action: 'click', ref: ref(l, 'Bread for beginners: the full guide') }, wish), more = ref(c, '...more')
+    assert.match(c, RegExp(`Rounded on this page: .* may stand behind ref ${more}, so click that`))
+    const e = await act({ action: 'click', ref: more }, wish); assert.match(e, /1,204,318 views/); assert.doesNotMatch(await act({ action: 'read' }, wish), /Rounded/)
+    assert.doesNotMatch(await act({ action: 'read' }, { want: 'which clip is about bread' }), /Rounded/)
   })
   await check('Optional cookies are turned down', async () => {
     const t = await go('/cookies')

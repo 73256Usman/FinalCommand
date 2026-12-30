@@ -2,6 +2,7 @@
 // The model sees the everyday tools, plus the special ones this chat needs. Anything else is
 // listed by name in more_tools and can be opened at any time. Fewer descriptions leave more
 // room for the work, which matters most on small devices.
+const { ENDS } = require('./web-way.cjs')
 const GROUPS = {
   documents: {
     tools: ['doc_analytics'],
@@ -19,7 +20,8 @@ const GROUPS = {
   browser: {
     tools: ['web_browser', 'run_app'],
     about: 'a real browser panel: click, fill in forms, sign in, use sites and local pages, run a web app of this project live',
-    words: /\b(?:browser|browse|sign(?:ing)? ?(?:in|up)|log(?:ging)? ?(?:in|on)|click|website|web ?page|web ?site|site|form|fill (?:in|out)|localhost|127\.0\.0\.1|screenshot|portal|dashboard|book|order|checkout|preview|(?:web ?)?apps?|games?|landing page|(?:start|run|test|host|serve) (?:it|this|the (?:app|server|project)))\b|https?:\/\/|\bopen [\w-]+\.(?:com|org|net|io|dev|gov|edu|ai|app)\b|\b(?:open|show|display|preview)\b[^\n]{0,200}\.(?:eml|msg)\b/i,
+    // "Go to u.gg" and "on taskpad.app add ..." are about a site as well.
+    words: new RegExp(String.raw`\b(?:browser|browse|sign(?:ing)? ?(?:in|up)|log(?:ging)? ?(?:in|on)|click|website|web ?page|web ?site|site|form|fill (?:in|out)|localhost|127\.0\.0\.1|screenshot|portal|dashboard|book|order|checkout|preview|(?:web ?)?apps?|games?|landing page|(?:start|run|test|host|serve) (?:it|this|the (?:app|server|project)))\b|https?:\/\/|(?<![\w@.-])(?:on|onto|to|at|from|into|open|visit|use|browse|check|search|website) (?:[a-z\d-]+\.)+(?:${ENDS})(?![\w@-])|\b(?:open|show|display|preview)\b[^\n]{0,200}\.(?:eml|msg)\b`, 'i'),
     guide: 'Use web_browser when a page has to be clicked, filled in, signed in to or tested. To look something up on a site use its action search with url and text. It answers with the whole page as text and numbers to use as ref. To start a web page, app, game or server of this project use run_app, never pwsh: it stays live in the browser panel and is tried out at once.',
   },
   git: {
