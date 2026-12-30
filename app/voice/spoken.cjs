@@ -29,13 +29,13 @@ function plain(answer) {
 }
 // Taken as it is, without the marks that only a screen needs.
 const sayable = (t) => plain(t).replace(/\((?:code|picture), on the screen\)/g, '').replace(/^\s*\|.*$/gm, '').replace(/^\s*(?:#+|[-*•]|\d+[.)])\s+/gm, '').replace(/(?<=[\p{L}\p{N}])_+(?=[\p{L}\p{N}])/gu, ' ').replace(/[*_`#~]+/g, '').replace(/\p{Extended_Pictographic}\uFE0F?/gu, '').replace(/[ \t]+/g, ' ').replace(/ ?\n+ ?/g, '\n').trim().replace(/(?<=[\p{L}\p{N})%"'\u201d])\n/gu, '.\n')
-// "Mr. Wayne", "3.5" and "e.g. this" do not end a sentence.
+// "Mr. Wayne", "3.5", "Dec. 31" and "e.g. this" do not end a sentence, and neither does a full stop with a small letter behind it: "Acme Inc. is".
 function sentences(text) {
   const out = []
   let from = 0
   for (const m of text.matchAll(/[.!?\u2026]+["')\u201d]*(?=\s|$)|\n/g)) {
     const end = m.index + m[0].length, part = text.slice(from, end)
-    if (m[0] !== '\n' && /(?:\b(?:Mr|Mrs|Ms|Dr|St|vs|etc|approx|No)|\b[a-z]\.[a-z]|(?:^|\s)[A-Z])\.$/.test(part)) continue
+    if (m[0] !== '\n' && (/(?:\b(?:Mr|Mrs|Ms|Dr|St|vs|etc|approx|No|Inc|Ltd|Co|Corp|Jr|Sr|Prof|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)|\b[a-z]\.[a-z]|(?:^|[\s.])[A-Z])\.$/.test(part) || (/^[.\u2026]/.test(m[0]) && /^ +["'(\u201c]?\p{Ll}/u.test(text.slice(end, end + 4))))) continue
     if (/[\p{L}\p{N}]/u.test(part)) out.push(part.trim())
     from = end
   }
@@ -194,7 +194,8 @@ async function missing({ question, answer, said, looked = true, name, style, cal
   try {
     const got = sayable(await ask([{ role: 'system', content: LATER(name, style, call) }, ...MISSED.flatMap(([q, s, a, m]) => [{ role: 'user', content: pair(q, s, a) }, { role: 'assistant', content: m }]), { role: 'user', content: pair(String(question).slice(0, 1200), said || first, text) }], 110)).replace(/^["\u201c]([\s\S]*)["\u201d]$/, '$1').replace(/\n/g, ' ')
     if (/^\W*nothing\b/i.test(got)) return none
-    more = sentences(checked(got, question, answer, `${name} ${call}`).text).filter((s) => heard(s, said) < 0.7 && !idle(s) && meant(s, answer) && (looked || CARE.test(s))).join(' ')
+    // It may use other words than the answer, but not words about something else. What the model knows by itself has to stand there nearly as it is said.
+    more = sentences(checked(got, question, answer, `${name} ${call}`).text).filter((s) => heard(s, said) < 0.7 && !idle(s) && meant(s, answer) && !/^\p{Ll}+ /u.test(s) && heard(s, answer) >= (looked ? 0.2 : 0.6) && (looked || CARE.test(s))).join(' ')
     if (count(more) > 30) more = ''
   } catch (e) { if (e.name === 'AbortError') throw e; return tidy(manner.line('more', { style })) }
   return more ? tidy(more) : none
