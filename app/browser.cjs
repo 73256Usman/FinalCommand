@@ -1547,7 +1547,8 @@ class Browser {
     }
     const t0 = () => this.current
     // A click that did nothing is mostly tried again and again. The second time it is said plainly.
-    const vain = async (t, n, got, was, wrote, bare) => {
+    // r: the part as it was before the click.
+    const vain = async (t, n, got, was, wrote, r) => {
       const same = SAME
       // Many pages show only by its look that something was chosen now.
       const now = was && (await this.run(t, `fcPage.marks(${n})`).catch(() => null))
@@ -1556,10 +1557,11 @@ class Browser {
       if (!same.test(got)) { t.vain = null; return got }
       // The site was asked for something and is still busy with it. That does not mean that the click did nothing.
       if (this.pending(t).some((x) => x.at >= t.step && x.at < Math.max(t.step, t.did || 0) + 2000)) { t.vain = null; return got.replace(same, '\n\nNothing on the page changed yet, because the site has not answered so far. Do not click again. Use action "wait" once.') }
+      const other = !r.kind ? ' ' + ELSE(action) : r.loose ? ` To move it somewhere else, use action "drag" with ref ${n}, and give as "to" the number or the words of the place.` : ''
       // It shows nothing, but something went out. Whoever clicks once more may send it twice.
-      if ((t.wrote || 0) > wrote) { t.vain = null; return got.replace(same, '\n\nNothing on the page changed, but the page sent something when this was clicked. Do not click it again, unless it is meant to happen twice.') }
+      if ((t.wrote || 0) > wrote) { t.vain = null; return got.replace(same, '\n\nNothing on the page changed, but the page sent something when this was clicked. Do not click it again, unless it is meant to happen twice.') + other }
       t.vain = { n, times: t.vain?.n === n ? t.vain.times + 1 : 1 }
-      return got + (bare ? ' ' + ELSE(action) : t.vain.times > 1 ? ` That was click ${t.vain.times} there without any effect, so do not click it again. Use another part of the page.` : ' The click did arrive.')
+      return got + (other || (t.vain.times > 1 ? ` That was click ${t.vain.times} there without any effect, so do not click it again. Use another part of the page.` : ' The click did arrive.'))
     }
     const gone = async (t, list) => list.length && !(await this.run(t, 'window.fcSame === true').catch(() => true)) ? `\nThe page loaded again, so what stood in its other forms was NOT sent and is gone: ${list.join('; ')}. If the person wants it too, fill it in again now and send it.` : ''
     const last = async (t, n, again) => {
@@ -1910,7 +1912,7 @@ class Browser {
         const tick = ['checkbox', 'radio', 'switch'].includes(r.kind) ? '\n' + (await waits(n)).trimEnd() : ''
         const moved = sent.length && !(await this.run(t, 'window.fcSame === true').catch(() => true)), no = t.refused || (moved && t.status && `The server answered with error ${t.status}`)
         const fate = no && t.took && !moved ? `${no} for one thing that the page sent, but another got through. Go by what the page says now. The form held` : no ? `${no}, so this was probably not accepted` : moved || t.wrote > wrote ? 'This was sent' : 'The app did not see this being sent. Go by what the page says now. The form held'
-        return did + tick + (need.length ? '\nIt was not sent. This is still missing:\n' + need.join('\n') : sent.length ? `\n${fate}: ` + sent.map((x) => x.name + ' = ' + (x.empty ? '(empty)' : '"' + x.value + '"')).join(', ') + (sent.some((x) => x.empty) ? '. What is empty was not given. Say so, and do not report a value for it.' : '') : '') + (await gone(t, others)) + '\n' + (await vain(t, n, await shown(t, need.length || no ? { known: true } : { off: OFF.test(r.name) }), was, wrote, !r.kind))
+        return did + tick + (need.length ? '\nIt was not sent. This is still missing:\n' + need.join('\n') : sent.length ? `\n${fate}: ` + sent.map((x) => x.name + ' = ' + (x.empty ? '(empty)' : '"' + x.value + '"')).join(', ') + (sent.some((x) => x.empty) ? '. What is empty was not given. Say so, and do not report a value for it.' : '') : '') + (await gone(t, others)) + '\n' + (await vain(t, n, await shown(t, need.length || no ? { known: true } : { off: OFF.test(r.name) }), was, wrote, r))
       }
       // Several fields in one step.
       if (args.fields && ['type', 'fill', 'choose', 'select'].includes(action)) {

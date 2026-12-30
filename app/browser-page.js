@@ -1024,7 +1024,7 @@
       let spot = big(e) ? e : [...(e.labels || [])].find(big) || e
       // A box around other parts as well is not meant: its middle is one of them.
       for (let i = 0; seen(e) && !big(spot) && up(spot) && up(spot) !== document.body && within(up(spot)).length < 2 && i < 4; i++) spot = up(spot)
-      const what = { say, code: e.getAttribute('onclick') || '', name: name(e), kind: kind(e), secret: secret(e), covered: '', link: e.closest('a')?.href || '', submit: e.type === 'submit' || (e.tagName === 'BUTTON' && !!e.form && e.type !== 'button') }
+      const what = { say, code: e.getAttribute('onclick') || '', name: name(e), kind: kind(e), loose: loose(e), secret: secret(e), covered: '', link: e.closest('a')?.href || '', submit: e.type === 'submit' || (e.tagName === 'BUTTON' && !!e.form && e.type !== 'button') }
       // A link in a closed menu has no place on the screen.
       if (!big(spot)) return { ...what, hidden: true }
       const doc = e.ownerDocument, box = () => [...spot.getClientRects()].find((r) => r.width > 1 && r.height > 1) || spot.getBoundingClientRect()

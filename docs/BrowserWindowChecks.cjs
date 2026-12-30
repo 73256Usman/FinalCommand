@@ -1891,6 +1891,7 @@ app.whenReady().then(async () => {
   await check('What is there to be pulled has a number, and something that stands alone under the same hand has none', async () => {
     assert.match(await go('/planks?native'), /Write the report\[\d+\]\nCall the plumber\[\d+\]\nOrder paint\[\d+\]/); assert.match(await go('/planks?native&link'), /\n ?Order paint\[\d+\] ?\n/)
     const t = await go('/order'); assert.match(t, /- Bread\[\d+\]\n- Milk\[\d+\]\nA map of the town(?:\n|$)/); assert.match(t, /- River\n/)
+    assert.match(await act({ action: 'click', ref: ref(t, 'Milk') }), /Nothing on the page changed\. To move it somewhere else, use action "drag" with ref \d+, and give as "to"/)
   })
   await check('A list is put into another order, also where a row is only taken at its handle', async () => {
     const list = (id) => js(`${id}.innerText.replace(/\\s+/g,' ')`)
