@@ -8,13 +8,28 @@ const WIDE = `(() => { const w = document.documentElement.clientWidth, inBox = (
 // The browser beside the chat. The person and the model use the same tabs, so everything the model
 // does can be watched and taken over at any time. Sign-ins stay on this drive, one set per computer.
 const fs = require('node:fs'), path = require('node:path')
-const SCRIPT = fs.readFileSync(path.join(__dirname, 'browser-page.js'), 'utf8')
+// Adverts and counters. Nothing that the person wants comes from there, so no step waits for them and their frames are left out of the text.
+const ADS = /^https?:\/\/(?:[\w-]+\.)*(?:doubleclick\.net|googlesyndication\.com|googleadservices\.com|google-analytics\.com|googletag(?:manager|services)\.com|adservice\.google\.\w+|amazon-adsystem\.com|adnxs\.com|criteo\.(?:com|net)|taboola\.com|outbrain\.com|pubmatic\.com|rubiconproject\.com|openx\.net|casalemedia\.com|indexww\.com|adsrvr\.org|smartadserver\.com|sharethrough\.com|teads\.tv|33across\.com|media\.net|moatads\.com|adsafeprotected\.com|doubleverify\.com|scorecardresearch\.com|quantserve\.com|chartbeat\.(?:com|net)|hotjar\.com|clarity\.ms|bat\.bing\.com|ads-twitter\.com|adform\.net|bidswitch\.net|3lift\.com|gumgum\.com|connatix\.com|primis\.tech|nitropay\.com|segment\.(?:com|io)|mixpanel\.com|amplitude\.com|nr-data\.net|sentry\.io)(?:[:/]|$)|^https?:\/\/(?:ads?\d*|adserv\w*|pixel|telemetry|metrics|analytics)\./i
+const SCRIPT = `globalThis.fcAds ??= ${ADS};\n` + fs.readFileSync(path.join(__dirname, 'browser-page.js'), 'utf8')
+// Runs in the page's own world, the only one that sees on which boxes its scripts have hung a click: as a plain handler, or in the way
+// of React, Vue, Svelte, Solid, Preact, Angular and jQuery. Each such box is pointed out with an event whose name nobody else knows.
+const ACTS = (name) => `(() => {
+  const says = (e) => {
+    if (e.onclick || e.__click || e.$$click || e.l?.clickfalse || e.__zone_symbol__clickfalse?.length) return true
+    if (['@click', 'x-on:click', 'ng-click', 'data-ng-click', 'wire:click', 'phx-click', 'hx-get', 'hx-post'].some((a) => e.hasAttribute(a))) return true
+    for (const k of Reflect.ownKeys(e)) { const name = typeof k === 'symbol' ? k.description : k; if (name === '_vei' ? e[k]?.onClick : /^jQuery\\d/.test(name) && e[k]?.events?.click) return true }
+  }
+  for (const e of document.querySelectorAll('div,span,li,td,tr,img,svg,i,p,b,h1,h2,h3,h4,h5,section,article,figure,a:not([href])')) try { if (says(e)) e.dispatchEvent(new CustomEvent(${JSON.stringify(name)})) } catch {}
+})()`
 const WORLD = 1207, ROOM = 7000, HOME = 'about:blank'
 // A click on one of these does something that cannot be taken back.
 const FINAL = /\b(?:send|submit|post|publish|delete|remove|erase|confirm|sign ?up|register|create account|accept|agree|authori[sz]e|allow|grant|transfer|book|reserve|apply now|unsubscribe|cancel (?:plan|subscription|order))\b/i
 const MONEY = /\b(?:pay|buy|purchase|place (?:your )?order|order now|complete (?:order|purchase)|checkout and pay|donate|subscribe now|start (?:paid )?(?:plan|subscription)|send money|(?:submit|confirm|complete|make|send) (?:my |your |the |a )?(?:order|payment)|(?:be)?zahlen|zahlungspflichtig|kostenpflichtig|kaufen|acheter|payer|passer (?:la |ma )?commande|comprar|pagar)\b/i
+// A page that stands in front of the real one and wants to see a person.
+const GATE = /verify(?:ing)? (?:that )?you(?:'re| are) (?:a )?human|are you (?:a )?(?:human|robot)|i'?m not a robot|checking (?:your browser|if the site connection is secure)|just a moment\.\.\.|unusual traffic|press (?:&|and) hold|you have been blocked|pardon our interruption|enable javascript and cookies to continue|complete the (?:security check|captcha)/i
 // This PC, a device of the home network by its number, or one word with a port such as nas:5000.
 const NEAR = /^(?:(?:localhost|\d{1,3}(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?|(?!tel:|sms:)[a-z][\w-]*:(?:80|443|\d{4,5}))(?:[/?#]|$)/i
+const nap = (ms) => new Promise((r) => setTimeout(r, ms))
 const short = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s)
 // A file of the person without the name of their Windows account. The file tools and PowerShell know "~" as well.
 const atHome = (file, home = require('node:os').homedir()) => (file.toLowerCase().startsWith(home.toLowerCase() + path.sep) ? '~' + file.slice(home.length) : file)
@@ -71,6 +86,7 @@ class Browser {
     this.count = 0
     this.files = []
     this.allowed = new Map()
+    this.sign = 'fc' + require('node:crypto').randomUUID().replaceAll('-', '')
   }
   tab(id) {
     return this.tabs.find((t) => t.id === id) || null
@@ -99,6 +115,7 @@ class Browser {
     const own = (d) => writes(d) && from(d) && family(d.url) === family(from(d).url)
     session.webRequest.onBeforeRequest((d, done) => {
       const t = writes(d) && from(d)
+      if (d.resourceType === 'xhr' && !ADS.test(d.url)) from(d)?.asks.set(d.id, Date.now())
       if (own(d)) t.wrote = (t.wrote || 0) + 1
       // While a page is tried out, nothing that it wants to send or delete leaves it.
       if (t?.held) { t.held.push(`${d.method} ${short(d.url, 160)}`); return done({ cancel: true }) }
@@ -110,8 +127,8 @@ class Browser {
       if (t.refused !== null && own(d)) t.refused = d.statusCode >= 400 ? `The server answered with error ${d.statusCode}` : `The connection failed (${why})`
       this.trouble(t, `${why} ${d.method || 'GET'} ${short(d.url, 160)}`)
     }
-    session.webRequest.onCompleted((d) => { if (d.statusCode >= 400) failed(d, String(d.statusCode)); else if (own(d)) from(d).took = true })
-    session.webRequest.onErrorOccurred((d) => failed(d, d.error))
+    session.webRequest.onCompleted((d) => { from(d)?.asks.delete(d.id); if (d.statusCode >= 400) failed(d, String(d.statusCode)); else if (own(d)) from(d).took = true })
+    session.webRequest.onErrorOccurred((d) => { from(d)?.asks.delete(d.id); failed(d, d.error) })
     session.on('will-download', (_e, item, wc) => this.save(item, wc))
   }
   trouble(t, text) {
@@ -123,17 +140,18 @@ class Browser {
       webPreferences: { partition: this.place(), sandbox: true, backgroundThrottling: false, contextIsolation: true, nodeIntegration: false, spellcheck: true, devTools: false, plugins: true },
     })
     view.setBackgroundColor('#161617')
-    const wc = view.webContents, t = { id: ++this.count, view, title: 'New tab', url: '', loading: false, error: '', trouble: [], lines: [] }
+    const wc = view.webContents, t = { id: ++this.count, view, title: 'New tab', url: '', loading: false, error: '', trouble: [], lines: [], asks: new Map(), ready: 0, step: 0 }
     this.prepare(wc.session)
     // The first tab was made before its session lost the name of the app.
     wc.setUserAgent(wc.session.getUserAgent())
     this.tabs.push(t)
     const tell = () => this.changed()
     wc.on('page-title-updated', (_e, title) => { t.title = title; tell() })
-    wc.on('did-start-loading', () => { t.loading = true; tell() })
-    wc.on('did-stop-loading', () => { t.loading = false; tell() })
-    wc.on('did-start-navigation', (e) => { if (e.isMainFrame && !e.isSameDocument) t.ready = false })
-    wc.on('dom-ready', () => (t.ready = true))
+    // ready: when the text of the page was there. Its pictures, films and adverts can take much longer.
+    wc.on('did-start-loading', () => { t.loading = true; if (wc.isLoadingMainFrame()) t.ready = 0; tell() })
+    wc.on('did-stop-loading', () => { t.loading = false; t.ready ||= Date.now(); tell() })
+    wc.on('did-start-navigation', (e) => { if (e.isMainFrame && !e.isSameDocument) { t.ready = 0; t.asks.clear() } })
+    wc.on('dom-ready', () => (t.ready = Date.now()))
     // What the next page sends says nothing any more about the form that led to it.
     wc.on('did-navigate', (_e, u, status) => { if (t.hushed) wc.setAudioMuted((t.hushed = false)); t.refused ||= null; t.status = status >= 400 ? status : 0; t.twice = false; if (siteOf(u) !== siteOf(t.url)) t.icon = ''; t.url = u === HOME ? '' : u; t.error = ''; t.trouble = []; t.looked = t.told = t.asked = ''; t.looks = 0; if (u !== HOME) view.setBackgroundColor('#ffffff'); tell() })
     wc.on('did-navigate-in-page', (_e, u, main) => { if (main) { t.url = u; tell() } })
@@ -171,6 +189,9 @@ class Browser {
     // A new window becomes a new tab. Sign-in windows need their link to the page that opened them.
     wc.setWindowOpenHandler(({ url: u, disposition }) => {
       if (u !== HOME && (!/^https?:/i.test(u) || this.blocked(u))) return { action: 'deny' }
+      // A page that is open in another tab already does not need a second one. It is loaded there again.
+      const has = this.working && u !== HOME && disposition !== 'new-window' && this.tabs.find((x) => x !== t && x.url && x.url.split('#')[0] === u.split('#')[0])
+      if (has) { this.active = has.id; has.ready = 0; has.view.webContents.loadURL(u).catch(() => {}); tell(); return { action: 'deny' } }
       if (this.tabs.length >= 20) { if (this.working) (t.dialogs ??= []).push('20 tabs are open already, so no new one was opened. Close some first.'); return { action: 'deny' } }
       if (disposition === 'new-window' || u === HOME)
         return { action: 'allow', overrideBrowserWindowOptions: { width: 560, height: 720, autoHideMenuBar: true, backgroundColor: '#161617', webPreferences: { partition: this.place(), sandbox: true, contextIsolation: true, nodeIntegration: false, devTools: false } } }
@@ -279,7 +300,19 @@ class Browser {
     // A script waits until its page has arrived. One that never does must not hold the whole job. The person may think as long as they like.
     let late
     const limit = (no) => (late = setTimeout(() => (t.dialog ? t.dialog.then(() => limit(no)) : no(Error('The page does not answer.'))), 16000))
-    return Promise.race([t.view.webContents.executeJavaScriptInIsolatedWorld(WORLD, [{ code: SCRIPT + '\n;' + code }], true), new Promise((_, no) => limit(no))]).finally(() => clearTimeout(late))
+    return Promise.race([this.early(t, (wc) => wc.executeJavaScriptInIsolatedWorld(WORLD, [{ code: SCRIPT + '\n;' + code }], true)), new Promise((_, no) => limit(no))]).finally(() => clearTimeout(late))
+  }
+  // The same in the page's own world, where its scripts live.
+  inPage(t, code) {
+    return this.early(t, (wc) => wc.executeJavaScript(code))
+  }
+  // Electron holds every script back until the last picture and the last advert of a page have arrived. The text is there long
+  // before that. So once it is, Electron is told for this one call that nothing is loading any more.
+  early(t, start) {
+    const wc = t.view.webContents
+    if (!t.ready || !wc.isLoadingMainFrame()) return start(wc)
+    wc.isLoadingMainFrame = () => false
+    try { return start(wc) } finally { delete wc.isLoadingMainFrame }
   }
   // No answer within a moment means that the page is on its way to another one, so the click or key did arrive.
   arrived(t, type) {
@@ -325,14 +358,78 @@ class Browser {
     const name = { Space: ' ', Up: 'ArrowUp', Down: 'ArrowDown', Left: 'ArrowLeft', Right: 'ArrowRight' }[code] || code
     if (!(await this.arrived(t, 'keydown'))) await this.run(t, `fcPage.key(${JSON.stringify(name)})`).catch(() => {})
   }
-  async settled(t, most = 15000) {
-    const wc = t.view.webContents, end = Date.now() + most
-    await new Promise((r) => setTimeout(r, 120))
+  // The text of a page is there long before its last picture or advert. Only until then there is nothing to read.
+  arriving(t) { return t.view.webContents.isLoadingMainFrame() && !t.ready }
+  async settled(t, longest = 15000) {
+    const end = Date.now() + longest
+    // What this step asked the site for. A request that stays open on purpose is not waited for, and neither are those that a page sends all the time.
+    const waits = () => { const now = Date.now(), from = Math.max(t.step, t.ready); return [...t.asks.values()].some((at) => at >= t.step && at < from + 2000 && now - at < 5000) }
+    await nap(120)
     if (t.dialog) await t.dialog
-    while (wc.isLoadingMainFrame() && Date.now() < end) await new Promise((r) => setTimeout(r, 80))
-    if (wc.isLoadingMainFrame()) return
-    // A page that keeps loading in the background is read as far as it is.
-    await Promise.race([this.run(t, 'fcPage.settle()').catch(() => {}), new Promise((r) => setTimeout(r, 4500))])
+    for (;;) {
+      while (this.arriving(t) && Date.now() < end) await nap(80)
+      if (this.arriving(t)) return
+      // The scripts that fill a page mostly start right after its text is there.
+      while (t.view.webContents.isLoadingMainFrame() && t.ready && Date.now() - t.ready < 900) await nap(60)
+      await Promise.race([this.run(t, 'fcPage.settle()').catch(() => {}), nap(4500)])
+      if (Date.now() > end) return
+      if (waits() || this.arriving(t)) { while (waits() && Date.now() < end) await nap(60); continue }
+      // A wheel turns where the content comes in a moment. The person would wait for it as well.
+      const busy = (enough) => this.run(t, `fcPage.busy(${!!enough})`).catch(() => 0), most = Math.min(end, Date.now() + 4000)
+      if (!(await busy())) return
+      while (Date.now() < most && !this.arriving(t) && (await busy())) await nap(120)
+      if (Date.now() >= most) return void (await busy(true))
+    }
+  }
+  // The page as text. Before that, its own scripts point out the boxes that wait for a click.
+  async sight(t, all = false) {
+    await this.run(t, `fcPage.hear(${JSON.stringify(this.sign)})`)
+    await Promise.race([this.inPage(t, ACTS(this.sign)).catch(() => {}), nap(1500)])
+    return await this.run(t, `fcPage.read(${all})`)
+  }
+  // A click the way a person makes it. A window that is hidden gets no mouse, so there the page does it itself, and so it does for what has no place on the screen.
+  async tap(t, n, r) {
+    if (!r.press && !r.hidden) {
+      const p = { x: Math.round(r.x), y: Math.round(r.y), button: 'left', clickCount: 1 }
+      await this.run(t, "fcPage.watch('pointerdown', 'mousedown', 'click')")
+      for (const type of ['mouseMove', 'mouseDown', 'mouseUp']) t.view.webContents.sendInputEvent({ type, ...p })
+      if (await this.arrived(t, 'pointerdown')) return
+    }
+    await this.run(t, `fcPage.press(${n})`).catch(() => {})
+  }
+  // Lines that were not there before, apart from the field that was just filled in.
+  news(now, before, n) { const known = new Set(before.map((l) => l.replace(/\[\d+\]/g, ''))); return now.filter((l) => !l.startsWith(`[${n}] `) && !known.has(l.replace(/\[\d+\]/g, ''))) }
+  // A list that the page draws itself: it is opened, the choice is looked up in it and clicked, the way a person does it.
+  async pick(t, n, want) {
+    const offers = () => this.run(t, `fcPage.offers(${n}, ${JSON.stringify(want)})`).catch(() => ({ all: [] })), at = (k) => this.run(t, `fcPage.at(${k})`)
+    let o = await offers()
+    if (o.error) return o
+    if (!o.open || !o.all.length) {
+      await this.run(t, 'fcPage.mark()')
+      const r = await at(n)
+      if (r.error || r.covered) return r
+      await this.tap(t, n, r)
+      for (let i = 0; i < 15 && !(o = await offers()).all.length; i++) await nap(100)
+      await this.settled(t, 4000)
+      o = await offers()
+    }
+    // A long list shows what fits as soon as something is typed.
+    if (!o.n && want && (await this.run(t, 'fcPage.types()').catch(() => false))) {
+      await t.view.webContents.insertText(want)
+      await nap(500)
+      await this.settled(t, 6000)
+      o = await offers()
+    }
+    if (!o.n || o.off || o.on) {
+      await this.key(t, 'Escape')
+      await this.settled(t, 2000)
+      return { all: o.all, chosen: o.n ? o.name : '', off: o.off }
+    }
+    const r = await at(o.n)
+    if (r.error || r.covered) return r
+    await this.tap(t, o.n, r)
+    await this.settled(t)
+    return { chosen: o.name }
   }
   // How often this site came up without any text during the request.
   blanks(t) { return this.blank && this.blank.turn === this.turn && this.blank.site === siteOf(t.view.webContents.getURL()) ? this.blank.n : 0 }
@@ -347,12 +444,12 @@ class Browser {
   async look(t, { full = false, part = 1, find = '', all = false } = {}) {
     if (this.turn) this.given = { turn: this.turn, id: t.id }
     if (t.error) return `The page did not load: ${t.error}\n${t.url}`
-    if (t.view.webContents.isLoadingMainFrame()) return 'The page has not finished loading, so nothing on it can be read yet. Use action "wait" to give it more time. If it still does not answer, tell the person that this site does not answer.'
+    if (this.arriving(t)) return 'The page has not arrived yet, so nothing on it can be read. Use action "wait" to give it more time. If it still does not answer, tell the person that this site does not answer.'
     let p
     try {
-      p = await this.run(t, 'fcPage.read()')
+      p = await this.sight(t, !!find)
       // A picture, sound or film has no text to wait for.
-      const type = p.lines.length ? '' : await t.view.webContents.executeJavaScript('document.contentType').catch(() => '')
+      const type = p.lines.length ? '' : await this.inPage(t, 'document.contentType').catch(() => '')
       if (type === 'application/pdf') {
         const url = t.view.webContents.getURL(), own = t.file?.url === url && t.file.path
         const said = own && await require('./document-search.cjs').view(own, find ? { find } : {}).catch(() => '')
@@ -362,8 +459,8 @@ class Browser {
       if (kind) return `The ${{ image: 'picture', audio: 'sound file', video: 'film' }[kind]} is open in the browser panel now, so the person can see it there. It has no text to read.\n${t.view.webContents.getURL()}`
       // Some sites show nothing at first and fill the page a few seconds later.
       for (let i = 0; i < (this.blanks(t) ? 4 : 12) && !p.lines.length; i++) {
-        await new Promise((r) => setTimeout(r, 500))
-        p = await this.run(t, 'fcPage.read()')
+        await nap(500)
+        p = await this.sight(t, !!find)
       }
       if (!p.lines.length) this.blank = { turn: this.turn, site: siteOf(p.url), n: this.blanks(t) + 1 }
       else if (this.blanks(t)) this.blank = null
@@ -382,7 +479,7 @@ class Browser {
     let cookies = ''
     if (p.lines.some((l) => /cookie|consent/i.test(l))) {
       cookies = await this.run(t, 'fcPage.noCookies()').catch(() => '')
-      if (cookies) { await this.settled(t, 4000); p = await this.run(t, 'fcPage.read()').catch(() => ({ ...p, lines: raw })); raw = p.lines; p.lines = sort(raw); cookies = `\nThe app answered the cookie question with "${cookies}".` }
+      if (cookies) { await this.settled(t, 4000); p = await this.sight(t, !!find).catch(() => ({ ...p, lines: raw })); raw = p.lines; p.lines = sort(raw); cookies = `\nThe app answered the cookie question with "${cookies}".` }
     }
     const same = t.seen === p.url.split('#')[0], before = t.lines
     // A page under development says what is broken at once. On other sites errors are everyday noise.
@@ -392,7 +489,10 @@ class Browser {
     const broken = (always) => fresh.length && (always || local({ hostname: new URL(p.url).hostname })) ? '\nErrors on the page:\n' + fresh.slice(-4).join('\n') : ''
     t.seen = p.url.split('#')[0]
     t.lines = p.lines
-    const head = `${p.title || 'Page without a title'}\n${p.url}${t.status ? `\nThe server answered with error ${t.status}.${t.twice ? ' The app asked a second time after a moment, and it was still so.' : ''}` : ''}${p.over ? '\nA window lies over the page. Only it is shown here.' : ''}${cookies}${broken(false)}`
+    // Some sites let nobody in before a person has shown to be one. Trying it again changes nothing.
+    const gate = !p.over && p.lines.join(' ').length < 1500 && GATE.test(p.title + ' ' + p.lines.join(' ')) ? '\nThis site first checks whether a person is there, or keeps this browser out. Do not try to get around that and do not load it again. Only the person can answer such a check, in the browser panel: say so, then use action "wait". Or get the information from another site.' : ''
+    const more = !gate && t.view.webContents.isLoadingMainFrame() && p.lines.join('').length < 600 ? '\nParts of the page are still loading. Action "wait" shows what else arrives.' : ''
+    const head = `${p.title || 'Page without a title'}\n${p.url}${gate}${more}${t.status ? `\nThe server answered with error ${t.status}.${t.twice ? ' The app asked a second time after a moment, and it was still so.' : ''}` : ''}${p.over ? '\nA window lies over the page. Only it is shown here.' : ''}${cookies}${broken(false)}`
     // A list that was read to its end stays readable part by part until something else happens.
     let list = ''
     if (all && !p.over) {
@@ -412,7 +512,13 @@ class Browser {
     const say = (rows, note) => head + '\n' + list + (note ? note + '\n' : '') + '\n' + rows.join('\n') + (goes ? '\n\n' + goes : '')
     if (find) {
       const w = String(find).toLowerCase(), hits = p.lines.map((l, i) => (l.toLowerCase().includes(w) ? i : -1)).filter((i) => i >= 0)
-      if (!hits.length) return head + `\n\n"${find}" is not on this page.${bare && ' ' + bare}`
+      if (!hits.length) {
+        // Not word for word. The lines with most of its words are the next best, and the fields say what else can be done here.
+        const words = [...new Set(w.match(/[\p{L}\p{N}]{3,}/gu) || [])], score = (l) => words.filter((x) => l.toLowerCase().includes(x)).length, best = Math.max(0, ...p.lines.map(score))
+        const near = words.length > 1 && best ? p.lines.filter((l) => score(l) === best).slice(0, 6).map((l) => short(l, 300)) : []
+        const fields = near.length ? [] : await this.run(t, 'fcPage.fields()').catch(() => [])
+        return head + `\n\n"${find}" is not on this page${near.length ? ` word for word. These lines come closest:\n${near.join('\n')}` : '.' + (bare && ' ' + bare) + (fields.length ? `\nThis was the text of the whole page, so scrolling does not help. What can be filled in here:\n${fields.join('\n')}` : '')}`
+      }
       const show = new Set(hits.slice(0, 20).flatMap((i) => [i - 1, i, i + 1]))
       return say(p.lines.map((l, i) => (show.has(i) ? short(l, 600) : null)).filter((l) => l !== null), `${hits.length} ${hits.length === 1 ? 'place' : 'places'} with "${find}"`)
     }
@@ -574,7 +680,7 @@ class Browser {
       let code = ''
       if (b.code && (wrong.length || after === before)) {
         const names = [...b.code.matchAll(/(?<![.\w])([A-Za-z_$][\w$]*)\s*\(/g)].map((x) => x[1]).slice(0, 2)
-        const parts = await wc.executeJavaScript(`${JSON.stringify(names)}.map((n) => (typeof window[n] === 'function' ? String(window[n]).slice(0, 500) : n + ' does not exist')).join('\\n')`).catch(() => '')
+        const parts = await this.inPage(t, `${JSON.stringify(names)}.map((n) => (typeof window[n] === 'function' ? String(window[n]).slice(0, 500) : n + ' does not exist')).join('\\n')`).catch(() => '')
         code = `\n  It runs: ${short(b.code, 200)}${parts ? '\n  ' + parts.replace(/\n/g, '\n  ') : ''}`
       }
       tried.push(`${say}: ${moved ? 'opens ' + wc.getURL() : wrong.length ? 'fails with ' + wrong.join('; ') : after === before ? 'pressed, nothing visible happened' : 'works, the page changed'}${at.covered ? `. Another part lies over it: "${at.covered}"` : ''}${code}`)
@@ -610,6 +716,7 @@ class Browser {
     const lost = (r, n) => {
       if (r?.error === 'gone') throw Object.assign(Error(`Number ${n} belongs to an earlier page, so nothing was done. This is on the page now, with its own numbers:`), { gone: true })
       if (r?.error === 'disabled') throw Error(`${r.say} is greyed out right now. Something else has to be filled in or chosen first.`)
+      if (r?.error === 'fixed') throw Error(`${r.say} takes no typing. Click it, then choose from what opens.`)
       if (r?.error === 'private') throw Error(`${r.say}: passwords, card numbers and codes are typed by the person in the browser panel, never by you. Tell them the page is ready for it, then use action "wait".`)
     }
     const ref = () => {
@@ -621,9 +728,9 @@ class Browser {
       // After a step the page can be somewhere else, for example behind a link to another site.
       const u = t.view.webContents.getURL()
       // A page that never arrived runs nothing, and a question to it would wait forever.
-      if (t.error || t.view.webContents.isLoadingMainFrame()) return await this.look(t, how)
+      if (t.error || this.arriving(t)) return await this.look(t, how)
       await permit(u)
-      const asked = await t.view.webContents.executeJavaScript('(window.fcAsked || []).splice(0)').catch(() => [])
+      const asked = await this.inPage(t, '(window.fcAsked || []).splice(0)').catch(() => [])
       for (const m of Array.isArray(asked) ? asked.slice(0, 5) : []) (t.dialogs ??= []).push(`The page asked for a text: "${short(String(m), 300)}" ` + (args.answer ? `The answer was "${short(String(args.answer), 200)}".` : 'It got none, so the step counts as cancelled and what the page shows now is not the result. Do it again now: ' + JSON.stringify({ action, ...(args.ref ? { ref: args.ref } : {}), ...(args.key ? { key: args.key } : {}), answer: answered(want) || 'the text' })))
       const said = (t.dialogs || []).splice(0).map((x) => x + '\n').join('')
       return said + (await this.look(t, how))
@@ -636,6 +743,12 @@ class Browser {
       return b ? `Not sent yet. It only counts after a click on ${b}.\n` : ''
     }
     const t0 = () => this.current
+    // A click that did nothing is mostly tried again and again. The second time it is said plainly.
+    const vain = (t, n, got) => {
+      if (!/\n\nNothing on the page changed\.$/.test(got)) { t.vain = null; return got }
+      t.vain = { n, times: t.vain?.n === n ? t.vain.times + 1 : 1 }
+      return got + (t.vain.times > 1 ? ` That was click ${t.vain.times} there without any effect, so do not click it again. Use another part of the page.` : ' The click did arrive.')
+    }
     const gone = async (t, list) => list.length && !(await this.run(t, 'window.fcSame === true').catch(() => true)) ? `\nThe page loaded again, so what stood in its other forms was NOT sent and is gone: ${list.join('; ')}. If the person wants it too, fill it in again now and send it.` : ''
     const last = async (t, n, again) => {
       const first = t.asked !== t.url + ' ' + n && (await this.run(t, `fcPage.before(${n})`).catch(() => null))
@@ -667,6 +780,7 @@ class Browser {
       return `${settled}Not sent yet. Compare the form with what the person asked for:\n${open.join('\n')}\nFill in or change what differs. If a needed value was not given by the person, ask for it. If everything is right, ${again} and it is sent.`
     }
     this.working = { full, ask }
+    if (this.current && !args.quiet) this.current.step = Date.now()
     this.want = want
     this.turn = turn ?? this.turn
     // A small window of the page that asks for a text gets it with the click. Models also call this text or value.
@@ -698,10 +812,14 @@ class Browser {
         t.lines = []
         t.file = mine ? { url: u.href, path: mine.file } : null
         const files = this.files.length
-        const wc = t.view.webContents, codes = [], seen = (_e, _u, code) => codes.push(code), late = () => new Promise((r) => setTimeout(r, 25000))
+        const wc = t.view.webContents, codes = [], seen = (_e, _u, code) => codes.push(code), late = () => nap(25000)
         wc.on('did-navigate', seen)
         try {
-          await Promise.race([wc.loadURL(u.href).catch((e) => { if (e.code !== 'ERR_ABORTED' && e.errno !== -3) t.error = String(e.code || e.message).replace(/^ERR_/, '').replaceAll('_', ' ').toLowerCase() }), late()])
+          t.ready = 0
+          const loads = wc.loadURL(u.href).catch((e) => { if (e.code !== 'ERR_ABORTED' && e.errno !== -3) t.error = String(e.code || e.message).replace(/^ERR_/, '').replaceAll('_', ' ').toLowerCase() })
+          // The text can be read as soon as it is there. Only the check of an own page waits for everything.
+          const there = async () => { for (const end = Date.now() + 25000; (!t.ready || action === 'check') && Date.now() < end; ) await nap(50) }
+          await Promise.race([loads, there()])
           // Many servers are only away for a moment. The page is asked for once more, unless it or the person went on meanwhile.
           const away = () => codes.length === 1 && [502, 503, 504].includes(codes[0]) && !t.error && this.files.length === files && this.tab(t.id)
           if (away()) await new Promise((r) => setTimeout(r, 1000))
@@ -716,7 +834,7 @@ class Browser {
         // An address that is a file ends as a failed page, and the download starts a moment later.
         for (let i = 0; t.error && this.files.length === files && i < 10; i++) await new Promise((r) => setTimeout(r, 60))
         if (this.files.length > files) { t.error = ''; return await this.downloaded(files) }
-        await this.settled(t, t.view.webContents.isLoadingMainFrame() ? 0 : 15000)
+        await this.settled(t, this.arriving(t) ? 0 : 15000)
         if (action === 'check' && !t.error && !t.view.webContents.isLoadingMainFrame()) { await permit(t.view.webContents.getURL()); const said = await this.check(t); return (await shown(t, { full: true })) + '\n\n' + said }
         return await shown(t, { full: true, all: args.all === true })
       }
@@ -731,6 +849,14 @@ class Browser {
         await show()
         return await shown(this.current, { full: true })
       }
+      // Searching on a site is one step: go there, find its field, type and send. Most requests about a site begin that way.
+      if (action === 'search' && args.url) {
+        const u = address(args.url)
+        if (!this.current || siteOf(this.current.view.webContents.getURL()).replace(/^www\./, '') !== u.host.replace(/^www\./, '') || (u.pathname + u.search).length > 1) {
+          const first = await this.act({ action: 'open', url: args.url, new_tab: args.new_tab, quiet: true }, { sid, full, want, decide, ask, current, folder, show })
+          if (!this.current || this.current.error || this.arriving(this.current)) return first
+        }
+      }
       // A step for another tab that is open goes there first.
       const other = args.tab !== undefined && Number(args.tab)
       if (other && other !== this.active && this.tab(other)) this.select(other)
@@ -740,9 +866,9 @@ class Browser {
       const wc = t.view.webContents
       const nothing = async () => !(await this.run(t, 'fcPage.read()').catch(() => ({ lines: [''] }))).lines.length
       if (/^(?:wait|reload|read|find|scroll)$/.test(action) && this.blanks(t) >= 3 && !local({ hostname: new URL(wc.getURL()).hostname }) && !wc.isLoadingMainFrame() && await nothing()) return `${wc.getURL()}\n\n${this.empty(t)}`
-      if (wc.isLoadingMainFrame() && !/^(?:back|forward|reload|wait|errors)$/.test(action)) { await this.settled(t); if (wc.isLoadingMainFrame()) return await this.look(t) }
+      if (this.arriving(t) && !/^(?:back|forward|reload|wait|errors)$/.test(action)) { await this.settled(t); if (this.arriving(t)) return await this.look(t) }
       // The window program has no box that asks for a text, so a page that wants one gets it here.
-      if (/^(?:click|press|key|choose|select|type)$/.test(action)) await wc.executeJavaScript(`window.prompt = (m) => { (window.fcAsked ||= []).push(String(m ?? '')); return ${args.answer ? JSON.stringify(String(args.answer)) : 'null'} }; 0`).catch(() => {})
+      if (/^(?:click|press|key|choose|select|type)$/.test(action)) await this.inPage(t, `window.prompt = (m) => { (window.fcAsked ||= []).push(String(m ?? '')); return ${args.answer ? JSON.stringify(String(args.answer)) : 'null'} }; 0`).catch(() => {})
       if (action === 'check') { const said = await this.check(t); return (await this.look(t, { full: true })) + '\n\n' + said }
       if (action === 'read') {
         const got = await this.look(t, { full: true, part: Number(args.part) || 1, find: args.find, all: args.all === true })
@@ -763,7 +889,9 @@ class Browser {
       if (action === 'scroll') {
         const at = await this.run(t, `fcPage.scroll(${JSON.stringify(String(args.to || args.direction || 'down'))})`)
         await this.settled(t, 4000)
-        return `Scrolled to ${at.at} of ${Math.max(at.of, at.at)}.\n` + (await this.look(t))
+        // Without this a model scrolls on and on for something that is simply not there.
+        const got = await this.look(t), none = /\n\nNothing on the page changed\.$/.test(got)
+        return `Scrolled ${at.at <= 0 ? 'to the top' : at.at >= at.of - 2 ? 'to the end of the page' : `to ${Math.round((at.at / at.of) * 100)}% of the page`}.\n` + (none ? got.replace(/Nothing on the page changed\.$/, 'Nothing new came up. The text that you have is the text of the whole page, so scrolling shows nothing more. Use action "find", or a part with a number.') : got)
       }
       if (action === 'click') {
         const n = ref(), files = this.files.length, tabs = this.tabs.length
@@ -783,32 +911,42 @@ class Browser {
         if (list) throw Error(`This is a list to choose from, not a button. Use action "choose" with ref ${n} and text set to one of these: ${list.join(' | ') || 'nothing can be chosen right now'}`)
         if (r.link && !full && host(r.link) !== host(t.url)) await permit(r.link)
         if (!current()) throw Error('The request ended.')
+        // What stands in a closed menu can still be followed as a link. Anything else that nobody can see is not pressed.
+        if (r.hidden && !r.link) throw Error(`${r.say} is not visible right now, so it was not clicked. Open the menu or the part in which it stands first.`)
+        let closed = ''
         if (r.covered) {
           // Something may still be moving away.
-          await new Promise((x) => setTimeout(x, 500))
+          await nap(500)
           r = await this.run(t, `fcPage.at(${n})`)
           lost(r, n)
-          if (r.covered) throw Error(`${r.say} is behind something else: "${r.covered}". Close or answer that first.`)
+          // A window that only offers something is closed the way the person would do it.
+          const x = r.covered && r.leave && (await this.run(t, `fcPage.at(${r.leave})`).catch(() => null))
+          if (x && !x.error && !x.covered && !x.hidden) {
+            await this.tap(t, r.leave, x)
+            await this.settled(t, 4000)
+            closed = `"${r.covered}" lay over it, so the app closed that first with ${x.say.replace(/^\[\d+\] /, '')}.\n`
+            r = await this.run(t, `fcPage.at(${n})`)
+            lost(r, n)
+          }
+          if (r.covered) throw Error(`${closed}${r.say} is behind something else: "${r.covered}". Close or answer that first${r.way?.length ? '. It has:\n' + r.way.join('\n') : '.'}`)
         }
         const sent = r.submit ? await this.run(t, `fcPage.filled(${n})`).catch(() => []) : []
         const others = r.submit ? await this.run(t, `fcPage.others(${n})`).catch(() => []) : []
         // Asked before the click: a form that was sent is often emptied, and then it looks as if everything were missing.
         const early = r.submit ? await this.run(t, `fcPage.missing(${n})`).catch(() => []) : [], wrote = t.wrote || 0
         t.refused = ''; t.took = false
-        const p = { x: Math.round(r.x), y: Math.round(r.y), button: 'left', clickCount: 1 }
-        await this.run(t, "fcPage.watch('mousedown')")
-        for (const type of ['mouseMove', 'mouseDown', 'mouseUp']) wc.sendInputEvent({ type, ...p })
-        if (!(await this.arrived(t, 'mousedown'))) await this.run(t, `fcPage.press(${n})`).catch(() => {})
+        await this.tap(t, n, r)
         await this.settled(t)
-        const did = `Clicked ${r.say.replace(/^\[\d+\] /, '')}.`
+        const did = `${closed}Clicked ${r.say.replace(/^\[\d+\] /, '')}.`
         if (this.files.length > files) return did + '\n' + (await this.downloaded(files))
         if (this.tabs.length > tabs) { await this.settled(this.current); return did + ' It opened in a new tab.\n' + (await shown(this.current, { full: true })) }
+        if (this.current !== t) { await this.settled(this.current); return did + ` It leads to a page that was open already, in tab ${this.current.id}, so that tab is shown now.\n` + (await shown(this.current, { full: true })) }
         if (t.popup) return did + ' A sign-in window opened. The person finishes it there. Then use action "wait" or "read".'
         const need = early.length ? await this.run(t, `fcPage.missing(${n})`).catch(() => []) : []
         const tick = ['checkbox', 'radio', 'switch'].includes(r.kind) ? '\n' + (await waits(n)).trimEnd() : ''
         const moved = sent.length && !(await this.run(t, 'window.fcSame === true').catch(() => true)), no = t.refused || (moved && t.status && `The server answered with error ${t.status}`)
         const fate = no && t.took && !moved ? `${no} for one thing that the page sent, but another got through. Go by what the page says now. The form held` : no ? `${no}, so this was probably not accepted` : moved || t.wrote > wrote ? 'This was sent' : 'The app did not see this being sent. Go by what the page says now. The form held'
-        return did + tick + (need.length ? '\nIt was not sent. This is still missing:\n' + need.join('\n') : sent.length ? `\n${fate}: ` + sent.map((x) => x.name + ' = ' + (x.empty ? '(empty)' : '"' + x.value + '"')).join(', ') + (sent.some((x) => x.empty) ? '. What is empty was not given. Say so, and do not report a value for it.' : '') : '') + (await gone(t, others)) + '\n' + (await shown(t))
+        return did + tick + (need.length ? '\nIt was not sent. This is still missing:\n' + need.join('\n') : sent.length ? `\n${fate}: ` + sent.map((x) => x.name + ' = ' + (x.empty ? '(empty)' : '"' + x.value + '"')).join(', ') + (sent.some((x) => x.empty) ? '. What is empty was not given. Say so, and do not report a value for it.' : '') : '') + (await gone(t, others)) + '\n' + vain(t, n, await shown(t))
       }
       // Several fields in one step.
       if (args.fields && ['type', 'fill', 'choose', 'select'].includes(action)) {
@@ -831,6 +969,8 @@ class Browser {
         const n = ref(), text = String(args.text ?? args.value ?? '')
         const box = await this.run(t, `fcPage.what(${n})`)
         if (/^(?:choice|radio|checkbox|switch)$/.test(box?.kind || '') && !box.typed) return await this.act({ ...args, action: 'choose' }, { sid, full, want, decide, ask, current, folder, show })
+        // Behind the sign with the glass is the field to search in.
+        if (text && /^(?:button|link)$/.test(box?.kind || '') && /\bsearch\b/i.test(box.name) && !args.quiet) return await this.act({ action: 'search', text }, { sid, full, want, decide, ask, current, folder, show })
         if (/^(?:button|link|tab)$/.test(box?.kind || '')) throw Error(`Number ${n} is the ${box.kind} "${box.name}". Nothing can be typed there, so nothing was done. Give the number of a field.`)
         if (box?.kind === 'file') {
           const said = await this.attach(t, n, text, { folder, full, want, ask, host: host(t.url), lost })
@@ -852,17 +992,70 @@ class Browser {
         const wait1 = args.enter ? await last(t, n, 'press Enter') : ''
         if (wait1) return 'Typed. ' + wait1
         const others = args.enter ? await this.run(t, `fcPage.others(${n})`).catch(() => []) : []
+        const was = t.lines
         if (args.enter) await this.key(t, 'Enter')
+        // The words that a field suggests come a moment after the last letter.
+        else if (await this.run(t, `fcPage.suggests(${n})`).catch(() => false)) await nap(500)
         await this.settled(t)
-        const meant = text.replace(/\s+/g, ' ').trim()
-        return (now === null || now === meant ? 'Typed.' : `The field now holds "${short(now, 200)}", which is not exactly what was typed.`) + (args.enter ? ' Pressed Enter.' + (await gone(t, others)) + '\n' : '\n' + (await waits(n))) + (await shown(t))
+        const meant = text.replace(/\s+/g, ' ').trim(), url = wc.getURL(), got = await shown(t)
+        // In a field for several lines, Enter only begins the next one, and in some others it does nothing at all.
+        const more = args.enter && (await this.run(t, `fcPage.lined(${n})`).catch(() => false)), by = args.enter && url === t.url && (more || this.news(t.lines, was, n).length === 0) ? await this.run(t, `fcPage.sender(${n})`).catch(() => null) : null
+        const hint = more ? `Enter only began a new line in this field, so nothing was sent. ${by ? `For that, click ref ${by.n} ("${by.name}").` : 'It needs a button.'}\n` : by ? `Enter did nothing here. The button for this field is ref ${by.n} ("${by.name}").\n` : ''
+        return (now === null || now === meant ? 'Typed.' : `The field now holds "${short(now, 200)}", which is not exactly what was typed.`) + (args.enter ? ' Pressed Enter.' + (await gone(t, others)) + '\n' + hint : '\n' + (await waits(n))) + got
+      }
+      if (action === 'search') {
+        const text = String(args.text ?? args.value ?? args.find ?? args.query ?? '').trim()
+        if (!text) throw Error('Give text, the words to search for on this site.')
+        let f = await this.run(t, 'fcPage.searcher()'), first = ''
+        // Many sites only show a sign with a glass. A click brings the field up.
+        if (f?.open) {
+          const r = await this.run(t, `fcPage.at(${f.open})`)
+          if (!r.error && !r.covered) await this.tap(t, f.open, r)
+          first = ` after a click on "${f.name}"`
+          for (let i = 0; i < 15; i++) { await nap(150); const now = await this.run(t, 'fcPage.searcher(true)').catch(() => null); if (now?.n) { f = now; break } }
+        }
+        if (!f?.n) return `No field to search in was found on this page${first}, so nothing was searched. Look for it in the text below, or use research_web.\n` + (await shown(t, { full: true }))
+        const r = await this.run(t, `fcPage.ready(${f.n})`)
+        lost(r, f.n)
+        await wc.insertText(text)
+        // The suggestions of the site arrive a moment later. They are only needed when it does nothing on Enter.
+        await nap((await this.run(t, `fcPage.suggests(${f.n})`).catch(() => false)) ? 500 : 0)
+        await this.settled(t, 6000)
+        if (!current()) throw Error('The request ended.')
+        const url = wc.getURL(), read = async () => (await this.run(t, 'fcPage.read()').catch(() => ({ lines: [] }))).lines, was = await read()
+        const moved = async () => wc.getURL() !== url || this.arriving(t) || this.news(await read(), was, f.n).length > 0
+        let how = 'pressed Enter', went = false
+        if (!f.lines) { await this.key(t, 'Enter'); t.step = Date.now(); await this.settled(t); went = await moved() }
+        if (!went) {
+          const by = await this.run(t, `fcPage.sender(${f.n}, true)`).catch(() => null), b = by && (await this.run(t, `fcPage.at(${by.n})`).catch(() => null))
+          if (b && !b.error && !b.covered) { await this.tap(t, by.n, b); t.step = Date.now(); await this.settled(t); how = `clicked "${by.name}"`; went = await moved() }
+        }
+        const said = `Typed "${short(text, 100)}" into the field "${f.name}"${first} and ${how}.`
+        if (went) return said + '\n' + (await shown(t, wc.getURL() === url ? {} : { full: true }))
+        // Then the site wants one of its suggestions to be clicked. They come up again with the text.
+        await this.run(t, `fcPage.ready(${f.n})`)
+        await wc.insertText(text)
+        await nap(600)
+        t.step = Date.now()
+        await this.settled(t, 6000)
+        return `${said} The site did nothing with that. If it suggests something below, click the one that fits.\n` + (await shown(t))
       }
       if (action === 'choose' || action === 'select') {
         const n = ref(), r = await this.run(t, `fcPage.choose(${n}, ${JSON.stringify(String(args.text ?? args.value ?? ''))})`)
         lost(r, n)
         if (r.error === 'greyed') throw Error(`"${r.say}" is greyed out and cannot be chosen. What can be chosen: ${r.choices.join(' | ') || 'nothing'}`)
         if (r.choices) throw Error(String(args.text ?? args.value ?? '').trim() ? 'There is no such choice. It offers: ' + r.choices.join(' | ') : `This is a list, and the call did not say what to choose. Use action "choose" again with ref ${n} and text set to one of these: ${r.choices.join(' | ')}`)
-        if (r.error) throw Error('This is not a simple list. Click it, then click the choice.')
+        if (r.error) {
+          const text = String(args.text ?? args.value ?? '').trim(), box = await this.run(t, `fcPage.what(${n})`).catch(() => null)
+          if (box?.kind === 'field' && text && !(await this.run(t, `fcPage.suggests(${n})`).catch(() => false))) return await this.act({ ...args, action: 'type', text }, { sid, full, want, decide, ask, current, folder, show })
+          if (!box?.list) throw Error('This is not a list. Click it, then click the choice.')
+          const p = await this.pick(t, n, text)
+          lost(p, n)
+          if (p.covered) throw Error(`${p.say} is behind something else: "${p.covered}". Close or answer that first.`)
+          if (p.off) throw Error(`"${p.chosen}" is greyed out and cannot be chosen.`)
+          if (!p.chosen) throw Error(!p.all?.length ? 'The list did not open. Click it, then click the choice.' : (text ? 'There is no such choice. It offers: ' : `This is a list, and the call did not say what to choose. Use action "choose" again with ref ${n} and text set to one of these: `) + p.all.join(' | '))
+          return args.quiet ? '' : `Chose "${p.chosen}".\n` + (await waits(n)) + (await shown(t))
+        }
         if (r.press !== undefined) {
           if (r.press) await this.run(t, `fcPage.press(${r.press})`)
           if (args.quiet) return ''
@@ -886,18 +1079,22 @@ class Browser {
         return `Pressed ${code}.${await gone(t, others)}\n` + (await shown(t))
       }
       if (action === 'wait') {
-        const text = String(args.text || args.find || ''), from = wc.getURL(), coming = !text && wc.isLoadingMainFrame(), lines = async () => (await this.run(t, 'fcPage.read()').catch(() => null))?.lines
+        const text = String(args.text || args.find || ''), from = wc.getURL(), coming = !text && this.arriving(t), lines = async () => (await this.run(t, 'fcPage.read()').catch(() => null))?.lines
         // The long wait is for a person who signs in, and a new address ends it. Any other page only needs a moment: new words end the wait, and so do 20 seconds. An empty page gets 10.
-        const was = text || coming || t.popup ? null : await lines(), bare = was?.length === 0, brief = bare || (was && !args.seconds && !SIGNS.test(from) && !was.some((l) => PERSON.test(l)))
-        const end = Date.now() + Math.min(Math.max(Number(args.seconds) || (text ? 60 : coming ? 30 : brief ? 20 : 180), 1), bare ? 10 : 220) * 1000
+        const was = coming || t.popup ? null : await lines(), bare = !text && was?.length === 0, person = SIGNS.test(from) || !!was?.some((l) => PERSON.test(l)), brief = !text && (bare || (was && !args.seconds && !person))
+        const start = Date.now(), end = start + Math.min(Math.max(Number(args.seconds) || (text ? 60 : coming ? 30 : brief ? 20 : 180), 1), bare ? 10 : 220) * 1000
+        // Words that somebody only expects never come. When nothing on the page has moved for a while, waiting on is of no use.
+        const parts = !text && !coming && !person && wc.isLoadingMainFrame()
+        let seen = String(was), since = start, still = false
         for (;;) {
-          const there = text ? await this.run(t, `fcPage.has(${JSON.stringify(text)})`).catch(() => false) : coming ? !wc.isLoadingMainFrame() : wc.getURL().split(/[?#]/)[0] !== from.split(/[?#]/)[0] || (brief && String((await lines()) || was) !== String(was))
+          const now = text || brief ? String((await lines()) || seen) : seen
+          if (now !== seen) { seen = now; since = Date.now() }
+          const there = text ? await this.run(t, `fcPage.has(${JSON.stringify(text)})`).catch(() => false) : coming ? !this.arriving(t) : wc.getURL().split(/[?#]/)[0] !== from.split(/[?#]/)[0] || (brief && now !== String(was)) || (parts && !wc.isLoadingMainFrame())
           if (there) break
           if (!current()) throw Error('The request ended.')
-          // One picture that never comes keeps the text from being read. The text is there, so the rest is given up.
-          if (Date.now() > end && t.ready && wc.isLoadingMainFrame()) { wc.stop(); await this.settled(t) }
-          if (Date.now() > end) return `${text ? `"${text}" did not appear` : 'The page did not change'} in that time.\n` + (await this.look(t))
-          await new Promise((r) => setTimeout(r, 500))
+          still = !!text && !person && !t.popup && !args.seconds && !wc.isLoadingMainFrame() && Date.now() - since > 10000
+          if (still || Date.now() > end) return `${text ? `"${text}" did not appear` : 'The page did not change'} in that time${still ? ', and nothing on the page has moved for 10 seconds. Go by what is there' : ''}.\n` + (await this.look(t))
+          await nap(500)
         }
         await this.settled(t)
         return (text ? `"${text}" is on the page now.\n` : coming ? 'The page has loaded.\n' : 'The page changed.\n') + (await shown(t))
@@ -931,7 +1128,7 @@ class Browser {
         let to = path.resolve(folder, base.toLowerCase().endsWith('.' + ext) ? base : base + '.' + ext)
         if (path.relative(folder, to).startsWith('..') || path.isAbsolute(path.relative(folder, to))) throw Error('Save it inside the project folder.')
         const { dir, name } = path.parse(to)
-        const face = [action, base, wc.getURL(), t.size, await wc.executeJavaScript('document.documentElement.outerHTML + scrollY + [...document.querySelectorAll("input,textarea,select")].map((x) => x.type === "password" ? "" : x.value + x.checked)').catch(() => Math.random())]
+        const face = [action, base, wc.getURL(), t.size, await this.inPage(t, 'document.documentElement.outerHTML + scrollY + [...document.querySelectorAll("input,textarea,select")].map((x) => x.type === "password" ? "" : x.value + x.checked)').catch(() => Math.random())]
         const seen = require('node:crypto').createHash('sha256').update(JSON.stringify(face)).digest('base64')
         for (const [file, was] of this.saved || []) if (was === seen && fs.existsSync(file)) return `${path.relative(folder, file)} is saved already and the page has not changed since, so no second copy was made.`
         for (let i = 2; fs.existsSync(to); i++) to = path.join(dir, `${name} ${i}.${ext}`)
@@ -941,7 +1138,7 @@ class Browser {
         ;(this.saved ??= new Map()).set(to.toLowerCase(), seen)
         return `Saved ${path.relative(folder, to)} (${Math.max(1, Math.round(data.length / 1024)).toLocaleString('en-US')} KB) of ${t.url}`
       }
-      throw Error('Unknown action. Use open, read, find, click, type, choose, press, scroll, back, forward, reload, wait, tabs, switch, close, screenshot, pdf, size, errors or check.')
+      throw Error('Unknown action. Use open, search, read, find, click, type, choose, press, scroll, back, forward, reload, wait, tabs, switch, close, screenshot, pdf, size, errors or check.')
     } catch (e) {
       if (!e.gone || !this.current) throw e
       return e.message + '\n\n' + (await this.look(this.current, { full: true }))
