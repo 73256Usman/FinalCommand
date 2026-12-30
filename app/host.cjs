@@ -449,7 +449,7 @@ if (!app.requestSingleInstanceLock()) {
       }
       if (id !== bootId || closed) return
     }
-    bridge = new Bridge(engine, (id) => { const mode = areas.of(id); return { ...options, mode, level: voice?.level(id, mode, options.level) ?? options.level } }, home, work)
+    bridge = new Bridge(engine, (id) => { const mode = areas.of(id); return { ...options, mode, level: voice?.level(id, mode, options.level) ?? options.level, thought: voice?.thought(id) } }, home, work)
     bridge.follow = (sid) => voice?.follow(sid)
     bridge.aloud = (sid, messages) => voice?.aloud(sid, messages)
     turns.clear()

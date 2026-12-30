@@ -5,7 +5,7 @@ const path = require('node:path'), { spawn } = require('node:child_process')
 class Tone {
   constructor({ python, file, most = 600 }) { Object.assign(this, { python, file, most, waiting: new Map(), n: 0, fails: 0 }) }
   load() {
-    if (this.child || this.fails > 2) return
+    if (this.child || this.fails > 2 || !this.python) return
     const child = (this.child = spawn(this.python, ['-X', 'utf8', path.join(__dirname, 'turn.py'), this.file], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] }))
     child.stdin.on('error', () => {})
     const gone = () => {
