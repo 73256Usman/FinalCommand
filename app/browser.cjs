@@ -833,15 +833,22 @@ class Browser {
       if (!n || t.barred?.has(n)) continue
       const note = await this.run(t, `fcPage.note(${n})`).catch(() => '')
       if (tells(note)) return { on, note }
-      const r = await this.run(t, `fcPage.at(${n}, true)`).catch(() => ({ error: 'gone' })), before = t.base || t.lines
+      const r = await this.run(t, `fcPage.at(${n}, true)`).catch(() => ({ error: 'gone' }))
       if (r.error || r.hidden || r.covered || r.frame !== undefined) continue
-      let came = false
+      const before = await this.lines(t)
+      let news = []
       await this.drawn(t, async () => {
         await this.tap(t, n, r, 'over')
-        for (const end = Date.now() + 1300; !came && Date.now() < end; ) { await nap(150); came = this.fresh(t, await this.lines(t), before, n).some(tells) }
-        if (came) await this.settled(t, 1500)
+        for (const end = Date.now() + 1300; Date.now() < end; ) {
+          await nap(150)
+          const had = news.length
+          news = this.fresh(t, await this.lines(t), before, n)
+          if (news.some(tells) || (had && had === news.length)) break
+        }
+        if (news.length) await this.settled(t, 1500)
       })
-      if (came) { t.hovers = n; return { on } }
+      // A hint is short. What is long is a menu, and that only helps when it holds the missing words.
+      if (news.some(tells) || (news.length && news.length <= 15)) { t.hovers = n; return { on } }
       this.leave(t)
     }
   }
@@ -1772,8 +1779,8 @@ class Browser {
       t.missed = null
       // Words that stand nowhere may show under the mouse.
       const further = async (got) => {
-        const tip = t.missed && (await this.beneath(t, word, want)), so = `"${short(word, 80)}" does not stand on the page itself, but `
-        return !tip ? got : tip.note ? `${got.split('\n\n')[0]}\n\n${so}the hint on "${tip.on}" says: "${tip.note}"` : `${so}more shows while the mouse is on "${tip.on}". The app put it there.\n${await shown(t)}`
+        const tip = t.missed && (await this.beneath(t, word, want)), so = `"${short(word, 80)}" does not stand on the page itself, but `, now = tip && !tip.note ? await shown(t) : ''
+        return !tip || SAME.test(now) ? got : tip.note ? `${got.split('\n\n')[0]}\n\n${so}the hint on "${tip.on}" says: "${tip.note}"` : `${so}more shows while the mouse is on "${tip.on}". The app put it there.\n${now}`
       }
       if (action === 'read') {
         const got = await further(await this.look(t, { full: true, part: Number(args.part) || 1, sheet: Number(args.part), find: args.find, all: args.all === true }))
