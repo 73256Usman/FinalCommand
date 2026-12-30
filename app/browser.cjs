@@ -831,6 +831,8 @@ class Browser {
   async hint(t, n) { const s = await this.run(t, `fcPage.note(${n})`).catch(() => ''); return s && this.sifted(t, [s]).join(' ') }
   // What is looked for may only show while the mouse is on a part, such as the cost of a spell under its name. So it goes to the part with the words that come closest, and to the one that the request names. Gives what came up.
   async beneath(t, sought, want) {
+    // On a giant page every look takes too long for that.
+    if (t.slow > 700) return ''
     const words = [...new Set(sought.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || [])], names = [partly(sought, t.missed), ...mentioned(t.lines, want || '').sort((a, b) => b.x.length - a.x.length).map((m) => m.x)]
     for (const on of [...new Set(names.filter(Boolean))].slice(0, 2)) {
       const left = words.filter((w) => !on.toLowerCase().includes(w)), tells = (l) => left.some((w) => l.toLowerCase().includes(w))
@@ -844,8 +846,8 @@ class Browser {
       const came = async () => { const now = await this.run(t, 'fcPage.read(true)').catch(() => null); return now ? this.fresh(t, now.lines, before, n) : [] }
       await this.drawn(t, async () => {
         await this.tap(t, n, r, 'over')
-        // Some hints take half a second. A giant page takes longer than that to read, so there one look has to do.
-        for (const end = Date.now() + 1300; Date.now() + t.slow < end && !news.length; news = await came()) await nap(Math.min(500, Math.max(150, t.slow)))
+        // Some hints take half a second.
+        for (const end = Date.now() + 1300; Date.now() < end && !news.length; news = await came()) await nap(Math.max(150, t.slow))
         // Others fetch their words first.
         if (news.length) { await this.settled(t, 1500); news = await came() }
       })
