@@ -633,7 +633,7 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
       }
     }
     // Then words are all that is wanted, and a spoken answer ends with them. "Does it work now?" leans on the chat and can still need a look.
-    turn.onlyWords = !!turn.known && (!!turn.greeting || (require('./need.cjs').question(ask) && (!BACK.test(ask) || !before.some((m) => m.role === 'assistant'))))
+    turn.onlyWords = !!turn.known && (require('./need.cjs').greeting(ask) || (require('./need.cjs').question(ask) && (!BACK.test(ask) || !before.some((m) => m.role === 'assistant'))))
   }
   // The person may want nothing about this on the web. That is only asked where the app itself is about to demand a search, and where one more question
   // costs the engine a lot, only with a word in the message that speaks of it.
