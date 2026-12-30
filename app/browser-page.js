@@ -11,7 +11,7 @@
   const wordsOf = (s) => new RegExp('(?<![\\p{L}\\p{N}])' + s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\p{L}\\p{N}])', 'iu')
   // What a part is and is called is worked out once for each look at the page. Nothing on it changes before the look is over.
   let look = null
-  const once = () => { if (!look) { look = { kinds: new WeakMap(), names: new WeakMap(), ways: new WeakMap(), rows: new WeakMap(), tugs: new WeakMap() }; queueMicrotask(() => (look = null)) } return look }
+  const once = () => { if (!look) { look = { kinds: new WeakMap(), names: new WeakMap(), ways: new WeakMap(), rows: new WeakMap(), tugs: new WeakMap(), sorts: new WeakMap() }; queueMicrotask(() => (look = null)) } return look }
   const nth = (e) => { const p = e.parentNode, all = once().rows; if (!p) return 0; let m = all.get(p); if (!m) { all.set(p, (m = new Map())); let i = 0; for (const x of p.children) m.set(x, i++) } return m.get(e) ?? 0 }
   // Words that stand apart on the screen stay apart in the text, also where the page has nothing between them.
   const rect = (x) => { const r = document.createRange(); r.selectNodeContents(x); const b = r.getBoundingClientRect(); return b.width || x.nodeType !== 1 ? b : x.getBoundingClientRect() }
@@ -30,11 +30,15 @@
     // A sign between two numbers parts them.
     if (p.nodeType === 1 && a.width > 2 && (SKIP.test(p.tagName) || !/\S/.test(p.textContent))) return true
     if (!(a.width > 0)) return false
-    // A word that runs on in the next line is still one word. Only a box begins a line by itself.
-    if (b.top > a.bottom - 2 || a.top > b.bottom - 2) return [e, p].some((x) => x.nodeType === 1 && getComputedStyle(x).display !== 'inline')
-    // The colour behind a part of a word keeps the letters a little apart, and so do the boxes in which the digits of a clock stand. Both are less than a space.
-    const gap = Math.max(b.left - a.right, a.left - b.right)
-    return gap > 2 && gap > Math.min(sized(e), sized(p)) * ([e, p].every((x) => clean(x.textContent).length === 1) ? 0.3 : 0.2)
+    const box = (x) => x.nodeType === 1 && getComputedStyle(x).display !== 'inline', parted = (a, b) => {
+      // A word that runs on in the next line is still one word. Only a box begins a line by itself.
+      if (b.top > a.bottom - 2 || a.top > b.bottom - 2) return [e, p].some(box)
+      // The colour behind a part of a word keeps the letters a little apart, and so do the boxes in which the digits of a clock stand. Both are less than a space.
+      const gap = Math.max(b.left - a.right, a.left - b.right)
+      return gap > 2 && gap > Math.min(sized(e), sized(p)) * ([e, p].every((x) => clean(x.textContent).length === 1) ? 0.3 : 0.2)
+    }
+    // Words that are only read out loud reach further than the box in which they stand.
+    return parted(a, b) || ([e, p].some((x) => box(x) && x.firstElementChild) && parted(...[p, e].map((x, i) => (box(x) ? x.getBoundingClientRect() : [a, b][i]))))
   }
   // The small digits right behind a number are no part of it: in "12⁹⁹ €" they are the cents, and otherwise a footnote or a power.
   const MONEY = /[$€£¥₹]|\b(?:EUR|USD|GBP|CHF|kr|zł)\b/i
@@ -472,9 +476,16 @@
       ? [[...new Set([...(e.labels || [])].map(label))].join(' '), e.placeholder, e.getAttribute('data-placeholder'), /^(?:submit|button|reset)$/.test(e.type) ? e.value : '']
       : [nested(e).length ? less(clean(e.innerText), nested(e)) : spelled(e), e.querySelector('img[alt]:not([alt=""])')?.alt, e.querySelector(e.tagName === 'svg' ? 'title' : 'svg title')?.textContent]).map(clean).find(Boolean) || ''
     // Around a bare sign or the number of a day, a part inside of the button often says more, such as "March 4, 2027".
+    // Numbers alone, such as "43.66% 3,642 games" under the picture of a player, or 3 beside a cart, do not say whose or what they are. The picture does, and without a name its file mostly says it, as in "Player_One.png".
+    const file = (x) => { const s = x.src.length < 500 ? x.src.replace(/[?#][^]*$/, '') : '', m = /^(\p{Lu}[\p{L} _-]{2,50})\.\w{3,4}$/u.exec(s.slice(s.lastIndexOf('/') + 1)); return m && /\p{Ll}{2}/u.test(m[1]) ? m[1].replace(/(\p{Ll})(\p{Lu})/gu, '$1 $2').replace(/[_-]+/g, ' ') : '' }
+    const of = (x) => (x.tagName !== 'IMG' ? clean(x.textContent) : !x.offsetWidth ? '' : clean(x.alt) || clean(file(x)).replace(/.+/, '($&)'))
+    const signs = !filled(e) && /\p{N}/u.test(own) && own.replace(/[^\p{L}]/gu, '').length <= own.replace(/\P{N}/gu, '').length ? [...e.querySelectorAll('img,svg title')].slice(0, 6) : []
+    // The days of a calendar stay what they are, also with a flag on a holiday.
+    const day = signs.length > 0 && /^\d{1,2}$/.test(own) && [...(e.parentElement?.parentElement || e).querySelectorAll('button,a,td,[role=gridcell]')].slice(0, 90).filter((x) => /^\d{1,2}$/.test(clean(x.textContent))).length > 6
+    const whose = day ? '' : [...new Set(signs.map(of).filter((x) => /\p{L}/u.test(x) && x.length < 60 && !own.toLowerCase().includes(x.toLowerCase())))].slice(0, 3).join(', ')
     const part = own && own.length < 4 && !/\p{L}/u.test(own) && !filled(e) && [...e.querySelectorAll('[aria-label],[title]')].find((x) => clean(x.innerText) === own), more = part ? clean(part.getAttribute('aria-label') || part.title) : ''
     // A star or a cross alone says nothing. The note that a person sees over it does.
-    return [e.getAttribute('aria-label') || said, more.includes(own.replace(/\P{N}/gu, '')) ? more : '', /[\p{L}\p{N}]/u.test(own) ? '' : e.title, own, e.title, e.alt].map(clean).find(Boolean) || ''
+    return [e.getAttribute('aria-label') || said, more.includes(own.replace(/\P{N}/gu, '')) ? more : '', /[\p{L}\p{N}]/u.test(own) ? '' : e.title, whose ? whose + ' ' + own : own, e.title, e.alt].map(clean).find(Boolean) || ''
   }
   // What it is probably called when the page does not say so.
   const guessed = (e) => {
@@ -802,10 +813,128 @@
     }
     return out
   }
+  // Whether boxes stand beside each other: they share most of their height.
+  const abreast = (all) => all.every((r) => Math.min(r.bottom, all[0].bottom) - Math.max(r.top, all[0].top) > Math.min(r.height, all[0].height) / 2)
+  // A box in the middle of a line, such as the number behind its name: what stands beside it in the same row of boxes stays on the same line. That holds in a part that is no box itself, and beside words that are only read out loud.
+  const amid = (n) => {
+    const p = n.parentElement
+    if (n.tagName !== 'DIV' || !p || n.childElementCount > 2 || p.childElementCount > 6 || n.textContent.length > 60 || p.textContent.length > 200 || [...n.children].some((x) => BLOCK.test(x.tagName))) return false
+    const s = getComputedStyle(p)
+    if (!/flex$/.test(s.display) || !/^row/.test(s.flexDirection) || s.flexWrap !== 'nowrap' || (BLOCK.test(p.tagName) && ![...p.children].some(aloud))) return false
+    const near = [...p.children].filter((x) => !aloud(x) && x.offsetHeight > 1)
+    // "Basic $19" beside "Student $5" are two things with a number each.
+    return near.length < 5 && near.filter((x) => /\p{L}{2}/u.test(x.innerText) && /\d/.test(x.innerText)).length < 2 && abreast(near.map((x) => x.getBoundingClientRect()))
+  }
+  // Around such boxes, a part that is no box by its name still has a line of its own, such as the tags that a site makes up itself. Only what stands beside it can be on the same line.
+  const lone = (n) => {
+    if (BLOCK.test(n.tagName) || ![...n.children].some((x) => x.tagName === 'DIV') || !/^(?:flex|grid|block)$/.test(getComputedStyle(n).display)) return false
+    const b = n.getBoundingClientRect()
+    return b.height > 1 && [n.previousElementSibling, n.nextElementSibling].every((x) => { const r = x?.getBoundingClientRect(); return !(r?.height > 1) || r.top >= b.bottom - 2 || r.bottom <= b.top + 2 }) && [...n.children].some(amid)
+  }
   // A row of a table stays on one line, also where its cells are built of boxes. A row with whole parts of a page in it is only there to place them.
   const CELL = 'td,th,[role=cell],[role=gridcell],[role=columnheader],[role=rowheader]'
+  // The parts of an entry from left to right, where they stand side by side.
+  const side = (n) => {
+    if (!/^(?:LI|DIV|ARTICLE|SECTION)$|-/.test(n.tagName) || !n.childElementCount || n.childElementCount > 14 || n.textContent.length > 900 || n.querySelector('input,select,textarea,h1,h2,h3,h4,pre,iframe,ul,ol,dl,table,article,[role=row]')) return null
+    // The answer to a comment is an entry inside of an entry.
+    const look = (x) => x.className + '>' + [...x.children].map((c) => c.tagName + c.className), mine = look(n)
+    if (n.className && [...n.querySelectorAll(n.tagName)].some((x) => x.className === n.className && look(x) === mine)) return null
+    let all = [n]
+    for (let i = 0; all.length === 1 && i < 5; i++) {
+      const [x] = all
+      // A sentence with a link in it is no row, and a link with few words stands on one line already.
+      if ([...x.childNodes].some((c) => c.nodeType === 3 && /\S/.test(c.data)) || (i && kind(x) && clean(x.innerText).length <= 110)) return null
+      // A link without words that lies over all of the entry is no part beside the others, and neither is what the page only shows to the eye.
+      all = [...x.children].filter((c) => c.offsetWidth > 1 && c.offsetHeight > 1 && c.getAttribute('aria-hidden') !== 'true' && (/\S/.test(c.innerText) || !kind(c) || getComputedStyle(c).position !== 'absolute'))
+    }
+    if (all.length < 2 || all.length > 14 || all.some((x) => /^inline/.test(getComputedStyle(x).display))) return null
+    // Each one begins behind the one before it, on some pages from right to left.
+    const box = all.map((x) => x.getBoundingClientRect()), on = (is) => box.every((b, i) => !i || is(b, box[i - 1]))
+    return abreast(box) && (on((b, a) => b.left >= a.right - 4) || on((b, a) => b.right <= a.left + 4)) ? all : null
+  }
+  // The entries of a list whose parts stand side by side, such as a player, their goals and their wins, are the rows of a table that does not say so. One part below the other, nobody can tell which number belongs to whom.
+  // They are only joined where the whole list fits together. With one odd entry left out, the best of the others would pass for the best of all. Such a list is read part by part, like the rest of the page.
+  // looks: how the rows of the lists on this page are built. The last page of a list often has only one or two of them, and these alone do not tell that they are rows. seen: what the app has noted on the pages before.
+  const looks = (globalThis.fcLooks ??= new Map()), built = (x) => { let h = 7; for (const c of x.className + [...x.querySelectorAll('*')].map((c) => c.tagName + c.className)) h = (Math.imul(h, 31) + c.charCodeAt(0)) | 0; return h }
+  const listed = (p) => {
+    const known = once().sorts, seen = globalThis.fcBuilt
+    if (known.has(p)) return known.get(p)
+    known.set(p, null)
+    if (!(p.childElementCount > (seen ? 0 : 2)) || p.childElementCount > 4000) return null
+    const kids = [...p.children].filter((x) => !SKIP.test(x.tagName) && x.offsetWidth > 1 && x.offsetHeight > 1)
+    const like = seen && kids.length < 6 ? kids.map((x) => side(x) && seen.get(built(x))).find(Boolean) : null, least = like ? 1 : 3
+    // Three of them tell for most parts of a page that they are no such list.
+    if (!like && (kids.length < 3 || [1, kids.length >> 1, kids.length - 2].filter((i) => side(kids[i])).length < 2)) return null
+    const all = kids.map((x) => ({ x, c: side(x) })), said = (r) => (r.said ??= r.c.map((x) => clean(x.innerText))), digits = (t) => /\d/.test(t)
+    let from = 0, to = all.length
+    while (from < to && !all[from].c) from++
+    while (to > from && !all[to - 1].c) to--
+    // Above and below may stand a title or a button for more. Several lines with a number are an entry that is drawn in another way, such as the first three on their steps.
+    if ([...all.slice(0, from), ...all.slice(to)].some(({ x }) => digits(x.innerText) && x.innerText.split('\n').filter((l) => /\S/.test(l)).length > 1)) return null
+    let rows = all.slice(from, to), head = null
+    if (rows.length < least || rows.some((r) => !r.c)) return null
+    // The names over the columns: words without a number, drawn in another way than the entries. Often they stand right above the list, in a box of their own.
+    const shape = (x) => x.className + [...x.querySelectorAll('*')].map((c) => c.tagName + c.className), letters = (t) => /\p{L}/u.test(t), font = (r) => { const s = getComputedStyle(r.c[0]); return s.fontWeight + s.fontSize + s.color }
+    // "Free" over prices is one of them, and the name of a plan where nothing below is a price.
+    const sum = /[$€£¥₹]|\b(?:EUR|USD|GBP)\b/, paid = (r, k) => rows.filter((o) => o !== r && sum.test(said(o)[k] || '')).length >= rows.length / 2
+    const names = (r) => !said(r).some(digits) && said(r).filter(letters).length > 1 && said(r).every((t, k) => t.length < 40 && !/^(?:(?:sold out|on request|not available|unavailable)(?!\p{L})|(?:new|n\/a)$)/iu.test(t) && !(/^(?:free|gratis|kostenlos)(?!\p{L})/iu.test(t) && paid(r, k)))
+    // "Best | Cheapest | Fastest" and "Distance | Price | Rating" over a list choose its order. A price has a number under it, and a currency if another column has one.
+    const MEASURE = /^(?:price|cost|fare|fee|preis|rating|score|stars|reviews?|distance|duration|time|date|age|size|views|sales|points|wins|games)$/i
+    const orders = (r) => r.x.querySelector('a[href],[role=tab],[role=radio],[aria-selected],[aria-pressed]') || said(r).some((t) => /^(?:most|top|\p{L}{2,}est|newly|recommended|relevance|popular|trending)(?!\p{L})/iu.test(t)) || said(r).some((t, k) => { const has = (is, i = k) => rows.filter((o) => is.test(said(o)[i] || '')).length >= rows.length * 0.6; return MEASURE.test(t) && (!has(/\d/) || (/price|cost|fare|preis/i.test(t) && !has(sum) && r.c.some((_c, i) => has(sum, i)))) })
+    if (rows.length > 1 && names(rows[0]) && (shape(rows[0].x) !== shape(rows[1].x) || font(rows[0]) !== font(rows[1])) && (rows.slice(1).some((r) => said(r).some((t) => !t)) || rows.slice(1).filter((r) => said(r).some(digits)).length >= (rows.length - 1) * 0.8)) { head = rows[0]; rows = rows.slice(1) } else if (!from) {
+      let x = p
+      while (!x.previousElementSibling && x.parentElement?.childElementCount === 1) x = x.parentElement
+      const r = { x: x.previousElementSibling }, box = (c) => c.getBoundingClientRect(), near = (a, b) => Math.min(Math.abs(a.left - b.left), Math.abs(a.right - b.right), Math.abs(a.left + a.right - b.left - b.right) / 2) < 24
+      r.c = r.x && r.x.offsetHeight > 1 && side(r.x)
+      if (r.c && r.c.length === rows[0].c.length && names(r) && r.c.every((c, i) => near(box(c), box(rows[0].c[i]))) && !orders(r)) head = r
+    }
+    // An empty place shows a table as well, such as a plan without one of the features.
+    const pressed = (x) => [...new Set([x, ...x.querySelectorAll('button,[role=button]')].filter((e) => e.matches('button,[role=button]')).map((e) => clean(e.innerText) || clean(e.getAttribute('aria-label'))).filter(Boolean))]
+    const empty = (x) => !x.querySelector('img[alt]:not([alt=""]),a[href]') && !/[\p{L}\p{N}]/u.test(pressed(x).reduce((t, w) => t.replace(w, ''), clean(x.innerText)))
+    // The sum over the list has no button as the entries have.
+    if (rows.some((r) => r.c.length !== rows[0].c.length)) for (const r of rows) { r.tools = r.c.filter((x) => pressed(x).length && empty(x)); r.c = r.c.filter((x) => !r.tools.includes(x)); r.said = null }
+    const n = rows[0].c.length, most = (k, is, part = 0.6) => rows.filter((r) => is(said(r)[k])).length >= rows.length * part
+    if (rows.length < least || (like && like.n !== n) || rows.some((r) => r.c.length !== n || said(r).some((t) => t.length > 160) || r.c.some((x) => x.innerText.split('\n').some((l) => l.length > 90)))) return null
+    // One below the other.
+    const box = rows.map((r) => r.x.getBoundingClientRect()).sort((a, b) => a.top - b.top)
+    if (box.some((b, i) => i && b.top < box[i - 1].bottom - 4)) return null
+    // What the columns hold. own: words that are different from row to row, so they name something. marks: what stands beside the numbers.
+    const cols = rows[0].c.map((_x, k) => {
+      const words = rows.map((r) => new Set(said(r)[k].toLowerCase().match(/\p{L}{2,}/gu))), count = new Map(), marks = new Map()
+      for (const w of words) for (const x of w) count.set(x, (count.get(x) || 0) + 1)
+      for (const r of rows) for (const m of new Set([...said(r)[k].matchAll(/([$€£¥₹])\s?\d|\d\s?(%|[$€£¥₹]|\p{L}+)/gu)].map((m) => m[1] || m[2]))) marks.set(m, (marks.get(m) || 0) + 1)
+      const number = most(k, digits), units = [...marks].filter(([, c]) => c >= rows.length * 0.6).map(([m]) => m).sort()
+      return { own: words.filter((w) => [...w].some((x) => count.get(x) < rows.length * 0.6)).length >= rows.length / 2, number, marks: units.length ? units : number ? ['#'] : [] }
+    })
+    if (!like && !head && !cols.some((c) => c.number) && !rows.some((r) => r.c.some((x, k) => empty(x) && !rows.every((o) => empty(o.c[k]))))) return null
+    // Goods or teams beside each other are several entries: each has a name and a number of the same kind, or more lines than one, or the columns begin again.
+    const lines = rows[0].c.map((_x, k) => rows.filter((r) => r.c[k].innerText.split('\n').filter((l) => /\S/.test(l)).length > 1).length >= rows.length / 2)
+    if (!like && cols.filter((c, k) => c.own && lines[k]).length > 1) return null
+    const sign = cols.map((c) => [c.own, c.number, ...c.marks].join())
+    if (!like && cols.some((a, i) => cols.slice(i + 1).some((b) => a.own && a.number && b.own && b.number && a.marks.some((m) => b.marks.includes(m))))) return null
+    for (let q = 1; !like && q <= n / 2; q++) if (n % q === 0 && cols.slice(0, q).some((c) => c.own) && sign.every((s, k) => s === sign[k % q])) return null
+    if (!like && rows.slice(0, 5).some((r) => { const w = r.c.flatMap(pressed); return new Set(w).size < w.length })) return null
+    if (head?.c.length !== n) head = null
+    // A column that is empty in every row, or only holds what can be used, needs no place in the line. An empty place in one row does: what follows would move under the wrong name.
+    const drop = new Set(), found = new Map()
+    // Signs that differ from row to row, such as an arrow up or down or a number of stars, do say something.
+    const drawn = (r, k) => pressed(r.c[k]).reduce((t, w) => t.replace(w, ''), said(r)[k]).trim()
+    const bare = like ? like.bare : rows[0].c.map((_x, k) => k).filter((k) => rows.every((r) => empty(r.c[k])) && new Set(rows.map((r) => drawn(r, k))).size < 2 && !letters(head ? said(head)[k] : ''))
+    for (const k of bare) for (const r of head ? [head, ...rows] : rows) drop.add(r.c[k])
+    for (const r of rows.slice(0, 12)) looks.set(built(r.x), { n, bare })
+    if (rows[0].c.filter((x) => !drop.has(x)).length < 2) return null
+    for (const r of head ? [head, ...rows] : rows) { for (const x of r.tools || []) drop.add(x); found.set(r.x, Object.assign(new Set([...r.c, ...(r.tools || [])]), { drop, free: !head })) }
+    known.set(p, found)
+    return found
+  }
   const cells = (n) => {
-    if (n.tagName !== 'TR' && n.getAttribute('role') !== 'row') return null
+    if (n.tagName !== 'TR' && n.getAttribute('role') !== 'row') {
+      const own = n.parentNode?.children && listed(n.parentNode)?.get(n)
+      if (own || !n.nextElementSibling) return own || null
+      let x = n.nextElementSibling
+      while (x.childElementCount === 1) x = x.firstElementChild
+      return listed(x)?.get(n) || null
+    }
     const all = [...n.querySelectorAll(CELL)]
     if (all.length < 2 || n.textContent.length > 4000 || n.querySelector('tr,[role=row],h1,h2,h3,pre,textarea,iframe') || (n.textContent.length > 250 && all.some((x) => clean(x.innerText).length > 250))) return null
     return new Set(all.filter((x) => !all.some((y) => y !== x && y.contains(x))))
@@ -906,9 +1035,15 @@
       line = ''
       step(n)
       end()
-      const got = out.splice(from), part = (l) => /^\[\d+\] [a-z]+ "|^\((?:menu|behind)/.test(l)
-      row.after.push(...got.filter(part))
-      line = before + got.filter((l) => !part(l)).map((l) => l.replace(/\s*\|\s*$/, '').replace(/^\|\s*/, '')).filter(Boolean).join(', ') + ' | '
+      const got = out.splice(from), part = (l) => /^\[\d+\] [a-z]+ "|^\((?:menu|behind)/.test(l), use = got.filter(part)
+      row.after.push(...use)
+      // A place that is empty in the whole list, such as that of a drawn sign, says nothing.
+      if (row.cells.drop?.has(n)) return void (line = before)
+      let words = got.filter((l) => !part(l)).map((l) => l.replace(/\s*\|\s*$/, '').replace(/^\|\s*/, '')).filter(Boolean).join(', ')
+      // Where a button sorts the table, its words are the name of the column.
+      const heads = 'th,[role=columnheader]'
+      if (!words && use.length && n.matches(heads) && use.every((l) => /^\[\d+\] button "/.test(l)) && [...row.cells].every((x) => x.matches(heads))) words = cut(clean(n.innerText), 40)
+      line = before + words + ' | '
     }
     const step = (n) => {
       if (n.nodeType === 3) {
@@ -953,7 +1088,7 @@
       // A box can be hidden behind a drawn one. Then its label is what a person clicks.
       const box = n.tagName === 'LABEL' && n.control
       if (box && /^(?:checkbox|radio)$/.test(box.type) && !seen(box)) { end(); out.push(about(box, box.type)); if (clean(n.innerText).length <= 110) return }
-      const block = BLOCK.test(n.tagName), parts = soft && !!n.querySelector(PARTS) && within(n).length > 0
+      const block = (BLOCK.test(n.tagName) && !amid(n)) || lone(n), parts = soft && !!n.querySelector(PARTS) && within(n).length > 0
       if (block || parts) end()
       else if (line && !/\s$/.test(line) && apart(n)) { line += ' '; spaced = line.length }
       const h = /^H([1-6])$/.exec(n.tagName), begun = out.length
@@ -976,13 +1111,14 @@
       if (n.tagName === 'PRE') { end(); for (const l of n.innerText.split('\n')) out.push(l.trimEnd()) }
       else if (mine) {
         end()
-        row = { cells: mine, after: [] }
+        const at = out.length
+        row = { cells: mine, after: [], free: !!mine.free }
         for (const c of kids) walk(c)
-        const { after } = row
+        const { after, free } = row
         row = null
-        // Cells at the end that are empty, or only hold what can be used, say nothing.
-        line = /[^\s|]/.test(line) ? line.replace(/(?:\|\s*)+$/, '| ') : ''
         end()
+        // Cells at the end that are empty, or only hold what can be used, say nothing. A row of a table ends with a stroke. The entry of a list does not, so that nobody takes one for the other, except where nothing stands behind its name.
+        out.push(...out.splice(at).filter((l) => /[^\s|]/.test(l)).map((l) => { const s = l.replace(/\s*(?:\|\s*)+$/, ''); return free && s.includes(' | ') ? s : s + ' |' }))
         out.push(...after.map(brief))
       } else for (const c of kids) walk(c)
       // An old price is struck through, which its words alone do not say.
@@ -1105,6 +1241,7 @@
       if (globalThis.fcHears) removeEventListener(globalThis.fcHears, globalThis.fcEar, true)
       addEventListener((globalThis.fcHears = name), globalThis.fcEar, true)
     },
+    looks: (all) => { if (!all) return [...looks].slice(-400); globalThis.fcBuilt = new Map([...(globalThis.fcBuilt || []), ...all]) },
     read: (all) => { globalThis.fcAll = !!all; return { title: document.title, url: location.href, top: Math.round(scrollY), height: document.documentElement.scrollHeight, view: innerHeight, ...lines() } },
     // Which of these numbers belong to something that can be pulled to another place.
     pulled: (all) => all.filter((n) => { const e = byId.get(n)?.deref(); return !!e?.isConnected && (loose(e) || (e.tagName !== 'IMG' && !!up(e)?.closest('[draggable=true]'))) }),
@@ -1871,7 +2008,8 @@
     lined: (n, text) => { const e = find(n), t = clean(text); return !!e && !!t && (e.tagName === 'TEXTAREA' || e.isContentEditable) && clean(e.isContentEditable ? e.innerText : e.value).includes(t) && !/^(?:combobox|searchbox)$/.test(e.getAttribute('role')) },
     // Whether the keys go into a field right now, such as the one inside of an open list.
     types() { const e = used(); if (!e || !typing(e) || secret(e)) return false; if (e.select) try { e.select() } catch {} return true },
-    what: (n) => { const e = find(n); return e && { kind: kind(e), name: name(e) || kind(e), typed: kind(e) === 'choice' && !e.options && e.isContentEditable, range: e.type === 'range', list: drawn(e) || kind(e) === 'field' || (kind(e) === 'button' && (e.hasAttribute('aria-haspopup') || e.hasAttribute('aria-expanded'))) } },
+    // away: a link to another place of the site, and not to the next part of the same list, whose address counts on.
+    what: (n) => { const e = find(n), to = e?.closest('a[href]'); return e && { kind: kind(e), name: name(e) || kind(e), away: !!to && to.pathname !== e.ownerDocument.location.pathname && !/(?:^|[/?&_-])(?:p|pg|page|paged|start|offset|from|after|before|cursor|skip|seite|pagina)[=/_-]?\d|[?&](?:after|before|cursor|next)=|\/\d+\/?$/i.test(to.pathname + to.search), typed: kind(e) === 'choice' && !e.options && e.isContentEditable, range: e.type === 'range', list: drawn(e) || kind(e) === 'field' || (kind(e) === 'button' && (e.hasAttribute('aria-haspopup') || e.hasAttribute('aria-expanded'))) } },
     now: (n) => { const e = find(n), k = e && kind(e); return !e ? 'gone' : secret(e) ? '(private)' : k === 'radio' || k === 'checkbox' || k === 'switch' ? ((e.checked ?? e.getAttribute('aria-checked') === 'true') ? 'on' : 'off') : '"' + cut(clean(e.options ? chosen(e) : e.isContentEditable ? e.innerText : e.value ?? gauge(e)?.say), 90) + '"' },
     // A handle on a line, with the place where a mouse takes hold of it and the line that it goes along.
     slides(n, take) {
