@@ -1159,13 +1159,15 @@
     lifted: () => !!globalThis.fcPull?.start && !fcPull.start.defaultPrevented,
     // Whether the place over which it hangs takes it. off: the next one is asked anew.
     takes(off) { const w = globalThis.fcPull, is = !!w?.over?.defaultPrevented; if (off && w) w.over = null; return is },
-    // Whether it stands somewhere else by now, or is gone. Something that is still on its way back has not moved.
+    // Whether it stands somewhere else by now. Something that is still on its way back has not moved. 'anew': the page drew it once more, and only its text can tell.
     async moved() {
       const w = globalThis.fcPull
       if (!w) return true
       const place = () => w.was.map(({ p }) => (p.isConnected ? Object.values(away(p)).map(Math.round) : '')).join()
       for (let last = '', i = 0; i < 12; i++) { const at = place(); if (at === last) break; last = at; await wait(100) }
-      return w.was.some(({ p, on, i, x, y }) => { if (!p.isConnected || up(p) !== on || [...on.children].indexOf(p) !== i) return true; const at = away(p); return Math.abs(at.x - x) > 3 || Math.abs(at.y - y) > 3 })
+      const left = w.was.filter(({ p }) => p.isConnected)
+      if (left.some(({ p, on, i, x, y }) => { if (up(p) !== on || [...on.children].indexOf(p) !== i) return true; const at = away(p); return Math.abs(at.x - x) > 3 || Math.abs(at.y - y) > 3 })) return true
+      return left.length < w.was.length && 'anew'
     },
     // Where to let go: over a part, or, where it is only the name of a column, over the list below that name and the box around both.
     // go: brings it into view, which must not happen before something is taken hold of.
@@ -1460,9 +1462,9 @@
       const w = clean(words).toLowerCase(), all = w ? every('a,button,input,select,textarea,summary,[role],[onclick],[tabindex],label,li,td,div,span,svg').filter((e) => seen(e) && kind(e)) : []
       // "No" is not in "Publish now".
       const whole = wordsOf(w)
-      const same = all.filter((e) => name(e).toLowerCase() === w), near = same.length ? same : all.filter((e) => whole.test(name(e).toLowerCase()))
+      const names = new Map(all.map((e) => [e, name(e).toLowerCase()])), same = all.filter((e) => names.get(e) === w), near = new Set(same.length ? same : all.filter((e) => whole.test(names.get(e))))
       // An entry of a menu and the link in it are one thing.
-      const some = near.filter((e) => !near.some((x) => x !== e && name(x) === name(e) && holds(x, e)))
+      const some = [...near].filter((e) => { for (let p = up(e); p; p = up(p)) if (near.has(p) && names.get(p) === names.get(e)) return false; return true })
       return { n: some.length === 1 ? id(some[0]) : 0, exact: same.length > 0, all: some.slice(0, 8).map((e) => about(e, kind(e))) }
     },
     // Enter begins a new line here, and what was typed still stands in the field. Some keep a hint of their own in it, which is no text of anybody.

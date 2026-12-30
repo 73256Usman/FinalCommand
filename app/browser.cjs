@@ -314,7 +314,7 @@ class Browser {
     wc.on('input-event', (_e, x) => { if (/down|up|key|char|wheel/i.test(x?.type)) t[this.working ? 'did' : 'input'] = Date.now() })
     wc.on('dom-ready', () => (t.ready = Date.now()))
     // What the next page sends says nothing any more about the form that led to it.
-    wc.on('did-navigate', (_e, u, status) => { for (const off of t.open) off(); t.open.clear(); if (t.hushed) wc.setAudioMuted((t.hushed = false)); t.refused ||= null; t.status = status >= 400 ? status : 0; t.twice = false; if (siteOf(u) !== siteOf(t.url)) t.icon = ''; t.url = u === HOME ? '' : u; t.error = ''; t.trouble = []; t.looked = t.told = t.asked = ''; t.looks = t.mouse = t.hovers = 0; t.prior = t.past = null; if (u !== HOME) view.setBackgroundColor('#ffffff'); tell() })
+    wc.on('did-navigate', (_e, u, status) => { for (const off of t.open) off(); t.open.clear(); if (t.hushed) wc.setAudioMuted((t.hushed = false)); t.refused ||= null; t.status = status >= 400 ? status : 0; t.twice = false; if (siteOf(u) !== siteOf(t.url)) t.icon = ''; t.url = u === HOME ? '' : u; t.error = ''; t.trouble = []; t.looked = t.told = t.asked = ''; t.looks = t.mouse = t.hovers = 0; t.prior = t.past = t.vain = t.stuck = null; if (u !== HOME) view.setBackgroundColor('#ffffff'); tell() })
     // Where the person went themselves, their next keys are for the page.
     wc.on('did-navigate', () => { t.went = true; t.crashed = false; t.wants = null; this.unpaper(t); const own = !this.working && this.active === t.id && Date.now() - t.own < 20000; t.own = 0; if (own) this.keys?.(wc) })
     wc.on('focus', () => this.working || this.rest(t))
@@ -1829,20 +1829,22 @@ class Browser {
         if (!current()) throw Error('The request ended.')
         const wrote = t.wrote || 0, before = await this.lines(t)
         t.refused = ''; t.took = false; t.dialogs = []
-        let moved = false, news = false
+        let moved = false, news = false, anew = false
         const ends = by ? async (_go, g) => [{ x: Math.min(Math.max(g.x + by.x, 3), g.wide - 3), y: Math.min(Math.max(g.y + by.y, 3), g.high - 3) }] : async (go) => (await this.run(t, `fcPage.lands(${on}, ${n}, ${go})`)).all || []
         await this.drawn(t, () => this.pull(t, n, ends, async () => {
-          moved = await this.run(t, 'fcPage.moved()').catch(() => true)
+          const at = await this.run(t, 'fcPage.moved()').catch(() => true)
           // Two things that only change places are no new lines, but another order.
-          const now = await this.lines(t), lasts = this.steady(t, before, now), all = (lines) => lines.filter(lasts).map(unnumbered).join('\n')
-          news = !moved && (!!t.dialogs?.length || (t.wrote || 0) > wrote || all(now) !== all(before))
+          const now = await this.lines(t), lasts = this.steady(t, before, now), all = (lines) => lines.filter(lasts).map(unnumbered).join('\n'), other = all(now) !== all(before)
+          anew = at === 'anew'
+          moved = anew ? other : at
+          news = !moved && (!!t.dialogs?.length || (t.wrote || 0) > wrote || other)
           return moved || news
         }))
         const did = moved || news, same = did ? null : t.stuck?.n === n && t.stuck.to === to
         t.stuck = did ? null : { n, to }
         const got = await shown(t), no = t.refused ? ` ${t.refused}, so this was probably not kept.` : ''
         if (did) return `${closed}Pulled ${of(r)} to ${place}.${no}\n` + got.replace(SAME, moved ? '\n\nIt stands in another place now. Nothing else on the page changed.' : (t.wrote || 0) > wrote ? '\n\nNothing on the page changed, but the page sent something. Do not pull it again, unless it is meant to happen twice.' : '\n\nNothing else on the page changed.')
-        return `${closed}${of(r)} was pulled to ${place}, but it went back to where it was.${same ? ' This is the second time, so do not try it again.' : ''} Look for a button or a menu that moves it, or for a handle beside it.\n` + got
+        return `${closed}${of(r)} was pulled to ${place}, but ${anew ? 'the page shows the same as before' : 'it went back to where it was'}.${same ? ' This is the second time, so do not try it again.' : ''} Look for a button or a menu that moves it, or for a handle beside it.\n` + got
       }
       if (/^(?:double_|right_)?click$/.test(action)) {
         const how = action.slice(0, -5).replace('_', ''), right = how === 'right'
