@@ -229,7 +229,25 @@ const edgeLine = () => {
     if (seat) set(card, '--fc-wide', Math.max(4, Math.min(32, Math.floor(Math.min(r.x - seat.x, seat.right - r.right)))) + 'px')
   }
 }
-window.addEventListener('animationend', (e) => e.animationName === 'fcFromBelow' && edgeLine())
+window.addEventListener('animationend', (e) => {
+  if (e.animationName === 'fcFromPlace') e.target.classList.remove('fc-glide')
+  if (/^fcFrom(Below|Place)$/.test(e.animationName)) edgeLine()
+})
+// The first message sends the box from the middle of the page to its lower end. It glides there from where it was seen last.
+let boxY = null
+const boxSeen = () => {
+  const card = $(".wSkVaW_root[data-phase='hero'] .uV2eYG_card")
+  if (card) boxY = card.getBoundingClientRect().y
+}
+for (const kind of ['keydown', 'pointerdown', 'resize']) window.addEventListener(kind, boxSeen, true)
+const boxMoved = (changes) => {
+  if (!changes.some((c) => c.oldValue === 'hero' && c.target.matches('.wSkVaW_root:not([data-phase=hero])'))) return
+  const card = $('.wSkVaW_root .uV2eYG_card'), holder = card?.closest('.uV2eYG_root'), way = holder && boxY !== null ? boxY - card.getBoundingClientRect().y : 0
+  boxY = null
+  if (Math.abs(way) < 8) return
+  holder.style.setProperty('--fc-way', Math.round(way) + 'px')
+  holder.classList.add('fc-glide')
+}
 window.addEventListener('resize', edgeLine)
 const seats = new ResizeObserver(edgeLine) // The list at the side takes room from the chat, and the window stays as it is.
 ipcRenderer.on('fc-voice', (_, v) => {
@@ -1210,6 +1228,7 @@ window.addEventListener('DOMContentLoaded', () => {
     }
   }
   new MutationObserver(permission).observe(document.body, { childList: true, subtree: true })
+  new MutationObserver(boxMoved).observe(document.body, { subtree: true, attributeFilter: ['data-phase'], attributeOldValue: true })
   const watcher = new MutationObserver(enqueue)
   watcher.observe(document.body, {
     childList: true,
