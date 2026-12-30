@@ -307,7 +307,7 @@ const PAGES = {
   '/chatter': `<title>Chat</title><p id=l>Hi, are you there?</p><button onclick="l.textContent+=' ♥';c.abort()">Like</button><button onclick="c.abort()">Mute</button><script>let c;(async()=>{for(;;){c=new AbortController();await fetch('/awhile?ms=25000&since='+Date.now(),{signal:c.signal}).catch(()=>{})}})()</script>`,
   // One line that moves among equal ones, and a slogan that goes round while only the button searches.
   '/queue': `<title>Queue</title><div id=l></div><button onclick="at--;draw()">Move up</button><script>let at=3;const draw=()=>l.innerHTML=[0,1,2,3,4].map((i)=>'<div>'+(i===at?'You':'Reserved')+'</div>').join('');draw()</script>`,
-  '/slogans': `<title>Seeds</title><div><input id=q type=text aria-label="Search seeds"><button onclick="r.innerHTML=['Bean Saxa','Bean Blauhilde','Pea Norli'].filter((x)=>x.toLowerCase().includes(q.value)).map((x)=>'<p>'+x+'</p>').join('')">Search</button></div><p id=s>Our tip: salad in May</p><div id=r></div><script>q.onkeydown=(e)=>{if(e.key==='Enter')s.textContent='New: 12 kinds of leek'}</script>`,
+  '/slogans': `<title>Seeds</title><div><input id=q type=text aria-label="Search seeds"><button onclick="r.innerHTML=['Bean Saxa','Bean Blauhilde','Pea Norli'].filter((x)=>x.toLowerCase().includes(q.value)).map((x)=>'<p>'+x+'</p>').join('')">Search</button></div><p id=s>Our tip: salad in May</p><div id=r></div><script>q.onkeydown=(e)=>{if(e.key==='Enter')setTimeout(()=>s.textContent='New: 12 kinds of leek',280)}</script>`,
   // A filter that only leaves lines out and notes itself behind the question mark of the address.
   '/tools': `<title>Tools</title><button onclick="history.pushState({},'','?low=1');for(const x of [...document.querySelectorAll('p')].slice(30))x.remove()">Under 20 €</button>${Array.from({ length: 33 }, (_, i) => `<p>Tool number ${i + 1}, ${i < 30 ? i % 9 + 11 : i + 1}.00 €</p>`).join('')}`,
   // Each part of the date passes the keys on to the next one as soon as it is full.
@@ -749,7 +749,7 @@ app.whenReady().then(async () => {
   await check('What changes by itself is not taken for an answer to a step', async () => {
     const t = await go('/adverts'), live = () => act({ action: 'click', ref: ref(t, 'Live game') })
     await later()
-    assert.match(await live(), /\n\nThis had changed by itself before this step already:\n[^]*New on the page:\n[^]*Learn the piano[^]*\n\nNothing else on the page changed\. The click did arrive\.$/)
+    assert.match(await live(), /\n\nThis had changed before this step already:\n[^]*New on the page:\n[^]*Learn the piano[^]*\n\nNothing else on the page changed\. The click did arrive\.$/)
     // From the second time on it is known, also while the step itself is done.
     await js('inside = true;0')
     for (let i = 0; i < 2; i++) {
@@ -764,10 +764,16 @@ app.whenReady().then(async () => {
     // The end of something that counted up is no advert.
     await later("s1 = document.getElementById('s'); s1.textContent = 'Loading 80%'"); await live()
     await later("s1.textContent = 'All games are here'; more.innerHTML = '<p>Saved for you</p>'")
-    let r = await live(); assert.match(r, /This had changed by itself before this step already:\nNo longer on the page:\nLoading 80%\n\nNew on the page:\n[^\n]*\nAll games are here\nSaved for you\n/); assert.match(r, /Nothing else on the page changed/)
+    let r = await live(); assert.match(r, /This had changed before this step already:\nNo longer on the page:\nLoading 80%\n\nNew on the page:\n[^\n]*\nAll games are here\nSaved for you\n/); assert.match(r, /Nothing else on the page changed/)
     // Who waits for something that came meanwhile has it at once, and gets it as news.
     await later("more.innerHTML = '<p>Your table is ready</p>'")
     const from = Date.now(); r = await act({ action: 'wait' }); assert.match(r, /^The page changed\.\n[^]*New on the page \(the rest is as before\):\n[^]*Your table is ready/); assert(Date.now() - from < 5000, `${Date.now() - from} ms`)
+  })
+  await check('Adverts that go round do not end the wait for an answer', async () => {
+    await go('/adverts')
+    for (let i = 0; i < 3; i++) { await later(); await act({ action: 'wait', text: 'Level 127' }) }
+    await later("setTimeout(turn, 600); setTimeout(turn, 1500); setTimeout(() => (more.innerHTML = '<p>Your table is ready</p>'), 2500)")
+    assert.match(await act({ action: 'wait' }), /^The page changed\.\n[^]*New on the page \(the rest is as before\):\n+Your table is ready\n/)
   })
   await check('Words that were said aloud are typed as signs and digits', async () => {
     const said = 'kite. zero zero hashtag four eight eight four'
@@ -775,6 +781,9 @@ app.whenReady().then(async () => {
     const t = await go('/find'), n = ref(t, 'Search')
     assert.match(await act({ action: 'type', ref: n, text: said, enter: true }), /Results for kite 00 #4884/)
     const m = await go('/find'); assert.match(await act({ action: 'fill', fields: { [ref(m, 'Search')]: 'coral fox hashtag NA one' } }), /Search: "coral fox #NA1"/)
+    // A longer text stays word for word.
+    const l = await go('/find'), post = 'Rent rule 1. 2 people at most in the two one-bedroom flats, hashtag NYC'
+    await act({ action: 'type', ref: ref(l, 'Search'), text: post }); assert.equal(await js("document.querySelector('input').value"), post)
   })
   await check('A search finds its way without a plain field, and says when there is none', async () => {
     assert.match(await seek('/shell'), /Results for Ann #7/)

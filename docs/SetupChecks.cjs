@@ -100,6 +100,17 @@ test('A message that begins with "Okay" leaves the list of tools as it was', () 
   // A yes to an offer still counts, and so does the wish itself.
   for (const last of ['Your Notion is not connected yet. Shall I connect it?', 'Do you want me to set it up for you?', 'I can turn on project search. Should I?', 'You are not signed in. Should I sign you in to Gmail?', 'Shall I install the connector?'])
     for (const said of ['yes please', 'Okay', 'sure, go ahead', 'do it']) assert.equal(offered(U('show my notes'), A(last), U(said)), 'set_up', last + ' ' + said)
+  // An offer has many words, and undoing something is one as well.
+  for (const last of ['Google Drive is not connected yet. Shall I open the setup for it?', 'GitHub is not signed in on this PC. Shall I open the login page?', 'Project search is off. Shall I activate it?', 'Project search is off. Shall I switch it on?', 'Shall I add your GitHub account?', 'Gmail has not been authorized. Would you like me to open the window where you can authorize it?',
+    'Voice input needs a file of 180 MB. Should I download it now?', 'Shall I register the MCP server you named?', 'Shall I get your calendar hooked up to the app?', 'Should I remove Notion and its sign-in from the app?', 'Do you want me to turn off voice control now?', 'Do you want me to make a backup of all chats now?', 'Do you want me to sign you out of GitHub?',
+    'Not yet. I can add Notion as a service, a window opens where you allow it. Shall I?', 'Linear has to be authorised first. Shall I start that?']) assert.equal(offered(U('show my notes'), A(last), U('yes')), 'set_up', last)
+  // The same words are said of rows, files and pages.
+  for (const last of ['Here is the link: https://example.org. Shall I open it?', 'The flight has two connections. Shall I look for a direct one?', 'Should I remove the last row of the table?', 'Shall I add a heading to the page?', 'Shall I download the picture?', 'Do you want me to start with the first chapter?']) assert.equal(offered(U('show my notes'), A(last), U('yes')), '', last)
+  // The wish can follow the yes, and an answer to a question can stand between the offer and the yes.
+  for (const said of ['yes, and connect my gmail', 'Yes. Set up my calendar as well']) assert.equal(offered(U('write a poem'), A('Shall I write it?'), U(said)), 'set_up', said)
+  const asks = [U('what is on today?'), A('Your calendar is not connected. Shall I connect it?'), U('What would that allow?')]
+  assert.equal(offered(...asks, A('The app could then read your dates. Shall I go on?'), U('yes')), 'set_up'); assert.equal(offered(...asks, A('The app could then read your dates.'), U('ok do it')), 'set_up')
+  assert.equal(offered(...asks, A('The app could then read your dates. Do you want a list of what else it can read?'), U('yes')), '')
   assert.equal(offered(U('connect my notion')), 'set_up'); assert.equal(offered(U('write an email to bob@example.com')), 'compose_email')
   // What was used stays, whatever the next message is about.
   assert.equal(offered(U('connect my notion'), A(null, 'set_up'), T, A('It is connected.'), U('tell me a joke')), 'set_up')

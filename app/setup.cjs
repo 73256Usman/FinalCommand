@@ -113,6 +113,13 @@ function wants(text) {
   if (server && new RegExp(op === 'disconnect' ? `${UNDO.source}(?:\\s+[\\w-]+){0,5}?\\s+(?:connectors?|mcp servers?)\\b(?!\\s+(?:from|in|on|of|at|for|to|between|and|with|that|which)\\b(?!\\s+(?:the |this |my )?(?:app|pc|computer)\\b))` : `^\\W*(?:is|does)\\b.*\\b(?:connector|mcp server)\\s+(?:${ON}|work\\b)\\W*$`, 'i').test(s)) return { op: op === 'disconnect' ? op : 'status', kind: 'connector', named: true }
   return null
 }
+// Whether an answer offers to set something up, to connect it or to undo that. "Shall I connect it?" says enough by itself. "Add", "remove" or "turn off" also need the name of a service or of a part of the app, since they are said of rows and files as well.
+const TIES = /\b(?:(?:re-?|dis)?connect(?:ing)?|un-?link(?:ing)?|(?<!\b(?:an?|the|this|that|your|my) )link(?:ing)?|(?:set(?:ting)?|hook(?:ed|ing)?)[ -](?:\w+ ){0,4}up|setup|(?:sign|log)(?:ing|ging)? you (?:\w+ )?(?:in(?:to)?|out)|(?:sign|log)(?:ing|ging)? (?:in(?:to)?|out)|(?:re-?)?authori[sz]\w*)\b/i
+const OFFERED = new RegExp(`${DO.source}|${UNDO.source}|\\b(?:(?:log|sign)-?in|(?:turn|switch)(?:ing)? (?:\\w+ ){0,3}(?:on|off)|(?:de-?)?activat\\w+|(?:en|dis)abl\\w+|install\\w*|adding|remov\\w+|register|pair|download|start|back(?:ing)? (?:\\w+ ){0,3}up|(?:make|create) (?:\\w+ ){0,3}back-?ups?|(?:giv|grant|allow)\\w* (?:\\w+ ){0,3}access)\\b`, 'i')
+function offers(answer) {
+  const s = String(answer || '').trim(), end = s.slice(-400)
+  return TIES.test(end) || (OFFERED.test(end) && (!!find(s.slice(-900)) || SERVER.test(s.slice(-900)) || /\b(?:accounts?|sign-?in|log-?in|connections?|calendar)\b/i.test(s.slice(-900))))
+}
 // A request to set something up starts with the list of what can be set up. An address in it is not a page to read.
 const input = (want) => ({ action: want.op, ...(want.id && { service: want.label || want.id }) })
 function first(call, turn, tools) {
@@ -280,4 +287,4 @@ const table = (report) => {
   const [now, more = ''] = report.split('\n\n')
   return now.split('\n').map((l) => l.replace(/^([^:]+): (.*)$/, '- **$1**: $2')).join('\n') + '\n\n' + more.replace('Can be connected by asking:', '**You can ask me to connect:**').replace('Used through the browser panel after a sign-in there:', '\n**Used in the browser panel after you sign in there:**')
 }
-module.exports = { table, wants, first, input, find, desktop, connect, report, split, nameFor, CONNECTORS, SITES, PARTS }
+module.exports = { table, wants, offers, first, input, find, desktop, connect, report, split, nameFor, CONNECTORS, SITES, PARTS }

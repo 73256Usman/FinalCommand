@@ -225,7 +225,7 @@ const cut = (s) => s.match(/[\p{L}\p{N}]+|[^\p{L}\p{N}]+/gu) || []
 function count(row, letters) {
   let out = '', used = 0, words = 0
   for (let k = 0; k < row.length; k += 2) {
-    if (k && !/^[ ,.-]{1,2}$/.test(row[k - 1])) break
+    if (k && !/^(?:[,.]? |-)$/.test(row[k - 1])) break
     const w = row[k].toLowerCase(), many = { double: 2, triple: 3 }[w], n = ONES.indexOf(many ? row[k + 2]?.toLowerCase() : w), ten = TENS.indexOf(w), one = ten >= 0 ? ONES.indexOf(row[k + 2]?.toLowerCase()) : -1
     if (many && n >= 0 && n < 10) { out += String(n).repeat(many); k += 2; words += many }
     else if (many) break
@@ -240,20 +240,24 @@ function count(row, letters) {
   }
   return { out, used, words }
 }
+// Only a name with its tag and nothing around it is written that way. In a sentence, a path or a choice the same words can be meant as they stand.
 function aloud(text) {
-  const parts = text.split(HASH)
-  if (parts.length < 2 || text.length > 2000) return text
-  let done = parts[0]
-  for (const part of parts.slice(1)) {
-    const row = cut(part), tag = count(row, true)
+  if (text.length > 120 || /[\n!?"()@/\\#<>]/.test(text)) return text
+  const parts = text.trim().split(HASH)
+  let done = '', name = parts[0]
+  for (let k = 1; k < parts.length; k++) {
+    const row = cut(parts[k]), tag = count(row, true), rest = row.slice(tag.used).join(''), more = k < parts.length - 1, next = /^(,? (?:and|or|und|oder|y|et|en) |, )(.+)$/i.exec(rest)
     // "Best hashtag tools" stays as it is.
-    if (tag.out.length < 2) return text
-    // Digits in the name before it. A point there was only a pause, unless it belongs to a short form such as "Dr."
-    const name = cut(done), from = name.findIndex((w, k) => /^[\p{L}\p{N}]/u.test(w) && count(name.slice(k)).words > 1)
-    if (from >= 0) { const n = count(name.slice(from)); done = name.slice(0, from).join('') + n.out + name.slice(from + n.used).join('') }
-    if (done.length <= 40) done = done.replace(/(?<=\p{L}{4}|\d)[.,;:]+(?=\s|$)|(?<=\p{L})[.,;:]+(?=\s+\d)/gu, '')
-    done += (done ? ' #' : '#') + tag.out + row.slice(tag.used).join('')
+    if (tag.out.length < 2 || (more ? !next : /[^\s.,]/.test(rest))) return text
+    const words = cut(name), spoken = words.filter((w) => /[\p{L}\p{N}]/u.test(w)).length
+    if (!spoken || spoken > 6) return text
+    // The digits at the end of the name. One alone can be a word of it, as in "player one".
+    const from = words.findIndex((w, i) => { const n = /^[\p{L}\p{N}]/u.test(w) && count(words.slice(i)); return n && n.words > 1 && n.used === words.length - i })
+    if (from >= 0) name = words.slice(0, from).join('') + count(words.slice(from)).out
+    // A point there was only a pause, unless it belongs to a short form such as "Dr."
+    done += `${name.replace(/(?<=\p{L}{4}|\d)[.,;:]+(?=\s|$)|(?<=\p{L})[.,;:]+(?=\s+\d)/gu, '')} #${tag.out}${more ? next[1] : ''}`
+    name = more ? next[2] : ''
   }
-  return done.trim()
+  return done || text
 }
 module.exports = { start, spelled, redirect, doubt, barred, forbids, links, touches, local, aloud, ENDS }

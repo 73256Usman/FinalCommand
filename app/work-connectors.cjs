@@ -988,10 +988,13 @@ function stopped(body, turn, calls) {
 }
 // "Yes" to an offer of the last answer, such as to connect an account. Most messages that begin with "Okay" ask for something of their own, above all spoken ones.
 // A tool that comes for one message and goes for the next makes the model read the whole chat again each time, which takes up to half a minute.
-const YES = /^\W*(?:yes|yep|yeah|sure|ok(?:ay)?|do it|go ahead|please do)\b/i, OFFER = /\b(?:connect\w*|set(?:ting)?[ -](?:\w+ ){0,3}up|(?:sign|log)(?:ing|ging)?[ -](?:\w+ )?in|link(?:ing)?|install\w*|enabl\w+|turn(?:ing)? (?:\w+ ){0,3}on)\b/i
+const YES = /^\W*(?:yes|yep|yeah|sure|ok(?:ay)?|do it|go ahead|please do)\b/i, GO_ON = /\b(?:go (?:on|ahead)|continue|proceed|start|do (?:it|that|this|so)|i|me to)(?: (?:it|that|this|now|with (?:it|that|this)))*\W*\?\W*$/i
 function agrees(text, messages) {
-  const last = YES.test(text) && messages?.findLast((m) => m.role === 'assistant' && m.content), said = last && (typeof last.content === 'string' ? last.content : last.content.map((p) => p.text || '').join('\n'))
-  return !!said && OFFER.test(said)
+  if (!YES.test(text)) return false
+  const { offers } = require('./setup.cjs'), said = (m) => (typeof m.content === 'string' ? m.content : m.content.map((p) => p.text || '').join('\n'))
+  // Between the offer and the "yes" can stand one more answer, such as to a question about it. A new question in that is the one that is meant, unless it only asks whether to go on.
+  const [last = '', before = ''] = (messages || []).filter((m) => m.role === 'assistant' && m.content?.length).slice(-2).reverse().map(said)
+  return offers(text) || offers(last) || ((!/\?\W*$/.test(last) || GO_ON.test(last)) && /\?/.test(before.slice(-400)) && offers(before))
 }
 function route(body, turn, text, calls) {
   if (stopped(body, turn, calls)) return

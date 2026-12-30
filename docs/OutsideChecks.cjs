@@ -278,9 +278,10 @@ test('Signs and digits that were said aloud are typed as such', () => {
     'kite. zero zero hashtag four eight eight four': 'kite 00 #4884', 'Kite 00 hashtag 4884': 'Kite 00 #4884', 'kite 0 0 hashtag 4 8 8 4': 'kite 00 #4884', 'kite double zero hash tag forty eight eighty four': 'kite 00 #4884',
     'kite oh oh, hashtag, four, eight, eight, four': 'kite 00 #4884', 'coral fox hashtag NA one': 'coral fox #NA1', 'coral fox hashtag N A one': 'coral fox #NA1', 'faker, hashtag kr1': 'faker #kr1', 'Dr. Mundo hashtag E U W': 'Dr. Mundo #EUW',
     'player one hash four eight eight four': 'player one #4884', 'kite zero zero hashtag four eight eight four and coral fox hashtag NA one': 'kite 00 #4884 and coral fox #NA1', 'issue number sign four two': 'issue #42',
-    'Hi all. My tag is kite zero zero hashtag four eight eight four. See you at nine.': 'Hi all. My tag is kite 00 #4884. See you at nine.',
+    'coral fox hashtag NA one.': 'coral fox #NA1', 'coral fox hashtag N-A-one': 'coral fox #NA1', 'version 1.2.3 hashtag 45': 'version 1.2.3 #45', 'zero seven crew hashtag EUW': 'zero seven crew #EUW',
   })) { assert.equal(aloud(said), want); assert.equal(aloud(want), want) }
-  // Anything else stays as it is, also the name of a song and words about hashtags and hashes.
+  // Anything else stays as it is, also the name of a song and words about hashtags and hashes. In a sentence, a path or a choice nothing is changed either.
+  for (const s of ['Hi all. My tag is kite zero zero hashtag four eight eight four. See you at nine.', 'Two one-bedroom flats in Brooklyn.\nVersion 1.2.3 of the plan.\n\nhashtag NYC', 'Rent rule 1. 2 people at most, hashtag NYC', 'Hashtag 10', 'C:\\pics\\hashtag 10 ideas.docx', 'press the pound sign 12 times', 'Good morning, everyone! hashtag NYC', 'Use the hashtag A1 for your post', 'What does the hashtag TBT mean?', 'npm run build # hashtag 12', 'hashtag BLM protests 2020', 'the history of the number sign 1960 to 1990', 'pound sign 20 note', '.'.repeat(50000) + ' hashtag 12']) assert.equal(aloud(s), s)
   for (const s of ['one two three', 'seven nation army', 'kite 00 #4884', 'C# 12 features', 'best hashtag tools', 'hashtag generator', 'what does hashtag mean', 'hashtag', 'hashtag for cats', 'hash table in c', 'password hash 12 rounds', 'corned beef hash two eggs', '']) assert.equal(aloud(s), s)
   const at = Date.now(); aloud('zero hashtag one '.repeat(110)); aloud('hash '.repeat(390)); aloud('one '.repeat(400) + 'hashtag 12'); assert(Date.now() - at < 500)
 })
