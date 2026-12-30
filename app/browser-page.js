@@ -981,6 +981,7 @@
     return o
   }
   const idle = new WeakSet()
+  const NOTES = ['tooltip', 'tooltip-content', 'tip', 'hint', 'title', 'balloon', 'tippy-content', 'original-title', 'bs-title', 'bs-original-title']
   const WAITS = /^\s*(?:loading|searching|processing|please wait|one moment|just a moment|hold on|laden|lädt|wird geladen|bitte warten|chargement|cargando|caricamento)(?:,? [\p{L}' ]{1,40})?\s*(?:\.{2,}|…)\s*$|^\s*(?:loading|please wait)\s*$/iu
   globalThis.fcPage = {
     // The page's own scripts know which boxes wait for a click. They are pointed out with an event of this name.
@@ -1145,8 +1146,8 @@
       const heads = left.length > 1 && new Set(left.map(says)).size < left.length ? every('h1,h2,h3,h4,h5,h6,legend,caption').filter(seen) : [], under = (e) => { const h = heads.findLast((h) => h.compareDocumentPosition(e) & 4); return h ? `, under "${cut(clean(h.innerText), 60)}"` : '' }
       return { n: left.length === 1 ? id(left[0]) : 0, exact: left.length === 1 && known.has(left[0]), all: left.slice(0, 15).map((e) => about(e, kind(e) || (e.tagName === 'IMG' ? 'picture' : 'part')) + under(e)) }
     },
-    // The note that the system shows over a part after a moment. It stands nowhere on the page.
-    note(n) { for (let p = find(n), i = 0; p && i < 4; p = up(p), i++) { const s = clean(p.getAttribute('title') || [...p.children].find((c) => c.tagName === 'title')?.textContent); if (s) return s === clean(p.innerText) ? '' : cut(s, 300) } return '' },
+    // The note that shows over a part after a moment, from the system or drawn by a style. It stands nowhere on the page.
+    note(n) { for (let p = find(n), i = 0; p && i < 4; p = up(p), i++) { const s = clean(p.getAttribute('title') || [...p.children].find((c) => c.tagName === 'title')?.textContent || NOTES.map((a) => p.getAttribute('data-' + a)).find(Boolean)?.replace(/<[^>]*>/g, ' ')); if (s) return s === clean(p.innerText) ? '' : cut(s, 300) } return '' },
     // Whether pulling this is a check that is only meant for a person. Another card that stands beside it says nothing about it.
     riddle(n) {
       for (let x = find(n), i = 0; x && x !== document.body && i < 5; x = up(x), i++) {

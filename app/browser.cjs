@@ -201,6 +201,15 @@ const mentioned = (lines, want) => lines.filter((l) => !/\[\d+\]| \| /.test(l)).
 }).sort((a, b) => a.at - b.at || a.x.length - b.x.length)
 // Of these, the place to which something is to go: "to Done", "into the column Done".
 const aim = (lines, want) => mentioned(lines, want).filter(({ at }) => /(?:^|\s)(?:to|into|onto|in|under|nach|zu[mr]?|auf|unter)\s+(?:(?:the|my|den|die|das|dem|der)\s+)?(?:(?:column|list|section|group|stage|lane|folder|spalte|liste|gruppe|ordner)\s+)?["'“„‘«]?$/iu.test(want.slice(0, at))).at(-1)?.x || ''
+// The longest row of words of what is looked for that stands on one of these lines: "Spirit Rush" of "Spirit Rush mana cost".
+const partly = (sought, lines) => {
+  const w = sought.split(/\s+/).slice(0, 12)
+  for (let n = w.length - 1; n > 0; n--) for (let i = 0; i + n <= w.length; i++) {
+    const x = w.slice(i, i + n).join(' ').replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '')
+    if (x.length > 3 && lines.some((l) => namedAt(l, x) >= 0)) return x
+  }
+  return ''
+}
 // 1, 2, 3, 5: "1 to 3, 5".
 const ranges = (all) => { const out = []; for (const n of all) if (out.at(-1)?.[1] === n - 1) out.at(-1)[1] = n; else out.push([n, n]); return out.slice(0, 8).map(([a, b]) => (a === b ? a : `${a} to ${b}`)).join(', ') }
 // What else can be done with words that this step does nothing to.
@@ -815,6 +824,27 @@ class Browser {
     } catch {}
     return ''
   }
+  // What is looked for may only show while the mouse is on a part, such as the cost of a spell under its name. So it goes to the part with the words that come closest, and to the one that the request names.
+  async beneath(t, sought, want) {
+    const words = [...new Set(sought.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || [])], names = [partly(sought, t.missed), ...mentioned(t.lines, want || '').sort((a, b) => b.x.length - a.x.length).map((m) => m.x)]
+    for (const on of [...new Set(names.filter(Boolean))].slice(0, 2)) {
+      const left = words.filter((w) => !on.toLowerCase().includes(w)), tells = (l) => left.some((w) => l.toLowerCase().includes(w))
+      const n = left.length && (await this.run(t, `fcPage.spot(${JSON.stringify(on)})`).catch(() => null))?.n
+      if (!n || t.barred?.has(n)) continue
+      const note = await this.run(t, `fcPage.note(${n})`).catch(() => '')
+      if (tells(note)) return { on, note }
+      const r = await this.run(t, `fcPage.at(${n}, true)`).catch(() => ({ error: 'gone' })), before = t.base || t.lines
+      if (r.error || r.hidden || r.covered || r.frame !== undefined) continue
+      let came = false
+      await this.drawn(t, async () => {
+        await this.tap(t, n, r, 'over')
+        for (const end = Date.now() + 1300; !came && Date.now() < end; ) { await nap(150); came = this.fresh(t, await this.lines(t), before, n).some(tells) }
+        if (came) await this.settled(t, 1500)
+      })
+      if (came) { t.hovers = n; return { on } }
+      this.leave(t)
+    }
+  }
   // A click on a place and not on a part.
   poke(t, { x, y }) { for (const type of ['mouseMove', 'mouseDown', 'mouseUp']) t.view.webContents.sendInputEvent({ type, x, y, button: 'left', clickCount: 1 }) }
   // A page that nobody sees is not drawn, and then it hears late or never of a mouse that moves. So for that long it is drawn for the app.
@@ -1223,11 +1253,13 @@ class Browser {
     const goes = (secret && !find ? 'The person signs in or pays on this page themselves, in the browser panel. Never ask for a password, code or card number in the chat.\n' : '') + (find || t.whole ? '' : bare || this.pages(p.lines))
     const say = (rows, note, aside = '') => head + '\n' + list + (note ? note + '\n' : '') + '\n' + rows.join('\n') + aside + (goes ? '\n\n' + goes : '')
     if (find) {
+      t.missed = null
       const w = String(find).toLowerCase(), hits = p.lines.map((l, i) => (l.toLowerCase().includes(w) ? i : -1)).filter((i) => i >= 0)
       if (!hits.length) {
         // Not word for word. The lines with most of its words are the next best, and the fields say what else can be done here.
         const words = [...new Set(w.match(/[\p{L}\p{N}]{3,}/gu) || [])], score = (l) => words.filter((x) => l.toLowerCase().includes(x)).length, best = Math.max(0, ...p.lines.map(score))
         const near = words.length > 1 && best ? p.lines.filter((l) => score(l) === best).slice(0, 6).map((l) => short(l, 300)) : []
+        t.missed = near
         const fields = near.length ? [] : await this.run(t, 'fcPage.fields()').catch(() => [])
         const further = t.more === t.view.webContents.getURL() ? ` The app ${t.rolled ? `went through the first ${t.rolled.rows.toLocaleString('en-US')} lines of the long list on it` : 'scrolled down for a while'}, and ${t.rolled ? 'it goes on' : 'the page still loads more'}. Use action "find" once more to go on from there.` : ''
         const rest = bare ? ' ' + bare : further || ` ${this.whole(t)}, so scrolling does not help.`
@@ -1737,8 +1769,14 @@ class Browser {
       // Looking for words goes on further down for as long as the page brings more, the way a person scrolls along.
       const word = action === 'find' ? String(args.find || args.text || '') : action === 'read' ? String(args.find || '') : ''
       if (word) await this.seek(t, word)
+      t.missed = null
+      // Words that stand nowhere may show under the mouse.
+      const further = async (got) => {
+        const tip = t.missed && (await this.beneath(t, word, want)), so = `"${short(word, 80)}" does not stand on the page itself, but `
+        return !tip ? got : tip.note ? `${got.split('\n\n')[0]}\n\n${so}the hint on "${tip.on}" says: "${tip.note}"` : `${so}more shows while the mouse is on "${tip.on}". The app put it there.\n${await shown(t)}`
+      }
       if (action === 'read') {
-        const got = await this.look(t, { full: true, part: Number(args.part) || 1, sheet: Number(args.part), find: args.find, all: args.all === true })
+        const got = await further(await this.look(t, { full: true, part: Number(args.part) || 1, sheet: Number(args.part), find: args.find, all: args.all === true }))
         // Reading again what did not change gives nothing new. What the model may be looking for stands in another tab.
         const mark = JSON.stringify([args.part || 1, args.find || '', !!args.all, got]), again = t.read === mark
         t.read = mark
@@ -1746,7 +1784,7 @@ class Browser {
         const more = rest.length ? `\nThis is tab ${t.id}. Also open: ${rest.slice(0, 6).map((x) => `tab ${x.id} "${short(x.title || x.url, 60)}"`).join(', ')}. To read one of them, use action "read" with its number as tab.` : ''
         return got + (again ? '\n\nThis is the same text as the last time you read it. Reading it again shows nothing new.' : '') + more
       }
-      if (action === 'find') return await this.look(t, { find: args.find || args.text })
+      if (action === 'find') return await further(await this.look(t, { find: args.find || args.text }))
       if (['back', 'forward', 'reload'].includes(action)) {
         if (action !== 'reload' && !wc.navigationHistory[action === 'back' ? 'canGoBack' : 'canGoForward']()) throw Error('There is no page to go ' + action + ' to.')
         this.press(action)
@@ -1817,8 +1855,9 @@ class Browser {
           t.hovers = n
           await this.settled(t)
         })
-        const note = await this.run(t, `fcPage.note(${n})`).catch(() => '')
-        return `${closed}The mouse is on ${plain(r)} now.${note ? ` The hint there says: "${note}"` : ''}\n` + (await shown(t)).replace(SAME, `\n\nNothing ${note ? 'else' : 'new'} shows while the mouse is there.`)
+        // A hint that the page has written out by now stands below already.
+        const all = await this.run(t, `fcPage.note(${n})`).catch(() => ''), got = await shown(t), note = got.replace(/\s+/g, ' ').includes(all) ? '' : all
+        return `${closed}The mouse is on ${plain(r)} now.${note ? ` The hint there says: "${note}"` : ''}\n` + got.replace(SAME, `\n\nNothing ${note ? 'else' : 'new'} shows while the mouse is there.`)
       }
       if (action === 'drag') {
         // Whoever names the part by its number may well give the place as text.
