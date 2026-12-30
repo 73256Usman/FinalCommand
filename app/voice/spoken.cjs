@@ -247,6 +247,8 @@ const aloud = (text) => String(text)
   .replace(/(\d+(?:[.,]\d+)*) ?([KMGT]i?B)\b/g, (_, n, u) => `${n} ${many(n, SIZES[u])}`)
   .replace(/\b([A-Z]):(?:[\\/]+)?(?=[\s,.!?]|$)/g, '$1')
   .replace(/(?<=\w)\.(?=(?:com|org|net|gov|edu|io|dev|ai|py|js|cjs|mjs|ts|tsx|jsx|css|html?|json|xml|yml|yaml|toml|ini|txt|md|csv|pdf|docx?|xlsx?|pptx?|png|jpe?g|gif|svg|webp|mp[34]|wav|zip|exe|dll|bat|ps1|sh|log|db|sql|java|cpp|cs|go|rs|rb|php)\b)/g, ' dot ')
+  // The title of a page: "First Aid for Seizures | Epilepsy | CDC".
+  .replace(/ [|\u00b7\u2022\u203a\u00bb] /g, ', ')
   .replace(/ ?& ?/g, ' and ').replace(/(?<=\d) ?[\u00d7x] ?(?=\d)/g, ' by ').replace(/(?<=\d) ?\+ ?(?=\d)/g, ' plus ').replace(/ = /g, ' is ')
   .replace(/\band\/or\b/gi, 'or').replace(/(?<=\p{L})[\\/](?=\p{L})/gu, ' or ').replace(/(\d) ?[\u2013-] ?(?=\d+ (?:percent|degrees|dollars|euros|pounds|\w+bytes))/g, '$1 to ')
 // The light voice read "9-1-1", "112" and "1-800-222-1222" wrongly. A number to call is written out digit by digit, so it is right in every voice.

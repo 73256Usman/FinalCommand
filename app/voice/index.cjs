@@ -654,7 +654,8 @@ class Voice {
     // What stands before a tool is one sentence such as "Let me look". More of it is not worth telling.
     else if (x.tool) { l.used = true; l.far ||= FAR.test(x.tool); if (!LOOKS.test(x.tool)) l.tool = true; if (!l.called) { l.called = true; l.out.push(...l.flow.end()); l.flow.unsaid(l.out.splice(1)) } }
     else if (x.end) { if (!l.called) l.out.push(...l.flow.end()); l.called = false }
-    else if (x.alarm) l.alarm = true
+    // Somebody may be in danger. True: this is the first they hear of it, so whom to call is said at once.
+    else if (x.alarm !== undefined) { l.alarm = x.alarm; l.flow.hurry() }
     if (l.out.length) this.diary.mark('sentence')
     this.now?.wake?.()
   }

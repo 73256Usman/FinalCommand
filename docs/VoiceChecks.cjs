@@ -258,6 +258,9 @@ t.close()`, tarball])
     v.event('complete', 's1'); v.stop(); v.options.voiceStyle = style; await ask1(); await wait(60); assert.ok(!last(v, 'say'), 'the look at the web before this one is over')
     v.event('start', 's1'); const give = v.follow('s1'); give({ alarm: true }); await until(() => last(v, 'page')?.[1] === 'play'); give({ tool: 'research_web' }); give({ end: true }); await wait(60)
     assert.match(v.log.filter((x) => x[0] === 'say').map((x) => x[1]).join(' '), /^If this is happening now(?:, sir)?, call emergency services first\. (?:I am looking up the exact steps|The steps follow)\.$/)
+    // The steps are told as well. A question behind it, whose answer stands in the chat already, needs no such word any more.
+    const on = v.follow('s1'); on({ text: 'Call for help.\n\n1. Turn them on their side.\n2. Time it.\n' }); on({ end: true }); await until(() => /Time it/.test(last(v, 'say')[1])); assert.ok(!v.log.some((x) => x[0] === 'say' && /screen/.test(x[1])))
+    v.event('complete', 's1'); v.stop(); v.log.length = 0; await ask1(); v.event('start', 's1'); const next = v.follow('s1'); next({ alarm: false }); next({ text: 'Stay with them.\n\n1. Keep them warm.\n2. Wait.\n' }); next({ end: true }); await until(() => /Wait/.test(last(v, 'say')?.[1])); assert.doesNotMatch(v.log.filter((x) => x[0] === 'say').map((x) => x[1]).join(' '), /happening now/)
   }
   v.options.voiceStyle = 'butler'; v.close()
   pass('work that takes a while is not silent')
@@ -267,7 +270,7 @@ t.close()`, tarball])
     overhear(res, (x) => heard.push(x)); const line = (d) => 'data: ' + JSON.stringify({ choices: [{ delta: d }] }) + '\n\n', all = line({ reasoning_content: 'hm' }) + line({ content: 'It is ' }) + ': still working\n\n' + line({ content: 'four\u00b0.' }) + line({ tool_calls: [{ index: 0, function: { name: 'run_python', arguments: '' } }] }) + line({ tool_calls: [{ index: 0, function: { arguments: '{}' } }] }) + 'data: [DONE]\n\n', bytes = Buffer.from(all)
     for (let i = 0; i < bytes.length; i += 7) res.write(bytes.subarray(i, i + 7)); res.end(); res.emit('close')
     assert.equal(heard.map((x) => x.text || '').join(''), 'It is four\u00b0.'); assert.deepEqual(heard.filter((x) => !x.text), [{ tool: 'run_python' }, { end: true }]) }
-  const { Flow, MOST } = require(at('flow.cjs')), slice = (t, n = 3, o) => { const f = new Flow(o), out = []; for (let i = 0; i < t.length; i += n) out.push(...f.push(t.slice(i, i + n))); const early = out.length; out.push(...f.end()); return { out, early, f } }
+  const { Flow, MOST, STEPS } = require(at('flow.cjs')), slice = (t, n = 3, o) => { const f = new Flow(o), out = []; for (let i = 0; i < t.length; i += n) out.push(...f.push(t.slice(i, i + n))); const early = out.length; out.push(...f.end()); return { out, early, f } }
   { const x = slice('The capital is **Canberra**. Mr. Holm has version 3.5 of it. And more'); assert.deepEqual(x.out, ['The capital is Canberra.', 'Mr. Holm has version 3.5 of it.', 'And more']); assert.equal(x.early, 2, 'a whole sentence does not wait for the next one')
     assert.deepEqual(slice('Acme Inc. is late. The U.S. office is closed on Dec. 31, sir. And more').out, ['Acme Inc. is late.', 'The U.S. office is closed on Dec. 31, sir.', 'And more'])
     const y = slice('# Title\nIt is cold.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```js\nlet a = 1. b\n```\n- Bring a coat.\n'); assert.deepEqual(y.out, ['It is cold.'], 'what stands below the first paragraph is for the screen')
@@ -287,6 +290,14 @@ t.close()`, tarball])
     assert.deepEqual(f.push(`${lease} It saves money. New cars pay a tax.\n\nMore`), ['It saves money.', 'New cars pay a tax.'], 'what was only written and never heard is told'); assert.equal(f.told.join(' '), `${lease} It saves money. New cars pay a tax.`, 'all of it counts as told')
     f.step(); assert.deepEqual(f.push('Buy if you keep it longer than that. A tax. Lease if you change cars every five years; buy if you keep it longer than that.\n\nx'), ['A tax.', 'Lease if you change cars every five years; buy if you keep it longer than that.'], 'another number is another answer, and so is a word that only stood in a longer sentence')
     f.step(); f.anew(); assert.deepEqual(f.push(`${lease}\n\nx`), [lease], 'who wants to hear all of it hears it again') }
+  // Seen in the whole app: of each step in a numbered list the first sentence was left out, because "1." had counted as a sentence for a moment.
+  { const steps = ['1.  **Stay calm**: Do not run. Sit down.', '2. Call for help.', '10) Wait. It takes 3.5 minutes.'], want = ['How to help:', 'Stay calm: Do not run.', 'Sit down.', 'Call for help.', 'Wait.', 'It takes 3.5 minutes.']
+    for (const between of ['\n', '\n\n']) for (const n of [1, 2, 3, 5, 9, 500]) assert.deepEqual(slice(`**How to help:**\n\n${steps.join(between)}`, n, { all: true }).out, want, `${n} letters at once`) }
+  // Somebody may be in danger, and nobody has a hand free to read: every step is told, up to a little more than a minute. An offer is not.
+  { const help = 'Call 911 now.\n\n1. Stay with them.\n2. Turn them on their side.\n3. Never put anything in their mouth.\n\n| a | b |\n\nSource: First Aid | CDC\n\nWould you like more details?', f = new Flow({ rest: 'The rest is on your screen.' }); f.hurry(); f.step()
+    assert.deepEqual([...f.push(help), ...f.end()], ['Call 911 now.', 'Stay with them.', 'Turn them on their side.', 'Never put anything in their mouth.', 'Source: First Aid | CDC']); assert.ok(!f.cut)
+    assert.equal(S.points('How do I help with a seizure?', help, f.told.join(' ')), false, 'and nothing is said to be on the screen'); assert.deepEqual(S.pieces('Source: First Aid | CDC.'), ['Source: First Aid, CDC.'])
+    f.step(); const long = [...f.push('Call 911 now.\n\n' + Array.from({ length: 40 }, (_, i) => `${i + 1}. Press down hard and fast ${i + 1} times on the chest.\n`).join('')), ...f.end()]; assert.ok(f.cut && f.words <= STEPS && f.words > STEPS - 12); assert.equal(long.at(-1), 'The rest is on your screen.') }
   // The names of sources are for the eye, and so is "here is how". Both were read out on a real PC.
   for (const [t, want] of [['Basil is harmed by cold [Serious Eats][Wedge Community Co-ops].', 'Basil is harmed by cold.'], ['It ended in 1945 [1]. It began in 1939[2, 3].', 'It ended in 1945. It began in 1939.'], ['It is 5% (see [Reuters](https://www.reuters.com/a), [BBC](https://bbc.com)). Good.', 'It is 5%. Good.'], ['It is cold. [Serious Eats] [BBC](https://bbc.com/x) Take a coat.', 'It is cold. Take a coat.'], ['It rains [Met Office].', 'It rains.'],
     ['Press [Enter].', 'Press Enter.'], ['You find it on [Reddit].', 'You find it on Reddit.'], ['Dear [Name], thank you.', 'Dear Name, thank you.'], ['Go to [your name] and then iCloud.', 'Go to your name and then iCloud.'], ['It is `list[0]`.', 'It is list[0].'], ['Use [VLC](https://vlc.org), [mpv](https://mpv.io).', 'Use VLC, mpv.'], ['The list [1, 2, 3] is sorted.'],
@@ -544,8 +555,10 @@ t.close()`, tarball])
     const steps = async (page) => {
       const sid = 'k' + ++n, question = 'What do I do when somebody chokes?', web = [...tools, { type: 'function', function: { name: 'research_web', description: 'w', parameters: { type: 'object', properties: { action: { type: 'string' } } } } }]
       const ask = (step, ...more) => post('/v1/chat/completions', sid, JSON.stringify({ model: 'local', stream: true, tools: web, messages: [{ role: 'system', content: 'You help.' }, { role: 'user', content: question }, ...more], fc_session: { turn: 1, step, question, access: 'ask' } }))
+      const got = []; bridge.follow = () => (aloud ? (x) => got.push(x) : undefined)
       await post('/event/start', sid); let from = sent.length; const first = await ask(1); assert.equal(sent.length, from, 'the app asks for this look itself'); assert.match(first, /web_search/)
       from = sent.length; await ask(2, { role: 'assistant', content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'research_web', arguments: JSON.stringify({ action: 'web_search', query: question }) } }] }, { role: 'tool', tool_call_id: 'c1', content: JSON.stringify({ query: question, count: 1, results: [{ title: 'T', url: 'https://www.cdc.gov/a' }], opened_page: { title: 'T', url: 'https://www.cdc.gov/a', text: page } }) })
+      assert.deepEqual(got.filter((x) => 'alarm' in x), aloud ? [{ alarm: true }] : [], 'whom to call is said once'); bridge.follow = undefined
       return [sent[from].chat_template_kwargs.enable_thinking, sent[from].logit_bias]
     }
     assert.deepEqual(await steps('Somebody chokes: give five back blows.'), [false, [[7, false]]]); assert.deepEqual(await steps('Burns: cool them with water.'), [true, undefined])

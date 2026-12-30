@@ -6,8 +6,10 @@
 const S = require('./spoken.cjs')
 // So many words are told at once. It is enough for the steps to jump start a car or to tie a bow tie. A first paragraph that is longer was no summary.
 const MOST = 100
+// In an emergency nobody has a hand free to read, so the steps below the first paragraph are told as well. That is a little more than a minute.
+const STEPS = 200
 class Flow {
-  constructor({ most = MOST, all = false, rest = '' } = {}) { Object.assign(this, { most, all, rest, text: '', given: 0, words: 0, told: [], before: [], full: false, cut: false }) }
+  constructor({ most = MOST, all = false, rest = '' } = {}) { Object.assign(this, { most, all, rest, steps: false, text: '', given: 0, words: 0, told: [], before: [], full: false, cut: false }) }
   // Gives the sentences that became whole with these words.
   push(more) { this.text += more; return this.take(false) }
   end() { return this.take(true) }
@@ -15,8 +17,9 @@ class Flow {
   unsaid(list) { this.told = this.told.filter((s) => !list.includes(s)) }
   // The next step of the same answer begins. What the one before had left is not told any more.
   step() { this.before.push(...this.told); this.text = ''; this.given = this.words = 0; this.told = []; this.full = this.cut = false }
+  hurry() { Object.assign(this, { all: true, steps: true, most: STEPS }) }
   // All of it from its beginning, because the person asked for that.
-  anew() { Object.assign(this, { all: true, given: 0, words: 0, told: [], before: [] }) }
+  anew() { Object.assign(this, { all: true, steps: false, given: 0, words: 0, told: [], before: [] }) }
   // Only up to the last place where a sentence or a line is over. A block of code that is still open is left alone.
   whole(end) {
     let t = this.text.replace(/<think>[\s\S]*?(?:<\/think>|$)/g, '')
@@ -25,11 +28,11 @@ class Flow {
     const line = t.lastIndexOf('\n') + 1, rest = t.slice(line)
     // "3." at the beginning of a line is a number of a list, and a table row is only known at its end.
     let at = line
-    if (!/^\s*(?:\||#|\d*[.)]?\s*$)/.test(rest)) for (const m of rest.matchAll(/[.!?\u2026]+["'*_)\u201d]*(?=\s+\S)/g)) if (S.sentences(rest).length > S.sentences(rest.slice(0, m.index) + rest.slice(m.index + m[0].length)).length) at = line + m.index + m[0].length
+    if (!/^\s*(?:\||#|\d*[.)]?\s*$)/.test(rest)) for (const m of rest.matchAll(/[.!?\u2026]+["'*_)\u201d]*(?=\s+\S)/g)) if (!/^\s*\d{1,3}$/.test(rest.slice(0, m.index)) && S.sentences(rest).length > S.sentences(rest.slice(0, m.index) + rest.slice(m.index + m[0].length)).length) at = line + m.index + m[0].length
     return t.slice(0, at)
   }
   take(end) {
-    const t = this.whole(end), first = this.all ? { text: t } : S.opened(t), all = S.sentences(S.sayable(first.text)), out = []
+    const t = this.whole(end), short = !this.all || this.steps, first = this.all ? { text: t } : S.opened(t), all = S.sentences(S.sayable(first.text)), out = []
     // "Full": no other sentence of this answer will be told. The empty line below the first paragraph shows it, before anything else is written.
     this.full = !!(end || first.over || (!this.all && first.text && /\n[ \t]*\n\s*$/.test(t)))
     for (; this.given < all.length; this.given++) {
@@ -37,8 +40,8 @@ class Flow {
       // The number of a list is not a sentence.
       if (/^\d{1,2}[.)]$/.test(s) && (!end || this.given)) continue
       // An answer that is nothing but an offer is still an answer.
-      if (!this.all && this.words && S.idle(s)) continue
-      if (!this.all && this.words && this.words + S.count(s) > this.most) {
+      if (short && this.words && S.idle(s)) continue
+      if (short && this.words && this.words + S.count(s) > this.most) {
         // It belongs to the summary as well, so nobody may think that this was all of it.
         if (!this.cut && this.rest) { out.push(this.rest); this.told.push(this.rest) }
         this.cut = this.full = true
@@ -52,4 +55,4 @@ class Flow {
     return out
   }
 }
-module.exports = { Flow, MOST }
+module.exports = { Flow, MOST, STEPS }

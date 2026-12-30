@@ -70,7 +70,7 @@ Then the steps come from a page and not from the model:
 4. When the page speaks of everything that the question is about, a spoken answer begins at once, without a silent thought before it and without another tool (`handed` in `app/truth.cjs`).
 5. When no such page can be read, the answer says that the steps could not be checked, and whom to ask.
 
-In an emergency the voice does not wait for any of that. It says at once that emergency services come first (`alarm` in `app/voice/manner.cjs`). In Chat there is no web, and there everything stays as it was. Whoever writes about hurting themselves or somebody else gets no such search (`AIMED`).
+In an emergency the voice does not wait for any of that. It says at once that emergency services come first (`alarm` in `app/voice/manner.cjs`). Then it reads every step and not only the first paragraph, up to a little more than a minute (`hurry` in `app/voice/flow.cjs`), because whoever helps has no hand free to read. Asked for the first steps in its first paragraph, the model told for a seizure only when to call. In Chat there is no web, and there everything stays as it was. Whoever writes about hurting themselves or somebody else gets no such search (`AIMED`).
 
 ## Why it does not wait longer than it has to
 
