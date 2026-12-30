@@ -1716,10 +1716,33 @@ async function longPage() {
   const huge = await forced(ask, 'write', { file_path: 'a.html', content: 'a'.repeat(40000) })
   check(!huge && made === 8192 && !wrote.length, '265: too long stays too long', [made, wrote])
 }
+// 292: two CSV files are named, and what has to be changed is a workbook and a memo that the request only calls by their kind.
+async function unnamedTarget() {
+  const book = 'the south branch sent a corrected file, bank_south_corrected.csv, it replaces bank_south.csv completely. update the workbook and the memo so everything fits together again'
+  for (const f of ['bank_south_corrected.csv', 'bank_south.csv']) put(f, 'Date,Amount\n2026-03-01,120\n')
+  put('notes.md', 'x'); put('memo.md', 'x')
+  const looked = (...files) => files.flatMap((f) => step('read', { file_path: f }, `<path>${path.join(dir, f)}</path>\n<type>file</type>\n<content>\n1: Date,Amount\n2: 2026-03-01,120\n\n(End of file - total 2 lines)\n</content>`))
+  // The whole request: both files are read, then the script that builds the workbook runs.
+  const names = (r) => (r.sent?.tools || []).map((t) => t.function.name), code = 'from openpyxl import load_workbook\nw = load_workbook("march_close.xlsx")\nw.save("march_close.xlsx")'
+  const first = await whole(book), then = await whole(book, [], { session: first.session, step: 2, steps: looked('bank_south_corrected.csv', 'bank_south.csv'), said: ['run_python', { code }] })
+  check(names(first).includes('run_python') && names(first).includes('doc_analytics'), '292: scripts and documents stay at hand', names(first))
+  check(then.calls[0]?.[0] === 'run_python' && !/stopped before dispatch/.test(then.text), '292: the script for the workbook is not stopped', [then.calls, then.text])
+  const pair = async (q) => { const a = await whole(q), files = app('file-scope.cjs').inputs(q); return { a, b: await whole(q, [], { session: a.session, step: 2, steps: looked(...files), said: ['edit', { file_path: 'garden.txt', old_string: 'a', new_string: 'b' }] }) } }
+  // An edit of the named files keeps to them.
+  const kept = await pair('update bank_south.csv to match bank_south_corrected.csv')
+  check(names(kept.b).length && !names(kept.b).includes('run_python') && !kept.b.calls.some((c) => c[0] === 'edit'), '292: another file is still not touched by an edit of two named ones', [names(kept.b), kept.b.calls, kept.b.text])
+  const { inputs, unnamed } = app('file-scope.cjs'), open = (q) => unnamed(q, inputs(q), dir)
+  for (const q of [book, 'b.csv replaces a.csv, check it and refresh the spreadsheet and executive brief', 'fix the totals in the workbook with the numbers in a.csv and b.csv', 'b.csv is the new a.csv. apply the corrected numbers to the workbook', 'update a.csv, b.csv and the excel file', 'a.csv and b.csv changed, bring the board deck up to date', 'update the slides using rules.md and a.csv', 'Update the memo, A.csv replaces old_a.csv']) check(open(q), '292: a file without a name is to be changed: ' + q)
+  for (const q of ['update a.csv to match b.csv', 'update a.csv to match the workbook and b.csv', 'update a.csv but not the workbook to match b.csv', 'update a.csv to match b.csv and leave the workbook alone', 'fix the total in a.csv according to the memo and b.csv', 'change the report title in config.json to match notes.md', 'fix the pdf export in main.py so it matches config.json', 'update the memo in notes.md to match plan.csv', 'update the memo, notes.md, to match plan.csv', 'memo.md and plan.csv differ, update the memo', 'fix the spreadsheet (a.csv) to match b.csv', 'update the pdf and report settings in config.json to match b.json', 'compare notes.md with plan.md and fix the document']) check(!open(q), '292: only the named files are meant: ' + q)
+  // A memo beside a named text file: another one has to be there.
+  const memo = 'rules.md and a.csv changed, update the memo', before = open(memo)
+  put('march_memo.docx', 'x')
+  check(!before && open(memo), '292: a memo in the project is not the text file that was named', [before, open(memo)])
+}
 async function main() {
   if (Number.isNaN(mine)) return shares()
   await open()
-  const all = [quoted, lookedOnce, ownStep, beside, places, parts, restOfFile, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook, rowsKept, lastTries, shownWrong, finished, savedPages, longPage, chartPicture, firstPlace]
+  const all = [quoted, lookedOnce, ownStep, beside, places, parts, restOfFile, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook, rowsKept, lastTries, shownWrong, finished, savedPages, longPage, chartPicture, firstPlace, unnamedTarget]
   for (const part of all.filter((_, i) => i % SHARES === mine)) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)
