@@ -222,12 +222,21 @@ const PDF = {
   shrink: ['compress', 'compress_pdf', 'reduce', 'reduce_size', 'optimize', 'optimise', 'smaller'], black_out: ['blackout', 'redact', 'redact_pdf', 'censor', 'remove_text'],
 }
 const pdfName = (x) => { const s = String(x ?? '').trim().toLowerCase().replace(/[\s-]+/g, '_'); return Object.keys(PDF).find((k) => k === s || PDF[k].includes(s)) || '' }
+// "keep_pages: 2,4" puts the pages into the change itself. Only the two changes that need nothing but pages are read this way. Pages that
+// stand in both places and differ stay a mistake.
+function joined(args) {
+  const m = /^\s*([a-z][a-z _-]*?)[\s:=([,]+(?:pages?[\s:=([]+)?((?:\d|first\b|last\b|odd\b|even\b).*?)[\])\s.]*$/i.exec(String(args?.change ?? '').slice(0, 300)), change = m && (pdfName(m[1]) || pdfName(m[1] + '_pages'))
+  if (!/^(?:keep|remove)_pages$/.test(change || '') || !/^(?:\d+|first|last|odd|even|end|to|through|and|[\s,;&+–—-])+$/i.test(m[2])) return null
+  const bare = (x) => String(x ?? '').replace(/[\s[\]]+/g, ''), also = bare(args.pages)
+  return also && also !== bare(m[2]) ? null : { change, pages: m[2] }
+}
+const pdfWork = (args) => pdfName(args?.change) || joined(args)?.change || ''
 // The change that a call asks for. It can stand in the name of the action too: {"action": "split", "file": "contract.pdf"}.
 function pdfChange(args = {}) {
   const said = String(args?.action || '').trim().toLowerCase()
   if (KNOWN.has(said) && said !== 'change_pdf') return ''
-  if (/^(?:change|edit|modify|update)_?pdf$|^pdf_(?:change|edit|tools?)$/.test(said)) return pdfName(args.change) || String(args.change || 'none')
-  return ['file', 'file_path', 'path', 'input', 'inputPath', 'source'].some((k) => /\.pdf\s*$/i.test(String(args?.[k] ?? ''))) ? pdfName(args.change) || pdfName(said) : ''
+  if (/^(?:change|edit|modify|update)_?pdf$|^pdf_(?:change|edit|tools?)$/.test(said)) return pdfWork(args) || String(args.change || 'none')
+  return ['file', 'file_path', 'path', 'input', 'inputPath', 'source'].some((k) => /\.pdf\s*$/i.test(String(args?.[k] ?? ''))) ? pdfWork(args) || pdfName(said) : ''
 }
 // The two versions of a comparison, the older one first: file and other, a list, or "old.docx|new.docx".
 function pair(args = {}) {
@@ -264,8 +273,10 @@ function beside(args) {
 function lacks(args = {}) {
   const change = pdfChange(args), bare = (...keys) => { const v = first(args, ...keys); return v === undefined || v === null || (Array.isArray(v) ? !v.length : !String(v).trim()) }
   if (!change) return ''
-  const need = !Object.hasOwn(PDF, change) ? `change has to be one of: ${Object.keys(PDF).join(', ')}. Words, pages and values go into their own fields, such as texts. To put several files into one, use convert_doc.`
-    : /^(?:keep|remove)_pages$/.test(change) && bare('pages') ? 'Say which pages as pages, such as "1-3, 7".'
+  // The file of the call itself, so that a model can copy the line as it stands.
+  const like = (name) => ` Example: ${JSON.stringify({ action: 'change_pdf', file: String(first(args, 'file', 'file_path', 'path', 'input', 'inputPath', 'source') ?? 'report.pdf'), change: name, pages: bare('pages') ? '2,4' : String(args.pages) })}`
+  const need = !Object.hasOwn(PDF, change) ? `change has to be one of: ${Object.keys(PDF).join(', ')}. Words, pages and values go into their own fields, such as texts. To put several files into one, use convert_doc.${like('keep_pages')}`
+    : /^(?:keep|remove)_pages$/.test(change) && bare('pages') && !joined(args) ? 'Say which pages as pages, such as "1-3, 7".' + like(change)
     : change === 'add_picture' && bare('picture', 'image', 'imagePath', 'signature') ? 'Give the path of the picture as picture.'
     : change === 'black_out' && bare('texts') ? 'Say what has to go as texts, such as ["Anna Berg", "DE89 3704 0044 0532 0130 00"].' : ''
   return need && need + ' Nothing was written.'
@@ -328,6 +339,7 @@ async function docAnalytics(args = {}, cwd, signal, wish = {}) {
   }
   if (action === 'change_pdf') {
     payload.change = pdfChange(args)
+    payload.pages = joined(args)?.pages ?? args.pages
     payload.picture = first(args, 'picture', 'image', 'imagePath', 'signature')
     payload.values = first(args, 'values', 'fields')
   }
@@ -411,4 +423,20 @@ async function docAnalytics(args = {}, cwd, signal, wish = {}) {
   return { error: 'Nothing was read or changed. This query does more than read data files of the project, and the user has to allow that. Send exactly the same query once more, then the user is asked.' }
 }
 
-module.exports = { researchWeb, docAnalytics, planTracker, meant, output, pdfChange, pair, lacks }
+// The model writes the path of a result into its answer as it stands here, and nobody wants to read C:\Users\... there. A file of the project is
+// told by its short name, which every later step finds again. A file anywhere else keeps its full path.
+function near(done, folder, at = path) {
+  if (!done || typeof done !== 'object' || !folder) return done
+  const root = at.resolve(folder), out = { ...done }
+  const short = (f) => {
+    const r = typeof f === 'string' && at.isAbsolute(f) ? at.relative(root, f) : ''
+    return !r || at.isAbsolute(r) || /^\.\.(?:[\\/]|$)/.test(r) ? f : r.split(at.sep).join('/')
+  }
+  for (const k of ['created', 'converted']) if (out[k]) out[k] = Array.isArray(out[k]) ? out[k].map(short) : short(out[k])
+  // An error names the file in the middle of a sentence, and Python doubles every backslash.
+  const parts = root.split(/[\\/]+/).filter(Boolean).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  if (typeof out.error === 'string' && parts.length) out.error = out.error.replace(new RegExp(`(?<![\\w.:\\\\/-])${/^[\\/]/.test(root) ? '[\\\\/]+' : ''}${parts.join('[\\\\/]+')}[\\\\/]+(?=[^\\s\\\\/'"])`, at.sep === '\\' ? 'gi' : 'g'), '')
+  return out
+}
+
+module.exports = { researchWeb, near, docAnalytics, planTracker, meant, output, pdfChange, pair, lacks }
