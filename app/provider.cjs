@@ -1301,11 +1301,15 @@ class Bridge {
         method: 'POST',
         headers: { Authorization: 'Bearer ' + eng.key, 'content-type': 'application/json' },
         signal,
-        body: JSON.stringify(sent),
+        body: JSON.stringify(eng.state?.places ? { ...sent, id_slot: 0 } : sent),
         ...require('./patience.cjs').unlimited(),
       })
       this.stats.status = r.status
-      if (r.ok && !lookup?.args && session && mode !== 'internal' && !compress) this.stats.sent = sent
+      if (r.ok && !lookup?.args && session && mode !== 'internal' && !compress) {
+        this.stats.sent = sent
+        // The checks behind this answer have to know how long the chat is now, and not how long it was a step ago.
+        eng.keep?.hold(sent, used + cap, session)
+      }
       if (!r.ok) {
         const msg = (await r.json().catch(() => ({}))).error?.message || 'Local inference failed'
         fail(r.status, msg.slice(0, 320))
@@ -1552,7 +1556,7 @@ class Bridge {
         const own = require('./answer-boundary.cjs').inChat(u)
         const pt = own?.prompt_tokens || this.stats.prompt || 0
         const cached = own?.prompt_tokens_details?.cached_tokens || 0
-        if (this.stats.sent && pt) eng.keep?.hold(this.stats.sent, pt + (u?.completion_tokens || 0), session)
+        if (this.stats.sent && pt) eng.keep?.grown(pt + (u?.completion_tokens || 0))
         if (this.stats.sent && !cached && pt > 6000) this.ahead.last = ''
         require('./logger.cjs').logEvent('turn_step', {
           session,

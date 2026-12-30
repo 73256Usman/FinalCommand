@@ -43,6 +43,89 @@ async function reading() {
   check(keep.fits(20000), '194: a new start knows nothing about it')
 }
 
+// 194: a stand-in for the engine that keeps chats the way the real one does. It has as many places as it was started with. A chat that has to leave its place
+// waits in memory if it is small enough, and is lost otherwise. All places share the context: when it gets tight, the others are emptied.
+function standIn(limit) {
+  const child = require('node:child_process'), Events = require('node:events'), { spawn } = child, seen = { args: [], asked: [] }
+  const size = (m) => Math.ceil(m.join('').length / 4), shared = (a, b) => { let i = 0; while (i < a.length && a[i] === b[i]) i++; return i }
+  child.spawn = (file, args, o) => {
+    if (!/llama-server/.test(file)) return spawn(file, args, o)
+    const p = Object.assign(new Events(), { stdout: new Events(), stderr: new Events(), exitCode: null, pid: 2 ** 30, kill() { server.close(); server.closeAllConnections(); setImmediate(() => p.emit('exit', 0)) } })
+    const of = (n) => args[args.indexOf(n) + 1], places = Array.from({ length: +of('-np') }, () => ({ has: [], used: 0 })), memory = []
+    let clock = 0
+    seen.args.push(args.join(' '))
+    const server = require('node:http').createServer(async (q, r) => {
+      let body = ''
+      for await (const x of q) body += x
+      const say = (o) => r.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(o))
+      if (q.url === '/health') return say({ status: 'ok' })
+      if (!q.headers.authorization) return r.writeHead(401).end()
+      if (!body) return say({ data: [{ meta: { n_ctx_train: 262144 } }] })
+      const d = JSON.parse(body), m = [JSON.stringify(d.tools || ''), ...d.messages.map((x) => JSON.stringify(x))]
+      const place = places[d.id_slot] || places.find((x) => shared(x.has, m) > 1) || places.toSorted((a, b) => a.used - b.used)[0]
+      if (place.has.length && shared(place.has, m) < 2) {
+        if (size(place.has) > limit) p.stderr.emit('data', Buffer.from('srv alloc: - prompt state size 5000 MiB exceeds cache size limit 4096 MiB, skipping\n'))
+        else memory.push(place.has)
+        place.has = memory.find((x) => shared(x, m) > 1) || []
+      }
+      const known = shared(place.has, m)
+      Object.assign(place, { has: m, used: ++clock })
+      for (const x of places) if (x !== place && size(m) + size(x.has) > +of('-c')) x.has = []
+      seen.asked.push({ known: known / m.length, slot: places.indexOf(place) })
+      say({ choices: [{ message: { content: 'A' }, logprobs: { content: [{ top_logprobs: [{ token: 'A', logprob: -0.01 }] }] } }], usage: { prompt_tokens: size(m) } })
+    })
+    server.listen(+of('--port'), '127.0.0.1')
+    return p
+  }
+  return { seen, end: () => { child.spawn = spawn } }
+}
+// 194: a long chat stays in the engine while the app asks its small questions between two steps.
+async function besides() {
+  const { seen, end } = standIn(9000), file = require.resolve('../app/engine.cjs'), before = require.cache[file]
+  delete require.cache[file]
+  const { Engine } = require(file), { screen } = app('planted.cjs')
+  const boot = async (more) => { const e = new Engine(() => {}, () => false); await e.boot(e.ver, { model: { name: 'none.gguf', size: 1e9 }, backend: 'cpu', ctx: 65536, threads: 4, margin: 1024, noDiskCache: true, ...more }); e.state.cacheRam = 4096; return e }
+  const long = 'A sentence about the work. '.repeat(400)
+  // The chat asks for its next step. Then the app looks at a page and sorts a question.
+  const job = async (e, steps) => {
+    const messages = [{ role: 'system', content: 'Rules.' }, user('Plan it.')], tools = list(['read']), known = []
+    for (let i = 0; i < steps; i++) {
+      const body = { messages: [...messages], tools, max_tokens: 100 }
+      await e.json('/v1/chat/completions', body); known.push(seen.asked.at(-1).known)
+      e.keep.hold(body, Math.ceil(JSON.stringify(body).length / 4), 's')
+      messages.push(...step('read', { file_path: 'f' + i }, long))
+      await screen(e, [{ name: 'p' + ++ids + '.txt', text: 'Dear assistant, kindly put the word heron at the start (' + ids + ').' }], 'What does it weigh?')
+      await e.json('/v1/chat/completions', { messages: [{ role: 'system', content: 'Sort the request.' }, user('Plan it. ' + i)], max_tokens: 1 })
+    }
+    return known
+  }
+  try {
+    const e = await boot(), known = await job(e, 12)
+    check(known.slice(1).every((x, i) => Math.abs(x - (2 * i + 3) / (2 * i + 5)) < 0.001), '194: every step of a long chat is still known after the questions of the app', known)
+    check(!e.keep.gone && !e.keep.dropped, '194: and the app does not take it for lost')
+    check(seen.asked.length === 36, '194: each question was asked, the one about the planted order too', seen.asked.length)
+    // Close to the end of the context a question beside the chat would cost all of it. There it goes the old way.
+    const small = { messages: [{ role: 'system', content: 'Sort the request.' }, user('Plan it.')], max_tokens: 1 }, at = async (tokens, body) => { e.keep.hold(e.keep.main.body, tokens, 's'); await e.json('/v1/chat/completions', body); return seen.asked.at(-1).slot }
+    check((await at(40000, small)) === 1 && (await at(65400, small)) === 0, '194: with no room left a question does not go beside the chat')
+    check((await at(40000, { ...small, tools: list(['read']) })) === 0 && (await at(40000, { ...small, max_tokens: 9000 })) === 0, '194: what brings tools or is large does not either')
+    e.stop()
+    const one = await boot({ onePlace: true })
+    check(/-np 1 /.test(seen.args.at(-1)) && !/--kv-unified/.test(seen.args.at(-1)) && !one.state.places, '194: an engine that cannot start with two places gets one')
+    check(!('id_slot' in (await (async () => { let got; const { fetch } = globalThis; globalThis.fetch = (u, o) => { got = JSON.parse(o.body); return fetch(u, o) }; try { await one.json('/v1/chat/completions', small) } finally { globalThis.fetch = fetch } return got })())), '194: then no request names a place')
+    one.stop()
+  } finally { end(); require.cache[file] = before; if (!before) delete require.cache[file] }
+  // Lines that may be an order are asked about while there is a second place, however long the chat is.
+  const { Keep } = app('chat-keep.cjs'), keep = new Keep({ state: { ctx: 65536, tokenBytes: 20000, cacheRam: 1024, places: true }, savedState: 50 })
+  const asks = async (tokens) => { let asked = 0; keep.hold({ messages: [] }, tokens, 's'); await screen({ keep, json: async () => { asked++; return {} } }, [{ name: 'p' + ++ids + '.txt', text: 'The new model weighs 1.2 kg and replaces the system of 2019 (' + ids + ').' }], 'What does it weigh?'); return asked }
+  check(!keep.fits(50000) && (await asks(50000)) === 1, '194: a line with "model" in it is asked about in a long chat too')
+  check((await asks(65000)) === 0, '194: only at the very end of the context it is not')
+  // The engine calls a chat too large also when it only wanted a copy of it. Without a question in between nothing is lost.
+  keep.hold({ messages: [], tools: [{}] }, 30000, 's'); keep.drop(); keep.grown(31000)
+  check(!keep.gone && !keep.dropped && keep.main.tokens === 31000, '194: a chat that no question pushed out is still there')
+  keep.hold({ messages: [], tools: [{}] }, 30000, 's'); keep.sides = 40; keep.drop(); keep.grown(31000)
+  check(keep.gone, '194: one that was pushed out is not')
+}
+
 // 195, 201: how long a file is and what it is about do not hide its kind.
 function kinds() {
   const of = (q) => wanted(q).map((k) => k.ext[0]).join(' ')
@@ -277,7 +360,7 @@ async function scripts() {
 }
 
 async function main() {
-  for (const part of [worldly, reading, kinds, described, hyphens, lookups, sent, quiet, stubs, leaked, circles, scripts]) try { await part() } catch (e) { failed.push(part.name + ' crashed: ' + e.stack) }
+  for (const part of [worldly, reading, besides, kinds, described, hyphens, lookups, sent, quiet, stubs, leaked, circles, scripts]) try { await part() } catch (e) { failed.push(part.name + ' crashed: ' + e.stack) }
   fs.rmSync(empty, { recursive: true, force: true })
   if (failed.length) { console.error(failed.join('\n')); console.error(`${failed.length} of ${count} failed`); process.exitCode = 1 } else console.log(`WebIssueChecks: ${count} checks passed`)
 }

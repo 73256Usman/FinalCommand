@@ -683,12 +683,12 @@ class Engine {
         try {
           await this.boot(v, choice)
         } catch (specErr) {
-          if (v !== this.ver || (choice.noSpec && choice.noDiskCache && !choice.expertCache) || !choice.device) throw specErr
+          if (v !== this.ver || (choice.noSpec && choice.noDiskCache && !choice.expertCache && choice.onePlace) || !choice.device) throw specErr
           logEvent('engine_spec_fallback', { model: choice.model.name, error: specErr.message })
           this.retire()
           await this.drain(v)
           await wait(450)
-          await this.boot(v, { ...choice, noSpec: true, noDiskCache: true, expertCache: 0 })
+          await this.boot(v, { ...choice, noSpec: true, noDiskCache: true, expertCache: 0, onePlace: true })
         }
         if (v !== this.ver) throw Error('Stopped')
         this.last = Date.now()
@@ -744,7 +744,7 @@ class Engine {
         useDiskCache = false
       }
     }
-    const kvType = c.kvType || 'q8_0'
+    const kvType = c.kvType || 'q8_0', places = c.onePlace ? 1 : 2
     const args = [
       '-m',
       at('models', c.model.name),
@@ -764,7 +764,10 @@ class Engine {
         : ['--no-mmproj']),
       ...(useCleanQwen35 ? ['--chat-template-file', cleanTemplate] : []),
       ...(useCleanQwen35 || caps?.hasThink ? ['--reasoning-format', 'deepseek'] : []),
-      ...((c.cacheRam ?? 4096) > 0 ? ['--cache-idle-slots', '--cache-ram', c.cacheRam ?? 4096] : ['--cache-ram', 0]),
+      // With two places the engine would put the long chat away before every small question.
+      ...(places > 1 ? ['--no-cache-idle-slots'] : (c.cacheRam ?? 4096) > 0 ? ['--cache-idle-slots'] : []),
+      '--cache-ram',
+      c.cacheRam ?? 4096,
       ...(useDiskCache
         ? ['--cache-disk', kvCacheDir, '--cache-disk-max-size', diskCap, '--cache-disk-min-tokens', 1024]
         : []),
@@ -773,8 +776,10 @@ class Engine {
       // Saved states spread over the whole context, so a change in the middle costs only the part behind it.
       '--checkpoint-min-step',
       Math.min(8192, Math.max(1024, Math.ceil(c.ctx / 16))),
+      // One place for the chat and one for the small questions of the app, see chat-keep.cjs. They share the context.
       '-np',
-      1,
+      places,
+      ...(places > 1 ? ['--kv-unified'] : []),
       // A question of the app often begins with the same rules and tools as the chat on screen. Without this the engine takes it for
       // the same chat, writes over the rest of it, and reads all of that again afterwards. Now it puts the chat aside first.
       '--slot-prompt-similarity',
@@ -817,7 +822,7 @@ class Engine {
       env: { ...cleanEnv(), LLAMA_API_KEY: this.key },
       stdio: ['ignore', 'pipe', 'pipe'],
     }))
-    this.keep.clear()
+    this.keep.boot()
     this.savedState = 0
     // How much one saved state of this model takes. The engine says so whenever it replaces one.
     const note = (s) => { const m = /context checkpoint[^\n]*size = ([\d.]+) MiB/.exec(s); if (m) this.savedState = +m[1]; if (s.includes('exceeds cache size limit')) this.keep.drop() }
@@ -874,6 +879,7 @@ class Engine {
           if (Number.isInteger(allocated) && allocated > 0)
             this.state.ctx = Math.min(allocated, this.state.ctx)
           this.state.specType = specType || 'none'
+          this.state.places = places > 1
           this.state.capabilities = caps
           logEvent('engine_ready', {
             model: c.model.name,
@@ -915,7 +921,9 @@ class Engine {
   }
   async json(route, data, signal) {
     if (data?.messages && !this.ownTemplate) data = { ...data, messages: require('./added.cjs').fold(data.messages) }
-    const back = route === '/v1/chat/completions' && this.keep.before(data)
+    const chat = route === '/v1/chat/completions', back = chat && this.keep.before(data)
+    // Every request names its place. Otherwise the engine takes the one that was idle longest, and that may be the long chat.
+    if (this.state.places && data && (chat || route === '/completion')) data = { ...data, id_slot: chat && this.keep.aside(data) ? 1 : 0 }
     if (back) await this.json(route, back, signal).catch(() => signal?.throwIfAborted())
     const res = await fetch(this.url + route, {
       method: data ? 'POST' : 'GET',

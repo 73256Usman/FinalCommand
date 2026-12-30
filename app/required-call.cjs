@@ -116,7 +116,7 @@ async function again(engine, request, signal, { room, most, how, seen = {} }) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + engine.key },
     body: JSON.stringify({
-      ...request, stream: true, stream_options: { include_usage: true }, temperature: 0, max_tokens: most, tool_choice: 'required', parallel_tool_calls: false, timings_per_token: true,
+      ...request, ...(engine.state?.places && { id_slot: 0 }), stream: true, stream_options: { include_usage: true }, temperature: 0, max_tokens: most, tool_choice: 'required', parallel_tool_calls: false, timings_per_token: true,
       messages: [...request.messages, { role: 'user', content: '<system-reminder>' + REMIND + how + '</system-reminder>' }],
       chat_template_kwargs: { enable_thinking: false }, reasoning_budget_tokens: 0,
     }),

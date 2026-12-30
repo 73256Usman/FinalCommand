@@ -3,10 +3,13 @@
 // chat at a time and puts the others into memory of a fixed size. A few such questions in a row push the long chat out,
 // and then all of it is read again, every picture too: minutes on a slow PC. This keeps count and calls the long chat
 // back in time. Where it cannot fit at all, fits() says so and the questions wait for the end of the job.
+// Small questions do not even need that: the engine has a second place for them beside the long chat, see aside().
 const text = (m) => (typeof m?.content === 'string' ? m.content : (m?.content || []).map((p) => p.text || '').join('\n'))
 const MiB = 1048576
 class Keep {
-  constructor(engine) { this.engine = engine; this.clear() }
+  constructor(engine) { this.engine = engine; this.boot() }
+  // A new start of the engine: nothing is in it.
+  boot() { this.clear(); this.filled = 0 }
   clear() { this.main = null; this.sides = 0; this.most = Infinity; this.gone = this.dropped = false }
   // Memory in MiB that a saved chat of this length takes: its tokens and its saved states.
   size(tokens) {
@@ -18,9 +21,26 @@ class Keep {
   fits(tokens = this.main?.tokens || 0) { return tokens < 6000 || tokens < this.most && this.size(tokens) + this.size(3000) < this.room() }
   // The chat on screen was just read by the engine.
   hold(body, tokens, session) {
+    this.filled = tokens
     this.main = { body, tokens, session, start: this.start(body) }
     this.sides = 0
     this.gone = this.dropped = false
+  }
+  // Its answer is there. Questions that were asked since hold() still count. Without any, the chat is where it was: the engine also
+  // calls a chat too large when it only wanted a copy of it.
+  grown(tokens) {
+    if (this.main) this.main.tokens = this.filled = tokens
+    if (!this.sides) this.gone = this.dropped = false
+  }
+  // Is there room for a question of this size in the second place? Both places share the context. When it gets tight, the engine
+  // empties the first one, and the long chat is gone.
+  beside(tokens = 1500) { return !!this.engine.state?.places && this.filled + tokens + 512 <= (this.engine.state.ctx || 0) }
+  // Does this request go to the second place? Only a small question of the app. What brings tools begins like the chat itself, and
+  // the first place knows that beginning already.
+  aside(data) {
+    if (!data?.messages || data.tools?.length || data.messages.some((m) => Array.isArray(m.content) && m.content.some((p) => p.type !== 'text'))) return false
+    const own = data.messages.reduce((n, m) => n + text(m).length, 0) / 2.5 + (data.max_tokens || 500)
+    return own <= 6000 && this.beside(own) && !(this.main && this.start(data) === this.main.start)
   }
   // The engine says that the chat was too large to wait beside a question. Nothing of it is left, not even the rules and tools of Work.
   drop() { if (this.main) this.most = Math.min(this.most, this.main.tokens); this.gone = true; this.dropped = !!this.main?.body.tools?.length }
@@ -28,6 +48,7 @@ class Keep {
   // Before a question of the app. It returns the call that brings the long chat back, or null.
   before(data) {
     const m = this.main
+    if (this.aside(data)) return null
     if (!m || m.tokens < 6000 || !data?.messages || this.start(data) === m.start) return null
     const own = this.size(data.messages.reduce((n, x) => n + text(x).length, 0) / 3.4 + (data.tools ? JSON.stringify(data.tools).length / 3.8 : 0) + (data.max_tokens || 500) / 2)
     const back = !this.gone && this.sides > 0 && this.size(m.tokens) + this.sides + own > this.room() * 0.94
