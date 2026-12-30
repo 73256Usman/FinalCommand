@@ -341,6 +341,13 @@ app.whenReady().then(async () => {
     assert.match(await seek('/tab'), /No field to search in was found[^]*second page/)
     await assert.rejects(act({ action: 'search' }), /Give text/)
   })
+  await check('The mouse leaves the page before anything is typed', async () => {
+    // Where it still lies from a click, a list of suggestions opens under it, and Enter takes the one that it points at.
+    await go('/find'); const wc = b.current.view.webContents, given = [], send = wc.sendInputEvent.bind(wc)
+    wc.sendInputEvent = (e) => { given.push(e.type); return send(e) }
+    assert.match(await act({ action: 'search', text: 'Ann #7' }), /Results for Ann #7/); delete wc.sendInputEvent
+    assert(given.includes('mouseLeave') && given.indexOf('mouseLeave') < given.indexOf('keyDown'), given.join())
+  })
   await check('What was typed before a page was ready is typed once more', async () => {
     assert.match(await seek('/once'), /Results for Ann #7/)
   })

@@ -29,10 +29,10 @@ const WORLD = 1207, ROOM = 7000, HOME = 'about:blank'
 // A click on one of these does something that cannot be taken back.
 const FINAL = /\b(?:send|submit|post|publish|delete|remove|erase|confirm|sign ?up|register|create account|accept|agree|authori[sz]e|allow|grant|transfer|book|reserve|apply now|unsubscribe|cancel (?:plan|subscription|order))\b/i
 const MONEY = /\b(?:pay|buy|purchase|place (?:your )?order|order now|complete (?:order|purchase)|checkout and pay|donate|subscribe now|start (?:paid )?(?:plan|subscription)|send money|(?:submit|confirm|complete|make|send) (?:my |your |the |a )?(?:order|payment)|(?:be)?zahlen|zahlungspflichtig|kostenpflichtig|kaufen|acheter|payer|passer (?:la |ma )?commande|comprar|pagar)\b/i
-// A page that stands in front of the real one and wants to see a person.
 // Parts of an address that count visitors, and long signs that only machines read.
 const COUNTS = /^(?:utm_\w+|fbclid|gclid|gbraid|wbraid|msclkid|dclid|yclid|mc_[ce]id|igshid?|sca_esv|sxsrf|ei|ved|uact|oq|gs_lp|gs_lcrp|sclient|cvid|_ga|_gl|spm|rlz|iflsig|biw|bih|dpr)$/i
-const SIGN = /^(?:[0-9a-f-]{24,}|[^]*[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[^]*|(?=[^]*[a-z])(?=[^]*[A-Z])(?=[^]*\d)[\w.~=/%-]{24,})$/
+const SIGN = /^(?:[0-9a-f-]{24,}|[^]*[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[^]*|(?=[^]*[a-z])(?=[^]*[A-Z])(?=[^]*\d)(?:[\w.~=/-]|%(?:2[BF]|3D)){24,})$/
+// A page that stands in front of the real one and wants to see a person.
 const GATE = /verify(?:ing)? (?:that )?you(?:'re| are) (?:a )?human|are you (?:a )?(?:human|robot)|i'?m not a robot|checking (?:your browser|if the site connection is secure)|just a moment\.\.\.|unusual traffic|press (?:&|and) hold|solve the challenge|client challenge|human verification|performing security verification|security checkpoint|(?:prove|confirm) (?:that )?you(?:'re| are) (?:not a (?:ro)?bot|(?:a )?human)|you have been blocked|pardon our interruption|enable javascript and cookies to continue|complete the (?:security check|captcha)/i
 // This PC, a device of the home network by its number, or one word with a port such as nas:5000.
 const NEAR = /^(?:(?:localhost|\d{1,3}(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?|(?!tel:|sms:)[a-z][\w-]*:(?:80|443|\d{4,5}))(?:[/?#]|$)/i

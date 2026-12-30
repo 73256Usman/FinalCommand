@@ -363,8 +363,8 @@
     return e?.isConnected ? e : null
   }
   const wait = (ms) => new Promise((r) => setTimeout(r, ms))
-  // What a person would call the way out of a window: a cross, or words that turn its offer down.
-  const LEAVE = /^\(?(?:close|dismiss|cancel|no,? thanks?\b.*|no thank you|not now|maybe later|later|skip(?: (?:ad|this|for now))?|got it|continue (?:to (?:the )?(?:site|page|article)|without .{3,40})|remind me later|schließen|nein danke|fermer|non merci|cerrar|no gracias|[x×✕✖⨯╳])\)?(?: (?:this )?(?:ad|dialog|modal|popup|pop-up|window|banner|message))?[.!]?$/i
+  // What a person would call the way out of a window: a cross, or words that turn its offer down. "Cancel" is none of them: it can end what the request is about.
+  const LEAVE = /^\(?(?:close|dismiss|no,? thanks?\b.*|no thank you|not now|maybe later|later|skip(?: (?:ad|this|for now))?|got it|continue (?:to (?:the )?(?:site|page|article)|without .{3,40})|remind me later|schließen|nein danke|fermer|non merci|cerrar|no gracias|[x×✕✖⨯╳])\)?(?: (?:this )?(?:ad|dialog|modal|popup|pop-up|window|banner|message))?[.!]?$/i
   const spots = [[0.5, 0.5], [0.25, 0.5], [0.75, 0.5], [0.5, 0.2], [0.5, 0.8], [0.08, 0.5], [0.92, 0.5]]
   const hit = (doc, x, y) => {
     let top = doc.elementFromPoint(x, y)
