@@ -135,7 +135,8 @@ function each(place, at) {
 const ready = (at) => [...new Map(Intl.supportedValuesOf('timeZone').map((z) => [offset(at, z), z]))].map(([o, z]) => [/[+-]/.test(o) ? parseInt(o.slice(3).replace(':', ''), 10) : 0, `${o} ${say(at, z).replace(/,.*/, '')}`]).sort(([a], [b]) => a - b).map(([, t]) => t).join('; ')
 // The note for such a question, or '' for every other request.
 function answer(ask, at = new Date(), here = HERE()) {
-  const s = String(ask || '').trim().replace(/[’‘]/g, "'")
+  // What is said aloud can be written down as "to morrow".
+  const s = String(ask || '').trim().replace(/[’‘]/g, "'").replace(/\bto[- ](?=(?:day|morrow)\b)/gi, 'to')
   if (!s || s.length > 140) return ''
   // "In two weeks" is no place.
   const other = away(s, at, here), m = !other && ASK.exec(s)

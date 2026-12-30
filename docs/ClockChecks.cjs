@@ -12,7 +12,7 @@ test('The local time is given in many wordings and languages', () => {
 test('The app counts the days, and not the model', () => {
   // Asked aloud on a real PC, the model named today for tomorrow, and once a day of the wrong year.
   const late = new Date('2026-12-31T03:30:00Z'), said = (s, zone = 'America/New_York') => answer(s, late, zone)
-  for (const [s, want] of [['What day is it tomorrow?', /Tomorrow is Thursday, 31 December 2026\./], ["what's tomorrow's date", /Tomorrow is Thursday, 31 December/], ['Hey, can you tell me what day it is tomorrow?', /Tomorrow is Thursday/], ['Is tomorrow Thursday?', /Tomorrow is Thursday/], ['What day was yesterday?', /Yesterday was Tuesday, 29 December/],
+  for (const [s, want] of [['What day is it tomorrow?', /Tomorrow is Thursday, 31 December 2026\./], ["what's tomorrow's date", /Tomorrow is Thursday, 31 December/], ['Hey, can you tell me what day it is tomorrow?', /Tomorrow is Thursday/], ['Is tomorrow Thursday?', /Tomorrow is Thursday/], ['what day is it to morrow?', /Tomorrow is Thursday/], ['What day was yesterday?', /Yesterday was Tuesday, 29 December/],
     ['What day of the week is it the day after tomorrow?', /The day after tomorrow is Friday, 1 January 2027\./], ['What was the date the day before yesterday?', /The day before yesterday was Monday, 28 December/], ['What date is it in two weeks?', /In two weeks is Wednesday, 13 January 2027\./], ['What day was it 3 days ago?', /3 days ago was Sunday, 27 December/], ['What will the date be a week from today?', /A week from today is Wednesday, 6 January 2027/]]) {
     assert.match(said(s), want, s)
     assert.match(said(s), /shows \d?\d:30.* on Wednesday, 30 December 2026 .*No tool is needed\.$/, s)
