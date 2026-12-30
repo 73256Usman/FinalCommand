@@ -173,7 +173,6 @@ const swapped = (a, b) => {
   }
   return { pairs, rest }
 }
-// What to do about something that lies over a part of the page. so: what did not happen because of it.
 // The same step under another name.
 const STEPS = { doubleclick: 'double_click', dblclick: 'double_click', rightclick: 'right_click', context_menu: 'right_click', contextmenu: 'right_click', mouseover: 'hover', mouse_over: 'hover', hover_over: 'hover', drag_and_drop: 'drag', drag_drop: 'drag', drag_to: 'drag' }
 // "right 200", "200 px to the left", "down 50 and right 20": how far something is to be pulled, and which way.
@@ -183,6 +182,9 @@ const toward = (s) => {
   const rest = String(s).replace(WAY, (_all, a, m, k, b) => { const w = (a || b).toLowerCase(), far = Number(m || k) * (/^(?:left|up)$/.test(w) ? -1 : 1); by[/^(?:left|right)$/.test(w) ? 'x' : 'y'] += far; return ' ' })
   return (by.x || by.y) && !/[\p{L}\d]/u.test(rest.replace(/\b(?:px|pixels?|points?|by|to|the|and|then|about)\b/gi, ' ')) ? by : null
 }
+// What else can be done with words that no click does anything to.
+const ELSE = 'These words only stand there as text. If that is the right place, use one of these actions with the same words as text: "double_click" to change it, "right_click" for its menu, "hover" for more about it, "drag" to move it.'
+// What to do about something that lies over a part of the page. so: what did not happen because of it.
 const behind = (r, so = '') => `${r.say} is behind something else: "${r.covered}". ${so}${r.way?.length ? 'Close or answer that first. It has:\n' + r.way.join('\n') : 'Nothing in it can be pressed. If it is not needed any more, use action "press" with key "Escape". If something is still going on there, use action "wait".'}`
 const figures = (l) => l.replace(/\d+/g, '0'), SAME = /\n\nNothing (?:else )?on the page changed\.$/
 class Browser {
@@ -312,7 +314,7 @@ class Browser {
     wc.on('input-event', (_e, x) => { if (/down|up|key|char|wheel/i.test(x?.type)) t[this.working ? 'did' : 'input'] = Date.now() })
     wc.on('dom-ready', () => (t.ready = Date.now()))
     // What the next page sends says nothing any more about the form that led to it.
-    wc.on('did-navigate', (_e, u, status) => { for (const off of t.open) off(); t.open.clear(); if (t.hushed) wc.setAudioMuted((t.hushed = false)); t.refused ||= null; t.status = status >= 400 ? status : 0; t.twice = false; if (siteOf(u) !== siteOf(t.url)) t.icon = ''; t.url = u === HOME ? '' : u; t.error = ''; t.trouble = []; t.looked = t.told = t.asked = ''; t.looks = t.mouse = t.hovers = 0; t.prior = t.past = null; if (u !== HOME) view.setBackgroundColor('#ffffff'); tell() })
+    wc.on('did-navigate', (_e, u, status) => { for (const off of t.open) off(); t.open.clear(); if (t.hushed) wc.setAudioMuted((t.hushed = false)); t.refused ||= null; t.status = status >= 400 ? status : 0; t.twice = false; if (siteOf(u) !== siteOf(t.url)) t.icon = ''; t.url = u === HOME ? '' : u; t.error = ''; t.trouble = []; t.looked = t.told = t.asked = ''; t.looks = t.mouse = t.hovers = t.plain = 0; t.prior = t.past = null; if (u !== HOME) view.setBackgroundColor('#ffffff'); tell() })
     // Where the person went themselves, their next keys are for the page.
     wc.on('did-navigate', () => { t.went = true; t.crashed = false; t.wants = null; this.unpaper(t); const own = !this.working && this.active === t.id && Date.now() - t.own < 20000; t.own = 0; if (own) this.keys?.(wc) })
     wc.on('focus', () => this.working || this.rest(t))
@@ -1555,7 +1557,7 @@ class Browser {
       // It shows nothing, but something went out. Whoever clicks once more may send it twice.
       if ((t.wrote || 0) > wrote) { t.vain = null; return got.replace(same, '\n\nNothing on the page changed, but the page sent something when this was clicked. Do not click it again, unless it is meant to happen twice.') }
       t.vain = { n, times: t.vain?.n === n ? t.vain.times + 1 : 1 }
-      return got + (t.vain.times > 1 ? ` That was click ${t.vain.times} there without any effect, so do not click it again. Use another part of the page.` : ' The click did arrive.')
+      return got + (t.plain === n ? ' ' + ELSE : t.vain.times > 1 ? ` That was click ${t.vain.times} there without any effect, so do not click it again. Use another part of the page.` : ' The click did arrive.')
     }
     const gone = async (t, list) => list.length && !(await this.run(t, 'window.fcSame === true').catch(() => true)) ? `\nThe page loaded again, so what stood in its other forms was NOT sent and is gone: ${list.join('; ')}. If the person wants it too, fill it in again now and send it.` : ''
     const last = async (t, n, again) => {
@@ -1743,7 +1745,10 @@ class Browser {
       const named = async (words, any, as = 'ref', near = 0) => {
         let c = as === 'to' ? { all: [] } : await this.run(t, `fcPage.called(${JSON.stringify(words)})`)
         if (any && !(c.exact && (c.n || !near))) c = await this.run(t, `fcPage.spot(${JSON.stringify(words)}, ${near})`)
-        if (!c.n) throw Error(c.all.length ? `Several parts carry ${as === 'ref' ? 'these words' : `the words "${short(words, 80)}"`}, so nothing was done. Give the number of one as ${as}:\n${c.all.join('\n')}` : any ? `Nothing on the page that can be seen carries the words "${short(words, 80)}". Give the number in square brackets from the page text as ${as}.` : `Nothing to click carries the words "${short(words, 80)}". Give ref, the number in square brackets from the page text.`)
+        // Some parts wait for a click and do not look like it. And such words may well be the right place, only for another step than a click.
+        const text = c.n || c.all.length || any ? null : await this.run(t, `fcPage.spot(${JSON.stringify(words)})`).catch(() => null)
+        if (text?.exact) return (t.plain = text.n)
+        if (!c.n) throw Error(c.all.length ? `Several parts carry ${as === 'ref' ? 'these words' : `the words "${short(words, 80)}"`}, so nothing was done. Give the number of one as ${as}:\n${c.all.join('\n')}` : any ? `Nothing on the page that can be seen carries the words "${short(words, 80)}". Give the number in square brackets from the page text as ${as}.` : `Nothing to click carries the words "${short(words, 80)}". ${text?.all.length ? ELSE : 'Give ref, the number in square brackets from the page text.'}`)
         return c.n
       }
       const plain = (r) => r.say.replace(/^\[\d+\] /, '').replace(/ \((?:on|off|open|current)\)$/, '')
@@ -1837,6 +1842,7 @@ class Browser {
       }
       if (/^(?:double_|right_)?click$/.test(action)) {
         const how = action.slice(0, -5).replace('_', ''), right = how === 'right'
+        t.plain = 0
         if (!numbered && words) args = { ...args, ref: await named(words, !!how) }
         const n = ref(), files = this.files.length, tabs = this.tabs.length
         barred(n)

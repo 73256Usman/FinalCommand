@@ -1125,7 +1125,7 @@
       }
       // Equal ones are told apart by the heading under which they stand.
       const heads = left.length > 1 && new Set(left.map(says)).size < left.length ? every('h1,h2,h3,h4,h5,h6,legend,caption').filter(seen) : [], under = (e) => { const h = heads.findLast((h) => h.compareDocumentPosition(e) & 4); return h ? `, under "${cut(clean(h.innerText), 60)}"` : '' }
-      return { n: left.length === 1 ? id(left[0]) : 0, all: left.slice(0, 15).map((e) => about(e, kind(e) || (e.tagName === 'IMG' ? 'picture' : 'part')) + under(e)) }
+      return { n: left.length === 1 ? id(left[0]) : 0, exact: left.length === 1 && says(left[0]) === w, all: left.slice(0, 15).map((e) => about(e, kind(e) || (e.tagName === 'IMG' ? 'picture' : 'part')) + under(e)) }
     },
     // The note that the system shows over a part after a moment. It stands nowhere on the page.
     note(n) { for (let p = find(n), i = 0; p && i < 4; p = up(p), i++) { const s = clean(p.getAttribute('title') || [...p.children].find((c) => c.tagName === 'title')?.textContent); if (s) return s === clean(p.innerText) ? '' : cut(s, 300) } return '' },
