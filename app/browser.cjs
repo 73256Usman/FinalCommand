@@ -616,12 +616,20 @@ class Browser {
     }
     return { ...r, said }
   }
+  // The keys go to a field. When the page is just putting another one in its place, that one is waited for.
+  async taken(t, n, wait = true) {
+    const go = () => this.run(t, `fcPage.ready(${n})`)
+    let r = await go()
+    for (let i = 0; i < 8 && wait && r?.error === 'gone'; i++) { await nap(200); r = await go() }
+    return r
+  }
   // In its first moments a page can take over a field and empty it, and a window that comes up takes the keys away. What got lost that way is typed once more.
   async still(t, n, text) {
     let said = ''
     // Not what the page has used, though, and not what went into a field that it brought up instead.
     if (await this.run(t, `fcPage.took(${n}) || fcPage.instead(${n}) > 0`).catch(() => true)) return said
     const lost = async () => (await this.run(t, `fcPage.value(${n})`).catch(() => null)) === ''
+    for (let i = 0; i < 5 && (await this.run(t, `fcPage.now(${n})`).catch(() => '')) === 'gone'; i++) await nap(200)
     for (let i = 0; i < 2 && /[\p{L}\p{N}]/u.test(text) && (await lost()); i++) {
       await nap(i ? 700 : 300)
       // Some make a sign of their own out of the words, which stands beside the field.
@@ -1488,7 +1496,7 @@ class Browser {
           return `${said}\n${await waits(n)}${await shown(t)}`
         }
         this.leave(t)
-        const r = await this.run(t, `fcPage.ready(${n})`)
+        const r = await this.taken(t, n, !!box)
         lost(r, n)
         if (args.enter && !(await pays(await this.run(t, `fcPage.enters(${n})`).catch(() => ''))) && !full && !/search|find|query|\bq\b/i.test(r.say)) await ask('Send this text?', host(t.url) + '\n\n' + short(text, 500), 'Send')
         if (r.direct) await this.run(t, `fcPage.set(${n}, ${JSON.stringify(text)})`)
@@ -1519,7 +1527,8 @@ class Browser {
         // Nothing on a page says that a line without a button is sent with Enter.
         const alone = text && !args.enter && !hints && url === t.url && !this.news(t.lines, was, n).length && !this.news(was, t.lines, n).length && (await this.run(t, `fcPage.alone(${n})`).catch(() => false)) ? 'Not sent yet. No button belongs to this field, so Enter sends it. With enter true, typing and sending are one step.\n' : ''
         const out = args.enter && (t.wrote || 0) > wrote && /\n\nNothing on the page changed\.$/.test(got) ? got.replace(/\.$/, ', but the page sent something when Enter was pressed. Do not send it again.') : got
-        return again + (now === null || now === meant ? 'Typed.' : !now && text && (await this.run(t, `fcPage.took(${n})`).catch(() => false)) ? 'Typed. The page took it, and the field is empty again.' : `The field now holds "${short(now, 200)}", which is not exactly what was typed.`) + hints + (args.enter ? ' Pressed Enter.' + (await gone(t, others)) + '\n' + hint : '\n' + alone + (await waits(n))) + out
+        const away = now === null && !args.enter && url === t.url && (await this.run(t, `fcPage.now(${n})`).catch(() => '')) === 'gone'
+        return again + (away ? 'Typed, but the field is not on the page any more. See below whether the words arrived.' : now === null || now === meant ? 'Typed.' : !now && text && (await this.run(t, `fcPage.took(${n})`).catch(() => false)) ? 'Typed. The page took it, and the field is empty again.' : `The field now holds "${short(now, 200)}", which is not exactly what was typed.`) + hints + (args.enter ? ' Pressed Enter.' + (await gone(t, others)) + '\n' + hint : '\n' + alone + (await waits(n))) + out
       }
       if (action === 'search') {
         const text = String(args.text ?? args.value ?? args.find ?? args.query ?? '').trim()
@@ -1564,7 +1573,7 @@ class Browser {
         let was, said, went
         for (let i = 0; i < 2; i++) {
           this.leave(t)
-          lost(await this.run(t, `fcPage.ready(${f.n})`), f.n)
+          lost(await this.taken(t, f.n), f.n)
           // On some sites the whole page is one form, and Enter presses its first button, which buys something. Then only the button of the search itself will do.
           const goes = await this.run(t, `fcPage.enters(${f.n})`).catch(() => ''), by = await this.run(t, `fcPage.sender(${f.n}, true)`).catch(() => null), enter = !f.lines && (!goes || SEEK.test(goes))
           if (!enter && !by && !f.lines) throw Error(`Enter in the field "${f.name}" would press "${short(goes, 60)}", and no button for a search belongs to it, so nothing was typed or sent.`)

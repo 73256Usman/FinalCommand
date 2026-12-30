@@ -151,6 +151,9 @@ const PAGES = {
   // What was typed is taken out of the field at once: words become signs, a number fills a line. And a field that brings up another one, which gets the keys.
   '/labels': `<title>Labels</title><p id=l></p><input id=t aria-label="Labels"><table id=a></table><input id=k aria-label="Article number"><script>t.oninput=()=>{if(!t.value.includes(','))return;for(const x of t.value.split(','))l.insertAdjacentHTML('beforeend','<b>'+x.trim()+'</b> <button>Remove '+x.trim()+'</button> ');t.value=''};let c=0;k.oninput=()=>{if(k.value==='4711'){a.innerHTML='<tr><td>Rake<td>'+ ++c+' pieces';k.value=''}}</script>`,
   '/fruit': `<title>Fruit</title><input type=search id=q placeholder=Search><div id=y hidden style="position:fixed;top:60px;left:0;right:0;height:400px;background:#fff"><input id=z type=search placeholder="What are you looking for?"><p id=r></p></div><script>q.onfocus=()=>{y.hidden=false;z.focus()};z.oninput=()=>r.textContent='Hits for '+z.value</script>`,
+  // A plain field that the page puts a cleverer one in the place of, as soon as somebody goes to it or scrolls there. And a row that goes away, with a field of the same name in the next one.
+  '/shelf': `<title>Shelf</title><div style="height:1500px">Open from ten to six</div><div id=b><form action="/none"><input id=q placeholder="Search the shelf"><button>Search</button></form></div><p id=o></p><script>let d;const s=(ms)=>{if(!d){d=1;setTimeout(()=>{const f=document.activeElement===q;b.innerHTML='<div><form id=f><input id=z placeholder="Search the shelf"><button>Search</button></form></div>';if(f)z.focus();document.getElementById('f').onsubmit=()=>{o.textContent='On the shelf: '+z.value;return false}},ms)}};if(location.search)onscroll=()=>s(0);else q.onfocus=()=>s(300)</script>`,
+  '/pantry': `<title>Pantry</title><div id=a><label>Amount <input id=x></label> Rice</div><div><label>Amount <input id=y></label> Beans</div><script>x.onfocus=()=>a.remove()</script>`,
   // Answers that come late and always into the same spot, and a site that has one address for everything, quick or slow.
   '/program': `<title>Program</title><button>Monday</button><button>Tuesday</button><button>Wednesday</button><button>Thursday</button><ul id=l><li>Choose a day</ul><script>onclick=(e)=>{const d=e.target.textContent;if(e.target.tagName==='BUTTON')setTimeout(()=>l.innerHTML='<li>Films of '+d+'<li>Doors at 18:00',700)}</script>`,
   '/office': `<title>Office</title><p id=o>Choose something</p><button>Orders</button><button>Report</button><button>Stock</button><script>onclick=async(e)=>{if(e.target.tagName==='BUTTON')o.textContent=await(await fetch('/inquire?'+e.target.textContent)).text()}</script>`,
@@ -350,6 +353,13 @@ app.whenReady().then(async () => {
     const r = await act({ action: 'type', ref: l, text: 'garden, plums' }); assert.match(r, /^Typed\. The page took it, and the field is empty again\./); assert.equal(r.match(/Remove garden/g).length, 1)
     assert.match(await act({ action: 'type', ref: k, text: '4711' }), /Rake \| 1 pieces/)
     await go('/fruit'); assert.match(await act({ action: 'search', text: 'plums' }), /= "plums"\nHits for plums$/m)
+  })
+  await check('A field that the page puts in the place of another one keeps the number and gets the words', async () => {
+    for (const u of ['/shelf', '/shelf?scroll']) { await go(u); assert.match(await act({ action: 'search', text: 'atlas' }), /field "Search the shelf"[^]*On the shelf: atlas/, u) }
+    let t = await go('/shelf'), n = ref(t, 'Search the shelf')
+    assert.match(await act({ action: 'type', ref: n, text: 'atlas' }), new RegExp(`\\[${n}\\] field "Search the shelf" = "atlas"`))
+    // The one in the next row is not meant.
+    t = await go('/pantry'); assert.match(await act({ action: 'type', ref: ref(t, 'Amount'), text: '5' }), /the field is not on the page any more/); assert.equal(await b.inPage(b.current, 'y.value'), '')
   })
   await check('What a page shows late belongs to the click that asked for it', async () => {
     let t = await go('/program')

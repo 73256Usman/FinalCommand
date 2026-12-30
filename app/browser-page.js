@@ -572,9 +572,28 @@
     const twice = (l, i) => /^\[\d+\] (?:checkbox|radio|switch) "([^"]+)"/.exec(out[i - 1] || '')?.[1] === l
     return { over: !!over, lines: days(out.filter((l, i) => !twice(l, i) && /[^\s|\-#]/.test(l) && !/^(?:advertisement|advertising|adverti[sz]ing)$/i.test(l))) }
   }
+  // Some sites put a cleverer field in place of a plain one as soon as somebody goes to it, as Wikipedia does. For a person that is still the same field, so within a step it takes over the number.
+  let held = null
+  const called = (s) => every('input,textarea,[contenteditable=true],[role=searchbox],[role=combobox]').filter((x) => kind(x) === 'field' && name(x) === s)
+  const hold = (n, e) => {
+    if (held?.e.deref() !== e) held = { e: new WeakRef(e), name: name(e), others: new WeakSet(called(name(e))) }
+    held.n = n
+    held.at = Date.now()
+  }
+  const heir = (n) => {
+    // One with the same name that stood beside it all the time is another one.
+    const all = held?.n === n && held.name && Date.now() - held.at < 8000 ? called(held.name).filter((x) => !held.others.has(x) && seen(x) && !secret(x)) : []
+    if (all.length !== 1) return null
+    ids.set(all[0], n)
+    byId.set(n, new WeakRef(all[0]))
+    hold(n, all[0])
+    return all[0]
+  }
   const find = (n) => {
     const e = byId.get(+n)?.deref()
-    return e?.isConnected ? e : null
+    if (!e?.isConnected) return heir(+n)
+    if (typing(e)) hold(+n, e)
+    return e
   }
   const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   // What a person would call the way out of a window: a cross, or words that turn its offer down. "Cancel" is none of them: it can end what the request is about.
