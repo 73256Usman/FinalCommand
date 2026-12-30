@@ -108,14 +108,22 @@ async function sort(engine, ask, signal) {
   const p = await kind(engine, ask, signal)
   return !p ? '' : p.L > 0.5 ? 'look' : p.W > 0.5 ? 'web' : p.T > 0.5 ? 'talk' : ''
 }
-// A question with several clues blurs this: without any wish some scored 0.60 to 0.68, and "zero lookups" beside them no more. So each sentence of it is asked
-// about on its own, beside a plain question, because "leave Google out of it" alone says little. A list of words let one wish in five go to the web.
+// Several sentences blur this: without any wish some scored 0.60 to 0.68, and "zero lookups" beside them no more. So each sentence is asked about on its
+// own, beside a plain question, because "leave Google out of it" alone says little. A list of words alone let most wishes go to the web, so here it only
+// makes the app more careful. Issue 261: with 0.5 for everything the model of the setup stopped 35 of 70 lookups that nobody wanted offline and missed 4 of
+// 84 wishes. Now it is 11 and 1. docs/OfflineWishBench.cjs measures it.
+const ALARM = /offline|no (?:web|internet|search|lookup)|don['’]?t (?:search|look|google)|without (?:the )?(?:web|internet)|from memory|keep (?:it |this |that )?private|do not (?:search|use the web|leave)|stay local|nicht (?:suchen|googeln)|ohne internet/i
+const CLEAR = 0.7
+const PIECES = 24 // A long text is asked about in this many pieces at most. None of it is left out.
 const offline = async (engine, ask, signal, sentences = []) => {
   const wish = async (s) => (await letters(engine, WISH, 'YN', 'Message: ' + s.slice(0, 4000), signal)).Y
   const all = await wish(String(ask))
-  if (!sentences.length || all < 0.1 || all > 0.9) return all > 0.5
-  for (const s of sentences) if ((await wish('Who invented the zipper? ' + s)) > 0.5) return true
+  if (all < 0.1 || all > 0.9) return all > 0.5
+  if (all > 0.5 && ALARM.test(ask)) return true
+  if (!sentences.length) return all > CLEAR
+  const size = Math.ceil(sentences.length / PIECES)
+  for (let i = 0; i < sentences.length; i += size) if ((await wish('Who invented the zipper? ' + sentences.slice(i, i + size).join(' '))) > CLEAR) return true
   return false
 }
 const single = async (engine, ask, { words, to, rows }, signal) => (await letters(engine, LEFT, 'YN', `Request: ${String(ask).slice(0, 4000)}\nChanged: "${words}" to "${to}"\nStill there: ${rows.slice(0, 5).map((r) => r.trim().slice(0, 160)).join(' / ')}`, signal)).N > 0.5
-module.exports = { kind, sort, offline, single, greeting }
+module.exports = { kind, sort, offline, single, greeting, ALARM }
