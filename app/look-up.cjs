@@ -100,15 +100,46 @@ function alone(ask) {
   return asks(last) && !names(before).length && last.search(WORLD) >= 0 && (last.match(LINK) || []).length > 1 && !PERSONAL.test(ask) && !COUNTS.test(ask) && !MAKES.test(ask) && !HERE.test(ask) && !/\b(?:he|she|they|it|his|her|hers|him|their|them|its)\b/i.test(last)
 }
 // A longer account with a question behind it has its answer in the account. It may be private as well, so it starts no search.
-function story(ask) {
+function story(said) {
+  const ask = core(said)
   const told = parts(ask).filter((s) => !asks(s) && s.length > 12)
   return (told.length > 1 || told.join(' ').length > 120) && !riddle(ask) && !alone(ask)
 }
+// "Convert the final figure to centimetres and round up to the nearest 1000. End with one line: Answer: <your answer>" only says how the answer is to be
+// given. "Convert it to a PDF" and "write the answer in a letter" are work of their own.
+const UNIT = '(?:(?:square|cubic) )?(?:(?:kilo|centi|milli)?met(?:er|re)s?|kilomet(?:er|re)s?|feet|foot|inch(?:es)?|yards?|miles?|[kcm]?m|ft|kilograms?|grams?|kg|pounds?|lbs?|tons?|tonnes?|lit(?:er|re)s?|gallons?|celsius|fahrenheit|kelvin|percent(?:age)?|seconds?|minutes?|hours?|days?|weeks?|months?|years?|dollars?|euros?)'
+const RESULT = '(?:(?:the|your|that|this) )?(?:final |exact |end )?(?:answer|figure|result|number|value|total|difference|sum)'
+const FORM = new RegExp(`^\\W*(?:(?:then|and|also|finally|please)[, ]+)*(?:(?:convert|express|give|state|report|write|put|show|return)(?: me)? (?:${RESULT}|it)?(?: only)? ?(?:in|to|into|as|with|on)\\b|round(?:ed)?\\b|(?:end|finish|conclude) (?:your (?:answer|reply|response) )?with\\b|(?:reply|respond|answer)(?: only)? (?:with|in|as)\\b|(?:final )?answer ?[:=]\\s*(?:[<[({_.…]|$)|(?:do not|don['’]?t|no) guess|show (?:your|the) (?:work|working|steps)\\b|(?:be|keep it) (?:brief|short|exact|precise|accurate)\\b)`, 'iu')
+const TO_UNIT = new RegExp(`${RESULT}|\\b(?:to|in|into) (?:whole |full )?${UNIT}(?![\\p{L}])`, 'iu')
+const WORK = /\b(?:draft|create|make|build|compose|send|save|export|translate|e-?mails?|pdf|word document|excel|csv|json|html|files?|tables?|charts?|slides?|letters?|poems?|stor(?:y|ies)|essays?|articles?|an? (?:\p{L}+ )?report|my|our)\b/iu
+const form = (s) => s.length < 200 && FORM.test(s) && !WORK.test(s) && (!/^\W*(?:\p{L}+[, ]+)*?(?:convert|express|give|state|report|write|put|show|return)\b/iu.test(s) || TO_UNIT.test(s))
+// "Looking this up for a note I'm putting together: what was ...", "Need an accurate fact-check on this (don't guess if it can't be verified): ...": what
+// stands before the colon only leads to the question.
+const LEAD = /^[^?.!:\n]{0,70}\b(?:look\w*|notes?|question|check\w*|curious|wondering|trivia|quiz|research\w*|verif\w*|guess\w*)\b[^?.!:\n]{0,70}:\s+(?=[^\n]*\?)/i
+const shaped = (text) => {
+  const s = String(text).trim(), at = s.lastIndexOf('?') + 1, end = at + (/^["”)]+/.exec(s.slice(at))?.[0].length || 0)
+  return at && s.slice(end).split(/(?<=[.!])\s+|\n+/).filter((x) => x.trim()).every(form) ? s.slice(0, end) : s
+}
+// The question without its lead-in and without the lines about the form of the answer. A lead-in that speaks of the person or names somebody stays.
+function core(ask) {
+  const s = shaped(ask), lead = LEAD.exec(s)?.[0] || ''
+  return lead && !PERSONAL.test(lead) && !names(lead).length ? s.slice(lead.length) : s
+}
+// "If you subtract the year that Obama was sworn in from ..., what number would you get?" means nobody by "you": it is a sum of facts that have to be
+// found first. The facts have to be public ones. The ages, wages and birthdays of people nobody knows are not looked for.
+const ANYONE = /\b(?:if|when) (?:you|we|one|i) (?:(?:were to|then|also|first) )*(?=(?:subtract|add|multiply|divide|take|combine|deduct|sum)\b)|\b(?:(?:do|would|will|did|should|could|can) )?(?:you|we|one|i) (?:get|have|end up with|arrive at|be left with)\b(?=\W*(?:\?|$|if\b|when\b|by\b))/gi
+const REACHED = /\b(?:subtract\w*|minus|multipl\w+|times|divid\w+|add(?:ed|ing)?|plus|deduct\w*|combined?|sum of|difference between)\b/i
+const PUBLIC = /\b(?:elevations?|altitudes?|populations?|summits?|mountains?|volcano(?:es)?|rivers?|lakes?|islands?|countr(?:y|ies)|cantons?|provinces?|capitals?|administrative|presidents?|prime ministers?|chancellors?|emperors?|popes?|kings?|queens?|sworn in|inaugurat\w+)\b/i
+function worked(ask) {
+  const s = core(ask).replace(/\bU\.?S\b\.?(?!\w)/g, 'USA'), bare = s.replace(ANYONE, ' ')
+  return bare !== s && asks(s) && REACHED.test(s) && names(bare).length + years(bare).length > 1 && (PUBLIC.test(bare) || SHOWN.test(bare) || bare.search(WORLD) >= 0) && !PERSONAL.test(bare) && !HERE.test(bare) && !PRIVATE.test(bare) && !AFFAIRS.test(bare) && !problem(s)
+}
 // "The birthplace of the composer of the anthem of the country that won in 1994" is four questions in one.
-function chained(ask) {
-  if (riddle(ask)) return names(ask).length + years(ask).length > 0
-  const last = parts(ask).at(-1) || '', links = (last.replace(/^\W*(?:(?:in|at|on|for|from|of|to|by)\s+)?\p{L}+/iu, '').match(LINK) || []).length, known = names(ask).length + years(ask).length
-  return !story(ask) && asks(last) && (joined(last) || (links > 1 && known > 1) || (links > 2 && known > 0))
+function chained(said) {
+  const ask = core(said), whole = shaped(said)
+  if (riddle(ask)) return names(whole).length + years(whole).length > 0
+  const last = parts(ask).at(-1) || '', links = (last.replace(/^\W*(?:(?:in|at|on|for|from|of|to|by)\s+)?\p{L}+/iu, '').match(LINK) || []).length, known = names(whole).length + years(whole).length
+  return !story(ask) && asks(last) && (worked(ask) || joined(last) || (links > 1 && known > 1) || (links > 2 && known > 0))
 }
 // "Ben has 14 coins worth 22 euros. How many of them are 2 euro coins?": all that is needed stands in the message, also where it says "now".
 const DATED = new RegExp(`\\b${MONTH}\\s+\\d{1,2}(?:st|nd|rd|th)?\\b|\\b\\d{1,2}(?:st|nd|rd|th)?\\s+${MONTH}|\\b(?:1\\d|20)\\d\\d(?:s\\b)?|\\b\\d+(?:st|nd|rd|th)\\b`, 'g')
@@ -173,7 +204,8 @@ const step = (messages) => { const by = new Map(messages.flatMap((m) => m.tool_c
 const readPc = (messages) => { const s = step(messages).at(-1); return s?.f.name === 'this_pc' && !failed(s.m) && !/"(?:view|action)"\s*:\s*"(?!overview)[^"]/.test(s.f.arguments || '') && !/"name"\s*:\s*"[^"]/.test(s.f.arguments || '') }
 const showed = (messages) => messages.some((m) => m.role === 'tool' && !failed(m))
 // The results above are about exactly this question already.
-function covered(ask, before, missing) {
+function covered(said, before, missing) {
+  const ask = core(said)
   const seen = step(before).filter((s) => !failed(s.m)).map((s) => text(s.m).replace(/"query"\s*:\s*"(?:[^"\\]|\\.)*"/g, '')).join(' ')
   return !!seen && !missing(ask, seen).length
 }
@@ -226,4 +258,4 @@ function hint(messages, start) {
     if (m.role === 'tool' && typeof m.content === 'string' && m.content.length < 1500 && !m.content.includes(NOHOST) && /\bENOTFOUND\b|could not resolve the host name/i.test(m.content) && /\bweb fetch failed|WebError|WEB_FETCH|fetch/i.test(m.content)) messages[i] = { ...m, content: m.content + NOHOST }
   }
 }
-module.exports = { WEB, CHAIN, AGAIN, POINT, STRANDED, names, years, parts, asks, riddle, clued, story, chained, problem, specs, foreign, lacks, showed, readPc, covered, doubted, checks, stranded, hint }
+module.exports = { WEB, CHAIN, AGAIN, POINT, STRANDED, names, years, parts, asks, riddle, clued, core, worked, ANYONE, LEAD, story, chained, problem, specs, foreign, lacks, showed, readPc, covered, doubted, checks, stranded, hint }

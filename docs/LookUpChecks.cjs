@@ -241,8 +241,36 @@ async function versions() {
     'Anna, Ben and Cara sit in a row of three chairs. A person sits between two others. What is the name of the person?', 'My aunt has a cat with four kittens and two dogs. What is the name of the cat?', 'A player scored 12 goals in two years near Porto. What is the name of the player and how many goals is that per year?'])
     { const r = await go(ask, { sure: -0.9 }); check(look.problem(ask) && r.tool !== 'research_web', '226: still a problem with its own numbers: ' + ask, [look.problem(ask), r.tool]) }
 }
+// 288: a lead-in, an "if you" that means nobody, and lines about the form of the answer do not keep a question away from the web.
+async function wrapped() {
+  const ray = 'If you subtract the year that William McCrary "Billy" Ray II was born from the year Obama was first sworn in as President to the United States and multiply it by the number of administrative regions in France as of January 1, 2024, what number would you get?'
+  // The report leaves out the first sentence of the second question and shows only its end, so the beginning is made up.
+  const swiss = 'What is the difference in elevation between the highest mountain of the canton of Uri and the highest mountain of the canton of Glarus in Switzerland?', end = ' Convert the final figure to centimetres and round up to the nearest 1000. End with one line: Answer: <your answer>'
+  const hood = 'if you take the elevation of Mount Rainier minus Mount Hood, what do you get?'
+  for (const ask of ["Need an accurate fact-check on this (don't guess if it can't be verified): " + ray, ray, ray.replace('"Billy" ', ''), swiss + end, swiss + end.replace('. End', '.\nEnd').replace(': Answer', ':\nAnswer'), swiss + ' Do not guess. Give your answer in metres.', swiss + ' convert it to feet and end with Answer: <number>',
+    'Quick fact-check (no guessing): ' + hood + ' Convert to meters and end with Answer: <number>', hood, 'If we add the population of Norway to the population of Sweden, what number do we get?', 'What number do you get if you multiply the year the Eiffel Tower was built by the number of provinces in Canada?'])
+    for (const [kind, sure] of [['K', -0.02], ['W', -0.02], ['K', -0.9]]) { const r = await go(ask, { kind, sure }); check(truth.factual(ask) && look.chained(ask) && web(r) && !r.engine.measured, `288: looked up in steps (${kind}): ` + ask.slice(0, 60) + ' ... ' + ask.slice(-60), [truth.factual(ask), look.chained(ask), r.tool]) }
+  for (const ask of ['Who was the mayor of Belquar in 1931? End with one line: Answer: <name>', 'How tall is the Eiffel Tower? Round to the nearest metre. Answer: <number>']) check(truth.factual(ask), '288: a fact with a line about its form: ' + ask)
+  // Creative, private and own work stays where it is, however it ends.
+  for (const ask of ['Write a poem about the Eiffel Tower in Paris. Can it rhyme? End with one line: Answer: <title>', 'Need a quick check on this: what should I name my cat, Obama or Billy? End with one line: Answer: <name>', 'What would be a good title for a story about Queen Victoria and Paris? Give your answer in one line.',
+    'If you subtract the age of Anna Berg from the age of Ben Berg, what number do you get? End with one line: Answer: <number>', 'If you add the salary of Anna Berg to the salary of President Obama, what do you get?', 'If you subtract the year Anna Berg was born from the year Paul Berg was born, what do you get?', 'If you subtract the year my mother was born from the year Obama was sworn in, what number would you get?',
+    'If you take Anna to the lake in Como, what would you get for her?', 'If you add 12 to 30 and divide it by 2, what do you get? Round to the nearest whole number.', 'If you multiply the 3 lakes in Anna\'s picture by the 4 rivers in Ben\'s picture, what do you get?',
+    'Anna Berg called on March 3 about invoice 4411. She says the second delivery was two boxes short and wants a credit note. Who has to act next? End with one line: Answer: <name>', 'Ben has 14 coins worth 22 euros. How many of them are 2 euro coins? End with one line: Answer: <number>', 'Kofi Maher met Lena Berg in Turin and Hamburg. If you add up the days, how many are there? Give the total in days.'])
+    { const r = await go(ask, { sure: -0.02 }); check(!look.worked(ask) && !look.chained(ask) && r.tool !== 'research_web', '288: no search for this: ' + ask, [truth.factual(ask), look.chained(ask), r.tool]) }
+  check(look.chained('Looking this up for a quiz: Who was the monarch of the country in which the inventor of dynamite was born, in the year when he died?'), '288: a chain behind a lead-in stays one')
+  // Work of its own behind a question is no line about the form.
+  for (const ask of [swiss + ' Convert it to a PDF.', swiss + ' Write the answer in a letter to Anna.', swiss + ' Put the result into a table and send it.', swiss + ' Convert the notes to capital letters.', swiss + ' Save it in uri.txt.', swiss + ' 192.168.1.20', 'What am I?\n\nAnswer: a mask', 'Question about my boss: ' + hood]) check(look.core(ask) === ask, '288: this belongs to the request: ' + ask.slice(-60), look.core(ask))
+  check(look.core('Need a fact-check: ' + hood + ' Do not guess.') === hood, '288: only the question is left', look.core('Need a fact-check: ' + hood + ' Do not guess.'))
+  // The words around the question are not reported as missing on the pages that were found.
+  const ask = "Need an accurate fact-check on this (don't guess if it can't be verified): " + hood + ' Convert to centimetres and end with one line: Answer: <number>'
+  const seen = await go(ask, { pieces: 3, turn: { sure: true }, after: step('research_web', { action: 'web_search', query: 'Mount Rainier Mount Hood elevation' }, 'Mount Rainier has an elevation of 4392 m, Mount Hood 3429 m. They take minus.') })
+  check(!/Compared with the question/.test(seen.text), '288: nothing around the question counts as a missing name', seen.text)
+  const at = Date.now()
+  for (const s of ['Need a check '.repeat(400) + ': ' + hood, hood + ' Convert it to m.'.repeat(400), 'If you add '.repeat(400) + '?', '(guess '.repeat(300) + hood + ' and also then'.repeat(300), hood + ' the final'.repeat(400)]) { look.core(s); look.worked(s); truth.factual(s) }
+  check(Date.now() - at < 1000, '288: a long text does not hold the app up', Date.now() - at)
+}
 ;(async () => {
-  try { for (const part of [first, wrong, computer, questions, apart, names, sums, side, own, versions]) await part() } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+  try { for (const part of [first, wrong, computer, questions, apart, names, sums, side, own, versions, wrapped]) await part() } finally { fs.rmSync(dir, { recursive: true, force: true }) }
   console.log(`LookUpChecks: ${passed} passed, ${failed.length} failed`)
   process.exit(failed.length ? 1 : 0)
 })().catch((e) => { console.error(e); process.exit(1) })

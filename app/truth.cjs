@@ -126,13 +126,13 @@ const TELL = /^\W*(?:(?:so|and|please|can you|could you)[,:]?\s+)*(?:(?:tell|giv
 const TASK = /^\W*(?:please\s+)?(?:write|draft|create|make|build|design|translate|rewrite|fix|reply|correct|improve|shorten|turn|convert|add|remove|change|summari[sz]e)\b/i
 const NAMED = /\b[\w$]+(?:\.[\w$]+)+\s*(?:\(\))?|\b\w+\(\)|["“][^"”]{4,}["”]/
 const BACK = /\b(?:it|its|that|those|he|she|they|his|her|hers|their|theirs|him|them|there)\b/i
-// "Looking this up for a note I'm putting together: what was ...": what stands before the colon only leads to the question.
-const LEAD = /^[^?.!:\n]{0,70}\b(?:look\w*|notes?|question|check\w*|curious|wondering|trivia|quiz|research\w*)\b[^?.!:\n]{0,70}:\s+(?=[^\n]*\?)/i
-function factual(ask) {
+function factual(given) {
+  // A lead-in and "end with one line: Answer: ..." are no part of the question, see look-up.cjs.
+  const ask = lookup.core(given)
   // "US" is a country and not a word for this person.
   const line = ask.trim().replace(/\bU\.?S\b\.?(?!\w)/g, 'USA')
-  if (!line || line.length > 1200 || line.includes('```') || /[a-z]:[\\/]|https?:|(?:^|\s)[\\/~]\w/i.test(line) || line.match(FILE)) return false
-  const list = lookup.parts(line), last = (list.findLast(lookup.asks) || (list.length === 1 ? line : '')).replace(LEAD, ''), chain = lookup.chained(line)
+  if (!line || line.length > 1200 || given.match(FILE) || line.includes('```') || /[a-z]:[\\/]|https?:|(?:^|\s)[\\/~]\w/i.test(line)) return false
+  const list = lookup.parts(line), last = (list.findLast(lookup.asks) || (list.length === 1 ? line : '')).replace(lookup.LEAD, ''), chain = lookup.chained(line)
   if (lookup.story(line) || lookup.problem(line) || (list.length > 1 && list.some((s) => TASK.test(s))) || (line.length > 300 && !chain)) return false
   // "Name of the landmark based on the following details" and "I am searching for the name of a museum that ..." ask without a question mark.
   if (!lookup.asks(last) && lookup.clued(line)) return true
@@ -140,7 +140,7 @@ function factual(ask) {
   // "Compare USB4 vs Thunderbolt 4 minimum speed" is a question about facts, also without a word that asks.
   // It may go on with "and tell me which release is newer", which is no word about the person.
   const sided = lookup.specs(last)
-  const said = chain || sided || lookup.names(last).length || lookup.years(last).length ? (sided ? bare.replace(/\b(?:tell|give|show) me\b/gi, ' ') : bare).replace(SOFT, ' ') : bare
+  const said = chain || sided || lookup.names(last).length || lookup.years(last).length ? (sided ? bare.replace(/\b(?:tell|give|show) me\b/gi, ' ') : lookup.worked(line) ? bare.replace(lookup.ANYONE, ' ') : bare).replace(SOFT, ' ') : bare
   // A named function, paper or product can be checked even inside "how do I use …". The "2.1" of "HDMI 2.1" is no such name.
   if (NAMED.test(line) && line.length <= 300 && !(sided && !OPEN.test(said))) return /\b(?:how|what|who|when|where|which|why|findings|summary|explain|describe)\b/i.test(line)
   return (FACT.test(last) || (lookup.asks(last) && ASKED.test(last)) || sided || (TELL.test(last) && lookup.clued(line))) && !OPEN.test(said)
@@ -539,7 +539,8 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
       const earlier = before.filter((m) => m.role === 'user' && !/^\s*</.test(text(m))).map(text).at(-1) || ''
       // "And over 10 years?" goes on with the calculation before it.
       const follows = !solved.length && ask.length < 90 && /\d/.test(ask) && calc.needed(earlier)
-      if (calc.needed(rest) || follows) {
+      // Where the facts have to be found first, there is nothing to calculate yet. The "1000" of "round to the nearest 1000" looked like a number of the question.
+      if ((calc.needed(rest) || follows) && !(lookup.chained(ask) && factual(ask))) {
         const made = await calc.plan(engine, rest, follows ? earlier : '', signal).catch(() => { signal.throwIfAborted() })
         if (made?.rows)
           turn.truth = { worked: true, note: 'The app calculated this:\n' + made.rows.map((r) => `${r.name} = ${r.how} = ${r.value}`).join('\n') + '\nUse these results where they fit the question, rounded as usual, and never calculate in your head. Check that the steps mean what was asked. If something is missing or a step is wrong, ' + (tools.has('run_python') ? 'calculate it with run_python.' : 'say what is missing.') }
@@ -654,7 +655,7 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     if (turn.truth?.tool !== 'run_python') turn.truth = { ...(turn.truth || {}), note: [turn.truth?.note, REST].filter(Boolean).join('\n') }
   }
   if (turn.sure || turn.truth?.tool === 'research_web' || factual(ask)) {
-    turn.unknownName = await nameCheck(body.messages, start, ask, pieces)
+    turn.unknownName = await nameCheck(body.messages, start, lookup.core(ask), pieces)
     if (!turn.unknownName && !first)
       turn.unknownName = await typedName(body.messages, start, ask, pieces).catch(() => '')
   }
