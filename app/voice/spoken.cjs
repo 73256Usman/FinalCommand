@@ -164,14 +164,25 @@ const CARE = /\b(?:never|not|cannot|avoid|careful|caution|warning|danger\w*|risk
 // "If it was not you, call them" stands below a charge of a shop, and them is the bank. Whoever is to be called or paid has to be named so in the answer.
 const TOWARD = /\b([Cc]all|[Cc]ontact|[Pp]hone|[Pp]ay|[Ee]mail|[Aa]sk|[Tt]ell|[Nn]otify|[Ii]nform|[Ww]rite to|[Ss]end \w+ to)\s+(?:the\s+)?(\p{Lu}[\p{L}\p{N}]*)/gu
 const meant = (s, answer) => [...s.matchAll(TOWARD)].every(([, verb, who]) => new RegExp(`\\b${verb}[^.!?\\n]{0,40}\\b${who}\\b`, 'iu').test(answer))
+// "What files are there", "compare the offers": somebody asks for several things. A list or a table is never read out, so when at least two
+// lines of it were not told, they hear that it is there.
+const NOUN = '(?!(?:is|was|does|do|did|has|have|had|can|could|should|shall|will|would|must|may|of|the|my|this|its|in|on|at|to|for)\\b)\\p{L}'
+const MANY = new RegExp(`\\b(?:list|compare|overview|everything|every|all|each)\\b|\\b(?:what|which)\\s+(?:(?:are|were)\\b|(?:${NOUN}+\\s+){0,2}${NOUN}{2,}[^s\\W]s\\b(?!\\s+(?:is|was|has|does)\\b))`, 'iu')
+function shows(question, answer, said) {
+  const all = String(answer).replace(/```[\s\S]*?(?:```|$)/g, '').split('\n'), untold = (l) => l.filter((x) => heard(x, said) < 0.5).length > 1
+  if (!MANY.test(question) || /\bscreen\b/i.test(said)) return ''
+  return untold(all.filter((l) => /^\s*\|.*\p{L}/u.test(l)).slice(1)) ? 'table' : untold(all.filter((l) => /^\s*(?:[-*\u2022+]|\d{1,3}[.)])\s+\S/.test(l))) ? 'list' : ''
+}
 // The rest of an answer as it is told: read as it is when it is short, otherwise its important parts. An open question always comes last.
 // "Looked": a tool was used, so the answer is about the things of the person. What the model knows by itself needs no more than a warning.
 // Gives '' when nothing is missing.
 async function missing({ question, answer, said, looked = true, name, style, call = '', ask }) {
   const first = lead(answer), shown = plain(answer), whole = sentences(sayable(answer)), known = fold(said)
   const left = whole.filter((s) => !known.includes(fold(s)) && !idle(s))
-  if (!left.length) return ''
-  const last = /\?["'*_)\u201d]*$/.test(whole.at(-1)) && left.includes(whole.at(-1)) && !idle(whole.at(-1)) ? whole.at(-1) : ''
+  // Where nothing has to be added, a list that the person asked for is at least mentioned.
+  const kind = looked && shows(question, answer, said), hint = kind ? manner.line(kind, { style }) : ''
+  if (!left.length) return hint
+  const last = /\?["'*_)\u201d]*$/.test(whole.at(-1)) && left.includes(whole.at(-1)) && !idle(whole.at(-1)) ? whole.at(-1) : '', none = `${hint} ${last}`.trim()
   const tidy = (t) => (last && !t.includes('?') ? `${t} ${last}`.trim() : t)
   // Only prose is read as it is. A list below its own summary says the same again.
   const prose = !/^\s*(?:[-*\u2022+]|\d+[.)])\s|^\s*\||```|^\s*#|\d = \d/m.test(answer)
@@ -182,11 +193,11 @@ async function missing({ question, answer, said, looked = true, name, style, cal
   let more = ''
   try {
     const got = sayable(await ask([{ role: 'system', content: LATER(name, style, call) }, ...MISSED.flatMap(([q, s, a, m]) => [{ role: 'user', content: pair(q, s, a) }, { role: 'assistant', content: m }]), { role: 'user', content: pair(String(question).slice(0, 1200), said || first, text) }], 110)).replace(/^["\u201c]([\s\S]*)["\u201d]$/, '$1').replace(/\n/g, ' ')
-    if (/^\W*nothing\b/i.test(got)) return last
+    if (/^\W*nothing\b/i.test(got)) return none
     more = sentences(checked(got, question, answer, `${name} ${call}`).text).filter((s) => heard(s, said) < 0.7 && !idle(s) && meant(s, answer) && (looked || CARE.test(s))).join(' ')
     if (count(more) > 30) more = ''
   } catch (e) { if (e.name === 'AbortError') throw e; return tidy(manner.line('more', { style })) }
-  return tidy(more)
+  return more ? tidy(more) : none
 }
 // A voice reads letters, not signs: "31\u00b0F" and "9 GB" are written out before it gets them.
 const SIZES = { KB: 'kilobyte', MB: 'megabyte', GB: 'gigabyte', TB: 'terabyte', KiB: 'kibibyte', MiB: 'mebibyte', GiB: 'gibibyte', TiB: 'tebibyte' }, MONEY = { $: 'dollar', '\u20ac': 'euro', '\u00a3': 'pound' }

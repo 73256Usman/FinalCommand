@@ -719,7 +719,7 @@ class Voice {
       let text = before ? (flow.all ? '' : await this.lacking(s.question, answer, before, !!this.live.get(s.sid)?.used)) : await this.brief(s.question, answer)
       if (!mine()) return
       // The summary was over long before the whole answer was written. Out of the silence, a sentence needs a word ahead of it.
-      if (text && before && Date.now() - (this.till || Infinity) > PAUSE) text = `${this.line('also')} ${text}`
+      if (text && before && !/\bon your screen\b/.test(text) && Date.now() - (this.till || Infinity) > PAUSE) text = `${this.line('also')} ${text}`
       if (text) {
         this.diary.mark(before ? 'rest' : 'sentence')
         s.told = `${s.told} ${text}`.trim()
@@ -765,6 +765,9 @@ class Voice {
     this.last = { sid: last.sid, told: speech.sayable(answer) }
     this.limit(turn, text)
     this.diary.mark('sentence')
+    const voice = await this.using
+    if (turn !== this.turn) return
+    this.diary.set({ voice })
     await this.say(text, turn)
   }
   // No answer takes longer than it takes to say it. A sound device that hangs must not keep the ones behind it waiting.
