@@ -6,54 +6,238 @@
   let next = 1
   const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim()
   const cut = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s)
+  // Finds these words as whole ones: "1" is not in "12".
+  const letters = (s) => String(s || '').toLowerCase().replace(/[^\p{L}]+/gu, '')
+  const wordsOf = (s) => new RegExp('(?<![\\p{L}\\p{N}])' + s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\p{L}\\p{N}])', 'iu')
+  // What a part is and is called is worked out once for each look at the page. Nothing on it changes before the look is over.
+  let look = null
+  const once = () => { if (!look) { look = { kinds: new WeakMap(), names: new WeakMap(), ways: new WeakMap(), rows: new WeakMap() }; queueMicrotask(() => (look = null)) } return look }
+  const nth = (e) => { const p = e.parentNode, all = once().rows; if (!p) return 0; let m = all.get(p); if (!m) { all.set(p, (m = new Map())); let i = 0; for (const x of p.children) m.set(x, i++) } return m.get(e) ?? 0 }
+  // Words that stand apart on the screen stay apart in the text, also where the page has nothing between them.
+  const rect = (x) => { const r = document.createRange(); r.selectNodeContents(x); const b = r.getBoundingClientRect(); return b.width || x.nodeType !== 1 ? b : x.getBoundingClientRect() }
+  // Words that are only there to be read out loud, such as "Sale price" before "$15", have a box of their own without a size.
+  const aloud = (x) => x.nodeType === 1 && x.offsetWidth < 2 && /\S/.test(x.textContent) && /absolute|fixed/.test(getComputedStyle(x).position)
+  const sized = (n) => parseFloat(getComputedStyle(n.nodeType === 1 ? n : n.parentNode).fontSize) || 16
+  // What stands before a part. One without any size, such as an empty box or a hidden one, says nothing about that, but the place where a long address may be broken does.
+  const before = (e) => { let p = e.previousSibling; while (p && (p.nodeType === 8 || (p.nodeType === 1 && p.tagName !== 'WBR' && !aloud(p) && !(rect(p).width > 0)))) p = p.previousSibling; return p }
+  const apart = (e) => {
+    const loud = aloud(e), b = rect(e)
+    if (e.tagName === 'WBR' || !(loud || b.width > 0)) return false
+    const p = before(e)
+    if (!p || p.nodeType > 3 || p.tagName === 'WBR') return false
+    if (loud || aloud(p)) return !/^[).,;:!?%\]]/.test(e.textContent)
+    const a = rect(p)
+    // A sign between two numbers parts them.
+    if (p.nodeType === 1 && a.width > 2 && (SKIP.test(p.tagName) || !/\S/.test(p.textContent))) return true
+    if (!(a.width > 0)) return false
+    // A word that runs on in the next line is still one word. Only a box begins a line by itself.
+    if (b.top > a.bottom - 2 || a.top > b.bottom - 2) return [e, p].some((x) => x.nodeType === 1 && getComputedStyle(x).display !== 'inline')
+    // The colour behind a part of a word keeps the letters a little apart, and so do the boxes in which the digits of a clock stand. Both are less than a space.
+    const gap = Math.max(b.left - a.right, a.left - b.right)
+    return gap > 2 && gap > Math.min(sized(e), sized(p)) * ([e, p].every((x) => clean(x.textContent).length === 1) ? 0.3 : 0.2)
+  }
+  // The small digits right behind a number are no part of it: in "12⁹⁹ €" they are the cents, and otherwise a footnote or a power.
+  const MONEY = /[$€£¥₹]|\b(?:EUR|USD|GBP|CHF|kr|zł)\b/i
+  const small = (a, b) => {
+    if (!/\d$/.test(a.data) || !/^\d/.test(b.data)) return ''
+    const S = sized(a), s = sized(b), x = rect(a), y = rect(b), gap = y.left - x.right
+    if (!(s < S * 0.87) || Math.abs(gap) > 4 || y.top > x.bottom - 2) return ''
+    if (/^\s*[/⁄]/.test(b.parentNode.nextSibling?.textContent || '')) return ' '
+    // What only stands on the same line in smaller letters is no cent: "$20 10% off", "$4 12 oz".
+    const raised = x.bottom - y.bottom > (S - s) * 0.25 + S * 0.15, close = gap < 2
+    if ((raised || close) && !/[.,]\d{1,2}$/.test(a.data) && /^\d\d\s*(?:$|[$€£¥₹*/]|(?:EUR|USD|GBP|CHF|kr|zł)(?!\p{L}))/iu.test(b.data)) for (let p = up(b), i = 0; p && i < 4 && p.textContent.length < 60; p = up(p), i++) if (MONEY.test(p.textContent)) return '.'
+    return !close || /^[\d.,\s]*[%°\p{L}]/u.test(b.data) ? ' ' : raised ? '^' : ''
+  }
+  // The words of a part as the eye reads them. Those of two boxes side by side are two words, also where the page has nothing between them, and an old price is struck through.
+  const spelled = (e) => {
+    const s = e.innerText || '', bits = []
+    if (!e.firstElementChild || !/\S/.test(s)) return s
+    for (let w = document.createTreeWalker(e, 4), n = w.nextNode(); n && bits.length < 99; n = w.nextNode()) if (/\S/.test(n.data)) bits.push(n)
+    if (bits.length < 2) return s
+    // In small letters every sign has to keep its place, which the Turkish İ alone does not.
+    const low = (x) => x.replace(/İ/g, 'i').toLowerCase(), flat = low(s.replace(/[^\S\n]/g, ' ')), prices = /\d[\d.,]*(?![\d.,])\D+\d/.test(s)
+    const old = (n) => { for (let x = n.parentNode; x; x = x.parentNode) { if (getComputedStyle(x).textDecorationLine.includes('line-through')) return x; if (x === e) return null } return null }
+    const gap = (n) => { for (let x = n; x !== e; x = x.parentNode) if (before(x)) return apart(x); return false }
+    let out = '', done = 0, at = 0, last = null, was = null
+    for (const n of bits) {
+      let t = low(clean(n.data)), i = rect(n).width > 0 ? flat.indexOf(t, at) : -1
+      // Written in capitals, "Straße" stands there as "STRASSE".
+      if (i < 0 && rect(n).width > 0) i = flat.indexOf((t = low(clean(n.data).toUpperCase())), at)
+      if (i < 0) continue
+      const now = prices ? old(n) : null, sign = was && now !== was ? ' (crossed out) ' : last && i === at ? small(last, n) || (gap(n) ? ' ' : '') : ''
+      if (sign) { out += s.slice(done, at) + sign; done = at }
+      at = i + t.length
+      last = n
+      was = now
+    }
+    return out + s.slice(done, at) + (was ? ' (crossed out)' : '') + s.slice(at)
+  }
+  const bare = (s) => s.replace(/ \(crossed out\)/g, '')
+  // The boxes around a part, without and with their places.
+  const way = (e) => { if (!e || e === document.body) return ['', '']; const all = once().ways; let w = all.get(e); if (!w) { const [a, b] = way(up(e)); all.set(e, (w = [`${a}${e.tagName}/`, `${b}${e.tagName}${nth(e)}/`])) } return w }
+  // The first or the last words of a part, however long it is.
+  const edge = (s, back) => {
+    let t = ''
+    for (let w = document.createTreeWalker(s, 4), n = s.nodeType === 3 ? s : back ? w.lastChild() : w.nextNode(); n && t.length < 60; n = back ? w.previousNode() : w.nextNode()) t = clean(back ? n.data + ' ' + t : t + ' ' + n.data)
+    return back ? t.slice(-60) : t.slice(0, 60)
+  }
+  // Of several parts with the same name, the words in the row, the card or the line tell which one it is.
+  const beyond = (e, back) => {
+    for (let p = e, i = 0; p && p !== document.body && i < 6; p = up(p), i++)
+      for (let s = back ? p.previousSibling : p.nextSibling, j = 0; s && j < 12; s = back ? s.previousSibling : s.nextSibling, j++) {
+        // The word on another button says nothing about this one.
+        const t = s.nodeType === 3 || (s.nodeType === 1 && !SKIP.test(s.tagName) && kind(s) !== 'button' && !filled(s)) ? edge(s, back) : ''
+        if (/[\p{L}\p{N}]/u.test(t)) return { s, t }
+      }
+    return { t: '' }
+  }
+  const around = (e) => {
+    const own = alike().get(e)
+    if (own?.all.length === 1) return ''
+    let p = e
+    const { all, i } = own || {}, other = (q, x) => x && q.contains(x)
+    if (own) for (let q = up(p); q && q !== document.body && !other(q, all[i - 1]) && !other(q, all[i + 1]); q = up(p)) { p = q; if (q.textContent.length > 400) break }
+    const t = p === e ? '' : clean(p.textContent)
+    return t && t !== clean(e.textContent) ? t.slice(0, 300) : beyond(e, true).t + '|' + beyond(e).t
+  }
+  // Many pages draw a list anew with every change. What then stands in the same boxes with the same words is the same thing for a person, so it keeps its number, also when it moved up because something above it went away.
+  // Where several parts are the same in all that, only the place is left to tell them apart.
+  const places = new Map()
   const id = (e) => {
     let n = ids.get(e)
+    // A part that was taken out for a while may find its number given away.
+    if (n && byId.get(n)?.deref() !== e) n = 0
     if (!n) {
-      ids.set(e, (n = next++))
+      // With one more or one less of them, the same place is another one.
+      const k = kind(e), [loose, exact] = way(e), words = ` ${k} ${name(e)} ${around(e)}`, many = alike().get(e)?.all.length || 1, gone = (m) => m > 0 && !byId.get(m)?.deref()?.isConnected
+      const free = places.get(loose + words), held = places.get(exact + many + words)
+      n = gone(free) ? free : gone(held) ? held : next++
+      ids.set(e, n)
       byId.set(n, new WeakRef(e))
+      if (places.size > 30000) places.clear()
+      places.set(loose + words, free === undefined || free === n ? n : -1)
+      if (exact !== loose) places.set(exact + many + words, n)
     }
     return n
   }
   // What has its place in the page and only fades in on scrolling counts as well. Closed menus and layers lie outside of it.
   // The body can have no height at all, as on YouTube, because everything in it is placed freely. It never cuts anything off: its scroll bar belongs to the window.
-  const seen = (e) => {
+  const there = (e) => {
     const s = getComputedStyle(e)
     if (s.display === 'none' || s.visibility === 'hidden' || s.visibility === 'collapse') return false
     if (s.display === 'contents') return true
     const b = e.getBoundingClientRect()
     return b.width > 0 && b.height > 0 ? +s.opacity > 0.02 || !!e.matches('input,select,textarea') || !/absolute|fixed/.test(s.position) : s.overflow === 'visible' || e === document.body
   }
+  // On the way down through the page that is enough. Whoever takes a part out of the middle has to ask for the boxes around it as well.
+  const seen = (e) => there(e) && (e.checkVisibility() || getComputedStyle(e).display === 'contents')
   const ROLE = { A: 'link', BUTTON: 'button', SELECT: 'choice', TEXTAREA: 'field', SUMMARY: 'button' }
   const ACT = 'button link checkbox radio switch tab menuitem menuitemcheckbox menuitemradio option combobox textbox searchbox slider spinbutton treeitem'.split(' ')
   // What belongs to the person alone: passwords, cards and one-time codes.
+  // A code for a discount, a booking or a parcel is none of these.
+  const CODE = String.raw`(?<!(?:promo|coupon|voucher|gift|discount|invit\w+|booking|reservation|tracking|parcel|shipping|order|ticket|reference|referral|rsvp|event|class|course|meeting|game|room|product)[- ]?)code`, SENT = '(?:just )?(?:sent|texted|e?-?mailed)'
+  const PRIVATE = new RegExp([
+    String.raw`pass(?:word|code|phrase|wort)|kennwort|geheimzahl|mot de passe|contrase[nñ]a|wachtwoord|\bcvv\b|\bcvc\b|security (?:code|key)|sicherheitscode|(?:card|karten) ?num(?:ber|mer)|\biban\b|\bssn\b|social security|\botp\b|verification code|sms.?code|2fa|two.?factor|authenticat\w+ (?:code|app)|(?:recovery|seed|secret) (?:phrase|code)|\bpin\b`,
+    // Not "one time you helped somebody", "one time zone" and "a one-time gift".
+    String.raw`(?<![a-z])one.?time(?!\W{0,2}(?:you|i|we|they|he|she|when|or|zone|donation|gift|payment|purchase|offer|fee|event|visit|order|deal)(?![a-z]))`,
+    `${CODE} (?:that |which )?we (?:have )?${SENT}`,
+    `${CODE} (?:(?:was|has been|is) )?${SENT}`,
+    String.raw`${SENT} (?:you |to you )?(?:an?|the|your) (?:(?:new|\d+|four|six|eight|digit|security|verification|confirmation|log-?in|sign-?in|access|sms|text|numeric)[- ]){0,3}code(?![^.\n]{0,30}(?:%|\boff\b|discount|rabatt))`,
+    String.raw`${CODE} (?:from|in|on) (?:your|the|an?) (?:\w+[- ]){0,2}(?:app|sms|text|message|authenticator|phone|e-?mail)(?![a-z])`,
+  ].join('|'), 'i')
+  const PRIVATES = new RegExp(PRIVATE.source, 'gi')
+  // Words that ask for something without a word about what it is, such as "Enter here", "Your code" or "4 digits".
+  const VAGUE = /^(?:[^\p{L}]|(?<!\p{L})(?:please|enter|type|write|insert|fill|in|new|old|current|confirm|repeat|again|choose|create|set|my|your|the|an?|it|this|here|to|or|and|of|e\.?g|codes?|digits?|characters?|numbers?|value|answer|text|input|field|required|optional|x+|bitte|hier|ihr|ihren?|dein|deinen?|den|das|und|neues?|eingeben|eingabe|ziffern|zahl|entrez|saisissez|saisir|le|la|votre|ici|introduce|introduzca|ingresa|ingrese|el|tu|su|c[oó]digo|aqu[ií])(?!\p{L}))*$/iu
+  // Hints that plainly name something else, such as "Write a reply" or "First name". What stands over such a field does not make it private. "Your answer" names nothing: what is asked stands over it.
+  const OTHER = /^(?:\P{L}|(?<!\p{L})(?:please|enter|type|write|add|leave|send|give|choose|your|my|our|the|an?|new|short|optional|public|bitte|ihre?n?|deine?n?|eine?n?|neue[rns]?|votre|une?|su|tu)(?!\p{L}))*(?:message|reply|comments?|notes?|post|review|question|ask|anything|title|subject|(?:(?:first|last|full|middle|user|nick|sur|account|company|display|benutzer|vor|nach)[- ]?)?names?(?! on)|(?:user|customer|member|client|benutzer|kunden)[- ]?(?:id|no|nr|numbers?|nummer)|length|folder|file|group|team|project|company|topic|search\w*|find|filter|look|what|who|where|when|why|how|task|to-?do|item|e-?mails?|phone|mobile|telephone|address|street|city|town|zip|postal|postcode|country|state|date|day|month|year|birth\w*|age|amount|price|quantity|url|website|link|label|tags?|category|description|nachricht|kommentar|frage|länge|ordner|gruppe|titel|betreff|such\w+|aufgabe|adresse|stra(?:ß|ss)e|ort|stadt|plz|land|datum|betrag|commentaire|titre|nom|prénom|recherche\w*|ville|mensaje|comentario|título|nombre|buscar|dirección|ciudad)(?!\p{L})/iu
+  // "What is your PIN?" asks for it. "How often should a PIN be changed?" and "What does PIN stand for?" only talk about it, as the questions of a form do.
+  const TALKS = /^\P{L}*(?:(?:question|frage|pregunta|q)\P{L}+)?(?:(?:please|bitte) )?(?:how|why|which|who|tell|describe|explain|compare|define|discuss|name (?:the|an?|one|two|three)|should|would|could|warum|wieso|wie(?! (?:lautet|ist|hei(?:ß|ss)t))|welche\w*|nenne\w*|erklär\w*|beschreib\w*|vergleich\w*|pourquoi|comment|expliquez|décrivez|por qué|cómo|describ[ae]|explique)(?!\p{L})|(?<!\p{L})(?:stands? for|means?|difference|used for|kostet|bedeutet|unterschied)(?!\p{L})/iu
+  const YOURS = /(?<!\p{L})(?:the|your|my|das|die|den|dem|ihre?n?|deine?n?|le|la|votre|ton|ta|el|su|tu)(?!\p{L})/iu
+  const asks = (s) => (s || '').split(/(?<=[.?!？])\s+|\n/).filter((x) => VAGUE.test(x.replace(PRIVATES, ' ')) || !(TALKS.test(x) || (/[?？]\W*$/.test(x) && !YOURS.test(x)))).join(' ')
   const secret = (e) => {
     if (e.tagName !== 'INPUT' && e.tagName !== 'TEXTAREA') return false
-    let all = [e.name, e.id, e.placeholder, e.getAttribute('aria-label'), e.labels?.[0]?.innerText].join(' ')
+    const own = [e.name, e.id, e.placeholder, asks(e.getAttribute('aria-label')), asks(e.labels?.[0]?.innerText)].join(' ')
+    // Over a field for the mail address often stands "Forgot your password?". That does not make the address a password.
+    // Neither does a message about a password over the field for the answer. So a field that says what it takes only becomes private by words that are nothing but the name for something private.
+    // A hint such as "At least 8 characters" or "As printed on the card" names nothing, so the words over the field count.
+    const says = given(e), over = /^(?:email|search)$/.test(e.type) || /e-?mail/i.test(own) ? '' : above(e, true)
+    let all = own + ' ' + asks(says) + (over && ((e.tagName === 'INPUT' && !OTHER.test(says)) || VAGUE.test(over.replace(PRIVATES, ' '))) ? ' ' + (/(?<!\p{L})(?:answer|antwort|réponse|respuesta|risposta)/iu.test(says) ? asks(over) : over) : '')
     // Beside a city, "PIN code" is the postal code, as in India.
     if (/\bpin.?code\b/i.test(all) && !/card|bank|atm/i.test(all) && [...(e.form?.elements || [])].some((x) => x !== e && /(?<![a-z])(?:city|town|street|district)(?![a-z])/i.test([x.name, x.id, x.placeholder, x.labels?.[0]?.innerText].join(' ')))) all = all.replace(/\bpin.?code\b/gi, '')
     return (
       e.type === 'password' ||
-      /\b(?:cc-|one-time-code|(?:current|new)-password)/i.test(e.autocomplete || '') ||
-      /pass(?:word|code|phrase|wort)|\bcvv\b|\bcvc\b|security code|card ?number|\biban\b|\bssn\b|social security|\botp\b|(?<![a-z])one.?time|verification code|2fa|two.?factor|authenticat\w+ code|\bpin\b/i.test(all)
+      /\b(?:cc-|one-time-code)/i.test(e.autocomplete || '') ||
+      // Lists and search fields say "new-password" only to keep the browser from filling them in, as those of Ant Design do.
+      (/\b(?:current|new)-password/i.test(e.autocomplete || '') && !/^(?:search|number|date|tel|email|url)$/.test(e.type) && !e.matches('[role=combobox],[role=searchbox],[list]') && VAGUE.test(says)) ||
+      PRIVATE.test(all)
     )
   }
+  const up = (e) => e.parentElement || e.getRootNode()?.host || null
+  // What is drawn inside of a part: also what stands in a root of its own, or was handed into one.
+  const holds = (e, x) => { for (let p = x; p; p = up(p)) if (p === e) return true; return false }
+  const drawnIn = (e) => (e.shadowRoot ? e.shadowRoot.childNodes : e.tagName === 'SLOT' && e.assignedNodes().length ? e.assignedNodes({ flatten: true }) : e.childNodes)
+  const tall = (e) => e.getBoundingClientRect().height
   // Many pages hang a click on a plain box, and only the hand over it tells. A box that holds other parts stays what it is, and so does a table, except for a day or a sign in it.
-  const hand = (e) => {
-    if (/^(?:LABEL|TR|UL|OL|DL|TABLE|TBODY|FORM|SECTION|MAIN|BODY|HTML)$/.test(e.tagName) || !e.parentElement || getComputedStyle(e).cursor !== 'pointer' || getComputedStyle(e.parentElement).cursor === 'pointer') return false
-    return (e.tagName !== 'TD' || clean(e.innerText).length < 3) && !e.querySelector('a,button,input,select,textarea,label,[role],[onclick],[tabindex]')
+  const pointer = (e) => !!up(e) && getComputedStyle(e).cursor === 'pointer' && getComputedStyle(up(e)).cursor !== 'pointer'
+  const WIDE = /^(?:LABEL|TR|UL|OL|DL|TABLE|TBODY|FORM|SECTION|MAIN|BODY|HTML)$/
+  const PARTS = 'a,button,input,select,textarea,label,[role],[onclick],[tabindex]'
+  const hand = (e) => !WIDE.test(e.tagName) && pointer(e) && (e.tagName !== 'TD' || clean(e.innerText).length < 3) && !e.querySelector(PARTS)
+  // A box with something waiting for a click, but without any sign of it. Only the page's own scripts can tell which ones these are, see ACTS in browser.cjs.
+  const acts = new WeakSet()
+  const waits = (e) => acts.has(e) && !/^(?:LABEL|UL|OL|DL|TABLE|TBODY|FORM|MAIN|BODY|HTML)$/.test(e.tagName) && !e.querySelector(PARTS) && !e.closest('a[href],button,[role=button],[role=link],[role=option],[role=tab],[role=menuitem]') && clean(e.innerText).length < 400 && tall(e) < innerHeight * 0.7
+  // Everything of a kind, also in the parts that a page keeps in boxes with a root of their own.
+  const framed = (e) => { try { return /^I?FRAME$/.test(e?.tagName) ? e.contentDocument : null } catch { return null } }
+  const every = (what, from = document) => { const all = [...from.querySelectorAll(what)]; for (const e of from.querySelectorAll('*')) { const more = e.shadowRoot || (framed(e)?.body && seen(e) && framed(e)); if (more) all.push(...every(what, more)) } return all }
+  // The part that takes the keys, wherever it is.
+  const used = () => { let e = document.activeElement; for (let x; (x = e?.shadowRoot?.activeElement || framed(e)?.activeElement); ) e = x; return e }
+  const within = (e) => [...e.querySelectorAll(PARTS)].filter((x) => x.tagName !== 'LABEL' && kind(x))
+  // A card is pressed as a whole, although a heart or a box to tick stands in it. When its title is a link, that link is enough.
+  const card = (e) => {
+    if (WIDE.test(e.tagName) || !(pointer(e) || acts.has(e)) || tall(e) > innerHeight * 0.8) return false
+    const all = within(e), said = all.map((x) => clean(x.innerText || x.getAttribute('aria-label') || x.title)).filter(Boolean)
+    // One that holds the same button several times is a whole list, whose clicks are caught in one place.
+    if (new Set(said).size < said.length) return false
+    // Around a field such a box is only its frame.
+    return all.length > 0 && all.length < 7 && !all.some((x) => (x.tagName === 'A' && /\p{L}{3}/u.test(x.innerText)) || typing(x) || x.tagName === 'SELECT') && /\p{L}{2}/u.test(all.reduce((t, x) => t.replace(clean(x.innerText) || '\u0000', ' '), clean(e.innerText)))
   }
-  const kind = (e) => {
+  // What a person types into. The search fields of Google and many others call themselves "combobox", because they suggest words.
+  const typing = (e) => e.isContentEditable || e.tagName === 'TEXTAREA' || (e.tagName === 'INPUT' && !e.readOnly && !/^(?:button|submit|reset|image|checkbox|radio|file|hidden|range|color)$/.test(e.type))
+  const inner = (e) => [...e.querySelectorAll('input,textarea,[contenteditable]')].find((x) => typing(x) && seen(x))
+  // A list that the page draws itself. Around a field such a box is only its frame: what is in it, and the words that it suggests, count for themselves.
+  const drawn = (e) => !typing(e) && (e.getAttribute('role') === 'combobox' || (e.getAttribute('aria-haspopup') === 'listbox' && !/^(?:LI|UL)$/.test(e.tagName)))
+  // An area that only takes clicks, with no word, sign or picture in it, tells nobody anything.
+  const blank = (e) => {
+    if (name(e) || e.querySelector('svg,img,canvas,video,picture')) return false
+    // A sheet of colour over the whole window is only the shade behind another one.
+    const b = e.getBoundingClientRect(), shade = b.width > innerWidth * 0.9 && b.height > innerHeight * 0.9, draws = (x) => { const s = getComputedStyle(e, x); return (s.backgroundImage !== 'none' || (s.maskImage || 'none') !== 'none' || (!shade && !/^rgba\(.*, 0\)$|^transparent$/.test(s.backgroundColor))) && (!x || !/^(?:none|normal)$/.test(s.content)) || (!!x && /[^"'\s]/.test(s.content.replace(/^(?:none|normal)$/, ''))) }
+    return b.width < 1 || b.height < 1 || ![undefined, '::before', '::after'].some(draws)
+  }
+  // Of several boxes around the same words, each with something waiting for a click, the innermost is enough: a click on it reaches the others as well. And a small window that catches the clicks inside of it is no button for that.
+  const shell = (e) => {
+    const t = clean(e.innerText), all = t ? [...e.querySelectorAll('*')].filter((x) => acts.has(x) || pointer(x)) : [], s = all.length && getComputedStyle(e)
+    return all.some((x) => clean(x.innerText) === t) || (!!s && /absolute|fixed/.test(s.position) && +s.zIndex > 0 && s.cursor !== 'pointer')
+  }
+  // What only holds other parts together. A window that catches the clicks inside of it is no button for that.
+  const HOLDS = /^(?:dialog|alertdialog|document|application|radiogroup|group|menu|menubar|listbox|tablist|tabpanel|toolbar|grid|treegrid|table|rowgroup|list|region|main|navigation|banner|contentinfo|complementary|form|search|tree|feed)$/
+  const kind = (e) => { const { kinds } = once(); let k = kinds.get(e); if (k === undefined) kinds.set(e, (k = sort(e))); return k }
+  const sort = (e) => {
     const r = e.getAttribute('role')
-    if (ACT.includes(r)) return r === 'textbox' || r === 'searchbox' ? 'field' : r === 'combobox' && e.tagName !== 'INPUT' ? 'choice' : r
+    if (drawn(e)) return e.tagName === 'SELECT' || !inner(e) ? 'choice' : ''
+    if (r === 'textbox' || r === 'searchbox' || r === 'combobox') return typing(e) || !inner(e) ? 'field' : ''
+    if (r === 'spinbutton' && typing(e)) return 'field'
+    if (ACT.includes(r)) return r
+    if (HOLDS.test(r) && !/^(?:A|BUTTON|INPUT|SELECT|TEXTAREA|SUMMARY)$/.test(e.tagName)) return e.isContentEditable && !e.parentElement?.isContentEditable ? 'field' : ''
     if (e.tagName === 'INPUT') {
       const t = e.type
       return t === 'hidden' ? '' : ['checkbox', 'radio', 'file'].includes(t) ? t : ['button', 'submit', 'reset', 'image'].includes(t) ? 'button' : 'field'
     }
-    if (ROLE[e.tagName] && !(e.tagName === 'A' && !e.hasAttribute('href') && !e.onclick)) return ROLE[e.tagName]
+    if (ROLE[e.tagName] && !(e.tagName === 'A' && !e.hasAttribute('href') && !e.onclick && !acts.has(e))) return ROLE[e.tagName]
     if (e.isContentEditable && !e.parentElement?.isContentEditable) return 'field'
-    if (e.hasAttribute('onclick') || (e.tabIndex >= 0 && e.hasAttribute('tabindex') && getComputedStyle(e).cursor === 'pointer')) return 'button'
-    return hand(e) ? 'button' : ''
+    // A box around half of the page is no button, whatever hangs on it.
+    if (e.hasAttribute('onclick') || (e.tabIndex >= 0 && e.hasAttribute('tabindex') && getComputedStyle(e).cursor === 'pointer')) { const n = e.querySelector(PARTS) ? within(e).length : 0; return n > 6 || (n ? tall(e) > innerHeight * 0.8 : tall(e) > innerHeight * 0.9 && blank(e)) ? '' : 'button' }
+    return (hand(e) || waits(e) || card(e)) && !blank(e) && !shell(e) ? 'button' : ''
   }
+  const chosen = (e) => [...e.selectedOptions].map((o) => clean(o.text)).join(', ')
   // The text of a label without the choices of a list that stands inside it.
   const label = (l) => {
     if (!l.querySelector('select,textarea')) return l.innerText
@@ -62,98 +246,651 @@
     return c.textContent
   }
   const option = (o) => clean(o.text) + (o.disabled || o.closest('optgroup')?.disabled ? ' (greyed out)' : '')
-  const name = (e) => {
+  // A bare sign has no words. What its drawing, its file or its class is called mostly says it. That is a guess, so it stands in brackets.
+  const turned = (to) => `(?:(?:long|circle|square|small)-)*(?:chevrons?|arrows?|angles?|carets?|keyboard-arrow|navigate)-?(?:(?:double|circle|alt|small|long|big)-)*(?:${to})(?:-(?:long|short|big))?`
+  const SIGNS = Object.entries({
+    'zoom in': '(?:search|magnif\\w*(?:-glass)?|zoom)-(?:plus|in)', 'zoom out': '(?:search|magnif\\w*(?:-glass)?|zoom)-(?:minus|out)',
+    'log out': 'log-?out|sign-?out|(?:arrow-)?right-from-bracket|box-arrow-(?:right|left)', 'log in': 'log-?in|sign-?in|(?:arrow-)?right-to-bracket|box-arrow-in-(?:right|left)',
+    'open outside': 'external-?link|arrow-up-right(?:-from-square)?|box-arrow-up-right|open-in-new|launch', 'add to cart': 'add-to-(?:cart|basket|bag)',
+    search: 'search|magnif\\w*(?:-glass)?|loupe', close: 'close|dismiss|x|x-?mark|cross|times|clear', menu: 'hamburger|burger|menu|nav|navbar|(?:nav|navbar|menu)-?toggle\\w*|toggle-?(?:nav|menu)|bars',
+    next: `next|${turned('right|forward|next')}|right-?(?:arrow|chevron)|arrow-?r`, back: `prev|previous|${turned('left|back|prev|previous')}|left-?(?:arrow|chevron)|arrow-?l|go-?back`,
+    cart: 'cart|basket|shopping-?(?:bag|cart|basket)|minicart', settings: 'settings|gear|cog|preferences', account: 'account|profile|avatar|user|person', 'delete': 'trash|trash-?can|delete|delete-bin|recycle-?bin|remove|bin',
+    edit: 'pencil|edit|pen', like: 'heart|favou?rites?|wishlist|like|thumbs?-?up|up-?vote', dislike: 'dislike|thumbs?-?down|down-?vote', share: 'share|share-?nodes', pause: 'pause', play: 'play|play-?arrow', 'sound': 'volume|volume-\\w+|mute|unmute|speaker', 'full screen': 'full-?screen|maximi[sz]e',
+    download: 'download', upload: 'upload', filter: 'filters?|funnel|sliders', sort: 'sort|sort-\\w+', send: 'send|paper-?plane|paper-airplane', add: 'plus|add', less: 'minus', hide: 'eye-(?:slash|off|closed)',
+    open: `${turned('down')}|down-?(?:arrow|chevron)|arrow-?d|expand|expand-more|unfold-more|chevrons-up-down|drop-?down(?:-(?:toggle|arrow))?`, up: `${turned('up')}|up-?(?:arrow|chevron)|collapse|expand-less`,
+    more: 'ellipsis(?:-\\w+)?|kebab(?:-menu)?|(?:three-?)?dots(?:-\\w+)?|more|more-?(?:vert|horiz)\\w*|overflow-?menu', copy: 'copy|clipboard', help: 'help|question|question-?mark', information: 'info|information', notifications: 'bell|notifications?', language: 'globe|language|lang', calendar: 'calendar|calendar-?(?:days|month|event|date)|date-?picker',
+    microphone: 'mic|microphone', camera: 'camera', 'attach a file': 'paper-?clip|attach|attachment', star: 'star', show: 'eye', 'load again': 'refresh|reload|arrows?-?rotate|rotate|sync', home: 'home|house', print: 'print|printer', bookmark: 'bookmark', 'show on the map': 'map|map-?(?:pin|marker)|location|location-?(?:pin|dot)', mail: 'envelope|mail', comments: 'comments?|chat|message|speech-?bubble',
+  }).map(([word, all]) => [word, new RegExp(`^((?:[a-z\\d]+-)*?)(${all})$`)])
+  // The names of the great sets of signs stand before the name of the sign, and what it looks like behind it.
+  const SETS = /^(?:(?:fa|fas|far|fal|fab|bi|mdi|ri|ti|ph|la|las|bx|bxs|fi|ion|pi|ic|tabler|lucide|feather|octicon|glyphicons?|dashicons|heroicon|codicon|svg|icons?|ico)-)+/
+  const FRONT = /^(?:(?:btn|button|img|sprite|js|css|c|u|o|m|a|i|mui|ant|chakra)-)+/
+  const LOOKS = /(?:-(?:icons?|svg|img|btn|button|toggler?|trigger|link|cta|submit|action|control|handle|solid|outlined?|line|fill(?:ed)?|alt|o|circle|square|light|regular|bold|thin|duotone|small|large|sharp|rounded?|root|inner|sm|md|lg|xs|xl|v|h|\d+))+$/
+  const DULL = /^(?:only|primary|secondary|default|small|large|medium|lg|sm|md|xs|xl|round|rounded|outlined?|ghost|text|block|inline|left|right|center|wrapper|inner|outer|root|base|main|content|label|container|group|item|active|disabled|hover|focus|visible|hidden|light|dark|white|black|blue|red|green|gr[ea]y|transparent|fill|filled|contained|flat|raised|shadow|icons?|symbols|button|btn|svg|img|image|widget|component|module|element|control|action|custom|the|fa|bi|w|solid|regular|brands|sharp|thin|duotone|fw|spin|pulse|border|inverse|stack|rotate|flip|material|set|sprite|logo|header|footer|nav)$/
+  // One word alone can be meant in many ways, as in "user-plus" or "cart-x". Behind other words it is no sign for the whole.
+  const TINY = /^(?:x|plus|minus|add|times|cross|clear|star|eye|map|info|mail|user|person|bars|pen|bin|house|message|chat|remove|more|like|nav|rotate|filters?)$/
+  // "trash2" is the second drawing of the same thing, and "delete-1a2b3c" has a number behind it that a program made.
+  const tokens = (s) => String(s || '').replace(/([a-z\d])([A-Z])/g, '$1-$2').toLowerCase().replace(/__+/g, ' ').replace(/_/g, '-').split(/[\s.]+/).filter((t) => t && !/[^a-z\d-]/.test(t) && !/^(?:no|non|not|has|is|with|without|hide|hidden|d)-/.test(t)).map((t) => t.replace(/([a-z]{3})\d{1,2}(?=-|$)/g, '$1').replace(/-(?=[a-z]*\d)(?=\d*[a-z])[a-z\d]{5,}$/, '').replace(/-{2,}/g, '-').replace(/^-+|-+$/g, ''))
+  const signOf = (t) => {
+    const set = SETS.test(t), rest = t.replace(FRONT, '').replace(SETS, '').replace(FRONT, ''), bare = SIGNS.some(([, is]) => { const m = is.exec(rest); return m && !m[1] }) ? rest : rest.replace(LOOKS, '')
+    const to = /(?:^|-)(prev|previous|next)-(month|year|week|day|slide|page|step|image|photo|item)s?$/.exec(rest)
+    if (to) return `${to[1] === 'next' ? 'next' : 'previous'} ${to[2]}`
+    for (const [word, is] of SIGNS) { const m = is.exec(bare); if (m && (!m[1] || (!set && !TINY.test(m[2])))) return word }
+    return ''
+  }
+  // Otherwise the name that its makers gave it is better than nothing, such as "user minus" or "close modal".
+  const rawOf = (t, any) => {
+    if (/\d{3}/.test(t) || !(any || SETS.test(t) || /-(?:icon|btn|button|toggler?)$/.test(t) || /^(?:close|delete|remove|edit|play|pause|next|prev|previous|add|share|copy|download|search|send|submit|toggle|expand|collapse)-[a-z]{3}/.test(t.replace(FRONT, '')))) return ''
+    const w = t.replace(FRONT, '').replace(SETS, '').replace(/(?:-(?:icon|svg|btn|button|root|\d{1,2}))+$/, '').split('-')
+    while (w.length && DULL.test(w.at(-1))) w.pop()
+    while (w.length && DULL.test(w[0])) w.shift()
+    return w.length && w.length < 5 && w.every((x) => /^[a-z]+$/.test(x)) && w.some((x) => x.length > 2) ? w.join(' ') : ''
+  }
+  const guess = (s, any) => { const all = tokens(s); return all.map(signOf).find(Boolean) || all.map((t) => rawOf(t, any)).find(Boolean) || '' }
+  const told = (x, ...k) => k.map((a) => x.getAttribute(a) || '').join(' ')
+  const hint = (e) => {
+    const all = [...e.querySelectorAll('svg,use,i,span,img,div')].slice(0, 12)
+    for (const x of all) { const t = clean(x.getAttribute('aria-label') || x.getAttribute('title') || x.getAttribute('alt')); if (t) return t }
+    const file = (x) => /([^/#?]+?)(?:@\dx)?(?:\.\w{2,4})?(?:[?].*)?$/.exec(x.getAttribute('href') || x.getAttribute('xlink:href') || x.getAttribute('src') || '')?.[1] || ''
+    const drawing = all.filter((x) => /^(?:svg|use|i|img)$/i.test(x.tagName) || /icon|glyph|fa-/i.test(x.getAttribute('class'))), KEYS = ['data-testid', 'data-test', 'data-qa', 'data-action', 'data-icon', 'name', 'id']
+    const from = [...drawing.map((x) => [told(x, 'data-icon', 'data-testid', 'data-name', 'class', 'id') + ' ' + (/^data:/.test(x.getAttribute('src')) ? '' : file(x))]), [told(e, ...KEYS), true], [told(e, 'class')]]
+    const g = from.map(([s]) => tokens(s).map(signOf).find(Boolean)).find(Boolean) || from.map(([s, any]) => guess(s, any)).find(Boolean)
+    return g ? `(${g})` : ''
+  }
+  // What a field without any words is for.
+  const meant = (e) => { const g = guess(told(e, 'data-testid', 'id')) || guess(told(e, 'class')); return /^(?:search|mail|account|calendar|comments)$/.test(g) ? `(${g})` : '' }
+  // Without any word, the address of a link still says where it leads.
+  const leads = (e) => {
+    let u
+    try { u = new URL(e.href) } catch { return '' }
+    if (!/^https?:/.test(u.protocol)) return ''
+    let way = u.pathname
+    try { way = decodeURI(way) } catch {}
+    const last = way.split('/').filter((x) => /\p{L}{3}/u.test(x)).at(-1) || ''
+    const words = clean(last.replace(/\.\w{2,5}$/, '').replace(/[-_+]+/g, ' '))
+    return u.host !== location.host ? cut(u.host.replace(/^www\./, '') + (words ? ': ' + words : ''), 60) : cut(words, 60) || (u.pathname === '/' && !u.search ? 'home' : '')
+  }
+  const less = (t, all) => clean([...all].reduce((s, b) => s.replace(clean(b.innerText) || '\u0000', ' '), t))
+  // The words that stand right over a field or before it, when nothing on the page ties them to it. A heading speaks for all that follows it, and a sentence tells something of its own unless it asks for what goes into the field.
+  // What a button says there is about the button, and a list has its own things to say.
+  const ASKS = /\b(?:enter|type|provide|give|fill|insert|confirm|choose|repeat|set|create|write|what|which|who|where|when|how)\b/i
+  const above = (e, headings) => {
+    const f = e.getBoundingClientRect()
+    for (let p = e, i = 0; p && p !== document.body && i < 5; p = up(p), i++)
+      for (let s = p.previousSibling; s; s = s.previousSibling) {
+        if (s.nodeType === 1 && (SKIP.test(s.tagName) || !seen(s))) continue
+        if (s.nodeType === 1 && (s.matches('input,select,textarea') || s.querySelector('input,select,textarea,[contenteditable=true]'))) return ''
+        let t = clean(s.nodeType === 3 ? s.data : s.nodeType === 1 ? s.innerText : '')
+        if (s.nodeType === 1 && t) {
+          if (t.length > 400 || s.matches('ul,ol,dl,table')) return ''
+          const use = [s, ...s.querySelectorAll('*')].filter((x) => /^(?:button|tab|menuitem|link)$/.test(kind(x)))
+          t = less(t, use.filter((x) => kind(x) !== 'link'))
+          if (!less(t, use)) continue
+        }
+        if (!/\p{L}/u.test(t)) continue
+        if ((!headings && s.nodeType === 1 && (/^H[1-6]$/.test(s.tagName) || s.querySelector('h1,h2,h3,h4,h5,h6'))) || (/[.!?]$/.test(t) && t.split(' ').length > 2 && !ASKS.test(t)) || /\b(?:forgot\w*|lost|vergessen|oublié|olvidad[oa]|dimenticat[oa])\b/i.test(t)) return ''
+        const r = document.createRange()
+        r.selectNodeContents(s)
+        const b = r.getBoundingClientRect()
+        return t.length < 120 && f.top - b.bottom < 60 && f.left - b.right < 250 ? t.replace(/\s*[:*]+$/, '') : ''
+      }
+    return ''
+  }
+  // The words right beside a box to tick or a round button, which nothing on the page ties to it either.
+  const beside = (e, back) => {
+    let t = ''
+    for (let s = back ? e.previousSibling : e.nextSibling; s && t.length < 120; s = back ? s.previousSibling : s.nextSibling) {
+      if (s.nodeType === 1 && (BLOCK.test(s.tagName) || s.matches('input,select,textarea,button') || (s.control && s.control !== e) || s.querySelector('input,select,textarea,button'))) break
+      const w = s.nodeType === 3 ? s.data : s.nodeType === 1 && !SKIP.test(s.tagName) && seen(s) ? ` ${s.innerText} ` : ''
+      t = back ? w + t : t + w
+    }
+    return clean(t)
+  }
+  // Mostly they stand behind it. In "Male ( ) Female ( )" they stand before it: there are some before the first one, and none behind the last one.
+  const ticked = (e) => {
+    const row = [...e.parentNode.children].filter((x) => /^(?:checkbox|radio)$/.test(x.type))
+    return (beside(row.at(-1)) && beside(e)) || beside(e, true).replace(/\s*:$/, '')
+  }
+  const filled = (e) => /^(?:INPUT|SELECT|TEXTAREA)$/.test(e.tagName) || e.isContentEditable
+  // Which field heard the keys last, and which one was emptied by the page right after that. The page may have put another field in its place meanwhile, so the number tells.
+  // swift: the one that the page took out or drew anew in the very moment in which it heard the words. That was its answer to them.
+  let heard = 0, taken = 0, swift = 0, stood = new WeakSet()
+  addEventListener('input', (ev) => {
+    const e = ev.composedPath()[0], n = ids.get(e) || 0, holds = () => clean(e.isContentEditable ? e.innerText : e.value), at = performance.now()
+    if (!holds()) return
+    heard = n
+    setTimeout(() => { if (!holds()) taken = n })
+    const o = new MutationObserver(() => { const late = performance.now() - at > 100; if (!e.isConnected && !late) swift = n; if (!e.isConnected || late) o.disconnect() })
+    for (const r of new Set([document, e.getRootNode()])) o.observe(r, { subtree: true, childList: true })
+    setTimeout(() => o.disconnect(), 200)
+  }, true)
+  // What the page itself calls a part.
+  // The entries of a branch or of a menu often stand inside of the entry that opens them. They are no part of its name.
+  const nested = (e) => (/^(?:treeitem|menuitem)/.test(e.getAttribute('role') || '') && e.firstElementChild ? [...e.querySelectorAll('[role=group],[role=menu],[role=tree]')] : [])
+  const given = (e) => {
     const by = e.getAttribute('aria-labelledby')
-    const said = by ? by.split(/\s+/).map((k) => e.getRootNode().getElementById?.(k)?.innerText || '').join(' ') : ''
-    const own = /^(?:INPUT|SELECT|TEXTAREA)$/.test(e.tagName) || e.isContentEditable
-      ? [...(e.labels || [])].map(label).join(' ') || e.placeholder || (/^(?:submit|button|reset)$/.test(e.type) ? e.value : '') || e.name
-      : e.innerText || e.querySelector('img[alt]')?.alt || e.querySelector('svg title')?.textContent
+    const said = by ? by.split(/\s+/).filter((k) => k !== e.id || !drawn(e)).map((k) => e.getRootNode().getElementById?.(k)?.innerText || '').join(' ') : ''
+    const own = (filled(e)
+      ? [[...new Set([...(e.labels || [])].map(label))].join(' '), e.placeholder, e.getAttribute('data-placeholder'), /^(?:submit|button|reset)$/.test(e.type) ? e.value : '']
+      : [nested(e).length ? less(clean(e.innerText), nested(e)) : spelled(e), e.querySelector('img[alt]:not([alt=""])')?.alt, e.querySelector(e.tagName === 'svg' ? 'title' : 'svg title')?.textContent]).map(clean).find(Boolean) || ''
+    // Around a bare sign or the number of a day, a part inside of the button often says more, such as "March 4, 2027".
+    const part = own && own.length < 4 && !/\p{L}/u.test(own) && !filled(e) && [...e.querySelectorAll('[aria-label],[title]')].find((x) => clean(x.innerText) === own), more = part ? clean(part.getAttribute('aria-label') || part.title) : ''
     // A star or a cross alone says nothing. The note that a person sees over it does.
-    const sign = clean(own), told = e.getAttribute('aria-label') || said
-    return cut(clean(told || (e.title && !/[\p{L}\p{N}]/u.test(sign) ? e.title : own) || e.title || e.alt), 110)
+    return [e.getAttribute('aria-label') || said, more.includes(own.replace(/\P{N}/gu, '')) ? more : '', /[\p{L}\p{N}]/u.test(own) ? '' : e.title, own, e.title, e.alt].map(clean).find(Boolean) || ''
+  }
+  // What it is probably called when the page does not say so.
+  const guessed = (e) => {
+    if (!filled(e) || /^(?:submit|button|reset|image)$/.test(e.type)) return hint(e) || (filled(e) ? e.name : '')
+    if (/^(?:checkbox|radio)$/.test(e.type)) return ticked(e) || [e.name, e.value].filter((x) => x && x !== 'on').join(': ')
+    return above(e) || e.name || meant(e)
+  }
+  const name = (e) => { const { names } = once(); let s = names.get(e); if (s === undefined) names.set(e, (s = cut(clean(given(e) || guessed(e)), 110))); return s }
+  // The name of a month in some words, with its year.
+  const MONTH = new RegExp(`(?<!\\p{L})(jan(?:uary?|uari|vier|v|eiro)?|feb(?:ruary?|ruari|rero|braio)?|f[eé]v(?:rier|r|ereiro)?|m[aä]r(?:ch|z|s|zo|ço)?|maart|mrz|mrt|apr(?:ile?)?|abr(?:il)?|avr(?:il)?|ma[iy]o?|mei|mag(?:gio)?|june?|juni|junio|junho|juin|july?|juli|julio|julho|juil(?:let)?|giu(?:gno)?|lug(?:lio)?|aug(?:ust|ustus)?|ago(?=\\.)|agosto|ao[uû]t|sep(?:t|tember|tembre|tiembre)?|sett?embre|setiembre|setembro|o[ck]t(?:ober|obre)?|ott(?:obre)?|outubro|nov(?:ember|embre|iembre|embro)?|d[eé][cz](?:ember|embre|embro)?|dic(?:iembre|embre)?|ene(?:ro)?|gen(?:naio)?)(?!\\p{L})\\.?`, 'iu')
+  const YEAR = /(?<!\d)20\d\d(?!\d)/, OF_MONTH = /(?<![\d:.$€£])(0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th|\.)?(?![\d:])/
+  // In "you may choose 5" stands no month.
+  const month = (s) => { const m = MONTH.exec(s); return m && m[0] !== 'may' ? [m[0], YEAR.exec(s)?.[0]].filter(Boolean).join(' ') : '' }
+  const DAY = /^(?:0?[1-9]|[12]\d|3[01])$/, MONTHS = new RegExp(`(?:${MONTH.source})(?:[\\s,]+20\\d\\d(?!\\d))?`, 'giu')
+  // Whose month the days in a part of the page are, where they only carry a number. The last days of the month before and the first ones of the next month often stand there as well, and two months can lie side by side.
+  const calendar = (p) => {
+    const all = (once().months ||= new Map())
+    if (all.has(p)) return all.get(p)
+    // One group for the names that stand together and the days that follow them. What stands on a button there is mostly another month, the one to which it leads.
+    const of = new Map(), groups = []
+    let names = [], on = [], since = '', count = 0
+    const says = (t, to) => {
+      const s = clean(t), found = /\d/.test(s.replace(YEAR, '')) || s.length > 60 ? [] : [...s.matchAll(MONTHS)].map((x) => month(x[0])).filter(Boolean)
+      // The year often stands in a part of its own.
+      if (!found.length && /^20\d\d$/.test(s) && to.length) to[to.length - 1] = YEAR.test(to.at(-1)) ? to.at(-1) : to.at(-1) + ' ' + s
+      if (found.length) { to.push(...found); since = '' }
+      // After that many other words, the name belongs to something else.
+      else if ((since += s).length > 150) names = on = []
+    }
+    const day = (e, d) => {
+      if (!groups.length || names.length) groups.push({ names: names.length ? names : on, plain: names.length > 0, days: [] })
+      groups.at(-1).days.push({ e, d })
+      names = []
+      on = []
+      since = ''
+    }
+    const go = (n) => {
+      for (const c of drawnIn(n)) {
+        if (count++ > 3000) return
+        if (c.nodeType === 3) { if (DAY.test(clean(c.data))) day(null, +c.data); else if (/\S/.test(c.data)) says(c.data, names); continue }
+        if (c.nodeType !== 1 || SKIP.test(c.tagName) || !there(c)) continue
+        const k = kind(c), s = k ? name(c) : ''
+        if (k && DAY.test(s)) day(c, +s)
+        else if (c.options) says(chosen(c), names)
+        else if (k === 'field') says(c.value || '', names)
+        else if (k && !c.querySelector('button,a,[role=button]')) says(s, /^(?:button|link)$/.test(k) ? on : names)
+        else go(c)
+      }
+    }
+    go(p)
+    for (const g of groups) {
+      const split = (days) => days.reduce((l, x) => { if (l.length && x.d > l.at(-1).at(-1).d) l.at(-1).push(x); else l.push([x]); return l }, []), long = (l) => l.filter((r) => r.length > 19)
+      // The days that cannot be chosen are often plain numbers. They only count where they fill a month with the others.
+      let runs = split(g.days)
+      if (!long(runs).length) runs = split(g.days.filter((x) => x.e))
+      if (!runs.length || !g.names.length) continue
+      // Some calendars stand on their side: all Mondays, then all Tuesdays.
+      const sides = runs.length > 4 && runs.every((r) => r.every((x, i) => !i || x.d - r[i - 1].d === 7))
+      // The long rows are the months themselves.
+      const main = sides ? runs : long(runs).length ? long(runs) : g.names.length === runs.length ? runs : [runs.reduce((m, r) => (r.length > m.length ? r : m))]
+      if (!g.plain && g.names.length !== main.length) continue
+      const called = sides ? (g.names.length === 1 ? runs.map(() => g.names[0]) : []) : g.names.length < main.length ? [] : g.names.slice(-main.length)
+      runs.forEach((r, i) => {
+        const at = main.indexOf(r), next = main.findIndex((m) => runs.indexOf(m) > i)
+        const s = !called.length ? '' : at >= 0 ? called[at] : next >= 0 && (r[0].d > 15 || !next) ? 'before ' + called[next] : 'after ' + called[next < 0 ? called.length - 1 : next - 1]
+        for (const x of r) if (x.e) of.set(x.e, s)
+      })
+    }
+    all.set(p, of)
+    return of
   }
   // Many buttons can carry the same word. Then the row it stands in tells which one it is.
-  let twins = null
   const alike = () => {
-    if (twins) return twins
-    twins = new Map()
-    for (const e of document.querySelectorAll('button,a,input,select,textarea,[role=button],[role=link],[role=checkbox],[onclick]')) if (kind(e) && seen(e)) { const k = kind(e) + name(e); twins.set(k, (twins.get(k) || 0) + 1) }
-    setTimeout(() => (twins = null), 0)
-    return twins
+    const l = once()
+    if (!l.twins) {
+      const all = new Map()
+      l.twins = new WeakMap()
+      for (const e of every('*')) if (!SKIP.test(e.tagName) && seen(e) && (kind(e) === 'button' || (kind(e) && e.matches('button,a,input,select,textarea,[role=link],[role=checkbox],[onclick]')))) { const k = kind(e) + name(e), same = all.get(k) || []; l.twins.set(e, { all: same, i: same.length }); same.push(e); all.set(k, same) }
+    }
+    return l.twins
+  }
+  // In a box with several of them, line after line, the words in the same line tell whose it is, as long as they only stand on one side of it.
+  const inLine = (e) => {
+    const [l, r] = [beyond(e, true), beyond(e)], box = up(e), all = (alike().get(e)?.all || []).filter((x) => up(x) === box)
+    // "Anna [Delete] Bo [Delete]" or "[Delete] Anna [Delete] Bo": the first and the last one of the row show on which side the words stand, also where a line ends between the two.
+    const near = (x) => x.s?.parentNode === box
+    if (all.length > 1 && all.length < 300) { const a = near(beyond(all[0], true)), z = near(beyond(all.at(-1))); if (a !== z) { const x = a ? l : r; return near(x) ? ` for "${x.t}"` : '' } }
+    const b = e.getBoundingClientRect(), beside = ({ s }) => { if (!s || (s.nodeType === 1 && tall(s) > b.height * 5)) return false; const w = document.createRange(); w.selectNodeContents(s); const at = w.getBoundingClientRect(), y = at.top + at.height / 2; return !!at.height && y > b.top - 4 && y < b.bottom + 4 }
+    const [x, y] = [beside(l), beside(r)], other = x ? r : l
+    // Words that run on in the next line can belong to it just as well.
+    return x === y || (near(other) && (other.s.nodeType === 3 || /^inline/.test(getComputedStyle(other.s).display))) ? '' : ` for "${(x ? l : r).t}"`
   }
   const place = (e, k) => {
     const own = name(e)
-    if (k === 'radio' || (alike().get(k + own) || 0) < 2) return ''
-    for (let p = e.parentElement, i = 0; p && p !== document.body && i < 7; p = p.parentElement, i++) {
-      const t = clean([...p.querySelectorAll('button,[role=button],select')].reduce((s, b) => s.replace(clean(b.innerText) || '\u0000', ' '), clean(p.innerText)))
-      if (t && t.toLowerCase() !== own.toLowerCase()) return [...p.querySelectorAll(e.tagName)].filter((x) => x !== e && kind(x) === k && name(x) === own).length ? '' : ` for "${cut(t, 60)}"`
+    if (k === 'radio' || (own && (alike().get(e)?.all.length || 0) < 2)) return ''
+    // The day of a calendar belongs to its month. The names of the other days say nothing.
+    if (DAY.test(own)) for (let p = up(e), i = 0; p && p !== document.body && i < 9 && p.textContent.length < 3000; p = up(p), i++) { const m = calendar(p).get(e); if (m !== undefined) return m && ` for "${m}"` }
+    const core = (s) => bare(s).toLowerCase().replace(/[\s.^]+/g, '')
+    const twins = alike().get(e), other = (p) => (twins ? [twins.all[twins.i - 1], twins.all[twins.i + 1]].some((x) => x && p.contains(x)) : [...p.querySelectorAll(e.tagName)].some((x) => x !== e && kind(x) === k && name(x) === own))
+    let links = ''
+    for (let p = up(e), i = 0; p && p !== document.body && i < 7; p = up(p), i++) {
+      if (other(p)) return links || inLine(e)
+      const t = less(clean(p.innerText), p.querySelectorAll('button,[role=button],select'))
+      if (!t || core(t) === core(own)) continue
+      // Beside "Delete" mostly stands "Edit". The words of the row say more than that.
+      links = ` for "${cut(t, 60)}"`
+      if (less(t, p.querySelectorAll('a'))) return links
     }
-    return ''
+    return links
   }
+  // Where a handle on a line stands, such as the highest price of a filter, and how far it goes.
+  const gauge = (e) => {
+    const own = e.type === 'range', [now, min, max] = own ? [e.value, e.min || '0', e.max || '100'] : ['now', 'min', 'max'].map((a) => e.getAttribute('aria-value' + a) || '')
+    if (!own && !/^(?:slider|spinbutton)$/.test(kind(e))) return null
+    const say = clean((!own && e.getAttribute('aria-valuetext')) || now)
+    return { now: now === '' ? NaN : +now, min: min === '' ? -Infinity : +min, max: max === '' ? Infinity : +max, say, goes: min !== '' && max !== '' ? `${min} to ${max}` : '' }
+  }
+  // What stands openly on a part that goes by another name, such as the price on a card that is called "View the details of the tent".
+  const unsaid = (e, k) => {
+    const said = /^(?:link|button|option|menuitem|tab|checkbox|radio|switch)$/.test(k) && !filled(e) && (e.hasAttribute('aria-label') || e.hasAttribute('aria-labelledby')) && given(e).toLowerCase().match(/\p{L}+|\p{N}+/gu)
+    if (!said) return ''
+    const words = (l) => bare(l).toLowerCase().match(/\p{L}+|\p{N}+/gu) || [], fresh = (l) => words(l).some((w) => !said.some((x) => x.startsWith(w)))
+    let all = spelled(e).split('\n').map(clean).filter(fresh)
+    if (!all.length) return ''
+    // The heart or the button in it speaks for itself, and in a font of signs the name of a sign is no word.
+    const own = new Set(inside(e, k).flatMap((x) => spelled(x).split('\n').map(clean))), signs = [...e.querySelectorAll('*')].filter((x) => /icon|symbol|glyph|awesome/i.test(getComputedStyle(x).fontFamily)).map((x) => clean(x.innerText)).filter(Boolean)
+    all = all.filter((l) => !own.has(l)).map((l) => clean(signs.reduce((t, w) => t.replace(w, ' '), l))).filter(fresh)
+    return cut(all.filter((l, i) => !all.slice(0, i).some((m) => words(l).every((w) => words(m).includes(w)))).join(', '), 160)
+  }
+  const SHAPE = { date: '2027-03-14', time: '15:30', month: '2027-03', week: '2027-W11', 'datetime-local': '2027-03-14T15:30' }
   const about = (e, k) => {
     let s = `[${id(e)}] ${k} "${name(e)}"${place(e, k)}`
     if (k === 'field') s += secret(e) ? (e.value ? ' (private, filled in)' : ' (private, only the person fills this in)') : ` = "${cut(clean(e.isContentEditable ? e.innerText : e.value), 90)}"`
-    if (k === 'choice' && e.options) s += ` = "${clean(e.selectedOptions[0]?.text)}" of ${e.options.length}: ${cut([...e.options].slice(0, 60).map(option).join(' | '), 900)}`
+    if (k === 'field' && !e.value && SHAPE[e.type]) s += ` (written like ${SHAPE[e.type]})`
+    const g = gauge(e)
+    if (g) s += (k !== 'field' && g.say ? ` = "${cut(g.say, 60)}"` : '') + (g.goes ? ` (${g.goes})` : '')
+    if (k === 'choice' && e.options) s += ` = "${chosen(e)}"${e.multiple ? ' (several can be chosen)' : ''} of ${e.options.length}: ${cut([...e.options].slice(0, 60).map(option).join(' | '), 900)}`
+    else if (k === 'choice' && secret(e)) s += e.value ? ' (private, filled in)' : ' (private, only the person fills this in)'
+    else if (k === 'choice') { const v = clean(e.tagName === 'INPUT' ? e.value : spelled(e)); if (v && v !== name(e)) s += ` = "${cut(v, 90)}"` }
     if (['checkbox', 'radio', 'switch'].includes(k)) s += (e.checked ?? e.getAttribute('aria-checked') === 'true') ? ' (on)' : ' (off)'
-    if (e.getAttribute('aria-expanded') === 'true') s += ' (open)'
-    if (e.getAttribute('aria-selected') === 'true' || e.getAttribute('aria-current')) s += ' (current)'
-    if (e.disabled || e.getAttribute('aria-disabled') === 'true') s += ' (greyed out)'
-    return s
+    else if (e.getAttribute('aria-pressed') === 'true') s += ' (on)'
+    return s + state(e)
   }
+  const state = (e) => (e.getAttribute('aria-expanded') === 'true' ? ' (open)' : '') + (e.getAttribute('aria-selected') === 'true' || e.getAttribute('aria-current') ? ' (current)' : '') + (e.disabled || e.getAttribute('aria-disabled') === 'true' ? ' (greyed out)' : '') + (e.hasAttribute('aria-haspopup') && /^more\b/i.test(name(e)) ? ' (menu)' : '')
   const BLOCK = /^(?:P|DIV|SECTION|ARTICLE|LI|UL|OL|TR|TABLE|H[1-6]|HEADER|FOOTER|MAIN|NAV|ASIDE|FORM|FIELDSET|DL|DT|DD|PRE|BLOCKQUOTE|FIGURE|DETAILS|DIALOG|BR|HR)$/
   const SKIP = /^(?:SCRIPT|STYLE|NOSCRIPT|TEMPLATE|SVG|HEAD|LINK|META|CANVAS|OBJECT|EMBED)$/i
-  function lines() {
+  // Adverts change all the time and hold nothing that anybody asked for.
+  const AD = 'ins.adsbygoogle,[id^="google_ads"],[id^="div-gpt-ad"],[data-google-query-id],[data-ad-slot],[aria-label="Advertisement" i],iframe[title*="3rd party ad" i],iframe[title*="advertisement" i],iframe[id*="google_ads"],iframe[name*="google_ads"]'
+  const advert = (e) => e.matches(AD) || (e.tagName === 'IFRAME' && !!globalThis.fcAds?.test(e.src || '') && !fcAds.test(location.href))
+  // What another site shows inside of a page cannot be read from here, but it has an address of its own. Where it checks for a person, takes money or a sign-in, it stays with the person.
+  const HUMAN = /captcha|challenge|turnstile|arkose|stripe|paypal|braintree|adyen|checkout|payment|\/gsi\/|sign-?in|log-?in|oauth/i
+  const elsewhere = (e) => { try { const u = new URL(e.src); return /^https?:$/.test(u.protocol) && !HUMAN.test(u.href) ? u : null } catch { return null } }
+  // What is inside of a part and does something else: the heart on a card that is a link, the rows below a row of a tree, the field in a button.
+  const inside = (e, k) => {
+    if (!/^(?:link|button|treeitem|tab|option|menuitem)$/.test(k) || !e.firstElementChild) return []
+    const b = e.getBoundingClientRect(), room = b.width * b.height
+    const all = [...e.querySelectorAll('a[href],button,input,select,textarea,[role=button],[role=link],[role=checkbox],[role=radio],[role=switch],[role=slider],[role=tab],[role=treeitem],[role^=menuitem],[contenteditable=true],[onclick]')].filter((x) => {
+      const m = seen(x) && kind(x), r = m && x.getBoundingClientRect()
+      return m && (/^(?:field|file|treeitem|radio|slider)$|^menuitem/.test(m) || (m === 'choice' && x.options) || (/^(?:button|link|switch|checkbox|tab)$/.test(m) && !/^(?:option|menuitem)$/.test(k) && r.width * r.height < room * 0.6 && name(x) !== name(e)))
+    })
+    return all.filter((x) => !all.some((y) => y !== x && y.contains(x)))
+  }
+  // A menu that only opens under the mouse is part of the page already. Its links can be used without opening it.
+  const MENU = 'nav,header,menu,[role=navigation],[role=menubar],[class*="nav" i],[class*="menu" i],[id*="nav" i],[id*="menu" i]'
+  let shown = null
+  const closed = (n) => {
+    const m = n.parentElement?.closest(MENU)
+    // Some themes write "menu" on the whole page. What is hidden in it is no menu for that.
+    if (!/^(?:UL|OL|DIV|NAV|SECTION|MENU)$/.test(n.tagName) || !(n.parentElement?.tagName === 'LI' || (m && !/^(?:BODY|HTML|MAIN)$/.test(m.tagName) && !m.querySelector('h1,main')))) return ''
+    const box = n.parentElement, near = box.children.length < 4 ? clean(box.innerText) : clean(n.previousElementSibling?.innerText), of = near.length < 50 ? near : ''
+    if (/^(?:BODY|MAIN)$/.test(box.tagName)) return ''
+    // What stands openly on the page as well is not told twice.
+    const plain = (a) => a.href + '\n' + clean(a.textContent)
+    shown ||= new Set([...document.links].filter(seen).map(plain))
+    const all = [...n.querySelectorAll('a[href]')].filter((a) => !/^(?:#|javascript:)/i.test(a.getAttribute('href')) && clean(a.textContent) && !shown.has(plain(a)))
+    if (!all.length) return ''
+    const most = globalThis.fcAll ? 200 : 14
+    return `(menu${of && ` "${of}"`}) ${all.slice(0, most).map((a) => `${cut(clean(a.textContent), 60)}[${id(a)}]`).join(' ')}${all.length > most ? ` and ${all.length - most} more, use action "find" with a word to see them` : ''}`
+  }
+  // A window, a banner or a list that lies over the page. The frame that a whole app is built in is none.
+  const corner = (x, l) => {
+    let box = l
+    for (let p = up(x); p && p !== l; p = up(p)) { const r = p.getBoundingClientRect(); if (r.width < innerWidth * 0.95 || r.height < innerHeight * 0.95) box = p }
+    const b = x.getBoundingClientRect(), r = box.getBoundingClientRect()
+    return b.top - r.top < 64 && Math.min(r.right - b.right, b.left - r.left) < 64
+  }
+  // A cross that takes an article out of the cart looks just like the one that closes a window. Its row has a price or a number of pieces, its maker called it "remove", or the whole window is about buying. What it probably takes away is given back.
+  const BUYS = /check-?out|(?<!\p{L})(?:cart|basket|bag|(?:sub-?|grand )?total|your order|order (?:now|total|summary)|warenkorb|kasse|(?:zwischen|gesamt)summe|bestellübersicht|panier|carrito|cesta)(?!\p{L})/iu
+  const COSTS = /[$€£¥]\s?\d|\d\s?(?:[$€£¥]|(?:EUR|USD|GBP|x|×)(?![a-z]))/i
+  const drops = (x, l) => {
+    const says = (e) => told(e, 'id', 'class', 'name', 'data-action', 'data-testid', 'data-dismiss', 'data-bs-dismiss', 'onclick').replace(/\.remove\(/g, '('), box = up(x), all = clean(l.innerText), buys = BUYS.test(all), shuts = /close|dismiss/i.test(says(x))
+    let row = box
+    while (row && row !== l && !less(clean(row.innerText), [x])) row = up(row)
+    const own = clean((row || l).innerText), t = less(own, [x]) || '?', known = shuts && /modal|dialog|pop-?up|overlay|lightbox|banner|drawer|newsletter|toast/i.test(says(x))
+    // The cross of a window stands beside its first words. One further down belongs to what stands beside it there: an article, a filter, a file.
+    const part = !!row && row !== l && !known && (!all.startsWith(own.slice(0, 40)) || ((buys || !shuts) && COSTS.test(t)))
+    return /remove|delete|(?<![a-z])(?:del|trash|chip|pill|token|facet)(?![a-z])|entfern|lösch|supprim|elimin/i.test(says(x) + (box && box !== l ? ' ' + says(box) : '')) || part || (buys && !shuts) ? t : ''
+  }
+  // Whether nothing is lost when a layer goes away: an open menu, a list, or the small cart of a shop. Anything else can be a question, an upload on its way or a half finished choice, and what Escape or a click beside it does there only the page knows.
+  const LISTS = '[role=menu],[role=menubar],[role=listbox],[role=tree]', SAYS = '[role=status],[role=alert],[role=tooltip],[role=log],[aria-live]:not([aria-live=off])'
+  // A question that somebody has to decide: "Delete 3 files?", "Do you want to keep them?". "Need help?" is none.
+  const DECIDE = /(?<!\p{L})(?:(?:are )?you sure|want|wish|would you|delete|remove|discard|keep|leave|cancel|quit|stop|send|submit|save|unsaved|overwrite|replace|continue|confirm|erase|reset|pay|möchte\w*|wollen|willst|wirklich|löschen|verwerfen|abbrechen|speichern|senden|voulez|supprimer|annuler|quiere\w*|seguro|eliminar|cancelar)(?!\p{L})[^?？.!\n]{0,120}[?？]/iu
+  // Whether a layer is mostly made of such parts.
+  const mostly = (l, what) => l.matches(what) || [...l.querySelectorAll(what)].some((x) => clean(x.innerText).length > clean(l.innerText).length * 0.6)
+  // A message that comes and goes by itself, or a hint with nothing in it to press.
+  const fades = (l, all) => !all.length || mostly(l, SAYS)
+  const passing = (l, all, takes) => {
+    const t = l.innerText
+    // A choice that was made there, and words that were written there.
+    if (all.some((x) => (kind(x) === 'field' && (x.isContentEditable ? clean(x.innerText) : x.value !== x.defaultValue)) || (/^(?:checkbox|radio)$/.test(x.type) && x.checked !== x.defaultChecked) || (x.tagName === 'SELECT' && x.selectedIndex !== Math.max(0, [...x.options].findIndex((o) => o.defaultSelected))))) return false
+    const window = l.matches('dialog,[role=dialog],[role=alertdialog]') || !!l.querySelector('dialog,[role=dialog],[role=alertdialog]')
+    if (!window && mostly(l, LISTS)) return true
+    // "Press Esc to cancel" is a warning, "Esc to close" is none.
+    if ((/(?<!\p{L})esc(?:ape)?(?!\p{L})/iu.test(t) && !/(?<!\p{L})(?:clos\w*|dismiss|hide|schließ\w*|fermer|cerrar)(?!\p{L})[^.!?\n]{0,16}(?<!\p{L})esc|(?<!\p{L})esc(?:ape)?(?!\p{L})[^.!?\n]{0,16}(?:clos|dismiss|hide|schließ|fermer|cerrar)/iu.test(t)) || l.querySelector('progress,[role=progressbar],[aria-busy=true]') || DECIDE.test(t)) return false
+    if (all.some((x) => /^(?:checkbox|radio|switch)$/.test(x.getAttribute('role')) && x.getAttribute('aria-checked') === 'true')) return false
+    const { width: w, height: h } = l.getBoundingClientRect()
+    // What hangs at its button is a menu, a hint or a small choice, whatever it is called. Something as large as the page is a part of it.
+    if (!window && (l.matches('[popover]:not([popover=manual])') || mostly(l, SAYS) || (/absolute/.test(getComputedStyle(l).position) && w * h < innerWidth * innerHeight * 0.5))) return true
+    return BUYS.test(t) && (takes || (!window && COSTS.test(t))) && all.every((x) => !/^(?:checkbox|radio|switch|tab)$/.test(kind(x)) && (kind(x) !== 'field' || /^(?:number|tel)$/.test(x.type) || x.inputMode === 'numeric'))
+  }
+  // A spot beside a layer where a click presses nothing. home: the window in which it has to be, because a click beside that one would close it. A drawing and a box that listens can take every spot in it for something.
+  const spare = (l, home) => {
+    const { clientWidth: w, clientHeight: h } = document.documentElement
+    for (const j of [0.5, 0.35, 0.65, 0.2, 0.8, 0.95]) for (const i of [0.02, 0.98, 0.3, 0.7, 0.5, 0.15, 0.85]) {
+      const x = Math.round(w * i), y = Math.round(Math.min(h, innerHeight) * j), t = hit(document, x, y)
+      if (!t || holds(l, t) || (home && !holds(home, t))) continue
+      let p = t
+      while (p && p !== document.body && p !== document.documentElement && !kind(p) && !acts.has(p) && !p.isContentEditable && !p.matches('svg,svg *,iframe,frame,video,audio,canvas,object,embed,label,[role=application],[onclick],[draggable=true]')) p = up(p)
+      if ((!p || p === document.body || p === document.documentElement) && /^(?:auto|default|text)$/.test(getComputedStyle(t).cursor)) return { x, y }
+    }
+    return {}
+  }
+  const layer = (from, not) => {
+    let l = null
+    for (let p = from; p && p !== document.body && p !== document.documentElement; p = up(p)) {
+      if (not && p.contains(not)) break
+      const s = getComputedStyle(p)
+      if (/fixed|sticky/.test(s.position) || (s.position === 'absolute' && +s.zIndex > 0) || p.matches('dialog,[role=dialog],[role=alertdialog],[popover]')) l = p
+    }
+    return l
+  }
+  // Of a window and the shade behind it, the window has the words and the way out. Both often stand side by side.
+  // Of a bar and the menu that hangs out of it, only the menu lies over the page.
+  const front = (over, e) => {
+    const bar = layer(over, e) || over, r = bar.getBoundingClientRect()
+    let l = bar
+    if (!bar.matches('dialog,[role=dialog],[role=alertdialog]')) for (let p = over; p && p !== bar && holds(bar, p); p = up(p)) { const b = p.getBoundingClientRect(); if (/absolute|fixed/.test(getComputedStyle(p).position) && clean(p.innerText).length > 3 && (b.bottom > r.bottom + 8 || b.top < r.top - 8 || b.right > r.right + 8 || b.left < r.left - 8)) l = p }
+    const free = (x) => /fixed|absolute/.test(getComputedStyle(x).position) && clean(x.innerText) && seen(x) && ((r) => r.width > 0 && r.bottom > 0 && r.top < innerHeight)(x.getBoundingClientRect())
+    if (clean(l.innerText) || l.querySelector('iframe,video,img')) return l
+    for (let p = l, i = 0; p && p !== document.body && i < 3; p = up(p), i++) for (const x of up(p)?.children || []) {
+      const w = x !== p && !x.contains(e) && !e.contains(x) && [x, ...[...x.querySelectorAll('*')].slice(0, 40)].find(free)
+      if (w) return w
+    }
+    return l
+  }
+  // The days of a calendar share one line for each month. A line for every day would cost more than all the rest of the page.
+  const days = (rows) => {
+    const day = (l) => {
+      const m = /^\[(\d+)\] (?:button|link|checkbox|radio|option|menuitem|tab) "([^"]{1,70})"(?: for "([^"]*)")?((?: \([^()]*\))*)(?:: (.{1,40}))?$/.exec(l)
+      if (!m) return null
+      const s = m[2].replace(/^(?:choose|select|pick)\s+/i, ''), of = month(s), hint = (/^\d{1,2}$/.test(s) && alone(m[3])) || '', rest = s.replace(MONTH, ' ').replace(YEAR, ' '), d = OF_MONTH.exec(rest)?.[1]
+      if (!d || (!of && s !== d)) return null
+      const week = /(?<!\p{L})(?:mon|tue|wed|thu|fri|sat|sun)(?=\p{L}*day|[^\p{L}]|$)/iu.exec(rest)?.[0] || '', more = clean(rest.replace(OF_MONTH, ' ').replace(/(?<!\p{L})(?:mon|tue|wed|thu|fri|sat|sun)\p{L}*/iu, ' ').replace(/[\s,]+/g, ' '))
+      if (more.length > 28) return null
+      const also = [more, m[5]].filter(Boolean).join(', ')
+      return { n: m[1], d: +d, of, hint, say: (week ? week + ' ' : '') + +d + (also ? ` (${also})` : ''), off: /greyed out/.test(m[4]), state: m[4].replace(' (off)', '') }
+    }
+    // A month and nothing else. It stands right above its days, or the arrows and the names of the week days are in between.
+    const alone = (l) => { const [, side = '', s = ''] = /^(before |after )?(.{3,40})$/.exec(l || '') || []; return month(s) && !/[\p{L}\p{N}]/u.test(s.replace(MONTH, '').replace(YEAR, '')) ? side.replace(/^./, (c) => c.toUpperCase()) + month(s) : '' }
+    // A row between the days and what stands above them: the months in it, or only a year. plain: not on something that leads to another month.
+    const NAMED = MONTHS, LEADS = new RegExp(`(?:${NAMED.source}|\\(?(?:go to |show )?(?:the )?(?:prev(?:ious)?|next|back|today)(?: (?:month|year|week))?\\)?)\\[\\d+\\]`, 'giu')
+    const title = (l) => {
+      const p = /^\[\d+\] (\w+) "([^"]*)"(?: for "[^"]*")?(?: = "([^"]*)")?/.exec(l), set = p && /^(?:choice|field)$/.test(p[1])
+      const all = p ? (set ? p[3] || '' : p[2]) : l, free = p ? all : all.replace(LEADS, ' '), s = month(free) ? free : all.replace(/\[\d+\]/g, ' ')
+      if (s.length > 80 || /[\p{L}\p{N}]/u.test(s.replace(NAMED, ' ').replace(YEAR, ' '))) return null
+      const m = [...s.matchAll(NAMED)].map((x) => month(x[0])).filter(Boolean), y = YEAR.exec(s)?.[0]
+      return m.length || y ? { m, y, plain: set || !p } : null
+    }
+    const between = (l) => /^\[\d+\] (?:button|link) "\(?(?:go to |show )?(?:the )?(?:prev|next|back|today|[‹›«»<>←→])[^"]{0,40}"/i.test(l) || (l.length < 90 && !/[\p{L}\p{N}]/u.test(l.replace(/(?<!\p{L})(?:(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?|mo|tu|we|th|fr|sa|su|[mtwfs])(?!\p{L})/giu, '')))
     const out = []
-    let line = ''
+    for (let i = 0; i < rows.length; i++) {
+      const run = []
+      for (let j = i, d; j < rows.length && (d = day(rows[j])); j++) run.push(d)
+      let found = [], year = ''
+      if (run.length > 1) for (let b = 1; b < 12 && b <= out.length; b++) { const t = title(out.at(-b)); if (t?.m.length) found.push(...t.m.reverse().map((m) => ({ m, plain: t.plain }))); else if (t) year ||= t.y; else if (!between(out.at(-b))) break }
+      // An arrow can carry the name of the month to which it leads. A plain line goes before that.
+      if (found.some((x) => x.plain)) found = found.filter((x) => x.plain)
+      // Where two months lie side by side, their names can both stand before the days of the first one.
+      const names = found.slice(0, 4).reverse().map((x) => x.m + (year && !YEAR.test(x.m) ? ' ' + year : '')), near = names.at(-1) || ''
+      if (run.length < (near || run.some((x) => x.hint) ? 2 : run.every((x) => x.of) ? 4 : 10)) { out.push(rows[i]); continue }
+      i += run.length - 1
+      const parts = []
+      // A new month begins with its name, or where the days begin again.
+      while (run.length) { const k = run.findIndex((x, j) => j && (x.of !== run[0].of || (!x.of && x.d < run[j - 1].d))); parts.push(run.splice(0, k < 0 ? run.length : k)) }
+      // The last days of the month before and the first ones of the next month often stand there as well. The long rows are the months themselves.
+      const main = names.length > 1 && names.length === parts.length ? parts.map((_, j) => j) : names.length > 1 ? parts.map((_, j) => j).filter((j) => parts[j].length > 19) : near ? [parts.reduce((m, p, j) => (p.length > parts[m].length ? j : m), 0)] : []
+      const sure = main.length === names.length && !!near, called = (j) => {
+        if (!sure) return 'Numbers'
+        const at = main.indexOf(j), next = main.findIndex((k) => k > j)
+        return at >= 0 ? names[at] : next >= 0 && (parts[j][0].d > 15 || next === 0) ? 'Before ' + names[next] : 'After ' + names[next < 0 ? names.length - 1 : next - 1]
+      }
+      const made = parts.map((part, j) => {
+        const free = part.filter((x) => !x.off), no = part.filter((x) => x.off).map((x) => x.d)
+        const shut = no.reduce((l, d) => { const a = l.at(-1); if (a && d === a[1] + 1) a[1] = d; else l.push([d, d]); return l }, []).map(([a, b]) => (a === b ? a : b === a + 1 ? `${a} ${b}` : `${a} to ${b}`)).join(', ')
+        return `${part[0].of || part.find((x) => x.hint)?.hint || called(j)}: ${free.map((x) => `${x.say}[${x.n}]${x.state}`).join(' ')}${shut ? `${free.length ? ' ' : ''}(greyed out: ${shut})` : ''}`
+      })
+      // The names right above are said in the lines themselves now.
+      for (let t; !/\[\d+\]/.test(out.at(-1) || '[0]') && (t = title(out.at(-1)))?.m.length && t.m.every((m) => made.some((l) => l.startsWith(m))); ) out.pop()
+      out.push(...made)
+    }
+    return out
+  }
+  // A row of a table stays on one line, also where its cells are built of boxes. A row with whole parts of a page in it is only there to place them.
+  const CELL = 'td,th,[role=cell],[role=gridcell],[role=columnheader],[role=rowheader]'
+  const cells = (n) => {
+    if (n.tagName !== 'TR' && n.getAttribute('role') !== 'row') return null
+    const all = [...n.querySelectorAll(CELL)]
+    if (all.length < 2 || n.textContent.length > 4000 || n.querySelector('tr,[role=row],h1,h2,h3,pre,textarea,iframe') || (n.textContent.length > 250 && all.some((x) => clean(x.innerText).length > 250))) return null
+    return new Set(all.filter((x) => !all.some((y) => y !== x && y.contains(x))))
+  }
+  // A long list often holds only the rows in view. The room for the others is kept free with a height or a margin that a script sets, and they are drawn when somebody scrolls there.
+  const roller = (e) => { for (let p = e; p && p !== document.body && p !== document.documentElement; p = up(p)) if (p.clientHeight > 60 && p.scrollHeight > p.clientHeight + 40 && getComputedStyle(p).overflowY !== 'visible') return p; return document.scrollingElement }
+  const gaps = () => {
+    const found = new Map()
+    for (const s of document.querySelectorAll('[style*="height"],[style*="padding"]')) {
+      const px = (k) => (/px$/.test(s.style[k]) ? parseFloat(s.style[k]) : 0), room = Math.max(px('height'), px('minHeight'), px('paddingTop'), px('paddingBottom'))
+      if (room < 200 || SKIP.test(s.tagName) || /^(?:IMG|VIDEO|I?FRAME)$/.test(s.tagName)) continue
+      const box = roller(up(s)), page = box === document.scrollingElement, view = page ? innerHeight : box.clientHeight
+      if (room < view * 0.6) continue
+      let list = page ? s : box
+      for (let i = 0; i < 4 && list && !/\S/.test(list.textContent); i++) list = up(list)
+      if (!list || list === document.body || list === document.documentElement || !seen(list)) continue
+      const b = s.getBoundingClientRect(), was = found.get(list)
+      found.set(list, { list, box, page, view, top: Math.min(b.top, was?.top ?? b.top), bottom: Math.max(b.bottom, was?.bottom ?? b.bottom) })
+    }
+    const out = []
+    for (const g of found.values()) {
+      if ([...found.keys()].some((x) => x !== g.list && g.list.contains(x))) continue
+      // Its rows: the most parts of one kind that stand in one box and have words.
+      let rows = []
+      for (const x of [g.list, ...g.list.querySelectorAll('*')].slice(0, 4000)) if (x.childElementCount > Math.max(2, rows.length)) { const kids = [...x.children].filter((c) => c.tagName === x.lastElementChild.tagName && /\S/.test(c.textContent) && tall(c) > 4 && tall(c) < g.view); if (kids.length > Math.max(2, rows.length)) rows = kids }
+      if (rows.length < 3) continue
+      const all = rows.map((x) => x.getBoundingClientRect()), top = Math.min(...all.map((r) => r.top)), bottom = Math.max(...all.map((r) => r.bottom)), high = (bottom - top) / new Set(all.map((r) => Math.round(r.top / 4))).size
+      const below = g.bottom - bottom, above = top - g.top, start = Math.min(g.top, top)
+      if (Math.max(below, above) < g.view * 0.6) continue
+      // A picture or a map in the free room is what the room is for.
+      if ([...g.list.querySelectorAll('img,canvas,video,iframe,svg')].some((x) => tall(x) > Math.max(below, above) * 0.4)) continue
+      const said = +(g.list.closest('[aria-rowcount]') || g.list.querySelector('[aria-rowcount]'))?.getAttribute('aria-rowcount') || +rows[0].getAttribute('aria-setsize') || 0
+      const first = Math.round((top - start) / high) + 1, last = first + Math.round((bottom - top) / high) - 1
+      out.push({ ...g, below, above, high, first, last, of: said > last ? said : Math.max(last, Math.round((Math.max(g.bottom, bottom) - start) / high)), about: said <= last })
+    }
+    return out
+  }
+  const goes = (g) => `(These are rows ${g.first} to ${g.last} of ${g.about ? 'about ' : ''}${g.of.toLocaleString('en-US')}. The page only draws the rows in view: action "scroll" brings the next ones, "find" looks through all of them, and "read" with all set to true gets all.)`
+  function lines(only) {
+    const out = [], longs = only ? new Map() : new Map(gaps().map((g) => [g.list, g]))
+    let row = null
+    shown = null
+    let line = '', last = null, spaced = 0
     const end = () => {
-      const t = clean(line)
+      const t = clean(line).replace(/\(crossed out\) (?=[).,;:!?])/g, '(crossed out)')
       if (t) out.push(t)
       line = ''
+      last = null
+    }
+    // Right below the words it belongs to, a bare sign such as a heart does not repeat them.
+    const plain = (x) => clean(x.replace(/\[\d+\]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' '))
+    const brief = (s) => {
+      const m = /^\[\d+\] button "(?:\([^"]*\))?"( for "([^"]*?)…?")/.exec(s)
+      if (!m) return s
+      let said = ''
+      for (let j = out.length - 1; j >= 0 && said.length < m[2].length + 60; j--) if (!/^\[\d+\] /.test(out[j])) said = plain(out[j]) + ' ' + said
+      return said.includes(plain(m[2])) ? s.replace(m[1], '') : s
     }
     // While a window lies over the page, only that window can be used.
-    const over = [...document.querySelectorAll('dialog:modal,[role=dialog][aria-modal=true],[role=alertdialog][aria-modal=true]')].filter((e) => seen(e) && +getComputedStyle(e).opacity > 0.02).at(-1)
+    // One that is pushed out of the window, or waits at the foot of the page for its turn, does not lie over it.
+    // Some have no size themselves: only the boxes in them, which hang freely over the page, do.
+    const onScreen = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth }
+    // And a closed one is often still there with its full size, only that all of it is faded out. Nobody can read that, so it is no part of the page.
+    const parts = (e) => { const all = [], go = (x) => { for (const c of drawnIn(x)) if (c.nodeType === 1 && all.length < 200) { all.push(c); go(c) } }; go(e); return all }
+    // A box that only passes its parts on has no look of its own.
+    const boxy = (x) => getComputedStyle(x).display !== 'contents', clear = (x) => there(x) && x.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
+    const shows = (e) => { const all = parts(e); return all.some((x) => boxy(x) && clear(x)) || (!all.some((x) => boxy(x) && there(x)) && clear(e) && [e, ...all].some((x) => (x === e || !boxy(x)) && [...drawnIn(x)].some((c) => c.nodeType === 3 && /\S/.test(c.data)))) }
+    const inView = (e) => (tall(e) ? onScreen(e) && e : parts(e).find((x) => boxy(x) && onScreen(x) && clear(x))) || null
+    const onTop = (e) => {
+      const b = inView(e)?.getBoundingClientRect(), l = b && Math.max(b.left, 0), t = b && Math.max(b.top, 0), w = b ? Math.min(b.right, innerWidth) - l : 0, h = b ? Math.min(b.bottom, innerHeight) - t : 0
+      return w > 40 && h > 40 && shows(e) && [[0.5, 0.5], [0.5, 0.2], [0.2, 0.5], [0.8, 0.5], [0.5, 0.8]].some(([x, y]) => holds(e, hit(document, l + w * x, t + h * y)))
+    }
+    let over = null
+    // What is hidden from those who listen to a page is mostly a sign, a copy or something closed. An open window and the page itself can carry that mark by mistake. Then a person sees and uses them all the same.
+    const mute = (n) => n.getAttribute('aria-hidden') === 'true' && n !== over && n !== document.body && !((n.parentElement === document.body || n.matches('[role=dialog],[role=alertdialog],.modal')) && onTop(n)) && !(n.tagName === 'BUTTON' && LEAVE.test(name(n)))
+    const windows = every('dialog:modal,[role=dialog],[role=alertdialog]').filter((e) => e.ownerDocument === document && seen(e))
+    const faded = new Set(windows.filter((e) => !e.matches('dialog:modal') && !shows(e)))
+    over = windows.filter((e) => e.matches('dialog:modal,[aria-modal=true]') && +getComputedStyle(e).opacity > 0.02 && (e.matches('dialog:modal') || (!faded.has(e) && !e.closest('[inert]') && (!e.closest('[aria-hidden=true]') || onTop(e)) && inView(e)))).at(-1) || null
+    // Toolkits hide the rest of the page while a window or a menu is open. What is left then is that window, also when it does not say so.
+    if (!over && !only && [...(document.body?.children || [])].some((x) => x.inert || x.getAttribute('aria-hidden') === 'true')) {
+      const all = [...document.body.children].filter((x) => !SKIP.test(x.tagName) && seen(x) && /\S/.test(x.innerText)), rest = all.filter((x) => !x.inert && !mute(x))
+      // A few words out of sight, with which a chart measures its letters, are not the rest of the page.
+      const page = all.some((x) => !rest.includes(x) && inView(x) && (x.querySelector(PARTS) || clean(x.innerText).length > 60))
+      const hangs = rest.map((x) => [x, ...parts(x)].find((p) => boxy(p) && /fixed|absolute/.test(getComputedStyle(p).position) && clear(p) && inView(p) && /\S/.test(p.innerText) && !less(clean(x.innerText), [p])))
+      const open = hangs.filter((x) => x && !x.matches('[role=status],[role=alert],[aria-live]'))
+      if (page && hangs.every(Boolean)) over = open.find((x) => holds(x, used())) || open.at(-1) || null
+    }
     const walk = (n) => {
-      if (n.nodeType === 3) return void (line += n.data)
-      if (n.nodeType !== 1 || SKIP.test(n.tagName) || n.getAttribute('aria-hidden') === 'true' || !seen(n)) return
+      if (row?.cells.has(n)) return void cell(n)
+      const g = longs.get(n)
+      step(n)
+      if (g) { end(); out.push(goes(g)) }
+    }
+    // The words of a cell go on in the line of its row. What can be used in it comes right after the row.
+    const cell = (n) => {
+      if (!there(n) || mute(n)) return
+      const before = line, from = out.length
+      line = ''
+      step(n)
+      end()
+      const got = out.splice(from), part = (l) => /^\[\d+\] [a-z]+ "|^\((?:menu|behind)/.test(l)
+      row.after.push(...got.filter(part))
+      line = before + got.filter((l) => !part(l)).map((l) => l.replace(/\s*\|\s*$/, '').replace(/^\|\s*/, '')).filter(Boolean).join(', ') + ' | '
+    }
+    const step = (n) => {
+      if (n.nodeType === 3) {
+        const sign = last && /\d ?$/.test(line) && (!/\s$/.test(line) || line.length === spaced) && small(last, n)
+        if (sign) line = line.trimEnd() + sign
+        else if (line && !/\s$/.test(line) && /^\S/.test(n.data) && apart(n)) line += ' '
+        line += n.data
+        last = n
+        return
+      }
+      if (n.nodeType !== 1 || mute(n) || faded.has(n)) return
+      // A sign that is drawn right into the page can be a button of its own.
+      if (SKIP.test(n.tagName)) { if (n.tagName === 'svg' && seen(n) && kind(n)) { end(); out.push(about(n, kind(n))) } return }
+      if (advert(n)) return
+      if (!there(n)) {
+        const menu = closed(n)
+        if (menu) { end(); out.push(menu) }
+        // The field for a file is mostly hidden behind a button that is easier on the eye.
+        else if (n.tagName === 'INPUT' && n.type === 'file' && !n.disabled) { end(); out.push(about(n, 'file')) }
+        return
+      }
       // Its words stay text like any other, with the number behind them, so that a list of such boxes can still be read and added up.
-      const k = kind(n), soft = k === 'button' && !n.matches('button,summary,input,[role],[onclick],[tabindex]') && clean(n.innerText), from = out.length
+      // The same goes for a link or a button that holds more words than a name can have.
+      const k = kind(n), words = k && clean(n.innerText), from = out.length
+      // Where the page has a longer name for it than what stands there, as for the days of a calendar, that name is worth more.
+      const soft = words && !(clean(n.getAttribute('aria-label')).length > words.length) && ((k === 'button' && !n.matches('button,summary,input,[onclick],[tabindex]:not([tabindex="-1"])') && !ACT.includes(n.getAttribute('role'))) || (words.length > 110 && /^(?:button|link|option|menuitem|tab)$/.test(k)))
       if (k && !soft) {
-        const s = about(n, k)
         // Many links in a row stay on one line. Everything else gets its own.
-        if (k === 'link' && line.length < 400) line += ` ${name(n) || (n.querySelector('img,svg') ? '(picture)' : '(link)')}[${id(n)}]${/ \((?:open|current|greyed out)\)$/.exec(s)?.[0] || ''} `
-        else { end(); out.push(s) }
+        const also = words && unsaid(n, k)
+        if (k === 'link' && line.length < 400) line += ` ${name(n) || leads(n) || (n.querySelector('img,svg') ? '(picture)' : '(link)')}[${id(n)}]${/ \([^()]*\)$/.exec(state(n))?.[0] || ''}${also && ` (${also})`} `
+        else {
+          end()
+          const said = brief(about(n, k))
+          out.push(said + (also && !also.split(', ').every((x) => said.includes(x)) ? `: ${also}` : ''))
+          // A text that can only be read, such as the code of a file on GitHub, is part of the page.
+          if (n.tagName === 'TEXTAREA' && (n.readOnly || n.getAttribute('aria-readonly') === 'true') && n.value.length > 90 && !secret(n)) for (const l of n.value.split('\n')) out.push(l.trimEnd())
+        }
         if (k !== 'link' && k !== 'button' && n.shadowRoot) for (const c of n.shadowRoot.childNodes) walk(c)
+        else for (const c of inside(n, k)) walk(c)
         return
       }
       // A box can be hidden behind a drawn one. Then its label is what a person clicks.
       const box = n.tagName === 'LABEL' && n.control
       if (box && /^(?:checkbox|radio)$/.test(box.type) && !seen(box)) { end(); out.push(about(box, box.type)); if (clean(n.innerText).length <= 110) return }
-      const block = BLOCK.test(n.tagName)
-      if (block) end()
-      const h = /^H([1-6])$/.exec(n.tagName)
+      const block = BLOCK.test(n.tagName), parts = soft && !!n.querySelector(PARTS) && within(n).length > 0
+      if (block || parts) end()
+      else if (line && !/\s$/.test(line) && apart(n)) { line += ' '; spaced = line.length }
+      const h = /^H([1-6])$/.exec(n.tagName), begun = out.length
       if (h) line += '#'.repeat(+h[1]) + ' '
       if (n.tagName === 'LI') line += '- '
       if (n.tagName === 'IMG' && clean(n.alt)) line += ` (picture: ${cut(clean(n.alt), 120)}) `
       if (n.tagName === 'VIDEO' || n.tagName === 'AUDIO') line += ` (${n.tagName.toLowerCase()}${n.paused ? ', paused' : ', playing'}) `
-      if (n.tagName === 'IFRAME') {
+      if (/^I?FRAME$/.test(n.tagName)) {
         let inner = null
         try { inner = n.contentDocument?.body } catch {}
         if (inner) walk(inner)
-        else if (n.offsetWidth > 60 && n.offsetHeight > 30) line += ` (part from another site: ${cut(clean(n.title || new URL(n.src || location.href, location.href).host), 80)}) `
+        else if (n.offsetWidth > 60 && n.offsetHeight > 30) {
+          const to = elsewhere(n)
+          if (to) { end(); out.push(`${about(n, 'part')} from another site, ${to.host.replace(/^www\./, '')}: a click opens it in a tab of its own`) }
+          else line += ` (part from another site: ${cut(clean(n.title || new URL(n.src || location.href, location.href).host), 80)}) `
+        }
         return
       }
-      const kids = n.shadowRoot ? n.shadowRoot.childNodes : n.tagName === 'SLOT' && n.assignedNodes().length ? n.assignedNodes({ flatten: true }) : n.childNodes
+      const kids = drawnIn(n), mine = !row && cells(n)
       if (n.tagName === 'PRE') { end(); for (const l of n.innerText.split('\n')) out.push(l.trimEnd()) }
-      else for (const c of kids) walk(c)
-      if (soft && (clean(line) || out.length === from)) line += `[${id(n)}] `
+      else if (mine) {
+        end()
+        row = { cells: mine, after: [] }
+        for (const c of kids) walk(c)
+        const { after } = row
+        row = null
+        // Cells at the end that are empty, or only hold what can be used, say nothing.
+        line = /[^\s|]/.test(line) ? line.replace(/(?:\|\s*)+$/, '| ') : ''
+        end()
+        out.push(...after.map(brief))
+      } else for (const c of kids) walk(c)
+      // An old price is struck through, which its words alone do not say.
+      if (out.length === begun && /[\p{L}\p{N}]/u.test(line) && getComputedStyle(n).textDecorationLine.includes('line-through') && !/crossed out\) *$/.test(line)) line = line.trimEnd() + ' (crossed out) '
+      if (parts) {
+        // With other parts in it, the number stands behind the first words of the card itself, and these come before the heart in its corner.
+        end()
+        const i = out.findIndex((l, j) => j >= from && !/^\[\d+\] /.test(l) && /\p{L}{2}/u.test(l))
+        if (i >= 0) {
+          out.splice(from, 0, `${out.splice(i, 1)[0]} [${id(n)}]`)
+          // Right below its card, a sign needs no words about which card it belongs to.
+          for (let j = from + 1; j < out.length; j++) out[j] = out[j].replace(/^(\[\d+\] \w+ "[^"]*") for "[^"]*"/, '$1')
+        }
+      } else if (soft && (clean(line) || out.length === from)) line += `[${id(n)}] `
       else if (soft) out[out.length - 1] += `[${id(n)}]`
       if (/^T[DH]$/.test(n.tagName)) line += ' | '
       if (block) end()
     }
-    walk(over || document.body || document.documentElement)
+    walk(only || over || document.body || document.documentElement)
     end()
     // What stands behind the other tabs of a page is there already, only not shown.
-    if (!over) for (const l of document.querySelectorAll('[role=tablist]')) {
+    if (!over && !only) for (const l of document.querySelectorAll('[role=tablist]')) {
       const tabs = [...l.querySelectorAll('[role=tab]')], panels = [...document.querySelectorAll('[role=tabpanel]')]
       if (!seen(l) || !panels.length) continue
       tabs.forEach((t, i) => {
@@ -162,56 +899,172 @@
         if (said) out.push(`(behind the tab "${name(t)}") ${cut(said, 900)}`)
       })
     }
-    return { over: !!over, lines: out.filter((l) => /[^\s|\-#]/.test(l)) }
+    // The words of a box to tick stand in its name already.
+    const twice = (l, i) => /^\[\d+\] (?:checkbox|radio|switch) "([^"]+)"/.exec(out[i - 1] || '')?.[1] === l.replace(' (crossed out)', '')
+    return { over: !!over, long: [...longs.values()].map(({ first, last, of, about, below, above, view }) => ({ first, last, of, about, below: below > view * 0.2, above: above > view * 0.2 })), lines: days(out.filter((l, i) => !twice(l, i) && /[^\s|\-#]/.test(l) && !/^(?:advertisement|advertising|adverti[sz]ing)$/i.test(l))) }
+  }
+  // Some sites put a cleverer field in place of a plain one as soon as somebody goes to it, as Wikipedia does. For a person that is still the same field, so within a step it takes over the number.
+  let held = null
+  const called = (s) => every('input,textarea,[contenteditable=true],[role=searchbox],[role=combobox]').filter((x) => kind(x) === 'field' && name(x) === s)
+  const hold = (n, e) => {
+    if (held?.e.deref() !== e) held = { e: new WeakRef(e), name: name(e), others: new WeakSet(called(name(e))) }
+    held.n = n
+    held.at = Date.now()
+  }
+  const heir = (n) => {
+    // One with the same name that stood beside it all the time is another one.
+    const all = held?.n === n && held.name && Date.now() - held.at < 8000 ? called(held.name).filter((x) => !held.others.has(x) && seen(x) && !secret(x)) : []
+    if (all.length !== 1) return null
+    ids.set(all[0], n)
+    byId.set(n, new WeakRef(all[0]))
+    hold(n, all[0])
+    return all[0]
   }
   const find = (n) => {
     const e = byId.get(+n)?.deref()
-    return e?.isConnected ? e : null
+    if (!e?.isConnected) return heir(+n)
+    if (typing(e)) hold(+n, e)
+    return e
   }
   const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+  // What a person would call the way out of a window: a cross, or words that turn its offer down. "Cancel" is none of them: it can end what the request is about.
+  const LEAVE = /^\(?(?:close|dismiss|no,? thanks?(?:[,.!:] ?.{0,80})?|no thank you|not now|maybe later|later|skip(?: (?:ad|this|for now))?|got it|continue (?:to (?:the )?(?:site|page|article)|without (?:accepting|agreeing|subscribing|registering|signing (?:in|up)|logging in|(?:an? )?(?:account|subscription)|ads?|supporting(?: us)?))|remind me later|schließen|nein danke|fermer|non merci|cerrar|no gracias|[x×✕✖⨯╳])\)?(?: (?:[\w'’-]+ ){0,3}(?:ad|dialog|modal|popup|pop-up|window|banner|message|overlay|layer|lightbox|prompt|notice|notification|announcement|info|promo|tooltip|toast|cart|basket|bag|menu|navigation|drawer|panel|side ?bar|sheet|filters?|search|gallery|preview|viewer|player|video|chat|widget|details|form))?\)?[.!]?$/i
+  const spots = [[0.5, 0.5], [0.25, 0.5], [0.75, 0.5], [0.5, 0.2], [0.5, 0.8], [0.08, 0.5], [0.92, 0.5]]
+  const hit = (doc, x, y) => {
+    let top = doc.elementFromPoint(x, y)
+    while (top?.shadowRoot && top.shadowRoot.elementFromPoint(x, y) !== top) {
+      const deeper = top.shadowRoot.elementFromPoint(x, y)
+      if (!deeper) break
+      top = deeper
+    }
+    return top
+  }
+  // A clock, a bar that fills up or an advert changes the same spot again and again. That is no reason to wait for it.
+  // With every step on the page the count starts anew, because the answer to each of them often comes into the same spot as well.
+  let times = new WeakMap()
+  for (const kind of ['pointerdown', 'click', 'keydown', 'input', 'change']) addEventListener(kind, () => (times = new WeakMap()), true)
+  const news = (heard) => {
+    const o = new MutationObserver((all) => {
+      if (all.filter((m) => {
+        const e = m.target.nodeType === 1 ? m.target : m.target.parentElement, was = times.get(m.target), from = was && Date.now() - was.from < 10000 ? was.from : Date.now(), n = was?.from === from ? was.n + 1 : 1
+        times.set(m.target, { n, from })
+        return !e?.closest?.(AD) && (n < 4 || (m.type === 'childList' && m.addedNodes.length > m.removedNodes.length))
+      }).length) heard()
+    })
+    o.observe(document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'aria-expanded', 'disabled'] })
+    return o
+  }
+  const idle = new WeakSet()
+  const WAITS = /^\s*(?:loading|searching|processing|please wait|one moment|just a moment|hold on|laden|lädt|wird geladen|bitte warten|chargement|cargando|caricamento)(?:,? [\p{L}' ]{1,40})?\s*(?:\.{2,}|…)\s*$|^\s*(?:loading|please wait)\s*$/iu
   globalThis.fcPage = {
-    read: () => ({ title: document.title, url: location.href, top: Math.round(scrollY), height: document.documentElement.scrollHeight, view: innerHeight, ...lines() }),
+    // The page's own scripts know which boxes wait for a click. They are pointed out with an event of this name.
+    hear(name) {
+      globalThis.fcEar ??= (e) => acts.add(e.composedPath()[0])
+      if (globalThis.fcHears) removeEventListener(globalThis.fcHears, globalThis.fcEar, true)
+      addEventListener((globalThis.fcHears = name), globalThis.fcEar, true)
+    },
+    read: (all) => { globalThis.fcAll = !!all; return { title: document.title, url: location.href, top: Math.round(scrollY), height: document.documentElement.scrollHeight, view: innerHeight, ...lines() } },
     // Settled means that nothing on the page changed for a moment.
     settle: (quiet = 350, most = 4000) =>
       new Promise((done) => {
         const end = () => { clearTimeout(a); clearTimeout(b); o.disconnect(); done(true) }
         let a = setTimeout(end, quiet)
-        const b = setTimeout(end, most)
-        const o = new MutationObserver(() => { clearTimeout(a); a = setTimeout(end, quiet) })
-        o.observe(document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'aria-expanded', 'disabled'] })
+        const b = setTimeout(end, most), o = news(() => { clearTimeout(a); a = setTimeout(end, quiet) })
       }),
+    // A page that its scripts still have to draw.
+    thin: () => clean(document.body?.innerText).length < 300 && [...document.scripts].some((x) => x.src),
+    // Whether anything on the page changes at all in this time.
+    stirs: (most) => new Promise((done) => { const end = (yes) => { clearTimeout(a); o.disconnect(); done(yes) }, a = setTimeout(end, most, false), o = news(() => end(true)) }),
+    // Something turns or shimmers where the content is going to stand. What does so for ever is no sign of anything.
+    busy(enough, fresh) {
+      const signs = (e) => `${e.getAttribute('class') || ''} ${e.id}`
+      // A ring that turns around the words or the picture of a button from the beginning is only how that button is drawn. After a click it says that the button is at work.
+      const frame = (e) => {
+        const p = fresh && /spin/i.test(signs(e)) && e.closest('a[href],button:enabled,[role=button]'), says = p && clean(p.innerText)
+        return p && !p.closest('[aria-busy=true],[aria-disabled=true]') && (says ? !/\p{L}ing(?!\p{L})|\bwait\b|\.{2}|…/iu.test(says) : [...p.querySelectorAll('svg,img')].some((x) => seen(x) && !x.contains(e) && !e.contains(x)))
+      }
+      const here = (e) => {
+        if (idle.has(e) || e.closest(AD) || !seen(e)) return false
+        if (frame(e)) return !idle.add(e)
+        const r = e.getBoundingClientRect()
+        return r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth && +getComputedStyle(e).opacity > 0.02
+      }
+      const all = [...document.querySelectorAll('[aria-busy=true],[role=progressbar]:not([aria-valuenow]),[class*="spin" i],[class*="skeleton" i],[class*="shimmer" i],[class*="load" i],[id*="spin" i],[id*="load" i]')].filter((e) => (e.matches('[aria-busy=true],[role=progressbar]') || /(?:^|[-_ ])(?:loading|loader|spinner|spin|skeleton|shimmer)(?![a-z])/i.test(signs(e))) && !/lazy|complete|done|finished|loaded/i.test(signs(e)) && here(e))
+      // "Loading..." says it in words.
+      const said = []
+      for (let w = document.createTreeWalker(document.body || document.documentElement, 4), n; (n = w.nextNode()); ) if (n.data.length < 60 && WAITS.test(n.data) && here(n.parentElement)) said.push(n.parentElement)
+      if (enough) [...all, ...said].forEach((e) => idle.add(e))
+      return said.length ? 2 : all.length ? 1 : 0
+    },
     // Where to click. Something lying on top of it is reported instead of being clicked by mistake.
     async at(n) {
       const e = find(n)
       if (!e) return { error: 'gone' }
       const say = about(e, kind(e) || 'part')
       if (e.disabled || e.getAttribute('aria-disabled') === 'true') return { error: 'disabled', say }
-      const spot = e.getClientRects().length ? e : e.labels?.[0] || e
+      if (/^I?FRAME$/.test(e.tagName)) return { say, name: name(e), frame: elsewhere(e)?.href || '' }
+      const big = (x) => seen(x) && [...x.getClientRects()].some((r) => r.width > 3 && r.height > 3)
+      // What a person presses is the drawn box, the label or the frame around it when the part itself is only a dot.
+      let spot = big(e) ? e : [...(e.labels || [])].find(big) || e
+      // A box around other parts as well is not meant: its middle is one of them.
+      for (let i = 0; seen(e) && !big(spot) && up(spot) && up(spot) !== document.body && within(up(spot)).length < 2 && i < 4; i++) spot = up(spot)
+      const what = { say, code: e.getAttribute('onclick') || '', name: name(e), kind: kind(e), secret: secret(e), covered: '', link: e.closest('a')?.href || '', submit: e.type === 'submit' || (e.tagName === 'BUTTON' && !!e.form && e.type !== 'button') }
+      // A link in a closed menu has no place on the screen.
+      if (!big(spot)) return { ...what, hidden: true }
       spot.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
       await wait(60)
-      const b = [...spot.getClientRects()].find((r) => r.width > 1 && r.height > 1) || spot.getBoundingClientRect()
+      const b = [...spot.getClientRects()].find((r) => r.width > 1 && r.height > 1) || spot.getBoundingClientRect(), doc = e.ownerDocument
+      const label = (top) => !!e.labels && [...e.labels].some((l) => l.contains(top)), free = (top) => !top || spot.contains(top) || top.contains(e) || label(top)
       let x = b.left + b.width / 2, y = b.top + b.height / 2
-      let top = e.ownerDocument.elementFromPoint(x, y)
-      while (top?.shadowRoot && top.shadowRoot.elementFromPoint(x, y) !== top) {
-        const deeper = top.shadowRoot.elementFromPoint(x, y)
-        if (!deeper) break
-        top = deeper
+      const top = hit(doc, x, y), mine = inside(e, kind(e))
+      let over = free(top) ? null : top, press = false
+      // Half of it can lie under a bar that stays on the screen. A part of its own in it is not meant either.
+      const own = (t) => { for (let p = t; p && p !== e; p = up(p)) if (mine.includes(p)) return false; return true }
+      if (over || !own(top)) for (const [i, j] of spots.slice(1)) {
+        const h = b.left + b.width * i, v = b.top + b.height * j, t = hit(doc, h, v)
+        if (t && free(t) && own(t)) { over = null; x = h; y = v; break }
       }
-      const label = e.labels && [...e.labels].some((l) => l.contains(top))
-      const free = !top || e.contains(top) || top.contains(e) || label
-      for (let w = e.ownerDocument.defaultView; w !== window && w.frameElement; w = w.parent) {
+      if (over) {
+        // Many fields and cards have a drawn layer of their own over them, such as a hint or a link over the whole card. That is no window in the way.
+        let p = up(e)
+        for (let i = 0; p && i < 4 && !p.contains(over); i++) p = up(p)
+        const r = p?.contains(over) && p !== doc.body && p.getBoundingClientRect()
+        press = !!r && r.width * r.height < Math.max(b.width * b.height * 8, 40000) && !layer(over, e)?.matches('dialog,[role=dialog],[role=alertdialog]')
+        if (press) over = null
+      }
+      let way = [], leave = 0, beside = null, brief = false
+      if (over) {
+        const l = front(over, e), all = [...l.querySelectorAll('a,button,input,select,textarea,[role=button],[onclick],[tabindex],i,b,p,li,img,span,div,svg')].filter((x) => seen(x) && kind(x))
+        // What somebody has filled in is not thrown away with its window.
+        const full = all.some((x) => kind(x) === 'field' && (x.isContentEditable ? clean(x.innerText) : x.value))
+        const outs = full ? [] : all.filter((x) => LEAVE.test(name(x))).sort((a, b) => (kind(b) === 'button') - (kind(a) === 'button')), words = (x) => [x, ...x.querySelectorAll('*')].some((y) => !aloud(y) && [...y.childNodes].some((c) => c.nodeType === 3 && /\p{L}{2}/u.test(c.data)))
+        // "No thanks" and "Close the cart" say what they do. A cross that is only called "Close" can still stand beside a filter, away from the corner.
+        const sure = outs.filter((x) => /\p{L}{2}/u.test(given(x)) && (words(x) || /\p{L}\s+\p{L}/u.test(given(x)) || corner(x, l) || !drops(x, l)))
+        // A bare cross can just as well belong to something in the window, such as an article in the cart. In the corner of the window, and as the only one, it is meant for the window, unless something speaks against it.
+        const takes = new Map(outs.filter((x) => !sure.includes(x)).map((x) => [x, drops(x, l)]).filter(([, t]) => t))
+        const out = sure.length > 1 ? sure.find((x) => corner(x, l)) || sure[0] : sure[0] || outs.filter((x) => outs.length < 2 && corner(x, l) && !takes.has(x))[0]
+        leave = out ? id(out) : 0
+        brief = fades(l, all)
+        way = all.slice(0, 8).map((x) => about(x, kind(x)) + (takes.has(x) ? ` (it stands beside "${cut(takes.get(x), 60)}" and may take that out)` : ''))
+        // A menu, a list or the small cart of a shop often has no way out of its own. Then a person presses Escape, or clicks where nothing is. A window with a question waits for its answer, though.
+        if (!out && !full && passing(l, all, takes.size)) {
+          const u = used(), home = layer(e), typed = u && typing(u) && (u.isContentEditable ? u.innerText : u.value)
+          beside = { keys: !home && !typed, ...spare(l, home) }
+        }
+      }
+      for (let w = doc.defaultView; w !== window && w.frameElement; w = w.parent) {
         const f = w.frameElement.getBoundingClientRect()
         x += f.left; y += f.top
       }
-      return { x, y, say, code: e.getAttribute('onclick') || '', name: name(e), kind: kind(e), secret: secret(e), covered: free ? '' : cut(clean(top.innerText || top.getAttribute('aria-label') || top.tagName.toLowerCase()), 80), link: e.closest('a')?.href || '', submit: e.type === 'submit' || (e.tagName === 'BUTTON' && !!e.form && e.type !== 'button') }
+      return { ...what, x, y, press, covered: over ? cut(clean(front(over, e).innerText || over.getAttribute('aria-label') || over.title || (over.tagName === 'IFRAME' && elsewhere(over)?.host) || over.tagName.toLowerCase()), 80) : '', way, leave, beside, fades: brief }
     },
     // A window that is hidden or minimised gets no mouse and no keys. So each one is watched for,
-    // and done in the page itself when it did not arrive.
-    watch(type) {
-      const w = (globalThis.fcSeen = { [type]: false })
-      const hear = (e) => { if (e.isTrusted) w[type] = true }
+    // and done in the page itself when it did not arrive. A page can swallow the later signs of a click, so the first one counts.
+    watch(...types) {
+      const w = (globalThis.fcSeen = { [types[0]]: false })
+      const hear = (e) => { if (e.isTrusted) w[types[0]] = true }
       const all = [window, ...[...document.querySelectorAll('iframe')].flatMap((f) => { try { return f.contentWindow.document ? [f.contentWindow] : [] } catch { return [] } })]
-      for (const x of all) x.addEventListener(type, hear, { capture: true, once: true })
+      for (const x of all) for (const type of types) x.addEventListener(type, hear, { capture: true, once: true })
     },
     async arrived(type, ms = 400) {
       const w = globalThis.fcSeen
@@ -223,13 +1076,14 @@
       const e = find(n)
       if (!e) return false
       e.focus?.({ preventScroll: true })
-      for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) e.dispatchEvent(new (t.startsWith('p') ? PointerEvent : MouseEvent)(t, { bubbles: true, cancelable: true, composed: true, view: window }))
-      e.click()
+      const b = e.getBoundingClientRect(), at = { bubbles: true, cancelable: true, composed: true, view: window, button: 0, clientX: b.left + b.width / 2, clientY: b.top + b.height / 2 }
+      for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) e.dispatchEvent(new (t.startsWith('p') ? PointerEvent : MouseEvent)(t, { ...at, buttons: /down$/.test(t) ? 1 : 0, ...(t.startsWith('p') ? { pointerType: 'mouse', isPrimary: true } : {}) }))
+      if (e.click) e.click()
+      else e.dispatchEvent(new MouseEvent('click', at))
       return true
     },
     key(key) {
-      let e = document.activeElement || document.body
-      while (e.shadowRoot?.activeElement) e = e.shadowRoot.activeElement
+      const e = used() || document.body
       const go = e.dispatchEvent(new KeyboardEvent('keydown', { key, code: key, bubbles: true, cancelable: true, composed: true }))
       if (go && key === 'Enter') {
         if (e.form && e.tagName !== 'TEXTAREA') e.form.requestSubmit(e.form.querySelector('[type=submit],button:not([type])') || undefined)
@@ -244,7 +1098,10 @@
       const e = find(n)
       if (!e) return { error: 'gone' }
       if (secret(e)) return { error: 'private', say: about(e, 'field') }
-      if (e.disabled || e.readOnly) return { error: 'disabled', say: about(e, 'field') }
+      if (e.readOnly && !e.disabled) return { error: 'fixed', say: about(e, 'field') }
+      if (e.disabled) return { error: 'disabled', say: about(e, 'field') }
+      heard = taken = swift = 0
+      stood = new WeakSet(every('input,textarea,[contenteditable=true],[contenteditable=""]').filter((x) => typing(x) && seen(x)))
       e.scrollIntoView({ block: 'center', behavior: 'instant' })
       e.focus()
       if (e.select && /^(?:INPUT|TEXTAREA)$/.test(e.tagName)) { try { e.select() } catch {} }
@@ -280,7 +1137,7 @@
       if (e && ['radio', 'checkbox', 'switch'].includes(kind(e))) {
         const group = e.type === 'radio' && e.name ? [...(e.form || document).querySelectorAll('input[type=radio]')].filter((x) => x.name === e.name) : [e]
         // "10" means "10 pieces" and not "100 pieces". Of several that fit, only the one with the given number is taken.
-        const whole = new RegExp('(?<![\\p{L}\\p{N}])' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\p{L}\\p{N}])', 'u')
+        const whole = wordsOf(w)
         const fits = (f) => { const all = w ? group.filter((x) => f(name(x).toLowerCase())) : []; return all.includes(e) ? e : all.length > 1 ? 'several' : all[0] }
         const hit = fits((x) => x === w) || fits((x) => whole.test(x)) || fits((x) => x.includes(w)) || (group.length === 1 || !w || /^(?:on|yes|true|1|x|checked)$/.test(w) ? e : null)
         if (!hit || hit === 'several') return { error: 'no such choice', choices: group.map(name) }
@@ -290,26 +1147,281 @@
         return { press: on === off ? id(hit) : 0, chosen: name(hit) + (off ? ' (off)' : ' (on)') }
       }
       if (!e?.options) return { error: e ? 'no list' : 'gone' }
-      const all = [...e.options]
-      const o = all.find((x) => clean(x.text).toLowerCase() === w || x.value.toLowerCase() === w) || all.filter((x) => clean(x.text).toLowerCase().includes(w))
-      const hit = Array.isArray(o) ? (o.length === 1 ? o[0] : null) : o
+      const all = [...e.options], one = (w) => { const o = all.find((x) => clean(x.text).toLowerCase() === w || x.value.toLowerCase() === w) || all.filter((x) => clean(x.text).toLowerCase().includes(w)); return Array.isArray(o) ? (o.length === 1 ? o[0] : null) : o }
+      const tell = () => ['input', 'change'].forEach((x) => e.dispatchEvent(new Event(x, { bubbles: true })))
+      // In a list that takes several, all of them can be given at once. Then the others are left out.
+      const parts = e.multiple && !one(w) ? w.split(/\s*(?:[,;|]|\b(?:and|und)\b)\s*/).filter(Boolean).map(one) : []
+      if (parts.length > 1 && parts.every((x) => x && !/greyed out/.test(option(x)))) {
+        for (const x of all) x.selected = parts.includes(x)
+        tell()
+        return { chosen: chosen(e).replaceAll(', ', '", "') }
+      }
+      const hit = one(w)
       if (!hit) return { error: 'no such choice', choices: all.slice(0, 40).map(option) }
       if (/greyed out/.test(option(hit))) return { error: 'greyed', say: clean(hit.text), choices: all.filter((x) => x.value && !/greyed out/.test(option(x))).slice(0, 40).map((x) => clean(x.text)) }
       hit.selected = true
-      e.dispatchEvent(new Event('input', { bubbles: true }))
-      e.dispatchEvent(new Event('change', { bubbles: true }))
-      return { chosen: clean(hit.text) }
+      tell()
+      return { chosen: clean(hit.text), now: e.selectedOptions.length > 1 ? chosen(e) : '' }
     },
-    what: (n) => { const e = find(n); return e && { kind: kind(e), name: name(e) || kind(e), typed: kind(e) === 'choice' && !e.options && e.isContentEditable } },
-    now: (n) => { const e = find(n), k = e && kind(e); return !e ? 'gone' : secret(e) ? '(private)' : k === 'radio' || k === 'checkbox' || k === 'switch' ? ((e.checked ?? e.getAttribute('aria-checked') === 'true') ? 'on' : 'off') : '"' + cut(clean(e.options ? e.selectedOptions[0]?.text : e.isContentEditable ? e.innerText : e.value), 90) + '"' },
+    // The words that stand on the page before a list opens. What is new afterwards belongs to the list.
+    mark: () => { globalThis.fcOld = new WeakSet(every('body *').filter((e) => !e.firstElementChild && seen(e))); return true },
+    // Whether a part stands in a window that Escape would close.
+    boxed: (n) => !!find(n)?.closest('dialog,[role=dialog],[role=alertdialog]'),
+    // What an open list offers, and the one that was asked for. Many mark the entry that Enter would take as selected, so only the field itself says what was chosen.
+    // How to close a list that lies over the part that opened it: { x, y } a place on the empty sheet below the list, or { keys } if the keys go to the list.
+    aside(n) {
+      const e = find(n), r = e?.getBoundingClientRect()
+      if (!r?.width) return null
+      const all = document.elementsFromPoint(r.left + r.width / 2, r.top + r.height / 2), own = all.findIndex((x) => x.contains(e) || e.contains(x))
+      const sheet = all.slice(0, Math.max(own, 0)).find((x) => { const b = x.getBoundingClientRect(); return !clean(x.innerText) && b.width >= innerWidth * 0.9 && b.height >= innerHeight * 0.9 })
+      const [x, y] = [[4, 4], [innerWidth - 20, 4], [4, innerHeight - 20], [innerWidth - 20, innerHeight - 20]].find(([x, y]) => sheet && document.elementFromPoint(x, y) === sheet) || []
+      return x ? { x: Math.round(x), y: Math.round(y) } : { keys: !!layer(used(), e) }
+    },
+    // What a list or its field shows right now.
+    holds(n) { const e = find(n), f = e && (filled(e) ? e : inner(e)); return !e || (f && secret(f)) ? '' : clean(f ? (f.isContentEditable ? f.innerText : f.value) : spelled(e)) },
+    // was: what the list or its field showed before anything was typed there. Many lists mark the entry that Enter would take in the same way as the chosen one, so only these words tell.
+    offers(n, want, first, was = '') {
+      const e = find(n)
+      if (!e) return { error: 'gone' }
+      const at = [e, inner(e)].filter(Boolean).flatMap((x) => ['aria-controls', 'aria-owns'].flatMap((a) => (x.getAttribute(a) || '').split(/\s+/))).filter(Boolean).map((k) => e.getRootNode().getElementById?.(k)).find((x) => x && seen(x))
+      const shows = (x) => { const r = x.getBoundingClientRect(); if (!seen(x) || !r.width) return false; for (let p = up(x), i = 0; p && i < 4; p = up(p), i++) { const q = p.getBoundingClientRect(); if ((q.height < 3 || q.width < 3) && getComputedStyle(p).overflow !== 'visible') return false } return true }
+      const plain = (x) => clean(x.innerText || x.textContent)
+      let all = every('[role=option],[role=menuitemradio],[role=menuitem],[role=treeitem]', at || document).filter((x) => !e.contains(x) && shows(x))
+      // Without such marks, a list is what was not there before.
+      const bare = !all.length && globalThis.fcOld
+      if (bare) all = every('body *').filter((x) => !x.firstElementChild && !globalThis.fcOld.has(x) && !SKIP.test(x.tagName) && plain(x).length > 0 && plain(x).length < 80 && shows(x))
+      const rows = all.map((x) => ({ x, t: clean(bare ? plain(x) : name(x) || plain(x)) })).filter((r) => r.t), w = clean(want).toLowerCase()
+      const whole = wordsOf(w)
+      const one = (f) => { const l = w ? rows.filter((r) => f(r.t.toLowerCase())) : []; return l.length === 1 ? l[0] : null }
+      const same = w && rows.find((r) => r.t.toLowerCase() === w), got = same || one((t) => t.startsWith(w)) || one((t) => whole.test(t)) || one((t) => t.includes(w)) || (first && w && !this.whom(n) && !rows.some((r) => r.t.includes('@')) && (rows.find((r) => r.t.toLowerCase().startsWith(w)) || rows.find((r) => whole.test(r.t.toLowerCase()))))
+      // What the closed list showed, such as "Size M" or "Blue room", tells which entry is the chosen one. A mark alone can be the light that moves with the arrow keys.
+      const shut = clean(was).toLowerCase(), held = (x) => { x = x.toLowerCase(); return !!shut && !/^(?:choose|select|pick|please)\b/.test(shut) && (x === shut || wordsOf(x).test(shut) || (x.startsWith(shut) && !/[\p{L}\p{N}]/u.test(x[shut.length]))) }
+      const kept = !!got && held(got.t) && rows.every((r) => r === got || !held(r.t) || got.t.toLowerCase().includes(r.t.toLowerCase()))
+      // now: what a list that takes no typing shows as chosen while it is closed.
+      const now = kind(e) === 'choice' && ![e, inner(e)].some((x) => x && filled(x)) ? clean(spelled(e)) : ''
+      // shut: the list says that it is closed, also while it still fades away.
+      return { now, shut: [e, inner(e)].some((x) => x?.getAttribute('aria-expanded') === 'false'), n: got ? id(got.x) : 0, name: got?.t || '', acts: kind(e) === 'button', off: got ? got.x.getAttribute('aria-disabled') === 'true' : false, on: !!got && (got.x.getAttribute('aria-checked') === 'true' || (got.x.getAttribute('aria-selected') === 'true' && (!!got.x.closest('[aria-multiselectable=true]') || kept))), all: rows.map((r) => r.t).slice(0, 40), fits: w ? rows.filter((r) => r.t.toLowerCase().includes(w)).length : 0, open: e.getAttribute('aria-expanded') === 'true' || inner(e)?.getAttribute('aria-expanded') === 'true' || !!at }
+    },
+    // A field for people or an account. Which one of several is meant there, only the person can say.
+    whom(n) {
+      const e = find(n), said = e ? [name(e), e.name, e.id, e.type, e.autocomplete].join(' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[-_]+/g, ' ') : ''
+      return /\b(?:recipients?|cc|bcc|attendees?|guests?|invit\w*|people|persons?|members?|assign\w*|shar\w*|contacts?|users?|friends?|accounts?|payees?|beneficiar\w*|e-?mails?|empfänger|konto|destinataires?|compte|destinatarios?|cuenta)\b/i.test(said) || /^\(?(?:send|invite|share|transfer|pay|assign|senden|teilen|überweisen|envoyer|partager|enviar|compartir)\b/i.test(this.sender(n)?.name || '')
+    },
+    // The words that stand beside a field, within the frame that only belongs to it.
+    beside(n) {
+      const e = find(n)
+      let box = null
+      for (let p = e && up(e), i = 0; p && p !== document.body && p.tagName !== 'FORM' && i < 5; p = up(p), i++) { if ([...p.querySelectorAll('input,select,textarea,[contenteditable=true]')].some((x) => x !== e && !x.contains(e) && kind(x) && seen(x))) break; box = p }
+      return box ? [...box.querySelectorAll('*')].filter((x) => x !== e && !x.firstElementChild && !x.closest('[role=listbox],[role=option],[role=menu],datalist,label') && seen(x)).map((x) => cut(clean(x.innerText), 120)).filter((t) => /[\p{L}\p{N}]/u.test(t)).slice(0, 60) : []
+    },
+    // How many entries the field suggests right now. Some sites move on to a field of their own as soon as somebody types.
+    hints(n) {
+      const e = used(), f = e && typing(e) && !secret(e) ? e : find(n), o = f && (globalThis.fcOld = null, this.offers(id(f), ''))
+      return o?.open ? o.all.length : 0
+    },
+    // What hangs right below a field or above it as its suggestions, line by line. None of that is an answer to words that were sent, also where it comes late.
+    tips(n) {
+      const e = [find(n), used()].find((x) => x && typing(x) && seen(x)), wrap = e?.closest('[role=combobox]')
+      const at = [e, wrap].filter(Boolean).flatMap((x) => told(x, 'aria-controls', 'aria-owns').split(/\s+/)).filter(Boolean).map((k) => e.getRootNode().getElementById?.(k)).find((x) => x && seen(x) && !x.contains(e))
+      let box = null
+      for (let p = e && (at || every('[role=option]').find(seen)); p && p !== document.body && !p.contains(e); p = up(p)) if (/absolute|fixed/.test(getComputedStyle(p).position) || p.matches('[popover]')) box = p
+      if (!box) return []
+      const a = e.getBoundingClientRect(), b = box.getBoundingClientRect()
+      // What fills most of the window is no list of suggestions, unless the field says so.
+      return b.left < a.right && b.right > a.left && Math.max(b.top - a.bottom, a.top - b.bottom) < 60 && (at || b.width * b.height < innerWidth * innerHeight * 0.5) ? lines(box).lines : []
+    },
+    took: (n) => taken === +n,
+    swift: (n) => swift === +n,
+    // Listens to what the page writes in the moment after the next press of Enter. A slogan that goes round hardly ever comes just then.
+    sense() {
+      const w = (globalThis.fcSense = { key: 0, said: [] }), hear = (e) => { if (e.key === 'Enter') w.key ||= performance.now() }
+      const o = new MutationObserver((all) => {
+        if (!w.key) return
+        if (performance.now() - w.key > 250) return stop()
+        for (const m of all) w.said.push(letters(m.type === 'characterData' ? m.target.data : [...m.addedNodes].map((x) => x.textContent).join(' ')).slice(0, 4000))
+      }), stop = () => { o.disconnect(); removeEventListener('keydown', hear, true) }
+      addEventListener('keydown', hear, true)
+      o.observe(document, { subtree: true, childList: true, characterData: true })
+      setTimeout(stop, 5000)
+    },
+    sensed(line) { const s = letters(line); return !!s && !!globalThis.fcSense?.said.some((x) => x.includes(s) || (x.length > 3 && s.includes(x))) },
+    landed: (n) => heard === +n,
+    // Whether the page has put another field in the place of the one that was typed into.
+    anew(n) { const e = find(n); return !!e && !stood.has(e) },
+    // The field that a site brought up in place of the one where somebody began to type. One that stood there before is only the next one in the row.
+    instead(n) { const e = used(), f = find(n); return e && f && e !== f && typing(e) && !stood.has(e) && !secret(e) && !f.contains(e) && !e.contains(f) ? id(e) : 0 },
+    blur() { used()?.blur?.() },
+    // Whether the keys go to another part than this field by now, and not to a field that the page put in its place.
+    strays(n) { const e = used() || document.body, f = find(n); return !!f && e !== f && !typing(e) && (e === document.body || !(e.contains(f) || f.contains(e))) },
+    // Back into the field, behind what was typed.
+    back(n) { const e = find(n); e?.focus(); if (e?.isContentEditable) { getSelection().selectAllChildren(e); getSelection().collapseToEnd() } else try { e.setSelectionRange(e.value.length, e.value.length) } catch {} },
+    // A field that suggests words while somebody types. sure: only what says so itself, no guess from its name.
+    suggests(n, sure) {
+      const e = find(n)
+      return !!e && (e.getAttribute('role') === 'combobox' || /list|both/.test(e.getAttribute('aria-autocomplete')) || !!e.getAttribute('aria-controls') || !!e.getAttribute('aria-owns') || !!e.closest('[role=combobox]') || !!e.list || (!sure && /search|suche|buscar|recherche|cerca|where|from|to|city|address|name/i.test(e.type + ' ' + name(e))))
+    },
+    // The field in which this site searches, or what brings it up: a sign with a glass, else the menu, where a narrow window has it. tried: what was clicked for that already.
+    // own: the field itself says so, not only the button beside it.
+    searcher(tried = []) {
+      const FIND = 'search|find|look ?up|suche\\w*|finden|buscar|busca|recherche\\w*|chercher|cerca|zoek\\w*', is = (more) => new RegExp(`\\b(?:${FIND}${more})\\b`, 'i'), word = is('|keywords?|query'), plain = is('')
+      const said = (e) => [name(e), e.placeholder, e.getAttribute('aria-label'), e.title, e.name, e.id, e.getAttribute('data-testid')].join(' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[-_]+/g, ' ')
+      const own = (e) => e.type === 'search' || e.getAttribute('role') === 'searchbox' || !!e.closest('[role=search],search') || plain.test(said(e)) || /^(?:q|query|kw|search\w*)$/i.test(e.name || '')
+      const all = every('input,textarea,[contenteditable=true],[role=searchbox],[role=combobox]').filter((e) => seen(e) && kind(e) === 'field' && !secret(e) && !e.disabled && !e.readOnly && /^(?:|text|search|textarea|url)$/.test(e.tagName === 'INPUT' ? e.type : '') && ((e.tagName !== 'TEXTAREA' && !e.isContentEditable) || own(e)))
+      // A sign with a glass right beside a field says it as well, whatever the field is called. A button that finds a picture for a message does not.
+      const glass1 = (x) => new RegExp(`^\\(?(?:${FIND})\\b.{0,30}$`, 'i').test(name(x)) && !/\b(?:gifs?|emojis?|stickers?|photos?|pictures?|images?|files?|friends?|stores?|shops?|us)\b/i.test(name(x))
+      const glassy = (e) => { for (let p = up(e), i = 0; p && i < 4; p = up(p), i++) { const near = [...p.querySelectorAll('button,a,[role=button],input[type=submit],input[type=image],svg,i,span')].filter((x) => seen(x) && /^(?:button|link)$/.test(kind(x))); if (near.length) return near.length < 5 && near.some(glass1) } return false }
+      // A form that also wants a mail address or a longer text is a message to somebody.
+      const letter = (e) => !!e.form && [...e.form.elements].some((x) => x !== e && (x.tagName === 'TEXTAREA' || /^(?:email|tel|password)$/.test(x.type)) && seen(x))
+      const other = (e) => (new RegExp(`^\\W*(?:${FIND})\\b`, 'i').test(said(e)) ? 0 : /mail|newsletter|subscribe|phone|zip|password|coupon|voucher|comment|reply|message|feedback|\b(?:write|chat|your (?:query|question)|ask (?:us|me|our|a question))\b/i.test(said(e)) ? 9 : 0) + (!own(e) && letter(e) ? 9 : 0)
+      const rate = (e) => (glassy(e) ? 4 : 0) + (e.type === 'search' || e.getAttribute('role') === 'searchbox' ? 6 : 0) + (word.test(said(e)) ? 5 : 0) + (/^(?:q|query|s|k|p|kw|search\w*)$/i.test(e.name || '') ? 4 : 0) + (e.closest('[role=search],search,form[action*="search" i],[class*="search" i],[id*="search" i]') ? 3 : 0) + (e.closest('header,[role=banner]') ? 1 : 0) - other(e) - (e.closest('footer') ? 2 : 0)
+      const best = all.map((e) => ({ e, r: rate(e) })).filter((x) => x.r > 2).sort((a, b) => b.r - a.r)[0]
+      if (best) return { n: id(best.e), name: name(best.e), own: own(best.e), lines: best.e.tagName === 'TEXTAREA' && best.e.getAttribute('role') !== 'combobox' && best.e.rows > 1, holds: clean(best.e.isContentEditable ? best.e.innerText : best.e.value) }
+      const done = tried.map(find), signs = every('a,button,[role=button],summary,[onclick],svg,i,span,div').filter((e) => seen(e) && /^(?:button|link)$/.test(kind(e)) && !done.includes(e))
+      const glass = signs.find((e) => /^\(?(?:open |show |toggle |go to )?(?:the )?(?:site |website )?(?:search|suche|buscar|recherche|zoeken|cerca)\b.{0,24}$|^\((?:[a-z]+ ){1,2}search\)$/i.test(name(e))) || signs.find((e) => name(e).length < 40 && /\b(?:open|show|toggle|expand|display)\b.{0,16}\bsearch\b/i.test(name(e)))
+      // A field that waits in a closed part of the page: the button that opens this part says which one it is.
+      const shut = glass ? [] : every('input[type=search],[role=searchbox],[role=search] input,search input,form[action*="search" i] input,input[name=q],input[name=query]').filter((e) => e.type !== 'hidden' && !seen(e) && !e.disabled && !secret(e))
+      const opened = (e) => ['aria-controls', 'data-bs-target', 'data-target', 'popovertarget', 'href'].flatMap((a) => { const v = e.getAttribute(a) || ''; try { return a === 'href' && !/^#./.test(v) ? [] : v ? [...document.querySelectorAll(/^[#.[]/.test(v) ? v : v.split(/\s+/).map((k) => '#' + CSS.escape(k)).join())] : [] } catch { return [] } })
+      const door = shut.length ? signs.find((e) => opened(e).some((x) => shut.some((f) => x.contains(f)))) : null
+      const way = glass || door || signs.find((e) => (e.tagName !== 'A' || /^(?:#|javascript:|$)/i.test(e.getAttribute('href') || '')) && /^\(?(?:(?:open|show|toggle|main|mobile|site|the|hamburger) )*(?:menu|navigation|nav|navigation drawer|menü)\b(?: menu| button| icon)?\)?$/i.test(name(e)))
+      return way ? { open: id(way), name: name(way), menu: !glass && !door } : null
+    },
+    // Many sites tell browsers themselves at which address they search: one with a gap for the words.
+    async template() {
+      const all = [], gap = /\{[^{}]*\}/
+      const look = (x, depth) => {
+        if (!x || typeof x !== 'object' || depth > 6) return
+        if (/SearchAction/.test(x['@type'])) for (const y of [x.target].flat()) { const u = typeof y === 'string' ? y : y?.urlTemplate; if (typeof u === 'string' && gap.test(u)) all.push(u) }
+        for (const y of Object.values(x)) look(y, depth + 1)
+      }
+      for (const e of [...document.querySelectorAll('script[type="application/ld+json"]')].slice(0, 20)) try { look(JSON.parse(e.textContent), 0) } catch {}
+      // Others keep it in a small file. It is read here, so that a broken one only holds up its own page.
+      const file = !all.length && document.querySelector('link[rel~=search][type="application/opensearchdescription+xml"]')?.href
+      if (file && file.startsWith(location.origin + '/')) try {
+        const told = await new Promise((done) => { const x = new XMLHttpRequest(); x.open('GET', file); x.overrideMimeType('text/xml'); x.responseType = 'document'; x.timeout = 4000; x.onloadend = () => done(x.status === 200 && x.responseURL.startsWith(location.origin + '/') ? x.responseXML : null); x.send() })
+        for (const u of told?.getElementsByTagNameNS('*', 'Url') || []) {
+          const m = u.getAttribute('template')
+          if (!m || !/^text\/html/i.test(u.getAttribute('type')) || /^post$/i.test(u.getAttribute('method'))) continue
+          // Some keep the gap in a line of its own: <Param name="query" value="{searchTerms}"/>.
+          const more = [...u.getElementsByTagNameNS('*', 'Param')].map((x) => `${x.getAttribute('name')}=${x.getAttribute('value') || ''}`).join('&')
+          all.push(m + (more ? (m.includes('?') ? '&' : '?') + more : ''))
+        }
+      } catch {}
+      return all.slice(0, 3)
+    },
+    // The button that belongs to a field: the one of its form, or the nearest one behind it.
+    sender(n, search) {
+      const say = search ? /^\(?(?:(?:click|press|tap|hit|start|run|submit|begin|enter|site|quick) (?:\w+ ){0,2}?)?(?:search|find|look ?up|suchen?|finden|buscar|rechercher|cerca|zoeken)\b|^\(?(?:go|ok|show|submit)\b/i : /^\(?(?:search|send|post|submit|go|find|look ?up|reply|save|add|ok|apply|suchen|senden|buscar|enviar|rechercher|envoyer)\b/i
+      const e = find(n), own = e?.form && [...e.form.elements].find((x) => (x.type === 'submit' || x.type === 'image') && seen(x) && (!search || !name(x) || say.test(name(x))))
+      if (own) return { n: id(own), name: name(own) }
+      for (let p = e && up(e), i = 0; p && i < 7; p = up(p), i++) {
+        const all = [...p.querySelectorAll('button,a,input[type=button],[role=button],div,span,svg,i')].filter((x) => seen(x) && kind(x) === 'button' && !x.contains(e) && e.compareDocumentPosition(x) & 4)
+        // Of the whole page, only a button that plainly says search counts.
+        const best = all.find((x) => (p === document.body ? /^\(?(?:search|find|look ?up|suche|buscar|rechercher)\b/i : say).test(name(x)))
+        if (best) return { n: id(best), name: name(best) }
+      }
+      return null
+    },
+    fields: () => every('input,textarea,select,[contenteditable],[role=combobox],[role=searchbox],[role=textbox]').filter((e) => seen(e) && /^(?:field|choice)$/.test(kind(e))).slice(0, 8).map((e) => about(e, kind(e)).slice(0, 120)),
+    // The part that carries these words, for a click that names no number.
+    called(words) {
+      const w = clean(words).toLowerCase(), all = w ? every('a,button,input,select,textarea,summary,[role],[onclick],[tabindex],label,li,td,div,span,svg').filter((e) => seen(e) && kind(e)) : []
+      // "No" is not in "Publish now".
+      const whole = wordsOf(w)
+      const same = all.filter((e) => name(e).toLowerCase() === w), some = same.length ? same : all.filter((e) => whole.test(name(e).toLowerCase()))
+      return { n: some.length === 1 ? id(some[0]) : 0, all: some.slice(0, 8).map((e) => about(e, kind(e))) }
+    },
+    // Enter begins a new line here, and what was typed still stands in the field. Some keep a hint of their own in it, which is no text of anybody.
+    lined: (n, text) => { const e = find(n), t = clean(text); return !!e && !!t && (e.tagName === 'TEXTAREA' || e.isContentEditable) && clean(e.isContentEditable ? e.innerText : e.value).includes(t) && !/^(?:combobox|searchbox)$/.test(e.getAttribute('role')) },
+    // Whether the keys go into a field right now, such as the one inside of an open list.
+    types() { const e = used(); if (!e || !typing(e) || secret(e)) return false; if (e.select) try { e.select() } catch {} return true },
+    what: (n) => { const e = find(n); return e && { kind: kind(e), name: name(e) || kind(e), typed: kind(e) === 'choice' && !e.options && e.isContentEditable, list: drawn(e) || kind(e) === 'field' || (kind(e) === 'button' && (e.hasAttribute('aria-haspopup') || e.hasAttribute('aria-expanded'))) } },
+    now: (n) => { const e = find(n), k = e && kind(e); return !e ? 'gone' : secret(e) ? '(private)' : k === 'radio' || k === 'checkbox' || k === 'switch' ? ((e.checked ?? e.getAttribute('aria-checked') === 'true') ? 'on' : 'off') : '"' + cut(clean(e.options ? chosen(e) : e.isContentEditable ? e.innerText : e.value ?? gauge(e)?.say), 90) + '"' },
+    // A handle on a line, with the place where a mouse takes hold of it and the line that it goes along.
+    slides(n, take) {
+      const e = find(n)
+      if (!e) return { error: 'gone' }
+      if (e.disabled || e.getAttribute('aria-disabled') === 'true') return { error: 'disabled', say: about(e, kind(e)) }
+      if (take) {
+        e.scrollIntoView({ block: 'center', behavior: 'instant' })
+        e.focus({ preventScroll: true })
+        if (!globalThis.fcKeys) { globalThis.fcKeys = { heard: 0 }; e.ownerDocument.defaultView.addEventListener('keydown', () => globalThis.fcKeys.heard++, true) }
+      }
+      const b = e.getBoundingClientRect(), down = e.getAttribute('aria-orientation') === 'vertical', long = (x) => { const r = x.getBoundingClientRect(); return down ? r.height : r.width }
+      let line = up(e)
+      while (line && up(line) && long(line) < long(e) * 3) line = up(line)
+      const { now, min, max, say, goes } = gauge(e)
+      return { now, min, max, say, goes, mine: e.contains(used()), keys: globalThis.fcKeys?.heard || 0, name: name(e), down, x: b.left + b.width / 2, y: b.top + b.height / 2, long: line ? long(line) : 0 }
+    },
+    // The keys go to this part from now on. Letters never go into a field that belongs to the person alone.
+    aim(n, letter) {
+      const e = n ? find(n) : used()
+      if (!e) return n ? { error: 'gone' } : {}
+      if (letter && secret(e)) return { error: 'private', say: about(e, 'field') }
+      if (n) { e.scrollIntoView({ block: 'nearest', behavior: 'instant' }); e.focus?.({ preventScroll: true }) }
+      return { deaf: !!n && !e.contains(used()) }
+    },
     value: (n) => { const e = find(n); return e && !secret(e) ? clean(e.isContentEditable ? e.innerText : e.value) : null },
     scroll(to) {
       const box = [document.scrollingElement, ...document.querySelectorAll('main,[role=main],div,section')].filter((e) => e && e.scrollHeight > e.clientHeight + 40 && (e === document.scrollingElement || /auto|scroll/.test(getComputedStyle(e).overflowY))).sort((a, b) => b.clientHeight * b.clientWidth - a.clientHeight * a.clientWidth)[0] || document.scrollingElement
-      const step = box.clientHeight * 0.85
+      const step = box.clientHeight * 0.85, seen = new MutationObserver(() => {})
+      if (!to) return { at: Math.round(box.scrollTop), of: box.scrollHeight - box.clientHeight }
       box.scrollTo({ top: to === 'top' ? 0 : to === 'bottom' ? box.scrollHeight : box.scrollTop + (to === 'up' ? -step : step), behavior: 'instant' })
-      // A page that is not on the screen does not hear that it was scrolled.
-      if (document.hidden || !document.hasFocus()) (box === document.scrollingElement ? document : box).dispatchEvent(new Event('scroll', { bubbles: true }))
-      return { at: Math.round(box.scrollTop), of: box.scrollHeight - box.clientHeight }
+      // A page that is not on the screen does not hear that it was scrolled, so it is told. Hearing it twice does no harm.
+      seen.observe(box, { subtree: true, childList: true })
+      ;(box === document.scrollingElement ? document : box).dispatchEvent(new Event('scroll', { bubbles: true }))
+      const drew = seen.takeRecords().some((m) => m.addedNodes.length)
+      seen.disconnect()
+      return { at: Math.round(box.scrollTop), of: box.scrollHeight - box.clientHeight, drew }
+    },
+    // Goes on through a long list that only draws its rows in view, and keeps what it shows on the way. With a word it stops where that stands.
+    async roam({ word = '', most = 40, room = 2600, ms = 8000, back = false, top = false, choices = false } = {}) {
+      // choices: only a list that hangs open over the page.
+      const all = gaps().filter((g) => !choices || g.list.closest('[role=listbox]') || layer(g.list)), at = (g) => { const r = (g.page ? g.list : g.box).getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight }, g = all.filter(at).sort((a, b) => b.view - a.view)[0] || all[0]
+      if (!g) return null
+      const { box, list, page, view } = g, w = clean(word).toLowerCase(), end = Date.now() + ms, was = box.scrollTop, bare = (l) => l.replace(/\[\d+\]/g, '').replace(/\s+/g, ' ').trim()
+      // Lists draw as soon as they hear that they were scrolled. Where rows come from a server, that takes longer.
+      const drawn = (most) => new Promise((done) => { let a; const out = () => { clearTimeout(a); o.disconnect(); done() }, o = new MutationObserver(() => { clearTimeout(a); a = setTimeout(out, 12) }); o.observe(list, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['style', 'class'] }); a = setTimeout(out, most) })
+      const to = async (y) => {
+        const from = box.scrollTop, at = new MutationObserver(() => {})
+        at.observe(list, { subtree: true, childList: true })
+        const p = drawn(140)
+        box.scrollTo({ top: y, behavior: 'instant' })
+        ;(page ? document : box).dispatchEvent(new Event('scroll', { bubbles: page }))
+        // Some have drawn the new rows by now, and the others do it in a moment.
+        if (at.takeRecords().some((m) => m.addedNodes.length)) await wait(0)
+        else await p
+        at.disconnect()
+        return Math.abs(box.scrollTop - from) > 1
+      }
+      const read = () => lines(list).lines
+      if (top) await to(page ? box.scrollTop + g.top : 0)
+      let last = read().map(bare), found = !!w && top && last.some((l) => l.toLowerCase().includes(w)), size = 0, ended = false
+      const got = top ? [...last] : []
+      for (let still = 0; !found; ) {
+        if (Date.now() > end || (!w && (got.length >= most || size >= room))) break
+        const moved = await to(box.scrollTop + (back ? -1 : 1) * view * 0.8)
+        let now = read().map(bare)
+        const same = () => now.length === last.length && now.every((l, i) => l === last[i])
+        for (let i = 0; same() && i < (fcPage.busy() ? 20 : moved && !still ? 1 : 0); i++) { await drawn(140); now = read().map(bare) }
+        // What stands above and below the rows is the same all the time, and the rows drawn before often stand there once more.
+        let a = 0, b = 0
+        while (a < last.length && a < now.length && last[a] === now[a]) a++
+        while (b < last.length - a && b < now.length - a && last.at(-1 - b) === now.at(-1 - b)) b++
+        const before = last.slice(a, last.length - b), rows = now.slice(a, now.length - b), known = new Set(before)
+        let k = Math.min(before.length, rows.length)
+        while (k && !(back ? rows.slice(-k).every((l, i) => l === before[i]) : rows.slice(0, k).every((l, i) => l === before[before.length - k + i]))) k--
+        const fresh = k ? (back ? rows.slice(0, -k) : rows.slice(k)) : rows.filter((l) => !known.has(l))
+        if (back) got.unshift(...fresh)
+        else got.push(...fresh)
+        size += fresh.join('\n').length
+        last = now
+        found = !!w && fresh.some((l) => l.toLowerCase().includes(w))
+        still = fresh.length ? 0 : still + 1
+        if (!moved || still > 2) { ended = true; break }
+      }
+      if (w && !found && ended) await to(was)
+      const here = gaps().find((x) => x.list === list || x.box === box)
+      return { lines: got, found, ended, rows: got.length, first: here?.first, last: here?.last, of: here?.of || g.of, about: here?.about ?? g.about }
     },
     // A form that is not complete does not send. The browser says why in a small bubble outside the page.
     missing(n) {
@@ -321,7 +1433,7 @@
       const f = find(n)?.form
       const all = f ? [...f.elements].filter((e) => kind(e) && kind(e) !== 'button' && !e.disabled && (e.type !== 'radio' || e.checked)) : []
       return all.slice(0, 20).map((e) => {
-        const k = kind(e), v = k === 'checkbox' ? (e.checked ? 'on' : 'off') : secret(e) ? (e.value ? '(private)' : '') : k === 'choice' ? (e.value ? clean(e.selectedOptions?.[0]?.text) : '') : clean(e.value)
+        const k = kind(e), v = k === 'checkbox' ? (e.checked ? 'on' : 'off') : secret(e) ? (e.value ? '(private)' : '') : k === 'choice' ? (e.value ? clean(e.options ? chosen(e) : e.value) : '') : clean(e.value)
         return { name: name(e) || k, value: cut(v, 120), empty: !v }
       })
     },
@@ -343,7 +1455,7 @@
           rows.push(`${clean(e.closest('fieldset')?.querySelector('legend')?.innerText) || e.name}: ${on ? name(on) : 'NOTHING CHOSEN' + need + ', possible: ' + g.map((x) => `[${id(x)}] ${name(x)}`).join(' | ')}`)
         } else if (k === 'checkbox' || k === 'switch') { open++; rows.push(`[${id(e)}] ${name(e)}: ${(e.checked ?? e.getAttribute('aria-checked') === 'true') ? 'on' + (e.checked && e.defaultChecked ? ' (the page had ticked this by itself; if the person does not want it, choose it with text "off")' : '') : 'off'}`) }
         else {
-          const v = k === 'choice' ? (e.value ? clean(e.selectedOptions?.[0]?.text) : '') : k === 'file' ? [...e.files].map((x) => x.name).join(', ') : clean(e.isContentEditable ? e.innerText : e.value)
+          const v = k === 'choice' ? (e.value ? clean(e.options ? chosen(e) : e.value) : '') : k === 'file' ? [...e.files].map((x) => x.name).join(', ') : clean(e.isContentEditable ? e.innerText : e.value)
           if (!v) open++
           rows.push(`[${id(e)}] ${name(e) || k}: ${v ? '"' + cut(v, 90) + '"' : 'EMPTY' + need}`)
         }
@@ -382,16 +1494,16 @@
       window.fcSame = true
       return !f ? [] : [...document.querySelectorAll('input,select,textarea')].filter((e) => e.form !== f && kind(e) && kind(e) !== 'button' && !secret(e) && seen(e) && (/^(?:checkbox|radio)$/.test(e.type) ? e.checked !== e.defaultChecked : e.tagName === 'SELECT' ? [...e.options].some((o) => o.selected && !o.defaultSelected) && [...e.options].some((o) => o.defaultSelected) : e.value !== e.defaultValue)).slice(0, 12).map((e) => `"${name(e) || kind(e)}"${place(e, kind(e))}: ${/^(?:checkbox|radio)$/.test(e.type) ? (e.checked ? 'on' : 'off') : '"' + cut(clean(e.value), 80) + '"'}`)
     },
+    // The field that has the keys.
+    into() { const e = used(); return e && typing(e) ? id(e) : 0 },
     // Where Enter would go.
     active() {
-      let e = document.activeElement
-      while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement
+      const e = used()
       return e?.form && e.tagName !== 'TEXTAREA' && !/^(?:search)$/.test(e.type) ? id(e) : 0
     },
     // The name of the button that Enter or Space presses here: the one in use, or the send button of the form.
     enters(n, space) {
-      let e = n ? find(n) : document.activeElement
-      for (let x; (x = e?.shadowRoot?.activeElement || e?.contentDocument?.activeElement); ) e = x
+      const e = n ? find(n) : used()
       const k = e ? kind(e) : ''
       if (k === 'button' || (k === 'link' && !space)) return name(e)
       const f = !space && e?.tagName !== 'TEXTAREA' && e?.form, b = f && ([...f.elements].find((x) => x.type === 'submit') || f.querySelector('input[type=image]'))
@@ -403,22 +1515,64 @@
       const b = f && [...f.elements].find((e) => (e.type === 'submit' || e.type === 'image') && seen(e))
       return b ? `[${id(b)}] button "${name(b)}"` : ''
     },
+    // A line that no button belongs to, such as the one of a list of tasks.
+    alone(n) { const e = find(n); return e?.tagName === 'INPUT' && /^(?:text|search|)$/.test(e.getAttribute('type') || '') && !this.unsent(n) && !this.sender(n) && every('input,textarea,select,[contenteditable]').filter((x) => x !== e && seen(x) && /^(?:field|choice)$/.test(kind(x))).length === 0 && ![up(e), up(up(e) || e)].some((p) => p && p !== document.body && within(p).some((x) => kind(x) === 'button')) },
+    // How a part is marked, for pages that show only by its look that it was chosen.
+    marks(n) {
+      const e = find(n), all = e ? [e, up(e), e.firstElementChild].filter((x) => x && !/^(?:BODY|HTML|MAIN)$/.test(x.tagName)).map((x) => [...(x.classList || [])].filter((c) => !/hover|focus|ripple|touch|pressed-?down/i.test(c))) : []
+      return { chosen: all.flat().filter((c) => /(?:^|[-_])(?:selected|active|checked|current|chosen|picked|on|pressed|highlighted)$/i.test(c)).length, look: all.map((c) => c.join(' ')).join('|') }
+    },
     options: (n) => { const e = find(n); return e?.tagName === 'SELECT' ? [...e.options].filter((o) => o.value && !/greyed out/.test(option(o))).slice(0, 40).map((o) => clean(o.text)) : null },
-    // Optional cookies are turned down for the person, the way they would do it themselves.
-    noCookies() {
+    // Optional cookies are turned down for the person, the way they would do it themselves. Many sites hide that one step further, behind the settings.
+    // alone: the question fills a frame of its own, which another site shows over the page.
+    noCookies(further, alone) {
+      const is = globalThis.fcCookie, full = document.body?.innerText || ''
+      const whole = alone && /\bcookies?\b/i.test(full) && full.length < 30000 && !every('input').some((e) => /^(?:email|tel|password|number)$/.test(e.type) && seen(e))
       // The kinds of cookies to tick are no words about them either.
       const words = (b) => [...b.querySelectorAll('a,button,[role=button],label')].reduce((t, x) => t.replace(clean(x.innerText) || '\u0000', ' '), clean(b.innerText))
+      // A baker writes about cookies as well, but not about consent, partners or visits.
+      const talks = (s) => /cookie/i.test(s) && /\b(?:us(?:e|es|ing)|consent|accept\w*|agree|allow|reject|declin\w+|privacy|polic(?:y|ies)|partners?|third.part\w+|vendors?|analy\w+|traffic|track\w*|advert\w*|ads|personali[sz]\w*|essential|necessary|browser|device|verwenden|nutzen|setzen|datenschutz|utili[sz]\w+|partenaires|usamos|privacidad|socios|usiamo|utilizziamo|gebruiken)\b|confidentialit|zustimm|akzept|einwillig|notwendig|accepter|acepta|rechaza|accett/iu.test(s)
       // "Decline" also stands on offers and invoices. The words right beside the button have to be about cookies, in a layer or a box of that name.
-      const asks = (e) => {
+      const asks = (e, sure) => {
+        if (alone) return whole
         let box = e.parentElement, own = false
         for (let i = 0; box && i < 7 && !/\p{L}/u.test(words(box)); i++) box = box.parentElement
-        if (!box || box === document.body || !/cookie/i.test(words(box)) || words(box).length > 1500 || box.querySelector('h1,main,nav,footer')) return false
+        if (!box || box === document.body || !/cookie/i.test(words(box)) || (sure && !talks(words(box))) || words(box).length > 1500 || box.querySelector('h1,main,nav,footer')) return false
         for (let x = box; x && x !== document.body && !own; x = x.parentElement) own = /fixed|sticky/.test(getComputedStyle(x).position) || x.matches('dialog,[role=dialog],[role=alertdialog]') || /cookie|consent/i.test([x.id, x.getAttribute('class'), x.getAttribute('aria-label')].join(' '))
         return own
       }
-      const e = [...document.querySelectorAll('button,[role=button],a')].find((e) => seen(e) && /^(?:(?:use |allow |accept )?(?:only )?(?:strictly )?(?:necessary|essential|required)(?: cookies)?(?: only)?|(?:reject|decline|refuse|deny)(?: all| optional| non-essential| cookies| all cookies)?|continue without (?:accepting|agreeing)|(?:alle )?ablehnen|nur notwendige(?: cookies)?|tout refuser|rechazar(?: todo)?)$/i.test(name(e)) && asks(e))
-      e?.click()
-      return e ? name(e) : ''
+      // The settings that such a question opens hold many more words.
+      const about = (e) => { if (alone) return whole; const l = layer(e); return !!l && /cookie/i.test(l.innerText) && l.innerText.length < 30000 && !l.querySelector('main,nav') }
+      const stays = (e) => e.tagName !== 'A' || !e.getAttribute('href') || /^(?:#|javascript:)/i.test(e.getAttribute('href'))
+      const all = every('button,[role=button],a,input[type=button],input[type=submit],span,div').filter((e) => (!/^(?:SPAN|DIV)$/.test(e.tagName) || e.textContent.length < 50) && seen(e) && !e.disabled)
+      const pick = (re, fits) => all.find((e) => re.test(name(e)) && (/^(?:BUTTON|A|INPUT)$/.test(e.tagName) || kind(e) === 'button') && fits(e))
+      const no = pick(is.no, (e) => asks(e) || (further && about(e)))
+      if (no) { no.click(); return { said: name(no) } }
+      if (!further) {
+        // Its settings are opened once. A page about cookies keeps such a button for good.
+        const more = !globalThis.fcMore && pick(is.more, (e) => stays(e) && asks(e, true))
+        if (!more) return null
+        globalThis.fcMore = true
+        more.click()
+        return { more: name(more) }
+      }
+      const save = pick(is.save, about)
+      if (!save) return null
+      // Nothing that can be left out stays ticked. An account or an order can keep its own boxes in such a window, so it is only saved when every box that is on in it is plainly about cookies.
+      const box = alone ? document : layer(save), BOXES = 'input[type=checkbox],[role=switch],[role=checkbox]'
+      const on = () => [...box.querySelectorAll(BOXES)].filter((x) => (x.checked ?? x.getAttribute('aria-checked') === 'true') && !x.disabled && x.getAttribute('aria-disabled') !== 'true')
+      const says = (x) => { const s = name(x); if (/\p{L}{3}/u.test(s) && !/^(?:on|off|toggle|switch|checkbox|active|enabled|allow|consent|yes|no)$/i.test(s)) return s; for (let p = up(x), i = 0; p && i < 6; p = up(p), i++) { const t = clean(p.innerText || p.textContent); if (/\p{L}{3}/u.test(t.replace(s, ''))) return t.slice(0, 300) } return '' }
+      const mild = (x) => { const s = says(x); return /cookie|analy|stati?sti|measur|metric|performan|marketing|advert|werb|publi[cz]i|\bads?\b|target|personali|profil|preferen|präferen|function|funktion|funcional|fonction|funzional|social|sozial|media|medien|track|third.part|drittanbieter|partner|vendor|audience|legitimate|(?:store|access).{0,20}information|sale of|experience|comfort|komfort|optional|non.?essential|unclassified|research|embedded|geolocation|select .{0,20}content|improve services/i.test(s) && !/two.?factor|\bcodes?\b|password|sign.?in|log.?in|payment|alert|notif|newsletter|allerg|insur|deliver|\border|remind|backup/i.test(s) }
+      const ticked = on()
+      if (!box.querySelector(BOXES) || !ticked.every(mild)) return { left: true }
+      if (ticked.length && !globalThis.fcOff) { globalThis.fcOff = Date.now(); for (const x of ticked) x.click() }
+      // Some draw their boxes anew a moment later, and some do not let go of them at all.
+      const late = on().length > 0
+      if (late && Date.now() - globalThis.fcOff < 1200) return null
+      globalThis.fcOff = 0
+      if (late) return { left: true }
+      save.click()
+      return { said: name(save) }
     },
     // The names a script on this page could have meant.
     ids: () => [...document.querySelectorAll('[id]')].map((e) => e.id).filter(Boolean).slice(0, 40),

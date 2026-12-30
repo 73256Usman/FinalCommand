@@ -33,7 +33,7 @@ const NETZ = String.raw`(?<!\p{L})(?:(?:heim)?netz(?:werk)?|w?lan)(?!\p{L})`
 const SCAN = new RegExp(String.raw`\b(?:scan|nmap|sweep)\b(?![^.!?\n]{0,60}\b(?:documents?|photos?|pages?|pictures?|receipts?|letters?|images?|files?|codes?|drives?|folders?)\b)[^.!?\n]{0,60}\b${NET}|\b(?:run|do|start|perform|make|need|want)\b (?:\w+ ){0,3}${NET} scan\b|^\W*${NET} scan\b|\b(?:check|search|look through) (?:my|our|the|this) (?:\w+ )?${NET} for\b[^.!?\n]{0,30}\b${THINGS}\b|(?<!\p{L})scanne?n?(?!\p{L})[^.!?\n]{0,40}${NETZ}`, 'iu')
 const SEES = new RegExp(String.raw`\b(?:who|(?:which|what|how many|list|show|find|see|discover|any|all)\b[^.!?\n]{0,30}\b${THINGS})\b[^.!?\n]{0,30}\b(?:on|in|to) (?:my|our|the|this) (?:\w+ )?${NET}|(?<!\p{L})(?:wer|(?:welche|alle|wie viele|zeig\p{L}*|liste|finde|unbekannte|fremde)(?!\p{L})[^.!?\n]{0,30}(?<!\p{L})geräte?n?)(?!\p{L})[^.!?\n]{0,30}(?<!\p{L})(?:in|im|am|an)(?!\p{L})[^.!?\n]{0,20}${NETZ}`, 'iu')
 const lan = (ask) => { const s = ask.replace(/["“”„«»][^"“”„«»\n]*["“”„«»]/g, ' '); return (SCAN.test(told(s)) || SEES.test(s)) && !/\bhow (?:do|does|can|to|would|should)\b|\bexplain\b|\bwhat (?:does|is) an?\b|\b(?:translate|stop|cancel|avoid|skip|no)\b|\bübersetz|\bwrite\b[^.!?\n]*\babout\b|\bwrite (?:me )?an? [^.!?\n]{0,30}\b(?:command|script|program)\b|\b(?:from|in|of|using|with) [\w\\/.-]*\w\.(?:json|csv|xlsx?|txt|md|xml|log|pdf|docx?|html?)\b/i.test(s) }
-const PROBE = /\b(?:scan|nmap|ports?|dns|tls|ssl|cert\w*|headers?|whois|who owns|online|reachable|ping|security)\b/i, SITE = /https?:\/\/|(?<![\w@.-])(?:[\w-]+\.)+(?:com|org|net|io|dev|gov|edu|ai|app|info|eu|de|uk|at|ch|no|se|dk|fi|nl|be|fr|it|es|pt|pl|cz|ie|us|ca|au|nz|in|jp|br|tv|me|co)\b|\blocalhost\b/i, HOST = /\b\d{1,3}(?:\.\d{1,3}){3}\b/
+const PROBE = /\b(?:scan|nmap|ports?|dns|tls|ssl|cert\w*|headers?|whois|who owns|online|reachable|ping|security)\b/i, SITE = new RegExp(String.raw`https?:\/\/|(?<![\w@.-])(?:[\w-]+\.)+(?:${require('./web-way.cjs').ENDS}|at|no|be|it|pl|us|in|me)\b|\blocalhost\b`, 'i'), HOST = /\b\d{1,3}(?:\.\d{1,3}){3}\b/
 const ASKED = {
   // What this PC itself shows, without a file: connections and signs of malware.
   sec_lab: /\b(?:virus(?:es)?|malware|infected|hacked|trojans?|spyware|suspicious|connections?|listening|open ports?|ports? (?:is|are|\d+)|security)\b|(?<!\p{L})(?:infiziert|gehackt|schadsoftware)/iu,
@@ -70,11 +70,13 @@ const GIT = /\b(?:git|github|pull requests?|repo(?:s|sitory|sitories)?|branch(?:
 const orders = (ask) => (GIT.test(ask) ? [/\b(?:create|open|make)\b[^.!?\n]{0,20}\b(?:pull request|pr)\b/i.test(acts(ask)) && 'pr_create', /\b(?:create|open|file|make)\b[^.!?\n]{0,20}\bissue\b/i.test(acts(ask)) && 'issue_create', ...['commit', 'push', 'pull', 'clone', 'checkout', 'stash', 'merge', 'revert', 'branch'].filter((w) => new RegExp(String.raw`(?<!\b(?:the|an?|my|our|this|that|last|latest|first|each|every|per|of|in|no|which|what) )\b${w}\b(?! requests?\b)`, 'i').test(acts(ask)))].filter(Boolean) : [])
 const plain = (ask) => String(ask || '').replace(/\b(?:do not|don['’]?t|never|without)\b[^.;!?\n]*|\b(?:does(?: not|n['’]?t)|did(?: not|n['’]?t)|can(?: ?not|['’]?t)|won['’]?t)\b[^.,;!?\n]*|[^.,;!?\n]*(?<!\p{L})(?:nicht|nie|kein\p{L}*)(?!\p{L})[^.;!?\n]*|(?<!\p{L})ohne(?!\p{L})[^.;!?\n]*/giu, ' ')
 // These are only in the list when the request speaks of them, and they ask by themselves.
-const OFFERED = /^(?:set_up|control_app|download_app|github_account)$/
+const OFFERED = /^(?:control_app|download_app|github_account)$/
 // True for everything the tool can do, a list for the actions that are fine, or nothing. "home": the request holds a name of the person's own systems.
 function can(name, ask, home) {
   // A table to fill in needs no answer from anybody. The step is to make it.
   if (name === 'ask_user_question' && require('./wanted-kind.cjs').blank(ask)) return false
+  // This one stays in the list of a chat that has used it, so the request itself has to speak of it.
+  if (name === 'set_up') return !!require('./setup.cjs').wants(ask) || require('./work-connectors.cjs').YES.test(ask)
   if (LOOKS.test(name) || OFFERED.test(name) || require('./pro-intent.cjs').names.includes(name)) return true
   if (home && /^(?:research_web|web_\w+)$/.test(name)) return false
   // An address that is in question is not opened, see web-way.cjs.

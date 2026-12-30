@@ -204,4 +204,18 @@ function later(turn, messages, name, said) {
   if (turn.later.said++ >= 4) return ''
   return `\nThe person added later, and it counts more than the first request: "${more.length > 400 ? more.slice(0, 400) + '…' : more}". Check that the file you just wrote follows it.`
 }
-module.exports = { credited, answers, unused, unopened, circles, later, touched, silent, absent, remember, pending }
+// "Add milk to the list on taskpad.app": the model wrote it into its own list of tasks, ticked it off there and said that it was done.
+const PLANS = /^(?:todo_write|more_tools|skill|ask_user_question)$/
+function planned(name, messages, asking, at, ask) {
+  if (name !== 'todo_write' || messages.slice(asking + 1, at).some((m) => m.tool_calls?.some((c) => !PLANS.test(c.function?.name)))) return ''
+  const { spelled, links } = require('./web-way.cjs')
+  let site = links(spelled(ask))[0]?.hostname
+  if (!site) {
+    // The step before this request was one on a page, so "add milk as well" may mean that page.
+    const names = new Map(messages.slice(0, asking).flatMap((m) => m.tool_calls || []).map((c) => [c.id, c.function?.name])), last = messages.slice(0, asking).findLast((m) => m.role === 'tool')
+    const said = last && names.get(last.tool_call_id) === 'web_browser' && (typeof last.content === 'string' ? last.content : (last.content || []).map((p) => p.text || '').join('\n'))
+    site = said && links(/(?:^|\n)(https?:\/\/\S+)(?=\n|$)/.exec(said)?.[1] || '')[0]?.hostname
+  }
+  return site ? `\nThis is only your own list of tasks, and nothing on ${site.replace(/^www\./, '')} has changed by it. If the request means that site, do it there now with web_browser, and say that it is done only when the page shows it.` : ''
+}
+module.exports = { credited, answers, unused, unopened, circles, later, touched, silent, absent, remember, pending, planned }

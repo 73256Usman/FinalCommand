@@ -13,6 +13,7 @@ class Side {
     this.code = null
     this.browser = new Browser({ View, partition, own, downloads, askDownload, serve, changed: () => this.tell() })
     this.browser.gone = (view) => { try { win.contentView.removeChildView(view) } catch {} }
+    this.browser.keys = (wc) => win.isFocused() && wc.focus()
   }
   // How much of the window the panel takes. A small window shows either the chat or the browser.
   room(width) {
