@@ -1527,6 +1527,8 @@ class Bridge {
         })
       }
       if ((mode === 'work' || mode === 'chat') && body.stream && !lookup && mime.includes('text/event-stream')) {
+        // What the app told the model about its search is no part of the answer.
+        upstream = require('./own-notes.cjs').guard(upstream, body.messages)
         const claims = require('./claims.cjs')
         const name = mode === 'work' && liveTurn?.unknownName
         upstream = claims.guard(upstream, await settle('claims', () => claims.watch({

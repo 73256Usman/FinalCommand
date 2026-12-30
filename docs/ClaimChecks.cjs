@@ -328,3 +328,35 @@ test('A time beside Google Drive is no street, and a decoded address is no made 
   assert.equal(await shown('Who sent mail/reported.eml?', [mail], answer), answer)
   assert.match(await shown('Who sent mail/reported.eml?', [mail], 'It came from boss@pay-corp.example.'), /left out/)
 })
+test('What the app told the model about its search does not come back in the answer (issue 291)', async () => {
+  const { nameCheck } = require('../app/truth.cjs'), notes = (() => { try { return require('../app/own-notes.cjs') } catch { return { guard: (s) => s } } })()
+  const ask = 'what is the current enterprise price per seat for ZylophantDB and who founded it'
+  const asked = async (q = ask, page = '{"results":[{"title":"Zilliz Cloud pricing"}]}') => { const m = [{ role: 'user', content: q }, ...call('research_web', { query: q }, page)]; await nameCheck(m, 0, q, async (w) => (/zylo/i.test(w) ? 4 : 1)); return m }
+  const passed = async (messages, answer, size = 7) => { let out = ''; for await (const c of notes.guard((async function* () { yield* sse(answer, size) })(), messages)) out += c; assert.match(out, /"finish_reason":"stop"[\s\S]*\[DONE\]/); return [...out.matchAll(/^data: (\{.*)$/gm)].map((l) => JSON.parse(l[1]).choices[0].delta.content || '').join('') }
+  const messages = await asked(), note = /\[Compared with[^\]]*\]/.exec(messages.at(-1).content)[0]
+  assert.match(note, /"ZylophantDB" appears in none of these results/)
+  const own = 'Nothing was found. Two searches returned no ZylophantDB product or founder, only unrelated names.'
+  // Word for word as the report quotes it. "about it" is missing there.
+  const leaked = ' If that is part of the name of what was asked about, these results are about something else. Then say that nothing was found, and do not answer about the similar thing as if it were the same. If it belongs to a later step of the question, search for it next.'
+  // What the real model makes of it with the present words of the note, once it has begun with "If that is part".
+  const joined = ' If that is part of the name of what was asked about, say that nothing was found about it, and do not answer about the similar thing as if it were the same. If it belongs to a later step of the question, search for it next.'
+  for (const size of [1, 3, 7, 40, 2000]) {
+    assert.equal((await passed(messages, own + joined, size)).trim(), own, 'joined, in pieces of ' + size)
+    assert.equal((await passed(messages, own + leaked, size)).trim(), own, 'pieces of ' + size)
+    assert.equal((await passed(messages, own + '\n\n' + note, size)).trim(), own, 'the whole note in pieces of ' + size)
+    assert.equal(await passed(messages, own + leaked + '\n\nTry the site of the maker.', size), own + ' \n\nTry the site of the maker.')
+    assert.equal(await passed(messages, note, size), 'I found nothing about "ZylophantDB".', 'never an empty answer')
+  }
+  // Sentences of the model that only begin alike, or say the same in its own words, stay letter for letter.
+  for (const answer of [
+    'If that is the name of a new product, it may not be public yet. If it belongs to a larger company, ask their sales team. Then say which plan you need.',
+    'I found nothing about ZylophantDB. The results are about something else, Zilliz Cloud, so I do not answer about that.\n\n- If that name is right, ask the maker.\n- If it is a typo, tell me.',
+    '"ZylophantDB" appears in none of these results.', 'If that is the name of a new product, these results are about something else.', 'If it belongs to a later version of the product, search the release notes for it next week.', 'This note is for you alone: the price is not public.', 'If', 'Version 1.2 costs 3.50 a seat... or so! (See the page.) Then', '```\n' + note + '\n```', '| a | b |\n| --- | --- |\n| If that | 1 |\n',
+  ]) for (const size of [1, 7, 2000]) assert.equal(await passed(messages, answer, size), answer)
+  // Nothing is touched where no such note stands, or where the person wrote the sentence.
+  assert.equal(await passed([{ role: 'user', content: ask }], own + leaked), own + leaked)
+  const theirs = await asked('Who at ZylophantDB wrote this: "If it belongs to a later step of the question, search for it next."')
+  assert.match(theirs.at(-1).content, /Compared with/)
+  assert.equal(await passed(theirs, 'It says: If it belongs to a later step of the question, search for it next. I found no author.'), 'It says: If it belongs to a later step of the question, search for it next. I found no author.')
+  assert.equal(await passed(theirs, 'You quote this. If it belongs to a later step of the question, search for it next.'), 'You quote this. If it belongs to a later step of the question, search for it next.')
+})

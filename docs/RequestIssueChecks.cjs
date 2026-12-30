@@ -1705,10 +1705,20 @@ async function longPage() {
   const huge = await forced(ask, 'write', { file_path: 'a.html', content: 'a'.repeat(40000) })
   check(!huge && made === 8192 && !wrote.length, '265: too long stays too long', [made, wrote])
 }
+// 291: the note about a name that no search result shows is for the model. Copied into the answer, it does not reach the person.
+async function noteKept() {
+  const ask = 'what is the current enterprise price per seat for ZylophantDB and who founded it', own = 'Nothing was found. Two searches returned no ZylophantDB product or founder, only unrelated names.'
+  const steps = ['ZylophantDB price', 'ZylophantDB founder'].flatMap((query) => step('research_web', { action: 'web_search', query }, JSON.stringify({ query, results: [{ title: 'Zilliz Cloud current enterprise price per seat', snippet: 'Who founded it: two friends.' }] })))
+  const go = async (said) => whole(ask, [], { session: (await whole(ask)).session, steps, said, step: 3 }), copy = ' If that is part of the name of what was asked about, these results are about something else. Then say that nothing was found, and do not answer about the similar thing as if it were the same. If it belongs to a later step of the question, search for it next.'
+  const r = await go(own + copy)
+  check(r.sent.messages.filter((m) => m.role === 'tool' && /"ZylophantDB" appears in none of these results/.test(text(m))).length === 2, '291: the model is told about the name', r.sent.messages.slice(-4).map(text))
+  check(r.text.trim() === own, '291: the note stays out of the answer', r.text)
+  check((await go(own)).text === own, '291: an answer without it stays as it is')
+}
 async function main() {
   if (Number.isNaN(mine)) return shares()
   await open()
-  const all = [quoted, lookedOnce, ownStep, beside, places, parts, restOfFile, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook, rowsKept, lastTries, shownWrong, finished, savedPages, longPage, chartPicture, firstPlace]
+  const all = [quoted, noteKept, lookedOnce, ownStep, beside, places, parts, restOfFile, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook, rowsKept, lastTries, shownWrong, finished, savedPages, longPage, chartPicture, firstPlace]
   for (const part of all.filter((_, i) => i % SHARES === mine)) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)
