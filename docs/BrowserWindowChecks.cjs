@@ -85,6 +85,9 @@ const PAGES = {
   '/flat': `<title>Flat</title><div id=root><p>Invoice 4711</p><button onclick="fetch('/act',{method:'POST'})">Reject</button><p>We use cookies.</p><button>OK</button></div>`,
   '/pay': `<title>Pay</title><form method=post action=/post><input name=full aria-label=Holder><button>Pay 500 EUR</button></form><button onclick="fetch('/act',{method:'POST'})">Jetzt kaufen</button><a href="#" onclick="fetch('/act',{method:'POST'})">Pay now</a><form method=post action=/post><input name=code aria-label=Coupon><button>Use it</button><button>Pay now too</button></form>`,
   '/contact': `<title>Contact</title><form onsubmit="event.preventDefault();fetch('/act',{method:'POST'});this.reset();o.textContent='Thank you.'"><label>Name <input name=n required></label><button>Send it</button></form><p id=o></p>`,
+  // The counter of a site: at an address of its own it is the page itself, and on any other page nothing that anybody waits for.
+  '/visits': `<title>Visits</title><h1>Visits this week</h1><p id=o></p><script>fetch('/awhile?ms=1800&text=3,204 visits').then((r)=>r.text()).then((t)=>(o.textContent=t))</script>`,
+  '/counted': `<title>Bakery</title><h1>Bakery</h1><p>Open until 6 pm</p><script>fetch(location.protocol+'//metrics.localhost:'+location.port+'/awhile?ms=4000',{mode:'no-cors'})</script>`,
   '/refuse': `<title>Refuse</title><form onsubmit="event.preventDefault();fetch('http://localhost:9/count',{method:'POST'}).catch(()=>{});o.textContent='This mail is wrong.'"><label>Mail <input name=n></label><button>Send it</button></form><p id=o></p>`,
   '/fails': `<title>Fails</title><form method=post action=/broken><label>Name <input name=n></label><button>Send it</button></form><form onsubmit="event.preventDefault();fetch('/broken',{method:'POST'})"><label>Town <input name=t></label><button>Hand over</button></form><form onsubmit="event.preventDefault();fetch('http://127.0.0.1:9/',{method:'POST'}).catch(()=>{})"><label>Road <input name=r></label><button>Pass on</button></form>`,
   '/twice': `<title>Twice</title><table id=t><tr><td>Tea<td>4.00<tr><td>Coffee<td>6.00<tr><td>Coffee<td>6.00</table><pre>login failed\nlogin failed</pre><button onclick="t.rows[0].remove()">Take away</button><button onclick="t.append(t.rows[1].cloneNode(true))">One more</button><button onclick="1">Idle</button>`,
@@ -839,6 +842,16 @@ app.whenReady().then(async () => {
     for (let i = 0; i < 3; i++) { await later(); await act({ action: 'wait', text: 'Level 127' }) }
     await later("setTimeout(turn, 600); setTimeout(turn, 1500); setTimeout(() => (more.innerHTML = '<p>Your table is ready</p>'), 2500)")
     assert.match(await act({ action: 'wait' }), /^The page changed\.\n[^]*New on the page \(the rest is as before\):\n+Your table is ready\n/)
+  })
+  await check('A counter is waited for where it is the page itself, and nowhere else', async () => {
+    const at = 'http://analytics.localhost:' + server.address().port
+    assert.match(await act({ action: 'open', url: at + '/visits' }), /Visits this week[^]*3,204 visits/)
+    const from = Date.now(); assert.match(await go('/counted'), /Open until 6 pm/); assert(Date.now() - from < 2500, 'waited for the counter: ' + (Date.now() - from) + ' ms')
+  })
+  await check('A page that is just on its way to the next one is waited for, and not taken for a picture', async () => {
+    await go('/counted')
+    for (const e of [Object.assign(Error('Another page came up meanwhile.'), { left: true }), Error('The page does not answer.')]) { b.sight = async () => { throw e }; try { assert.match(await act({ action: 'read' }), /not finished loading[^]*action "wait"/) } finally { delete b.sight } }
+    const from = Date.now(); assert.match(await act({ action: 'wait' }), /^The page has loaded\.\n[^]*Open until 6 pm/); assert(Date.now() - from < 4000, 'waited for nothing: ' + (Date.now() - from) + ' ms')
   })
   await check('Words that were said aloud are typed as signs and digits', async () => {
     const said = 'kite. zero zero hashtag four eight eight four'

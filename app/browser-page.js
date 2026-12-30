@@ -17,8 +17,8 @@
   const rect = (x) => { const r = document.createRange(); r.selectNodeContents(x); const b = r.getBoundingClientRect(); return b.width || x.nodeType !== 1 ? b : x.getBoundingClientRect() }
   // Words that are only there to be read out loud, such as "Sale price" before "$15", have a box of their own without a size.
   const aloud = (x) => x.nodeType === 1 && x.offsetWidth < 2 && /\S/.test(x.textContent) && /absolute|fixed/.test(getComputedStyle(x).position)
-  // What stands before a part. One without any size, such as an empty box or a hidden one, says nothing about that, but the place where a long address may be broken does.
   const sized = (n) => parseFloat(getComputedStyle(n.nodeType === 1 ? n : n.parentNode).fontSize) || 16
+  // What stands before a part. One without any size, such as an empty box or a hidden one, says nothing about that, but the place where a long address may be broken does.
   const before = (e) => { let p = e.previousSibling; while (p && (p.nodeType === 8 || (p.nodeType === 1 && p.tagName !== 'WBR' && !aloud(p) && !(rect(p).width > 0)))) p = p.previousSibling; return p }
   const apart = (e) => {
     const loud = aloud(e), b = rect(e)
@@ -524,7 +524,7 @@
   const SKIP = /^(?:SCRIPT|STYLE|NOSCRIPT|TEMPLATE|SVG|HEAD|LINK|META|CANVAS|OBJECT|EMBED)$/i
   // Adverts change all the time and hold nothing that anybody asked for.
   const AD = 'ins.adsbygoogle,[id^="google_ads"],[id^="div-gpt-ad"],[data-google-query-id],[data-ad-slot],[aria-label="Advertisement" i],iframe[title*="3rd party ad" i],iframe[title*="advertisement" i],iframe[id*="google_ads"],iframe[name*="google_ads"]'
-  const advert = (e) => e.matches(AD) || (e.tagName === 'IFRAME' && !!globalThis.fcAds?.test(e.src || ''))
+  const advert = (e) => e.matches(AD) || (e.tagName === 'IFRAME' && !!globalThis.fcAds?.test(e.src || '') && !fcAds.test(location.href))
   // What another site shows inside of a page cannot be read from here, but it has an address of its own. Where it checks for a person, takes money or a sign-in, it stays with the person.
   const HUMAN = /captcha|challenge|turnstile|arkose|stripe|paypal|braintree|adyen|checkout|payment|\/gsi\/|sign-?in|log-?in|oauth/i
   const elsewhere = (e) => { try { const u = new URL(e.src); return /^https?:$/.test(u.protocol) && !HUMAN.test(u.href) ? u : null } catch { return null } }

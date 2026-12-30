@@ -9,7 +9,9 @@ const WIDE = `(() => { const w = document.documentElement.clientWidth, inBox = (
 // does can be watched and taken over at any time. Sign-ins stay on this drive, one set per computer.
 const fs = require('node:fs'), path = require('node:path')
 // Adverts and counters. Nothing that the person wants comes from there, so no step waits for them and their frames are left out of the text.
-const ADS = /^https?:\/\/(?:[\w-]+\.)*(?:doubleclick\.net|googlesyndication\.com|googleadservices\.com|google-analytics\.com|googletag(?:manager|services)\.com|adservice\.google\.\w+|amazon-adsystem\.com|adnxs\.com|criteo\.(?:com|net)|taboola\.com|outbrain\.com|pubmatic\.com|rubiconproject\.com|openx\.net|casalemedia\.com|indexww\.com|adsrvr\.org|smartadserver\.com|sharethrough\.com|teads\.tv|33across\.com|media\.net|moatads\.com|adsafeprotected\.com|doubleverify\.com|scorecardresearch\.com|quantserve\.com|chartbeat\.(?:com|net)|hotjar\.com|clarity\.ms|bat\.bing\.com|ads-twitter\.com|adform\.net|bidswitch\.net|3lift\.com|gumgum\.com|connatix\.com|primis\.tech|nitropay\.com|segment\.(?:com|io)|mixpanel\.com|amplitude\.com|nr-data\.net|sentry\.io)(?:[:/]|$)|^https?:\/\/(?:ads?\d*|adserv\w*|pixel|telemetry|metrics|analytics)\./i
+const ADS = /^https?:\/\/(?:[\w-]+\.)*(?:doubleclick\.net|googlesyndication\.com|googleadservices\.com|google-analytics\.com|googletag(?:manager|services)\.com|adservice\.google\.\w+|amazon-adsystem\.com|adnxs\.com|criteo\.(?:com|net)|taboola\.com|outbrain\.com|pubmatic\.com|rubiconproject\.com|openx\.net|casalemedia\.com|indexww\.com|adsrvr\.org|smartadserver\.com|sharethrough\.com|teads\.tv|33across\.com|media\.net|moatads\.com|adsafeprotected\.com|doubleverify\.com|scorecardresearch\.com|quantserve\.com|chartbeat\.(?:com|net)|hotjar\.com|clarity\.ms|bat\.bing\.com|ads-twitter\.com|adform\.net|bidswitch\.net|3lift\.com|gumgum\.com|connatix\.com|primis\.tech|nitropay\.com|segment\.(?:com|io)|mixpanel\.com|amplitude\.com|nr-data\.net|sentry\.io|id5-sync\.com|crwdcntrl\.net|hadronid\.net|ad\.gt|rlcdn\.com|liadm\.com|seedtag\.com|kargo\.com|dotomi\.com|aditude\.io|permutive\.(?:app|com)|mparticle\.com|carbonads\.net|rybbit\.com|lijit\.com|sonobi\.com|yieldmo\.com|contextweb\.com|mathtag\.com|bidr\.io|btloader\.com|pub\.network|cloudflareinsights\.com|browser-intake-datadoghq\.com|fullstory\.com|heapanalytics\.com|plausible\.io|bugsnag\.com)(?:[:/]|$)|^https?:\/\/(?:ads?\d*|adserv\w*|pixel|telemetry|metrics|analytics)\./i
+// A page that is itself at such an address, such as the counter of somebody's own site, is what they want to see.
+const extra = (u, page) => ADS.test(u) && !ADS.test(page || '')
 // The buttons of a question about cookies: what turns it down, what opens its settings, and what saves them.
 const COOKIE = {
   no: /^(?:(?:use |allow |accept )?(?:only )?(?:strictly )?(?:necessary|essential|required)(?: cookies)?(?: only)?|(?:reject|decline|refuse|deny)(?: all| optional| non-essential| cookies| all cookies)?|continue without (?:accepting|agreeing)|(?:alle )?ablehnen|nur notwendige(?: cookies)?|tout refuser|rechazar(?: todo)?)$/i,
@@ -54,6 +56,7 @@ const NEAR = /^(?:(?:localhost|\d{1,3}(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?|(?!tel:
 // A button that only takes something away.
 const OFF = /(?<!\p{L})(?:hide|close|less|collapse|dismiss|clear|remove|delete|discard|reset|cancel|got it|ausblenden|schließen|weniger|löschen|entfernen|zurücksetzen|fermer|masquer|effacer|supprimer|cerrar|ocultar|borrar|quitar)(?!\p{L})|^\W*[x×✕✖⨯]\W*$/iu
 const CRASHED = 'The page stopped working. Use action "reload" to load it again.'
+const LATE = 'The page has not finished loading, so nothing on it can be read yet. Use action "wait" to give it more time. If it still does not answer, tell the person that this site does not answer.'
 const nap = (ms) => new Promise((r) => setTimeout(r, ms))
 const short = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s)
 // A file of the person without the name of their Windows account. The file tools and PowerShell know "~" as well.
@@ -212,7 +215,7 @@ class Browser {
     const own = (d) => writes(d) && from(d) && family(d.url) === family(from(d).url)
     session.webRequest.onBeforeRequest((d, done) => {
       const t = writes(d) && from(d), x = from(d)
-      if (d.resourceType === 'xhr' && !ADS.test(d.url) && x) this.asked(x, d)
+      if (d.resourceType === 'xhr' && x && !extra(d.url, x.view.webContents.getURL())) this.asked(x, d)
       if (own(d)) t.wrote = (t.wrote || 0) + 1
       if (x?.words && !x.carried && (own(d) || d.resourceType === 'xhr')) x.carried = holds(d.url, x.words) || carries(d, x.words)
       if (x?.typing && !x.typing.with && (own(d) || d.resourceType === 'xhr')) { x.typing.with = holds(d.url, x.typing.words) || carries(d, x.typing.words); x.typing.sent ||= x.typing.with || !!own(d) }
@@ -1021,7 +1024,8 @@ class Browser {
   async look(t, { full = false, part = 1, sheet = 0, find = '', all = false, waited = false } = {}) {
     if (this.turn) this.given = { turn: this.turn, id: t.id }
     if (t.error) return `The page did not load: ${t.error}\n${t.url}`
-    if (this.arriving(t)) return 'The page has not finished loading, so nothing on it can be read yet. Use action "wait" to give it more time. If it still does not answer, tell the person that this site does not answer.'
+    // late: nothing was shown yet, so the next wait ends as soon as there is something to read.
+    if (this.arriving(t)) return (t.late = true) && LATE
     let p
     try {
       p = await this.sight(t, !!find)
@@ -1043,7 +1047,12 @@ class Browser {
       }
       if (!p.lines.length) this.blank = { turn: this.turn, site: siteOf(p.url), n: this.blanks(t) + 1 }
       else if (this.blanks(t)) this.blank = null
-    } catch { return 'This page cannot be read as text. Take a screenshot instead.' }
+    } catch (e) {
+      // It went on to the next page just now, or it is too busy with its own scripts. Both pass.
+      if (e.left || this.arriving(t) || /does not answer/.test(e.message)) return (t.late = true) && LATE
+      return 'This page cannot be read as text. Take a screenshot instead.'
+    }
+    t.late = false
     const sort = (lines) => this.sifted(t, lines)
     if (t.seen !== p.url.split('#')[0]) t.barred = new Set()
     let raw = p.lines
@@ -1955,7 +1964,7 @@ class Browser {
         return `Pressed ${code}.${aim.deaf ? ` Ref ${to} takes no keys, so it went to the page.` : ''}${await gone(t, others)}\n` + (await shown(t))
       }
       if (action === 'wait') {
-        const text = String(args.text || args.find || ''), from = wc.getURL(), coming = !text && this.arriving(t)
+        const text = String(args.text || args.find || ''), from = wc.getURL(), coming = !text && (t.late || this.arriving(t))
         // Often it is there already when the model asks for it, because writing that took a moment as well.
         await this.since(t, true)
         const came = !!t.base && !this.pending(t).length && this.news(t.base.filter(this.steady(t, t.lines, t.base, 3)), t.lines, 0).length > 0
@@ -1980,7 +1989,7 @@ class Browser {
           await nap(500)
         }
         await this.settled(t)
-        return (text ? `"${text}" is on the page now.\n` : coming ? 'The page has loaded.\n' : 'The page changed.\n') + (await shown(t))
+        return (text ? `"${text}" is on the page now.\n` : coming ? 'The page has loaded.\n' : 'The page changed.\n') + (await shown(t, coming ? { full: true } : undefined))
       }
       if (action === 'errors' && t.status) t.trouble = [...new Set([`The server answered with error ${t.status}.`, ...t.trouble])]
       if (action === 'errors') return t.trouble.length ? 'Errors since the page loaded:\n' + t.trouble.join('\n') : 'No errors since the page loaded.'
