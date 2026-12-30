@@ -1919,6 +1919,11 @@ app.whenReady().then(async () => {
   for (const how of ['', '?li', '?tall']) await check(`A card reaches the column that was named, and not one that it only crossed: ${how || 'plain'}`, async () => {
     await go('/lanes' + how); const said = await act({ action: 'drag', text: 'Order paint', to: 'Done' }); assert.equal(await lanes(), 'Pull request: add email verification | Fix the lamp | Order paint', said); assert.match(said, /^Pulled "Order paint" to "Done"\.\n/)
   })
+  await check('What can be pulled is said as soon as something is to be moved', async () => {
+    const hint = /\n\nWhat has the number \d+ to \d+ can be pulled to another place, such as (\{"action":"drag","ref":\d+,"to":"[^"]+"\})/, t = await go('/planks?native'), n = +ref(t, 'Order paint'); assert.doesNotMatch(t, hint)
+    const such = async (want) => JSON.parse(hint.exec(await act({ action: 'read' }, { want }))?.[1] || '0'); assert.deepEqual(await such('Move the card "Order paint" to Done.'), { action: 'drag', ref: n, to: 'Done' }); assert.deepEqual(await such('Put Order paint at the top.'), { action: 'drag', ref: n, to: 'words or number of that place' })
+    assert.match(await act({ action: 'drag', ref: n, to: '77' }, { want: 'Move the card "Order paint" to Done.' }), new RegExp(`give them as to, such as \\{"action":"drag","ref":${n},"to":"Done"\\}\\. This`)); assert.doesNotMatch(await act({ action: 'read' }, { want: 'What is on the board?' }), hint); await go('/form'); assert.doesNotMatch(await act({ action: 'read' }, { want: 'Put my name in.' }), hint)
+  })
   await check('A card that ended in another column is told as such, and one that only speaks of a pull is no check for people', async () => {
     await go('/lanes?full'); const said = await act({ action: 'drag', text: 'Pull request: add email verification', to: 'Done' }); assert.equal(await lanes(), 'Order paint | Pull request: add email verification+Fix the lamp | ', said); assert.match(said, /^"Pull request: add email verification" was pulled to "Done", but it stands in "Doing" now\./)
   })

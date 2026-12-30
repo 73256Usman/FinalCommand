@@ -190,6 +190,19 @@ const toward = (s, only) => {
   for (const [, a, m, k, b] of String(s).matchAll(WAY)) { const w = (a || b).toLowerCase(); by[/^(?:left|right)$/.test(w) ? 'x' : 'y'] += Number(m || k) * (/^(?:left|up)$/.test(w) ? -1 : 1) }
   return by.x || by.y ? by : null
 }
+// What a person says who wants something to stand elsewhere.
+const PLACES = /(?<!\p{L})(?:move|drag|pull|put|sort|re-?order|re-?arrange|swap|shift|to the (?:very )?(?:top|bottom|end|front|start|beginning)|verschieb\p{L}*|zieh\p{L}*|schieb\p{L}*|sortier\p{L}*|tausch\p{L}*|(?:nach|ganz) (?:oben|unten))(?!\p{L})/iu
+// Where a request names these words, or -1. "To do" is not what "to Done" speaks of, and an address such as example.com/files says nothing about the heading "Files".
+const namedAt = (want, words) => (words.length > 2 && words.length <= want.length ? want.replace(/\S+\/\S*/g, (x) => ' '.repeat(x.length)).search(new RegExp(`(?<![\\p{L}\\d])${words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\d])`, 'iu')) : -1)
+// The lines without a number of which it speaks, in its order. How many entries there are can stand behind a name.
+const mentioned = (lines, want) => lines.filter((l) => !/\[\d+\]| \| /.test(l)).flatMap((l) => {
+  const all = [l.replace(/^(?:#+|-|\d+\.) /, '').trim()], bare = all[0].replace(/\s*(?:\(\d+\)|\d+)$/, ''), hit = (bare === all[0] ? all : [...all, bare]).map((x) => ({ x, at: namedAt(want, x) })).find((x) => x.at >= 0)
+  return hit ? [hit] : []
+}).sort((a, b) => a.at - b.at || a.x.length - b.x.length)
+// Of these, the place to which something is to go: "to Done", "into the column Done".
+const aim = (lines, want) => mentioned(lines, want).filter(({ at }) => /(?:^|\s)(?:to|into|onto|in|under|nach|zu[mr]?|auf|unter)\s+(?:(?:the|my|den|die|das|dem|der)\s+)?(?:(?:column|list|section|group|stage|lane|folder|spalte|liste|gruppe|ordner)\s+)?["'“„‘«]?$/iu.test(want.slice(0, at))).at(-1)?.x || ''
+// 1, 2, 3, 5: "1 to 3, 5".
+const ranges = (all) => { const out = []; for (const n of all) if (out.at(-1)?.[1] === n - 1) out.at(-1)[1] = n; else out.push([n, n]); return out.slice(0, 8).map(([a, b]) => (a === b ? a : `${a} to ${b}`)).join(', ') }
 // What else can be done with words that this step does nothing to.
 const ELSE = (step) => 'These words only stand there as text. If that is the right place, use another action with the same words as text: ' + ['"drag" to move it', '"double_click" to change it', '"right_click" for its menu', '"hover" for more about it'].filter((x) => !x.startsWith(`"${step}"`)).join(', ') + '.'
 // What to do about something that lies over a part of the page. so: what did not happen because of it.
@@ -1266,11 +1279,13 @@ class Browser {
       parts.at(-1).push(line)
       size += line.length + 1
     }
+    // Whoever only clicks a card on a board opens it, or nothing happens at all.
+    const loose = !gate && PLACES.test(this.want || '') ? await this.run(t, `fcPage.pulled(${JSON.stringify([...new Set(p.lines.flatMap((l) => [...l.matchAll(/\[(\d+)\]/g)].map((m) => +m[1])))].slice(0, 600))})`).catch(() => []) : []
     if (part > parts.length) return `${head}\n\nThis page has ${parts.length === 1 ? 'only one part, and you have it already' : 'only ' + parts.length + ' parts'}. ${goes || 'There is nothing more on it.'}`
     const n = Math.max(1, Math.floor(part) || 1)
     // A quote that goes on in the next part is closed here and marked again there.
     for (const [i, p] of parts.entries()) { const s = p.join('\n'); if (s.lastIndexOf(orders.NOTE) > s.lastIndexOf('»)')) { p.push('»)'); parts[i + 1]?.unshift(orders.NOTE) } }
-    return say(parts[n - 1], parts.length > 1 ? `Part ${n} of ${parts.length}. Use action "read" with part ${n < parts.length ? n + 1 : 1}, or with find, for the rest.` : '')
+    return say(parts[n - 1], parts.length > 1 ? `Part ${n} of ${parts.length}. Use action "read" with part ${n < parts.length ? n + 1 : 1}, or with find, for the rest.` : '', loose.length > 1 ? `\n\nWhat has the number ${ranges(loose.sort((a, b) => a - b))} can be pulled to another place, such as ${JSON.stringify({ action: 'drag', ref: loose.find((n) => namedAt(this.want, unnumbered(p.lines.find((l) => l.includes(`[${n}]`)) || '')) >= 0) || loose[0], to: aim(p.lines, this.want) || 'words or number of that place' })}` : '')
   }
   // An error alone names a line number. On a page under development the line itself is what helps.
   async explain(t, list) {
@@ -1482,9 +1497,10 @@ class Browser {
     const lost = (r, n, as = 'ref') => {
       const said = r?.said || ''
       // A number that is not there can also be a guess, mostly at a part that stands there without one. What was looked for just now, or a line of the page that the person spoke of, shows how it is done.
-      const lines = this.current?.lines || [], sought = this.current?.sought, told = lines.map((l) => l.replace(/^(?:#+|-|\d+\.) /, '').trim()).filter((l) => l.length > 2 && !/\[\d+\]| \| /.test(l) && want.toLowerCase().includes(l.toLowerCase())).sort((a, b) => b.length - a.length)[0]
-      const words = sought && lines.some((l) => !/\[\d+\]/.test(l) && l.toLowerCase().includes(sought.toLowerCase())) ? sought : told
-      const by = /click$|^(?:hover|drag)$/.test(action) ? ` A part without a number is named by its words: ${as === 'to' ? 'give them as to' : `leave out ref and give them as text${words ? `, such as ${JSON.stringify({ action, text: words, ...(action === 'drag' && args.to && { to: args.to }) })}` : ''}`}.` : ''
+      const lines = this.current?.lines || [], sought = this.current?.sought
+      const words = as === 'to' ? aim(lines, want) : sought && lines.some((l) => !/\[\d+\]/.test(l) && l.toLowerCase().includes(sought.toLowerCase())) ? sought : mentioned(lines, want).sort((a, b) => b.x.length - a.x.length)[0]?.x
+      const such = words ? `, such as ${JSON.stringify(as === 'to' ? { action, ...(args.ref ? { ref: args.ref } : { text: args.text }), to: words } : { action, text: words, ...(action === 'drag' && args.to && { to: args.to }) })}` : ''
+      const by = /click$|^(?:hover|drag)$/.test(action) ? ` A part without a number is named by its words: ${as === 'to' ? 'give them as to' : 'leave out ref and give them as text'}${such}.` : ''
       if (r?.error === 'gone') throw Object.assign(Error(said + `Number ${n} is not on this page, so ${said ? 'it was not used' : 'nothing was done'}. It belongs to an earlier page or was never given.${by} This is on the page now, with its own numbers:`), { gone: true })
       if (r?.error === 'disabled') throw Error(`${said}${r.say} is greyed out right now. Something else has to be filled in or chosen first.`)
       if (r?.error === 'fixed') throw Error(`${said}${r.say} takes no typing. Click it, then choose from what opens.`)

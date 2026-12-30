@@ -990,6 +990,8 @@
       addEventListener((globalThis.fcHears = name), globalThis.fcEar, true)
     },
     read: (all) => { globalThis.fcAll = !!all; return { title: document.title, url: location.href, top: Math.round(scrollY), height: document.documentElement.scrollHeight, view: innerHeight, ...lines() } },
+    // Which of these numbers belong to something that can be pulled to another place.
+    pulled: (all) => all.filter((n) => { const e = find(n); return !!e && (loose(e) || (e.tagName !== 'IMG' && !!up(e)?.closest('[draggable=true]'))) }),
     // Settled means that nothing on the page changed for a moment.
     settle: (quiet = 350, most = 4000) =>
       new Promise((done) => {
