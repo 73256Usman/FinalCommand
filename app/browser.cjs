@@ -1331,12 +1331,12 @@ class Browser {
     if (all && !p.over) {
       const g = p.long?.length ? await this.unroll(t, raw) : await this.gather(t, raw)
       g.lines = sort(g.lines)
-      t.whole = g.pages > 1 ? { ...g, url: t.view.webContents.getURL() } : null
+      t.whole = g.pages > 1 || g.shut ? { ...g, url: t.view.webContents.getURL() } : null
       t.lines = sort(g.last)
     } else if ((!full && !find) || (find && t.whole?.rolled)) t.whole = null
     if (t.whole && t.whole.url === t.view.webContents.getURL()) {
       p = { ...p, lines: t.whole.lines }
-      list = t.whole.rolled ? `This is the ${t.whole.stopped ? `beginning of the long list, ${t.whole.rolled} lines. The app stopped there. Say so.` : `whole list, ${t.whole.rolled} lines, read from its first row to its last.`} To click something in it, use action "find" with its words first.\n` : `This is the whole list, put together from ${t.whole.pages} pages.${t.whole.stopped ? ' It is even longer: the app stopped there. Say so.' : ''} To click something on it, use action "reload" first.\n`
+      list = t.whole.rolled ? `This is the ${t.whole.stopped ? `beginning of the long list, ${t.whole.rolled} lines. The app stopped there. Say so.` : `whole list, ${t.whole.rolled} lines, read from its first row to its last.`} To click something in it, use action "find" with its words first.\n` : (t.whole.shut || `${t.whole.stopped ? `These are the first ${t.whole.pages} pages of the list, put together. It is even longer: the app stopped there. Say so.` : `This is the whole list, put together from ${t.whole.pages} pages.`} To click something on it, use action "reload" first.`) + '\n'
     } else t.whole = null
     // Sums and counts only hold for a list that is there from its first row to its last.
     const entire = t.whole || !p.long?.length, want = this.want || '', ends = !t.whole ? this.ends(p.lines) : t.whole.loose >= 0 ? [{ name: 'rest', line: t.whole.loose }] : []
@@ -1446,19 +1446,26 @@ class Browser {
     // A row of pictures starts again after its last one.
     const state = (lines) => lines.join('\n').replace(/\[\d+\]/g, ''), known = new Set([state(first)])
     // loose: from which line on the rows could not be read like those before them, so that they are missing from every comparison.
-    let last = first, pages = 1, stopped = '', at = -1, loose = -1, twice = false
+    let last = first, pages = 1, stopped = '', shut = '', at = -1, loose = -1, twice = false
     const pressed = new Set()
     for (; pages < 40; ) {
       if (Date.now() > end) { stopped = 'time'; break }
       const more = await this.nextPart(t, last)
       if (more && !this.listed(last, more)) { if (pages > 1) stopped = 'button'; break }
-      const url = t.view.webContents.getURL(), looks = await this.run(t, 'fcPage.looks()').catch(() => [])
+      const url = t.view.webContents.getURL(), failed = t.status, looks = await this.run(t, 'fcPage.looks()').catch(() => [])
       if (more) await this.run(t, `fcPage.press(${more.ref})`).catch(() => {})
       else await this.run(t, "fcPage.scroll('bottom')").catch(() => {})
       await this.settled(t, 8000)
       if (looks.length) await this.run(t, `fcPage.looks(${JSON.stringify(looks)})`).catch(() => {})
-      const got = await this.run(t, 'fcPage.read()').catch(() => null), now = got?.lines
-      if (!now || t.view.webContents.getURL().split('/')[2] !== url.split('/')[2]) break
+      const got = await this.run(t, 'fcPage.read()').catch(() => null), now = got?.lines, away = t.view.webContents.getURL().split('/')[2] !== url.split('/')[2]
+      // An error, a sign-in, a check for robots or a window in place of the next page is no part of the list, and then the list is not all there.
+      const secret = (l) => /\(private, only the person/.test(l), why = !more ? '' : away ? 'it leads to another website' : !now ? 'it does not answer' : t.status && !failed ? `the server answered with error ${t.status}` : gated(got.title, now) ? 'the site first checks whether a person is there' : now.some(secret) && !last.some(secret) ? 'the site asks for a sign-in' : ''
+      if (why || got?.over) {
+        shut = (pages > 1 ? `These are the first ${pages} pages of the list, put together. ` : more ? 'This is only the first page of the list. ' : '') + (why ? `The next one cannot be read: ${why}. Say so. To click something on the list, use action "back" first.` : `A window came up over the page ${more ? 'in place of the next one' : 'when the app scrolled down for more'}. Close it and read all once more, or say so.`)
+        last = now || last
+        break
+      }
+      if (!now || away) break
       if (more && known.has(state(now))) {
         // From the address without a number, "Next" can lead to page 1 once more.
         if (pages > 1 || twice || t.view.webContents.getURL() === url) break
@@ -1493,7 +1500,7 @@ class Browser {
     if (pages >= 40) stopped = 'length'
     for (const l of last) pressed.delete(unnumbered(l))
     const no = this.bars(all), keep = (l, i) => !no[i] && !pressed.has(unnumbered(l))
-    return { lines: pages > 1 ? all.filter(keep) : first, pages, stopped, last, loose: loose < 0 ? loose : all.slice(0, loose).filter(keep).length }
+    return { lines: pages > 1 ? all.filter(keep) : first, pages, stopped, shut, last, loose: loose < 0 ? loose : all.slice(0, loose).filter(keep).length }
   }
   // Which lines only tell or change the part of a list: "6-10 of 12 results", "1 2 3 Next", also with every number on a line of its own.
   bars(lines) {

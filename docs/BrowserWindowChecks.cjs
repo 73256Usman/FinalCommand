@@ -564,6 +564,16 @@ const server = http.createServer((q, r) => {
     return r.end(again ? '<title>April</title><p>5,521 units shipped</p>' : shaky[3] === 'moves' ? '<title>Wait</title><script>location.href="/tab"</script>' : shaky[3] === 'route' ? `<title>Missing</title><h1>Not found</h1><button onclick="history.replaceState(0,'','?seen=1')">Stay</button><button onclick="history.pushState(0,'','/matches');document.body.innerHTML='<p>Today: 12 matches</p>'">Matches</button>` : '<title>Unavailable</title><h1>Service Unavailable</h1>Please try again in a moment.')
   }
   if (p === '/toshaky') { hits.push(q.method + ' ' + p); r.statusCode = 302; r.setHeader('location', '/shaky/503/1/moved'); return r.end() }
+  // Tents on pages of five. In place of the page after ?of comes an error, a check for robots, a sign-in or a window.
+  if (p === '/walled') {
+    const of = new URL(q.url, 'http://x').searchParams, how = of.get('how'), n = +of.get('p') || 1, end = n > +of.get('of')
+    r.setHeader('content-type', 'text/html; charset=utf-8')
+    if (end && how === 'error') r.statusCode = 401
+    if (end) return r.end({ error: '<title>Sign in first</title><h1>Sign in first</h1><p>You need an account for more than this.</p>', robot: '<title>Just a moment...</title><h1>One more step</h1><p>Verify you are human</p>', login: '<title>Welcome back</title><h1>Welcome back</h1><form><input type=email aria-label=Mail><input type=password aria-label=Password><button>Go on</button></form>' }[how])
+    const join = '<script>const join=()=>document.querySelector("[role=dialog]")||document.body.insertAdjacentHTML("beforeend","<div role=dialog aria-modal=true style=position:fixed;inset:0;background:white><h2>Members see more</h2><button>Join</button></div>")</script>'
+    const next = how === 'scroll' ? join + '<div style="height:3000px"></div><p>Prices of today</p><script>onscroll=join</script>' : how === 'window' && n == of.get('of') ? join + '<button onclick="join()">Next</button>' : `<a href="?how=${how}&of=${of.get('of')}&p=${n + 1}">Next</a>`
+    return r.end(`<title>Tents</title><h1>Tents</h1><table><tr><th>Tent<th>Price${[0, 1, 2, 3, 4].map((i) => `<tr><td>Tent ${n}-${i}<td>$${n * 100 + i * 7}`).join('')}</table>${next}`)
+  }
   if (p === '/broken') { r.statusCode = 500; r.setHeader('content-type', 'text/html'); return r.end('<title>Oh</title>Something went wrong') }
   if (p === '/silent') return
   if (p === '/inquire') return void setTimeout(() => r.end('Here: ' + q.url.split('?')[1]), { Orders: 0, Report: 3000, Stock: 2500 }[q.url.split('?')[1]])
@@ -988,6 +998,26 @@ Family $29`)
   }
   await check('The cards of three pages stay whole, whichever link leads to the next one', () => shelves('stock', 'sign', 'lines', 'first'))
   await check('The cards of three pages stay whole, also when the page draws the next ones itself', () => shelves('count', 'said', 'more'))
+  await check('What comes in place of the next page of a list is no part of it, and the list is not called a whole one', async () => {
+    const o = { want: 'which tent costs the most?' }
+    for (const [how, says] of [['error', /The next one cannot be read: the server answered with error 401\. Say so\./], ['robot', /cannot be read: the site first checks whether a person is there\. Say so\./], ['login', /cannot be read: the site asks for a sign-in\. Say so\./], ['window', /A window came up over the page in place of the next one\. Close it and read all once more, or say so\./]]) {
+      await go(`/walled?how=${how}&of=2`, o)
+      const all = await act({ action: 'read', all: true }, o)
+      assert.match(all, /These are the first 2 pages of the list, put together\. /, how); assert.match(all, says, how); assert.doesNotMatch(all, /whole list|goes on|Sign in first|One more step|Welcome back|Members see more/, how)
+      assert.match(all, /over 10 rows[^]*highest: \$228: Tent 2-4/, how); assert.match(all, /Tent 1-4 \| \$128 \|\nTent 2-0 \| \$200 \|/, how)
+    }
+    // Already in place of the second one.
+    await go('/walled?how=error&of=1', o)
+    const all = await act({ action: 'read', all: true }, o)
+    assert.match(all, /This is only the first page of the list\. The next one cannot be read: the server answered with error 401\. Say so\./); assert.match(all, /over 5 rows[^]*highest: \$128: Tent 1-4/); assert.doesNotMatch(all, /goes on/)
+    // What the page shows now is the wall, and not the list any more.
+    assert.match(await act({ action: 'read' }, o), /Sign in first/)
+    assert.match(await act({ action: 'back' }, o), /Tent 1-4/)
+    // Where nothing says that more follows, the app does not say so either.
+    await go('/walled?how=scroll&of=1', o)
+    const down = await act({ action: 'read', all: true }, o)
+    assert.match(down, /\nA window came up over the page when the app scrolled down for more\. Close it/); assert.match(down, /over 5 rows/); assert.doesNotMatch(down, /first page|Members see more/)
+  })
   await check('What says "more" or "next" is told apart from the button for the rest of a list', () => {
     const list = Array.from({ length: 5 }, (_, i) => `${i + 1} | Player ${i} | ${90 - i}`), said = (...l) => b.mores(l).map((x) => x.name + (x.sure ? '' : '?')).join()
     assert.equal(said('# Players', ...list, '[9] button "Show more"'), 'Show more')
