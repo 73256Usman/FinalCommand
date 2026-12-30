@@ -713,9 +713,11 @@ class Voice {
         continue
       }
       if (s.over) break
+      const l = this.live.get(s.sid)
+      if (s.said && !s.shown && l?.flow.full && speech.points(s.question, l.flow.text, l.flow.told.join(' '))) { s.list.push(s.shown = this.line('steps')); s.lines = true; continue }
       // Somebody who stands across the room cannot see that the work goes on. Once, after a while, it is said. When the answer is being written
       // already, its first sentence comes in a moment, and that one would have to wait behind it.
-      const l = this.live.get(s.sid), left = l?.far ? 0 : Math.max(s.at + silent, (l?.first || 0) + PAUSE) - Date.now()
+      const left = l?.far ? 0 : Math.max(s.at + silent, (l?.first || 0) + PAUSE) - Date.now()
       if (left <= 0 && !s.said && !s.patient) { s.patient = true; const text = this.line('wait'); if (text) { s.list.push(text); s.lines = true }; continue }
       await new Promise((r) => { s.wake = r; this.later(r, s.said || s.patient ? 60000 : Math.max(20, left)) })
       if (!mine()) return
@@ -726,7 +728,7 @@ class Voice {
       // Nothing of the answer came along the way, so it is taken from the chat. Otherwise what was said may lack something that matters.
       const answer = (before && flow.text) || await this.answer(s.sid)
       if (!mine()) return
-      let text = before ? (flow.all ? '' : await this.lacking(s.question, answer, before, !!this.live.get(s.sid)?.used, flow.cut)) : await this.brief(s.question, answer)
+      let text = before ? (flow.all ? '' : await this.lacking(s.question, answer, `${before} ${s.shown || ''}`.trim(), !!this.live.get(s.sid)?.used, flow.cut)) : await this.brief(s.question, answer)
       if (!mine()) return
       // The summary was over long before the whole answer was written. Out of the silence, a sentence needs a word ahead of it.
       if (text && before && !/\bon your screen\b/.test(text) && Date.now() - (this.till || Infinity) > PAUSE) text = `${this.line('also')} ${text}`
