@@ -443,10 +443,14 @@
     // One that is pushed out of the window, or waits at the foot of the page for its turn, does not lie over it.
     // Some have no size themselves: only the boxes in them, which hang freely over the page, do.
     const onScreen = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth }
-    const over = every('dialog:modal,[role=dialog][aria-modal=true],[role=alertdialog][aria-modal=true]').filter((e) => e.ownerDocument === document && seen(e) && +getComputedStyle(e).opacity > 0.02 && (e.matches('dialog:modal') || (e.getAttribute('aria-hidden') !== 'true' && (onScreen(e) || (!tall(e) && [...e.querySelectorAll('*')].slice(0, 200).some((x) => onScreen(x) && seen(x))))))).at(-1)
+    // And a closed one is often still there with its full size, only that all of it is faded out. Nobody can read that, so it is no part of the page.
+    const parts = (e) => [...e.querySelectorAll('*')].slice(0, 200), clear = (x) => there(x) && x.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
+    const windows = every('dialog:modal,[role=dialog][aria-modal=true],[role=alertdialog][aria-modal=true]').filter((e) => e.ownerDocument === document && seen(e))
+    const faded = new Set(windows.filter((e) => !e.matches('dialog:modal') && parts(e).length && !parts(e).some(clear)))
+    const over = windows.filter((e) => +getComputedStyle(e).opacity > 0.02 && (e.matches('dialog:modal') || (!faded.has(e) && !e.closest('[aria-hidden=true],[inert]') && (onScreen(e) || (!tall(e) && parts(e).some((x) => onScreen(x) && clear(x))))))).at(-1)
     const walk = (n) => {
       if (n.nodeType === 3) return void (line += (line && !/\s$/.test(line) && /^\S/.test(n.data) && apart(n) ? ' ' : '') + n.data)
-      if (n.nodeType !== 1 || n.getAttribute('aria-hidden') === 'true') return
+      if (n.nodeType !== 1 || n.getAttribute('aria-hidden') === 'true' || faded.has(n)) return
       // A sign that is drawn right into the page can be a button of its own.
       if (SKIP.test(n.tagName)) { if (n.tagName === 'svg' && seen(n) && kind(n)) { end(); out.push(about(n, kind(n))) } return }
       if (advert(n)) return

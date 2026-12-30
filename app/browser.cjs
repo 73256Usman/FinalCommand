@@ -827,7 +827,8 @@ class Browser {
       cookies = await this.cookies(t)
       if (cookies) { await this.settled(t, 4000); p = await this.sight(t, !!find).catch(() => ({ ...p, lines: raw })); raw = p.lines; p.lines = sort(raw); cookies = '\n' + cookies }
     }
-    const same = t.seen === p.url.split('#')[0], before = t.lines, page = (u) => String(u || '').replace(/[?#].*$/, ''), near = !same && page(t.seen) === page(p.url)
+    // came: a window lies over the page now. Its words can have stood on the page before, where nobody saw them.
+    const came = p.over && !t.over, same = t.seen === p.url.split('#')[0], before = t.lines, page = (u) => String(u || '').replace(/[?#].*$/, ''), near = !same && page(t.seen) === page(p.url)
     // A page under development says what is broken at once. On other sites errors are everyday noise.
     const told = same ? t.told || new Set() : new Set(), fresh = t.trouble.filter((x) => !told.has(x))
     t.told = new Set([...told, ...t.trouble])
@@ -873,7 +874,7 @@ class Browser {
     // Equal lines are counted, so a second equal row is news as well, and a row that went away is said.
     const extra = (a, b) => { const n = new Map(); for (const l of b) n.set(l, (n.get(l) || 0) + 1); return a.filter((l) => { const k = n.get(l) || 0; if (k) n.set(l, k - 1); return !k }) }
     // Many sites only note a choice in the address, behind the question mark. It is still the same page as long as most of it stays.
-    if ((same || (near && before.length > 12 && extra(p.lines, before).length < p.lines.length * 0.4)) && !full && part === 1 && before.length) {
+    if ((same || (near && before.length > 12 && extra(p.lines, before).length < p.lines.length * 0.4)) && !full && !came && part === 1 && before.length) {
       const still = (l) => l.replace(/\[\d+\] ?/g, '').replace(/ \((?:on|off|open|current|greyed out)\)/g, '')
       const news = extra(p.lines, before), lost = p.over ? [] : extra(before.map(still), p.lines.map(still)).filter((l) => !/^(?:field|choice) /.test(l))
       const left = lost.length ? 'No longer on the page:\n' + lost.slice(0, 20).map((l) => short(l, 200)).join('\n') + (lost.length > 20 ? `\nand ${lost.length - 20} more lines` : '') : ''

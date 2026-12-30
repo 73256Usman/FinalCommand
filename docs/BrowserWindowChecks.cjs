@@ -153,7 +153,11 @@ const PAGES = {
   '/fruit': `<title>Fruit</title><input type=search id=q placeholder=Search><div id=y hidden style="position:fixed;top:60px;left:0;right:0;height:400px;background:#fff"><input id=z type=search placeholder="What are you looking for?"><p id=r></p></div><script>q.onfocus=()=>{y.hidden=false;z.focus()};z.oninput=()=>r.textContent='Hits for '+z.value</script>`,
   // Answers that come late and always into the same spot, and a site that has one address for everything, quick or slow.
   '/program': `<title>Program</title><button>Monday</button><button>Tuesday</button><button>Wednesday</button><button>Thursday</button><ul id=l><li>Choose a day</ul><script>onclick=(e)=>{const d=e.target.textContent;if(e.target.tagName==='BUTTON')setTimeout(()=>l.innerHTML='<li>Films of '+d+'<li>Doors at 18:00',700)}</script>`,
-  '/office': `<title>Office</title><p id=o>Choose something</p><button>Orders</button><button>Report</button><button>Stock</button><script>onclick=async(e)=>{if(e.target.tagName==='BUTTON')o.textContent=await(await fetch('/ask?'+e.target.textContent)).text()}</script>`,
+  '/office': `<title>Office</title><p id=o>Choose something</p><button>Orders</button><button>Report</button><button>Stock</button><script>onclick=async(e)=>{if(e.target.tagName==='BUTTON')o.textContent=await(await fetch('/inquire?'+e.target.textContent)).text()}</script>`,
+  // Closed windows that are only faded out: one without a size of its own, and one that is as big as the page.
+  '/pier': `<title>Harbour news</title><style>.f{position:fixed;inset:0}.o{opacity:0;pointer-events:none}.b{background:#fff;width:300px;margin:100px auto}</style><h1>Harbour news</h1><p>The new pier opens on Friday.</p><button onclick="u.className='f'">Subscribe</button><button onclick="v.className='';w.style.pointerEvents='auto'">Write to us</button>
+    <div style="position:relative;z-index:9" role=dialog aria-modal=true><div id=u class="f o"><div class=b><h3>Our letter</h3><input placeholder="Your mail"><button onclick="u.className='f o'">Not now</button></div></div></div>
+    <div id=w style="pointer-events:none" class=f role=dialog aria-modal=true><div id=v class=o><div class=b><h3>What is it about?</h3><input placeholder="Your words"></div></div></div>`,
   '/drawn': `<title>Drawn</title><div style="position:fixed;bottom:0" id=k><p>We use cookies.</p><button onclick="p.hidden=false;k.remove()">Cookie settings</button></div><div style="position:fixed;inset:0" id=p hidden><p>Cookies</p><button role=checkbox aria-checked=true onclick="setTimeout(()=>this.setAttribute('aria-checked',this.ariaChecked!=='true'),300)">Sale of my data to 812 partners</button><button onclick="document.title='Sale '+document.querySelector('[role=checkbox]').ariaChecked;p.remove()">Save</button></div>`,
   '/bakery': `<title>Bakery</title><section id=cookies><div><h3>Box of 12 cookies</h3><p>24.00</p><button onclick="document.title='Pressed'">Customize</button></div></section>`,
   '/liar': `<title>Liar</title><p>We use cookies.</p><script>document.write('<iframe width=500 height=200 src="http://cmp.example:'+location.port+'/lies"></iframe>')</script>`,
@@ -227,7 +231,7 @@ const server = http.createServer((q, r) => {
   if (p === '/toshaky') { hits.push(q.method + ' ' + p); r.statusCode = 302; r.setHeader('location', '/shaky/503/1/moved'); return r.end() }
   if (p === '/broken') { r.statusCode = 500; r.setHeader('content-type', 'text/html'); return r.end('<title>Oh</title>Something went wrong') }
   if (p === '/silent') return
-  if (p === '/ask') return void setTimeout(() => r.end('Here: ' + q.url.split('?')[1]), { Orders: 0, Report: 3000, Stock: 2500 }[q.url.split('?')[1]])
+  if (p === '/inquire') return void setTimeout(() => r.end('Here: ' + q.url.split('?')[1]), { Orders: 0, Report: 3000, Stock: 2500 }[q.url.split('?')[1]])
   if (p === '/stream') { r.setHeader('content-type', 'text/event-stream'); return void r.write('data: hi\n\n') }
   if (p === '/moved') { r.statusCode = 303; r.setHeader('location', '/thanks'); return r.end() }
   if (p === '/faulty' || p === '/broad' || p === '/mended' || p === '/dim' || p === '/clear' || q.url === '/tasks?plain') r.setHeader('x-plain-site', '1')
@@ -338,6 +342,11 @@ app.whenReady().then(async () => {
     const late = act({ action: 'click', ref: ref(t, 'Report') }); await new Promise((r) => setTimeout(r, 400)); b.current.step -= 13000; for (const x of b.current.asks.values()) x.at -= 13000
     assert.match(await late, /the site has not answered so far\. Do not click again\. Use action "wait" once\.$/); assert.match(await act({ action: 'wait' }), /Here: Report/)
     assert.match(await act({ action: 'click', ref: ref(t, 'Stock') }), /Here: Stock/)
+  })
+  await check('A closed window that is only faded out does not hide the page', async () => {
+    const t = await go('/pier'); assert.match(t, /The new pier opens on Friday/); assert.doesNotMatch(t, /lies over the page/)
+    const r = await act({ action: 'click', ref: ref(t, 'Subscribe') }); assert.match(r, /A window lies over the page[^]*Our letter[^]*Your mail/); assert.doesNotMatch(r, /new pier/)
+    assert.match(await act({ action: 'click', ref: ref(r, 'Not now') }), /new pier/); assert.match(await act({ action: 'click', ref: ref(t, 'Write to us') }), /A window lies over the page[^]*What is it about/)
   })
   await check('A PDF of a website is read like a page, and its copy goes with it', async () => {
     const home = process.env.DSH_HOME; process.env.DSH_HOME = path.join(dir, 'home')
