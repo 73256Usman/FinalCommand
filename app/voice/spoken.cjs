@@ -153,7 +153,10 @@ const MISSED = [
 // "Would you like a detailed report?" stands under many answers and can be left to the screen. "Shall I delete them?" waits for an answer.
 const OFFER = /^(?:(?:and|or|so|sir|well)\b[,\s]*)*(?:would you like|do you (?:want|wish)|want me|shall i|should i|may i|can i)\b/i
 const ACTS = /\b(?:delete|remove|clear|empty|move|rename|overwrite|replace|send|post|submit|publish|pay|buy|order|book|sign|install|uninstall|update|close|stop|cancel|restart|proceed|continue|go ahead|retry|try|fix|repair|save|keep)\b/i
-const idle = (s) => OFFER.test(s) && (!ACTS.test(s) || /\b(?:any (?:other|further|additional)|anything else|more details?)\b/i.test(s))
+// "Below are the steps." only makes sense to somebody who reads.
+const THINGS = '(?:\\w+ ){0,3}(?:steps?|details?|instructions?|list|table|guide|breakdown|overview)'
+const POINTS = new RegExp(`^(?:(?:below|here) (?:is|are) (?:the|a|some|your) ${THINGS}|(?:the|all) ${THINGS} (?:is|are|stands?|follows?)(?: \\w+)? (?:below|here)|see below)\\b[^,:]*$`, 'i')
+const idle = (s) => POINTS.test(s) || (OFFER.test(s) && (!ACTS.test(s) || /\b(?:any (?:other|further|additional)|anything else|more details?)\b/i.test(s)))
 // How much of a sentence was heard already, from 0 to 1. Little words do not count.
 function heard(sentence, said) {
   const list = (t) => fold(t).split(' ').filter((w) => w.length > 3 || /\d/.test(w)), stem = (w) => w.slice(0, 5), his = new Set(list(said).map(stem)), all = list(sentence)
@@ -201,7 +204,7 @@ async function missing({ question, answer, said, looked = true, cut = false, nam
   const prose = !/^\s*(?:[-*\u2022+]|\d+[.)])\s|^\s*\||```|^\s*#|\d = \d/m.test(answer)
   if (prose && !cut && count(left.join(' ')) <= 12) return left.filter((s) => heard(s, said) < 0.7).join(' ')
   if (!looked && !left.some(warns)) return none
-  const plainly = left.find((s) => PLAIN.test(s) && count(s) <= 25 && heard(s, said) < 0.7)
+  const plainly = left.find((s) => PLAIN.test(s) && count(s) <= 35 && heard(s, said) < 0.7)
   const text = shown.length > 7000 ? shown.slice(0, 4500) + '\n(\u2026)\n' + shown.slice(-2300) : shown
   const pair = (q, s, a) => `The person said: ${q}\n\nThe answer on the screen:\n${a}\n\nYou have already said: ${s}`
   let more = ''
