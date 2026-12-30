@@ -74,6 +74,8 @@ function typed(raw) {
 // Pages where the person does something and the app waits for it.
 const SIGNS = /\b(?:log-?in|sign-?in|auth\w*|accounts?|sso|captcha|checkout|pay\w*|verif\w+)\b/i
 const PERSON = /\(private, |^\[\d+\] field "[^"]*(?:mail|phone|user ?name|log ?in|account)|captcha|not a robot|are human|verif(?:y|ication)|check your (?:phone|mail|e-?mail|inbox)|approve/i
+// A line of the page without its numbers.
+const unnumbered = (l) => l.replace(/\[\d+\]/g, '').replace(/\s+/g, ' ').trim()
 const siteOf = (u) => { try { return new URL(u).host } catch { return '' } }
 const family = (u) => siteOf(u).replace(/:\d+$/, '').split('.').slice(-2).join('.')
 // The one text in quotes of a request, such as: answer it with "SAVE25".
@@ -709,6 +711,8 @@ class Browser {
       for (let i = 0; i < 10 && !(o = await offers()).all.length; i++) await nap(150)
       if (!o.all.length) o.all = all
     }
+    // One that only draws the choices in view is gone through.
+    if (!o.n && want && (await this.run(t, `fcPage.roam(${JSON.stringify({ word: want, top: true, choices: true })})`).catch(() => null))?.found) o = await offers()
     if (!o.n || o.off || o.on) {
       // Escape can close the whole window in which the list stands, with all that was filled in there. A second click on the list closes it as well.
       if (await this.run(t, `fcPage.boxed(${n})`).catch(() => false)) {
@@ -759,7 +763,12 @@ class Browser {
   async seek(t, word) {
     const has = () => this.run(t, `fcPage.has(${JSON.stringify(word)})`).catch(() => true), roll = (to) => this.run(t, `fcPage.scroll(${JSON.stringify(to)})`).catch(() => ({ at: 0, of: 0 }))
     if (await has()) return
-    const start = Date.now(), url = t.view.webContents.getURL()
+    const start = Date.now(), url = t.view.webContents.getURL(), was = t.rolled
+    // A long list that only draws its rows in view is gone through. One that is too long for that goes on from there the next time.
+    t.rolled = null
+    const r = await this.run(t, `fcPage.roam(${JSON.stringify({ word, ms: 14000, top: !(was?.word === word && was.url === url && !was.ended) })})`).catch(() => null)
+    if (r?.found) return
+    if (r) { t.rolled = { word, url, ended: r.ended, rows: r.rows + ((was?.word === word && was.url === url && !was.ended && was.rows) || 0) }; if (!r.ended) t.more = url; return }
     let size = -1
     t.more = ''
     for (;;) {
@@ -773,9 +782,26 @@ class Browser {
     }
     await roll('top')
   }
+  // What a page writes for AI programs is not said by the person.
+  sifted(t, lines) {
+    if (orders.curious(this.want)) return lines
+    const s = orders.sift(lines)
+    for (const n of s.refs) (t.barred ||= new Set()).add(n)
+    return s.lines
+  }
+  // The next rows of a long list that only draws what is in view.
+  async onward(t, back) {
+    const r = await this.run(t, `fcPage.roam(${JSON.stringify({ back })})`).catch(() => null)
+    if (!r?.lines.length) return ''
+    const head = (await this.look(t)).split('\n').slice(0, 2).join('\n')
+    // Only what is still drawn has a number that can be used.
+    const live = new Map(t.lines.map((l) => [unnumbered(l), l])), lines = this.sifted(t, r.lines).map((l) => live.get(l) || l), some = (n) => lines.some((l) => /\[\d+\]/.test(l) === n)
+    return `Scrolled ${back ? 'up' : 'down'} in the long list. ${r.ended ? `That is its ${back ? 'beginning' : 'end'}` : `It goes on: row ${back ? r.first : r.last} of ${r.about ? 'about ' : ''}${r.of.toLocaleString('en-US')} is reached`}.\n${head}\n\n${lines.join('\n')}${some(true) && some(false) ? '\n\nRows without a number in square brackets are not drawn any more. Action "find" with their words brings them back.' : ''}`
+  }
   // How much of the page the text covers that the model has.
   whole(t) {
     if (t.over) return 'This was only the text of the window that lies over the page. The rest can be read when it is closed'
+    if (t.long) return t.rolled?.url === t.view.webContents.getURL() ? `This was the text of the whole page, and the app went through ${t.rolled.ended ? 'the whole long list on it' : `the first ${t.rolled.rows} lines of the long list on it`} as well` : 'This was the text of the page, with only those rows of the long list on it that are drawn now'
     return 'This was the text of the whole page' + (t.lines.some((l) => /^\[\d+\] part "|\(part from another site: /.test(l)) ? ', without the parts from other sites on it' : '')
   }
   // How often this site came up without any text during the request.
@@ -858,13 +884,7 @@ class Browser {
       if (!p.lines.length) this.blank = { turn: this.turn, site: siteOf(p.url), n: this.blanks(t) + 1 }
       else if (this.blanks(t)) this.blank = null
     } catch { return 'This page cannot be read as text. Take a screenshot instead.' }
-    // What a page writes for AI programs is not said by the person.
-    const sort = (lines) => {
-      if (orders.curious(this.want)) return lines
-      const s = orders.sift(lines)
-      for (const n of s.refs) (t.barred ||= new Set()).add(n)
-      return s.lines
-    }
+    const sort = (lines) => this.sifted(t, lines)
     if (t.seen !== p.url.split('#')[0]) t.barred = new Set()
     let raw = p.lines
     const bare = raw.length ? '' : this.empty(t)
@@ -886,6 +906,7 @@ class Browser {
     t.seen = p.url.split('#')[0]
     t.lines = p.lines
     t.over = !!p.over
+    t.long = !!p.long?.length
     // Some sites let nobody in before a person has shown to be one. Trying it again changes nothing.
     const gate = !p.over && p.lines.join(' ').length < 1500 && GATE.test(p.title + ' ' + p.lines.join(' ')) ? '\nThis site first checks whether a person is there, or keeps this browser out. Do not try to get around that and do not load it again. Only the person can answer such a check, in the browser panel: say so, then use action "wait". Or get the information from another site.' : ''
     const more = !gate && t.view.webContents.isLoadingMainFrame() && p.lines.join('').length < 600 ? '\nParts of the page are still loading. Action "wait" shows what else arrives.' : ''
@@ -893,17 +914,19 @@ class Browser {
     // A list that was read to its end stays readable part by part until something else happens.
     let list = ''
     if (all && !p.over) {
-      const g = await this.gather(t, raw)
+      const g = p.long?.length ? await this.unroll(t, raw) : await this.gather(t, raw)
       g.lines = sort(g.lines)
       t.whole = g.pages > 1 ? { ...g, url: t.view.webContents.getURL() } : null
       t.lines = sort(g.last)
-    } else if (!full && !find) t.whole = null
+    } else if ((!full && !find) || (find && t.whole?.rolled)) t.whole = null
     if (t.whole && t.whole.url === t.view.webContents.getURL()) {
       p = { ...p, lines: t.whole.lines }
-      list = `This is the whole list, put together from ${t.whole.pages} pages.${t.whole.stopped ? ' It is even longer: the app stopped there. Say so.' : ''} To click something on it, use action "reload" first.\n`
+      list = t.whole.rolled ? `This is the ${t.whole.stopped ? `beginning of the long list, ${t.whole.rolled} lines. The app stopped there. Say so.` : `whole list, ${t.whole.rolled} lines, read from its first row to its last.`} To click something in it, use action "find" with its words first.\n` : `This is the whole list, put together from ${t.whole.pages} pages.${t.whole.stopped ? ' It is even longer: the app stopped there. Say so.' : ''} To click something on it, use action "reload" first.\n`
     } else t.whole = null
-    const kept = t.whole || !this.pages(p.lines) ? within(p.lines, this.want || '') : ''
-    list += [kept ? '' : this.counted(p.lines, this.want || ''), await this.rounded(t, p.lines, this.want || ''), t.whole || !this.pages(p.lines) ? [kept, totals(p.lines, this.want || ''), ranked(p.lines, this.want || '')].filter(Boolean).join('\n') : ''].filter(Boolean).map((x) => x + '\n').join('')
+    // Sums and counts only hold for a list that is there from its first row to its last.
+    const entire = t.whole || (!this.pages(p.lines) && !p.long?.length)
+    const kept = entire ? within(p.lines, this.want || '') : ''
+    list += [kept || (p.long?.length && !t.whole) ? '' : this.counted(p.lines, this.want || ''), await this.rounded(t, p.lines, this.want || ''), entire ? [kept, totals(p.lines, this.want || ''), ranked(p.lines, this.want || '')].filter(Boolean).join('\n') : ''].filter(Boolean).map((x) => x + '\n').join('')
     const secret = p.lines.some((l) => /\(private, only the person fills this in\)/.test(l))
     const goes = (secret && !find ? 'The person signs in or pays on this page themselves, in the browser panel. Never ask for a password, code or card number in the chat.\n' : '') + (find || t.whole ? '' : bare || this.pages(p.lines))
     const say = (rows, note) => head + '\n' + list + (note ? note + '\n' : '') + '\n' + rows.join('\n') + (goes ? '\n\n' + goes : '')
@@ -914,16 +937,19 @@ class Browser {
         const words = [...new Set(w.match(/[\p{L}\p{N}]{3,}/gu) || [])], score = (l) => words.filter((x) => l.toLowerCase().includes(x)).length, best = Math.max(0, ...p.lines.map(score))
         const near = words.length > 1 && best ? p.lines.filter((l) => score(l) === best).slice(0, 6).map((l) => short(l, 300)) : []
         const fields = near.length ? [] : await this.run(t, 'fcPage.fields()').catch(() => [])
-        const rest = bare ? ' ' + bare : t.more === t.view.webContents.getURL() ? ' The app scrolled down for a while, and the page still loads more. Use action "find" once more to go on from there.' : ` ${this.whole(t)}, so scrolling does not help.`
-        return head + `\n\n"${find}" is not on this page${near.length ? ` word for word. These lines come closest:\n${near.join('\n')}` : '.' + rest + (fields.length ? `\nWhat can be filled in here:\n${fields.join('\n')}` : '')}`
+        const further = t.more === t.view.webContents.getURL() ? ` The app ${t.rolled ? `went through the first ${t.rolled.rows.toLocaleString('en-US')} lines of the long list on it` : 'scrolled down for a while'}, and ${t.rolled ? 'it goes on' : 'the page still loads more'}. Use action "find" once more to go on from there.` : ''
+        const rest = bare ? ' ' + bare : further || ` ${this.whole(t)}, so scrolling does not help.`
+        return head + `\n\n"${find}" is not on this page${near.length ? ` word for word.${further} These lines come closest:\n${near.join('\n')}` : '.' + rest + (fields.length ? `\nWhat can be filled in here:\n${fields.join('\n')}` : '')}`
       }
       const show = new Set(hits.slice(0, 20).flatMap((i) => [i - 1, i, i + 1]))
-      return say(p.lines.map((l, i) => (show.has(i) ? short(l, 600) : null)).filter((l) => l !== null), `${hits.length} ${hits.length === 1 ? 'place' : 'places'} with "${find}"`)
+      return say(p.lines.map((l, i) => (show.has(i) ? short(l, 600) : null)).filter((l) => l !== null), `${hits.length} ${hits.length === 1 ? 'place' : 'places'} with "${find}"${p.long?.length ? ', counting only the rows that are drawn now' : ''}`)
     }
     // Many sites only note a choice in the address, behind the question mark. It is still the same page as long as most of it stays.
     if ((same || (near && before.length > 12 && changed(before, p.lines).came.length < p.lines.length * 0.4)) && !full && !came && part === 1 && before.length) {
-      const still = (l) => l.replace(/\[\d+\] ?/g, '').replace(/ \((?:on|off|open|current|greyed out)\)/g, '')
-      const { came: fresh, solo } = changed(before, p.lines), news = fresh.map((i) => p.lines[i]), old = before.map(still), lost = p.over ? [] : changed(old, p.lines.map(still)).left.map((i) => old[i]).filter((l) => !/^(?:field|choice) /.test(l))
+      const still = (l) => unnumbered(l).replace(/ \((?:on|off|open|current|greyed out)\)/g, '')
+      const { came: fresh, solo } = changed(before, p.lines), news = fresh.map((i) => p.lines[i]), old = before.map(still), gone = p.over ? [] : changed(old, p.lines.map(still)).left.map((i) => old[i]).filter((l) => !/^(?:field|choice) /.test(l))
+      // Rows of a long list that left the screen are still there.
+      const lost = p.long?.length && gone.length > 3 && news.length > 3 ? [] : gone
       const left = lost.length ? 'No longer on the page:\n' + lost.slice(0, 20).map((l) => short(l, 200)).join('\n') + (lost.length > 20 ? `\nand ${lost.length - 20} more lines` : '') : ''
       // The same lines in another order, as after a click on "Sort by price". What moved is shown from its first line to its last. Only lines that stand there a single time can tell that.
       const kept = p.lines.map((l, i) => i).filter((i) => solo(p.lines[i])), was = before.filter(solo), first = kept.findIndex((i, k) => p.lines[i] !== was[k]), from = kept[first], to = kept[kept.findLastIndex((i, k) => p.lines[i] !== was[k]) + 1] ?? p.lines.length
@@ -1011,6 +1037,16 @@ class Browser {
     if (pages >= 40) stopped = 'length'
     return { lines: pages > 1 ? all.filter((l, i) => i < first.length ? row(l) : true) : first, pages, stopped, last }
   }
+  // The same for a long list that only draws its rows in view: the app goes through it from the first row to the last.
+  async unroll(t, first) {
+    const r = await this.run(t, 'fcPage.roam({ top: true, most: 5000, room: 400000, ms: 40000 })').catch(() => null)
+    if (!r?.lines.length) return { lines: first, pages: 1, last: first }
+    const rows = r.lines, known = new Set(rows), at = first.findIndex((l) => known.has(unnumbered(l)))
+    const rest = first.map((l, i) => (known.has(unnumbered(l)) || /^\(These are rows \d+ to /.test(l) ? null : [i, l])).filter(Boolean)
+    await this.run(t, "fcPage.scroll('top')").catch(() => {})
+    const last = await this.lines(t)
+    return { lines: [...rest.filter(([i]) => i < at), ...rows.map((l) => [0, l]), ...rest.filter(([i]) => i >= at)].map(([, l]) => l), pages: 2, rolled: rows.length, stopped: r.ended ? '' : 'time', last }
+  }
   // A button "Next" also stands under a quiz or an order, where each press sends a step. The app only presses it in a list.
   listed(lines, more) {
     const all = lines.join('\n')
@@ -1028,7 +1064,7 @@ class Browser {
     // "More" beside every row, or one that has opened a menu, turns no page.
     const own = /\] button "more"(?: for "| \(open\))/i.test(all) || all.match(/\] button "more"/gi)?.length > 1
     // The next month or the next picture is no further page of a list.
-    const m = new RegExp(String.raw`\[(\d+)\] button "((?:go to )?(?:next(?! (?:month|week|year|day|slide|photo|image|picture|song|track|video|question|lesson)\b)|more${own ? '(?!")' : ''}|load more|show more|see more|weiter|suivant|siguiente)\b[^"]{0,30}|[›»>]+)"(?! \(greyed out\))`, 'i').exec(all) || /((?:Next|Load more|Show more|More results)(?: page)?|[›»])\s?\[(\d+)\](?! \(greyed out\))/.exec(all)
+    const m = new RegExp(String.raw`\[(\d+)\] button "((?:go to )?(?:next(?! (?:month|week|year|day|slide|photo|image|picture|song|track|video|question|lesson)\b)|more${own ? '(?!")' : ''}|load more|show more|see more|weiter|suivant|siguiente)\b[^"]{0,30}|[›»>]+)"(?!(?: for "[^"]*")?(?: \((?:open|current)\))* \((?:greyed out|menu)\))`, 'i').exec(all) || /((?:Next|Load more|Show more|More results)(?: page)?|[›»])\s?\[(\d+)\](?! \(greyed out\))/.exec(all)
     return m && (/^\d+$/.test(m[1]) ? { ref: +m[1], name: m[2], button: true } : { ref: +m[2], name: m[1] })
   }
   // Counting by eye goes wrong. Words of the request that stand in several lines are counted here.
@@ -1362,12 +1398,14 @@ class Browser {
       }
       if (action === 'scroll') {
         const to = String(args.to || args.direction || 'down').toLowerCase(), roll = () => this.run(t, `fcPage.scroll(${JSON.stringify(to)})`), before = t.lines
+        const on = /^(?:up|down)$/.test(to) && (await this.onward(t, to === 'up'))
+        if (on) return on
         let at = await roll()
         // What stands further down is in the text already. So it goes on until the page brings something new or ends, instead of leaving each piece to the model.
         const brings = async () => this.news(await this.lines(t), before, 0).length > 0, from = Date.now()
         let more = false
         for (; to === 'down' && !more && at.at < at.of - 2 && Date.now() - from < 8000; ) {
-          if ((await this.run(t, 'fcPage.stirs(90)').catch(() => true)) || this.asks(t)) { await this.settled(t, 4000); more = await brings() }
+          if (at.drew || (await this.run(t, 'fcPage.stirs(90)').catch(() => true)) || this.asks(t)) { await this.settled(t, 4000); more = await brings() }
           if (!more) at = await roll()
         }
         // A list without an end only asks for more when somebody is at its foot.

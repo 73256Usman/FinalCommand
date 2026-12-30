@@ -92,7 +92,9 @@
     if (/\bpin.?code\b/i.test(all) && !/card|bank|atm/i.test(all) && [...(e.form?.elements || [])].some((x) => x !== e && /(?<![a-z])(?:city|town|street|district)(?![a-z])/i.test([x.name, x.id, x.placeholder, x.labels?.[0]?.innerText].join(' ')))) all = all.replace(/\bpin.?code\b/gi, '')
     return (
       e.type === 'password' ||
-      /\b(?:cc-|one-time-code|(?:current|new)-password)/i.test(e.autocomplete || '') ||
+      /\b(?:cc-|one-time-code)/i.test(e.autocomplete || '') ||
+      // Lists and search fields say "new-password" only to keep the browser from filling them in, as those of Ant Design do.
+      (/\b(?:current|new)-password/i.test(e.autocomplete || '') && !/^(?:search|number|date|tel|email|url)$/.test(e.type) && !e.matches('[role=combobox],[role=searchbox],[list]') && VAGUE.test(says)) ||
       PRIVATE.test(all)
     )
   }
@@ -367,7 +369,7 @@
     else if (e.getAttribute('aria-pressed') === 'true') s += ' (on)'
     return s + state(e)
   }
-  const state = (e) => (e.getAttribute('aria-expanded') === 'true' ? ' (open)' : '') + (e.getAttribute('aria-selected') === 'true' || e.getAttribute('aria-current') ? ' (current)' : '') + (e.disabled || e.getAttribute('aria-disabled') === 'true' ? ' (greyed out)' : '')
+  const state = (e) => (e.getAttribute('aria-expanded') === 'true' ? ' (open)' : '') + (e.getAttribute('aria-selected') === 'true' || e.getAttribute('aria-current') ? ' (current)' : '') + (e.disabled || e.getAttribute('aria-disabled') === 'true' ? ' (greyed out)' : '') + (e.hasAttribute('aria-haspopup') && /^more\b/i.test(name(e)) ? ' (menu)' : '')
   const BLOCK = /^(?:P|DIV|SECTION|ARTICLE|LI|UL|OL|TR|TABLE|H[1-6]|HEADER|FOOTER|MAIN|NAV|ASIDE|FORM|FIELDSET|DL|DT|DD|PRE|BLOCKQUOTE|FIGURE|DETAILS|DIALOG|BR|HR)$/
   const SKIP = /^(?:SCRIPT|STYLE|NOSCRIPT|TEMPLATE|SVG|HEAD|LINK|META|CANVAS|OBJECT|EMBED)$/i
   // Adverts change all the time and hold nothing that anybody asked for.
@@ -485,8 +487,51 @@
     }
     return out
   }
-  function lines() {
+  // A row of a table stays on one line, also where its cells are built of boxes. A row with whole parts of a page in it is only there to place them.
+  const CELL = 'td,th,[role=cell],[role=gridcell],[role=columnheader],[role=rowheader]'
+  const cells = (n) => {
+    if (n.tagName !== 'TR' && n.getAttribute('role') !== 'row') return null
+    const all = [...n.querySelectorAll(CELL)]
+    if (all.length < 2 || n.textContent.length > 4000 || n.querySelector('tr,[role=row],h1,h2,h3,pre,textarea,iframe') || (n.textContent.length > 250 && all.some((x) => clean(x.innerText).length > 250))) return null
+    return new Set(all.filter((x) => !all.some((y) => y !== x && y.contains(x))))
+  }
+  // A long list often holds only the rows in view. The room for the others is kept free with a height or a margin that a script sets, and they are drawn when somebody scrolls there.
+  const roller = (e) => { for (let p = e; p && p !== document.body && p !== document.documentElement; p = up(p)) if (p.clientHeight > 60 && p.scrollHeight > p.clientHeight + 40 && getComputedStyle(p).overflowY !== 'visible') return p; return document.scrollingElement }
+  const gaps = () => {
+    const found = new Map()
+    for (const s of document.querySelectorAll('[style*="height"],[style*="padding"]')) {
+      const px = (k) => (/px$/.test(s.style[k]) ? parseFloat(s.style[k]) : 0), room = Math.max(px('height'), px('minHeight'), px('paddingTop'), px('paddingBottom'))
+      if (room < 200 || SKIP.test(s.tagName) || /^(?:IMG|VIDEO|I?FRAME)$/.test(s.tagName)) continue
+      const box = roller(up(s)), page = box === document.scrollingElement, view = page ? innerHeight : box.clientHeight
+      if (room < view * 0.6) continue
+      let list = page ? s : box
+      for (let i = 0; i < 4 && list && !/\S/.test(list.textContent); i++) list = up(list)
+      if (!list || list === document.body || list === document.documentElement || !seen(list)) continue
+      const b = s.getBoundingClientRect(), was = found.get(list)
+      found.set(list, { list, box, page, view, top: Math.min(b.top, was?.top ?? b.top), bottom: Math.max(b.bottom, was?.bottom ?? b.bottom) })
+    }
     const out = []
+    for (const g of found.values()) {
+      if ([...found.keys()].some((x) => x !== g.list && g.list.contains(x))) continue
+      // Its rows: the most parts of one kind that stand in one box and have words.
+      let rows = []
+      for (const x of [g.list, ...g.list.querySelectorAll('*')].slice(0, 4000)) if (x.childElementCount > Math.max(2, rows.length)) { const kids = [...x.children].filter((c) => c.tagName === x.lastElementChild.tagName && /\S/.test(c.textContent) && tall(c) > 4 && tall(c) < g.view); if (kids.length > Math.max(2, rows.length)) rows = kids }
+      if (rows.length < 3) continue
+      const all = rows.map((x) => x.getBoundingClientRect()), top = Math.min(...all.map((r) => r.top)), bottom = Math.max(...all.map((r) => r.bottom)), high = (bottom - top) / new Set(all.map((r) => Math.round(r.top / 4))).size
+      const below = g.bottom - bottom, above = top - g.top, start = Math.min(g.top, top)
+      if (Math.max(below, above) < g.view * 0.6) continue
+      // A picture or a map in the free room is what the room is for.
+      if ([...g.list.querySelectorAll('img,canvas,video,iframe,svg')].some((x) => tall(x) > Math.max(below, above) * 0.4)) continue
+      const said = +(g.list.closest('[aria-rowcount]') || g.list.querySelector('[aria-rowcount]'))?.getAttribute('aria-rowcount') || +rows[0].getAttribute('aria-setsize') || 0
+      const first = Math.round((top - start) / high) + 1, last = first + Math.round((bottom - top) / high) - 1
+      out.push({ ...g, below, above, high, first, last, of: said > last ? said : Math.max(last, Math.round((Math.max(g.bottom, bottom) - start) / high)), about: said <= last })
+    }
+    return out
+  }
+  const goes = (g) => `(These are rows ${g.first} to ${g.last} of ${g.about ? 'about ' : ''}${g.of.toLocaleString('en-US')}. The page only draws the rows in view: action "scroll" brings the next ones, "find" looks through all of them, and "read" with all set to true gets all.)`
+  function lines(only) {
+    const out = [], longs = only ? new Map() : new Map(gaps().map((g) => [g.list, g]))
+    let row = null
     shown = null
     let line = ''
     const end = () => {
@@ -513,6 +558,23 @@
     const faded = new Set(windows.filter((e) => !e.matches('dialog:modal') && parts(e).length && !parts(e).some(clear)))
     const over = windows.filter((e) => +getComputedStyle(e).opacity > 0.02 && (e.matches('dialog:modal') || (!faded.has(e) && !e.closest('[aria-hidden=true],[inert]') && (onScreen(e) || (!tall(e) && parts(e).some((x) => onScreen(x) && clear(x))))))).at(-1)
     const walk = (n) => {
+      if (row?.cells.has(n)) return void cell(n)
+      const g = longs.get(n)
+      step(n)
+      if (g) { end(); out.push(goes(g)) }
+    }
+    // The words of a cell go on in the line of its row. What can be used in it comes right after the row.
+    const cell = (n) => {
+      if (!there(n) || n.getAttribute('aria-hidden') === 'true') return
+      const before = line, from = out.length
+      line = ''
+      step(n)
+      end()
+      const got = out.splice(from), part = (l) => /^\[\d+\] [a-z]+ "|^\((?:menu|behind)/.test(l)
+      row.after.push(...got.filter(part))
+      line = before + got.filter((l) => !part(l)).map((l) => l.replace(/\s*\|\s*$/, '').replace(/^\|\s*/, '')).filter(Boolean).join(', ') + ' | '
+    }
+    const step = (n) => {
       if (n.nodeType === 3) return void (line += (line && !/\s$/.test(line) && /^\S/.test(n.data) && apart(n) ? ' ' : '') + n.data)
       if (n.nodeType !== 1 || n.getAttribute('aria-hidden') === 'true' || faded.has(n)) return
       // A sign that is drawn right into the page can be a button of its own.
@@ -533,7 +595,12 @@
       if (k && !soft) {
         // Many links in a row stay on one line. Everything else gets its own.
         if (k === 'link' && line.length < 400) line += ` ${name(n) || leads(n) || (n.querySelector('img,svg') ? '(picture)' : '(link)')}[${id(n)}]${/ \([^()]*\)$/.exec(state(n))?.[0] || ''} `
-        else { end(); out.push(brief(about(n, k))) }
+        else {
+          end()
+          out.push(brief(about(n, k)))
+          // A text that can only be read, such as the code of a file on GitHub, is part of the page.
+          if (n.tagName === 'TEXTAREA' && (n.readOnly || n.getAttribute('aria-readonly') === 'true') && n.value.length > 90 && !secret(n)) for (const l of n.value.split('\n')) out.push(l.trimEnd())
+        }
         if (k !== 'link' && k !== 'button' && n.shadowRoot) for (const c of n.shadowRoot.childNodes) walk(c)
         else for (const c of inside(n, k)) walk(c)
         return
@@ -561,8 +628,18 @@
         return
       }
       const kids = n.shadowRoot ? n.shadowRoot.childNodes : n.tagName === 'SLOT' && n.assignedNodes().length ? n.assignedNodes({ flatten: true }) : n.childNodes
+      const mine = !row && cells(n)
       if (n.tagName === 'PRE') { end(); for (const l of n.innerText.split('\n')) out.push(l.trimEnd()) }
-      else for (const c of kids) walk(c)
+      else if (mine) {
+        end()
+        row = { cells: mine, after: [] }
+        for (const c of kids) walk(c)
+        const { after } = row
+        row = null
+        if (/[^\s|]/.test(line)) end()
+        else line = ''
+        out.push(...after.map(brief))
+      } else for (const c of kids) walk(c)
       // An old price is struck through, which its words alone do not say.
       if (out.length === begun && /[\p{L}\p{N}]/u.test(line) && getComputedStyle(n).textDecorationLine.includes('line-through') && !/crossed out\) *$/.test(line)) line = line.trimEnd() + ' (crossed out) '
       if (parts) {
@@ -579,10 +656,10 @@
       if (/^T[DH]$/.test(n.tagName)) line += ' | '
       if (block) end()
     }
-    walk(over || document.body || document.documentElement)
+    walk(only || over || document.body || document.documentElement)
     end()
     // What stands behind the other tabs of a page is there already, only not shown.
-    if (!over) for (const l of document.querySelectorAll('[role=tablist]')) {
+    if (!over && !only) for (const l of document.querySelectorAll('[role=tablist]')) {
       const tabs = [...l.querySelectorAll('[role=tab]')], panels = [...document.querySelectorAll('[role=tabpanel]')]
       if (!seen(l) || !panels.length) continue
       tabs.forEach((t, i) => {
@@ -593,7 +670,7 @@
     }
     // The words of a box to tick stand in its name already.
     const twice = (l, i) => /^\[\d+\] (?:checkbox|radio|switch) "([^"]+)"/.exec(out[i - 1] || '')?.[1] === l.replace(' (crossed out)', '')
-    return { over: !!over, lines: days(out.filter((l, i) => !twice(l, i) && /[^\s|\-#]/.test(l) && !/^(?:advertisement|advertising|adverti[sz]ing)$/i.test(l))) }
+    return { over: !!over, long: [...longs.values()].map(({ first, last, of, about, below, above, view }) => ({ first, last, of, about, below: below > view * 0.2, above: above > view * 0.2 })), lines: days(out.filter((l, i) => !twice(l, i) && /[^\s|\-#]/.test(l) && !/^(?:advertisement|advertising|adverti[sz]ing)$/i.test(l))) }
   }
   // Some sites put a cleverer field in place of a plain one as soon as somebody goes to it, as Wikipedia does. For a person that is still the same field, so within a step it takes over the number.
   let held = null
@@ -1003,12 +1080,65 @@
     value: (n) => { const e = find(n); return e && !secret(e) ? clean(e.isContentEditable ? e.innerText : e.value) : null },
     scroll(to) {
       const box = [document.scrollingElement, ...document.querySelectorAll('main,[role=main],div,section')].filter((e) => e && e.scrollHeight > e.clientHeight + 40 && (e === document.scrollingElement || /auto|scroll/.test(getComputedStyle(e).overflowY))).sort((a, b) => b.clientHeight * b.clientWidth - a.clientHeight * a.clientWidth)[0] || document.scrollingElement
-      const step = box.clientHeight * 0.85
+      const step = box.clientHeight * 0.85, seen = new MutationObserver(() => {})
       if (!to) return { at: Math.round(box.scrollTop), of: box.scrollHeight - box.clientHeight }
       box.scrollTo({ top: to === 'top' ? 0 : to === 'bottom' ? box.scrollHeight : box.scrollTop + (to === 'up' ? -step : step), behavior: 'instant' })
       // A page that is not on the screen does not hear that it was scrolled, so it is told. Hearing it twice does no harm.
+      seen.observe(box, { subtree: true, childList: true })
       ;(box === document.scrollingElement ? document : box).dispatchEvent(new Event('scroll', { bubbles: true }))
-      return { at: Math.round(box.scrollTop), of: box.scrollHeight - box.clientHeight }
+      const drew = seen.takeRecords().some((m) => m.addedNodes.length)
+      seen.disconnect()
+      return { at: Math.round(box.scrollTop), of: box.scrollHeight - box.clientHeight, drew }
+    },
+    // Goes on through a long list that only draws its rows in view, and keeps what it shows on the way. With a word it stops where that stands.
+    async roam({ word = '', most = 40, room = 2600, ms = 8000, back = false, top = false, choices = false } = {}) {
+      // choices: only a list that hangs open over the page.
+      const all = gaps().filter((g) => !choices || g.list.closest('[role=listbox]') || layer(g.list)), at = (g) => { const r = (g.page ? g.list : g.box).getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight }, g = all.filter(at).sort((a, b) => b.view - a.view)[0] || all[0]
+      if (!g) return null
+      const { box, list, page, view } = g, w = clean(word).toLowerCase(), end = Date.now() + ms, was = box.scrollTop, bare = (l) => l.replace(/\[\d+\]/g, '').replace(/\s+/g, ' ').trim()
+      // Lists draw as soon as they hear that they were scrolled. Where rows come from a server, that takes longer.
+      const drawn = (most) => new Promise((done) => { let a; const out = () => { clearTimeout(a); o.disconnect(); done() }, o = new MutationObserver(() => { clearTimeout(a); a = setTimeout(out, 12) }); o.observe(list, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['style', 'class'] }); a = setTimeout(out, most) })
+      const to = async (y) => {
+        const from = box.scrollTop, at = new MutationObserver(() => {})
+        at.observe(list, { subtree: true, childList: true })
+        const p = drawn(140)
+        box.scrollTo({ top: y, behavior: 'instant' })
+        ;(page ? document : box).dispatchEvent(new Event('scroll', { bubbles: page }))
+        // Some have drawn the new rows by now, and the others do it in a moment.
+        if (at.takeRecords().some((m) => m.addedNodes.length)) await wait(0)
+        else await p
+        at.disconnect()
+        return Math.abs(box.scrollTop - from) > 1
+      }
+      const read = () => lines(list).lines
+      if (top) await to(page ? box.scrollTop + g.top : 0)
+      let last = read().map(bare), found = !!w && top && last.some((l) => l.toLowerCase().includes(w)), size = 0, ended = false
+      const got = top ? [...last] : []
+      for (let still = 0; !found; ) {
+        if (Date.now() > end || (!w && (got.length >= most || size >= room))) break
+        const moved = await to(box.scrollTop + (back ? -1 : 1) * view * 0.8)
+        let now = read().map(bare)
+        const same = () => now.length === last.length && now.every((l, i) => l === last[i])
+        for (let i = 0; same() && i < (fcPage.busy() ? 20 : moved && !still ? 1 : 0); i++) { await drawn(140); now = read().map(bare) }
+        // What stands above and below the rows is the same all the time, and the rows drawn before often stand there once more.
+        let a = 0, b = 0
+        while (a < last.length && a < now.length && last[a] === now[a]) a++
+        while (b < last.length - a && b < now.length - a && last.at(-1 - b) === now.at(-1 - b)) b++
+        const before = last.slice(a, last.length - b), rows = now.slice(a, now.length - b), known = new Set(before)
+        let k = Math.min(before.length, rows.length)
+        while (k && !(back ? rows.slice(-k).every((l, i) => l === before[i]) : rows.slice(0, k).every((l, i) => l === before[before.length - k + i]))) k--
+        const fresh = k ? (back ? rows.slice(0, -k) : rows.slice(k)) : rows.filter((l) => !known.has(l))
+        if (back) got.unshift(...fresh)
+        else got.push(...fresh)
+        size += fresh.join('\n').length
+        last = now
+        found = !!w && fresh.some((l) => l.toLowerCase().includes(w))
+        still = fresh.length ? 0 : still + 1
+        if (!moved || still > 2) { ended = true; break }
+      }
+      if (w && !found && ended) await to(was)
+      const here = gaps().find((x) => x.list === list || x.box === box)
+      return { lines: got, found, ended, rows: got.length, first: here?.first, last: here?.last, of: here?.of || g.of, about: here?.about ?? g.about }
     },
     // A form that is not complete does not send. The browser says why in a small bubble outside the page.
     missing(n) {

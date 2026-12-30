@@ -173,6 +173,22 @@ const PAGES = {
   '/oldleft': `<title>Left</title><a href=/oldsongs target=r>Songs</a>`, '/oldright': `<title>Right</title><h1>Choir of the harbour</h1>`, '/oldsongs': `<title>Songs</title><p>The heron and the pike</p>`,
   '/doorbell': `<title>Doorbell</title><p>A long press rings twice.</p><button>Press and hold</button><hr><p>Interests</p><input type=checkbox> Cooking <input type=checkbox> Sailing <label for=y>Years at sea: 5</label> <input id=y type=range min=0 max=30 value=5>`,
   '/bouncer': `<title>One moment</title><p>Press &amp; Hold to confirm you are a human (and not a bot).</p>`,
+  // Long lists that only draw the rows in view, built in the five ways that are common: with places for the rows, with a box that only has a size, with margins, with empty rows, and as the page itself.
+  '/depot': `<title>Depot</title><h1>Depot</h1><div id=b style="height:300px;overflow:auto"><div id=s></div></div><p>End of the page</p><script>
+    const N=200,H=30,how=location.search.slice(1),page=how==='page';if(page)b.style='';const draw=()=>{const top=page?Math.max(0,scrollY-b.offsetTop):b.scrollTop,view=page?innerHeight:300,a=Math.max(0,Math.floor(top/H)-3),z=Math.min(N,Math.ceil((top+view)/H)+3),wood=(i)=>i%7?'oak':'pine'
+    const all=[...Array(z-a).keys()].map((k)=>k+a),row=(i,x)=>'<div class=r style="height:'+H+'px;'+x+'"><a href=#'+(i+1)+'>Crate '+(i+1)+'</a> '+wood(i)+'</div>',gap=(n)=>'<tr style="height:'+n*H+'px"><td></td></tr>'
+    s.style.position='relative';if(how==='margins'){s.style.paddingTop=a*H+'px';s.style.paddingBottom=(N-z)*H+'px';s.innerHTML=all.map((i)=>row(i,'')).join('')}
+    else if(how==='size')s.innerHTML=all.map((i)=>row(i,'position:absolute;top:0;transform:translateY('+i*H+'px)')).join('')+'<div aria-hidden=true style="height:'+N*H+'px"></div>'
+    else if(how==='rows')s.innerHTML='<table style="border-spacing:0">'+gap(a)+all.map((i)=>'<tr style="height:'+H+'px"><td><div><a href=#'+(i+1)+'>Crate '+(i+1)+'</a></div></td><td><div>'+wood(i)+'</div></td></tr>').join('')+gap(N-z)+'</table>'
+    else{s.style.height=N*H+'px';s.innerHTML=all.map((i)=>row(i,'position:absolute;top:'+i*H+'px')).join('')}};(page?window:b).addEventListener('scroll',()=>how==='margins'?setTimeout(draw,15):draw());draw()</script>`,
+  // A list of the same kind that hangs open over the page, as those of Ant Design, whose field says "new-password" to keep the browser from filling it in.
+  '/coats': `<title>Coats</title><div style="width:200px;border:1px solid" id=f><span id=v>Size 1</span><input role=combobox aria-haspopup=listbox aria-expanded=false aria-label=Size readonly autocomplete=new-password id=i style="width:9px;border:0"></div><div id=d style="position:absolute;z-index:9;background:#fff;width:200px" hidden><div id=b style="height:120px;overflow:auto"><div id=s style="position:relative;height:3000px"></div></div></div>
+    <script>const draw=()=>{const a=Math.floor(b.scrollTop/30);s.innerHTML=[...Array(5).keys()].map((k)=>k+a).filter((x)=>x<100).map((x)=>'<div role=option style="position:absolute;height:30px;width:200px;top:'+x*30+'px">Size '+(x+1)+'</div>').join('')};b.onscroll=draw;f.onclick=()=>{d.hidden=!d.hidden;i.setAttribute('aria-expanded',!d.hidden);draw()};s.onclick=(e)=>{v.textContent=e.target.textContent;d.hidden=true;i.setAttribute('aria-expanded',false)}</script>`,
+  // Tables whose cells are built of boxes, one of them without a table at all, and one that only places parts of the page.
+  '/league': `<title>League</title><table><thead><tr><th><div>Name</div><th><div>Goals</div><th></thead><tr><td><div><p>Ann</p><p>Harbour FC</p></div><td><div>3</div><td><button>Edit</button><tr><td><div><p>Bo</p><p>River Town</p></div><td><div>5</div><td><button>Edit</button> <a href=#bo>Open</a></table>
+    <div role=grid><div role=row><div role=columnheader>Player</div><div role=columnheader>Win rate</div></div><div role=row><div role=gridcell><div><a href=#ashe>Ashe</a></div></div><div role=gridcell><div>50.1%</div></div></div></div><table><tr><td><h3>News</h3><p>The pier opens.</p><td><h3>Weather</h3><p>Rain until noon.</p></table>`,
+  // The code of a file, drawn for the eye and once more in a field that can only be read, as GitHub does.
+  '/source': `<title>boat.js</title><h1>boat.js</h1><div aria-hidden=true>const boat</div><textarea aria-label="file content" aria-readonly=true>const boat = require('boat')\n\nfunction steer(left) {\n  return boat.turn(left ? -10 : 10)\n}\n\nmodule.exports = { steer }</textarea><button aria-haspopup=true>More items</button>`,
   // Answers that come late and always into the same spot, and a site that has one address for everything, quick or slow.
   '/program': `<title>Program</title><button>Monday</button><button>Tuesday</button><button>Wednesday</button><button>Thursday</button><ul id=l><li>Choose a day</ul><script>onclick=(e)=>{const d=e.target.textContent;if(e.target.tagName==='BUTTON')setTimeout(()=>l.innerHTML='<li>Films of '+d+'<li>Doors at 18:00',700)}</script>`,
   '/office': `<title>Office</title><p id=o>Choose something</p><button>Orders</button><button>Report</button><button>Stock</button><script>onclick=async(e)=>{if(e.target.tagName==='BUTTON')o.textContent=await(await fetch('/inquire?'+e.target.textContent)).text()}</script>`,
@@ -412,6 +428,23 @@ app.whenReady().then(async () => {
   await check('A button for a long press is no check for robots, and a label belongs to its own field', async () => {
     const t = await go('/doorbell'); assert.doesNotMatch(t, /whether a person is there/); assert.match(t, /checkbox "Cooking"[^]*checkbox "Sailing" \(off\)[^]*"Years at sea: 5" = "5" \(0 to 30\)/); assert.match(await go('/bouncer'), /whether a person is there/)
   })
+  await check('A long list that only draws the rows in view is read, searched and used', async () => {
+    const crates = (x) => [...x.matchAll(/Crate (\d+)/g)].map((m) => +m[1]), row = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i)
+    for (const how of ['', 'size', 'margins', 'rows', 'page']) {
+      const t = await go('/depot?' + how), first = crates(t).at(-1); assert.match(t, new RegExp(`\\(These are rows 1 to ${first} of about 200\\. The page only draws the rows in view`), how); assert.match(t, /End of the page/)
+      // Nothing is left out on the way, and what is still there can be pressed.
+      const down = crates(await act({ action: 'scroll' })); assert.deepEqual(down, row(first + 1, down.at(-1)), how); assert(down.length > 30, how)
+      const far = await act({ action: 'find', text: 'crate 173' }); assert.match(far, /1 place with "crate 173", counting only the rows that are drawn now/, how); if (/^(?:rows|page)$/.test(how)) { assert.doesNotMatch(await act({ action: 'click', ref: ref(far, 'Crate 173') }), /No longer on the page/, how); assert.match(b.current.view.webContents.getURL(), /#173$/, how) }
+      assert.match(await act({ action: 'find', text: 'Crate 900' }), /"Crate 900" is not on this page/, how)
+      const all = await act({ action: 'read', all: true }); assert.match(all, /This is the whole list, 200 lines, read from its first row to its last/, how); const more = /Part 1 of (\d)/.exec(all)?.[1] || 1, parts = [all]; for (let i = 2; i <= more; i++) parts.push(await act({ action: 'read', part: i })); assert.deepEqual(crates(parts.join('\n')), row(1, 200), how)
+    }
+    assert.match(await act({ action: 'find', text: 'Nobody' }), /the app went through the whole long list on it as well, so scrolling does not help/)
+  })
+  await check('A choice far down in a long list that hangs open is found', async () => { const t = await go('/coats'); assert.doesNotMatch(t, /private/); assert.match(await act({ action: 'choose', ref: ref(t, 'Size'), text: 'Size 77' }), /Chose "Size 77"/); assert.equal(await b.inPage(b.current, 'v.textContent'), 'Size 77') })
+  await check('The rows of a table stay on one line, however their cells are built', async () => {
+    const t = (await go('/league')).split('\n'); for (const l of ['Name | Goals | |', 'Ann, Harbour FC | 3 | |', '[1] button "Edit" for "Ann Harbour FC 3"', 'Bo, River Town | 5 | Open[3] |', 'Player | Win rate |', 'Ashe[4] | 50.1% |', '### News', 'The pier opens.', '### Weather']) assert(t.includes(l), `"${l}" is missing in\n${t.join('\n')}`)
+  })
+  await check('The text of a field that can only be read is part of the page', async () => { const t = await go('/source'); assert.match(t, /field "file content"[^\n]*\nconst boat = require\('boat'\)\n(?:\n)?function steer\(left\) \{\n  return boat\.turn\(left \? -10 : 10\)\n\}/); assert.match(t, /button "More items" \(menu\)/); assert.doesNotMatch(t, /The list goes on/) })
   await check('What a page shows late belongs to the click that asked for it', async () => {
     let t = await go('/program')
     for (const d of ['Monday', 'Tuesday', 'Wednesday', 'Thursday']) assert.match(await act({ action: 'click', ref: ref(t, d) }), new RegExp('Films of ' + d))
