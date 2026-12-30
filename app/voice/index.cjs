@@ -7,7 +7,7 @@ const { CardVoice } = require('./card.cjs'), { LightVoice, NAMES } = require('./
 const MAIN = 'natural', LIGHT = 'Hugh', REST = 600000
 // After this long without a word of the answer one sentence says that the work goes on. The voice of the graphics card gets SOON to be there.
 // HOLD and SPARE: see gather. LEFT: so long the last words of the voice can still be on their way from the speaker to the microphone.
-const SILENT = 3500, SOON = 1200, EARLY = 4000, LEFT = 700, HOLD = 600, SPARE = 1200, THOUGHT = 48
+const SILENT = 3500, SOON = 1200, EARLY = 4000, LEFT = 700, HOLD = 600, SPARE = 1200, PAUSE = 2500, THOUGHT = 48
 // Steps that only look at something. They can be stopped and done again. After any other step something may have changed already.
 const LOOKS = /^(?:read|read_image|read_document|inspect_table|glob|grep|repo_map|this_pc|research_web|web_search|web_fetch|check_python|todo_write|more_tools|ask_user_question|list_\w+)$/
 // How near two voices are, from -1 to 1. The same person comes to 0.25 in 98 of 100 short sentences, somebody else in 5 to 8 (docs/voice/README.md).
@@ -716,8 +716,10 @@ class Voice {
       // Nothing of the answer came along the way, so it is taken from the chat. Otherwise what was said may lack something that matters.
       const answer = (before && flow.text) || await this.answer(s.sid)
       if (!mine()) return
-      const text = before ? (flow.all ? '' : await this.lacking(s.question, answer, before)) : await this.brief(s.question, answer)
+      let text = before ? (flow.all ? '' : await this.lacking(s.question, answer, before)) : await this.brief(s.question, answer)
       if (!mine()) return
+      // The summary was over long before the whole answer was written. Out of the silence, a sentence needs a word ahead of it.
+      if (text && before && Date.now() - (this.till || Infinity) > PAUSE) text = `${this.line('also')} ${text}`
       if (text) {
         this.diary.mark(before ? 'rest' : 'sentence')
         s.told = `${s.told} ${text}`.trim()

@@ -42,12 +42,13 @@ const LINES = {
     more: ['The rest is on your screen{c}.'],
     all: ['That was all of it{c}.'],
     details: ['The exact details are on your screen.'],
+    also: ['One more thing{c}.', 'There is one more thing{c}.'],
   },
   friendly: {
     approval: ['I need your okay for the next step{c}. It is on your screen.'], error: ["Sorry{c}, that didn't work. What went wrong is on your screen."], done: ['All done{c}. It is on your screen.'],
-    opened: ['Sure thing{c}. Opening {n}.', 'Here you go{c}. {n}.'], wait: ["Give me a moment{c}. I'm on it.", 'Let me have a look{c}.'], hello: ["Hi{c}! I'm {n}. This is how I sound."], more: ['The rest is on your screen.'], all: ['That was all of it.'], details: ['The exact details are on your screen.'],
+    opened: ['Sure thing{c}. Opening {n}.', 'Here you go{c}. {n}.'], wait: ["Give me a moment{c}. I'm on it.", 'Let me have a look{c}.'], hello: ["Hi{c}! I'm {n}. This is how I sound."], more: ['The rest is on your screen.'], all: ['That was all of it.'], details: ['The exact details are on your screen.'], also: ['One more thing.', 'Oh, one more thing.'],
   },
-  facts: { approval: ['Your okay is needed. It is on your screen.'], error: ['That did not work. What went wrong is on your screen.'], done: ['Done. It is on your screen.'], opened: ['Opened {n}.'], wait: [], hello: ['This is {n}.'], more: ['The rest is on your screen.'], all: ['That was all of it.'], details: ['The exact details are on your screen.'] },
+  facts: { approval: ['Your okay is needed. It is on your screen.'], error: ['That did not work. What went wrong is on your screen.'], done: ['Done. It is on your screen.'], opened: ['Opened {n}.'], wait: [], hello: ['This is {n}.'], more: ['The rest is on your screen.'], all: ['That was all of it.'], details: ['The exact details are on your screen.'], also: ['One more thing.'] },
 }
 const last = {}
 // "at": the hour, for "Good evening".
