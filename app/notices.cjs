@@ -4,6 +4,7 @@ const messages = {
   approval: ['Waiting for your OK', 'The next step needs your permission.'],
   error: ['A task needs attention', 'Click to see what happened.'],
   test: ['Notifications are on', 'You will see messages like this one.'],
+  aside: ['FinalCommand goes on running', 'Your phone still reaches it. To quit, right-click its sign near the clock. It may be behind the small arrow.'],
 }
 // Windows shows the name and icon that are registered for an app. Without that it shows the name of the program file.
 const ID = 'FinalCommand.Portable.Desktop'
@@ -32,9 +33,10 @@ function createNotices(win, prefs, Notification) {
   return {
     clear,
     async show(kind) {
-      const test = kind === 'test'
+      const test = kind === 'test', aside = kind === 'aside'
       if (!Object.hasOwn(messages, kind) || win.isDestroyed()) return 'ignored'
-      if (!test) {
+      if (aside && !prefs.alerts) return 'disabled'
+      if (!test && !aside) {
         if (
           !prefs.alerts ||
           (!prefs.answers && kind === 'complete') ||
@@ -51,7 +53,7 @@ function createNotices(win, prefs, Notification) {
       }
       clear()
       if (test && prefs.alertSound) win.webContents.send('fc-alert', 'approval')
-      if (!test) {
+      if (!test && !aside) {
         win.flashFrame(true)
         active = true
       }

@@ -104,7 +104,7 @@ function gate(name, { title = 'FinalCommand', text = '', number = 0, go, other, 
 const words = (e) => (e.name === 'AbortError' ? '' : e.name === 'NotAllowedError' ? 'Face ID was not finished. Try again.' : e.name === 'SecurityError' || e.name === 'NotSupportedError' ? 'This browser cannot use Face ID here. Open the page in Safari.' : e.message)
 const stranger = () => gate('stranger', { title: 'Not connected yet', text: 'On your PC, open FinalCommand, then Settings and Phone. Scan the code there with the camera of this iPhone.', other: ['Try again', start] })
 function away() {
-  gate('away', { title: 'Your PC does not answer', text: 'It is switched off or asleep, FinalCommand is closed there, or Tailscale is off on this iPhone.', go: ['Try again', start] })
+  gate('away', { title: 'Your PC does not answer', text: 'It is switched off or asleep, FinalCommand is closed there, or Tailscale is off on this iPhone. Settings, Phone on your PC can keep it within reach.', go: ['Try again', start] })
   // It goes on by itself as soon as the PC is there. Nothing moves on the screen until then.
   retry = setTimeout(() => document.hidden || start(true), 4000)
 }

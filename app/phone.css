@@ -17,6 +17,10 @@
   font-weight: 550;
   color: var(--dim);
 }
+/* The rows above the other headings bring their own space, and the button above this one does not. */
+#phList {
+  margin-top: 14px;
+}
 #phone b {
   font-weight: 550;
   color: var(--text);
@@ -154,6 +158,9 @@ html.light #phone :is(li.done > i, .phOk) svg {
 }
 #phone label.phRow {
   padding: 12px 0;
+}
+#phone label.phRow + label.phRow {
+  border-top: 0;
 }
 #phone .phRow > span {
   flex: 1;

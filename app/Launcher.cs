@@ -93,6 +93,8 @@ class Launcher {
    var p=new ProcessStartInfo(Path.Combine(root,@"runtime\desktop\FinalCommand.Desktop.exe"));
    p.UseShellExecute=false;p.WorkingDirectory=root;
    p.Arguments="--user-data-dir=\""+Path.Combine(data,"profile")+"\" --disable-background-networking --disable-component-update --disable-sync --no-first-run";
+   // Windows starts the app with this word after the sign-in. The window stays closed then (stay.cjs).
+   if(Array.IndexOf(args,"--with-windows")>=0) p.Arguments+=" --with-windows";
    
    p.EnvironmentVariables["TEMP"]=p.EnvironmentVariables["TMP"]=Path.Combine(data,"temp");
    p.EnvironmentVariables["CUDA_CACHE_PATH"]=Path.Combine(data,"cuda");

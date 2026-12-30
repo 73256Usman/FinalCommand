@@ -389,6 +389,16 @@ app.whenReady().then(async () => {
     assert.equal(await js(`fetch('/tab').then((r) => r.status)`), 200)
     win.contentView.removeChildView(v); v.webContents.close(); other.close()
   })
+  await check('What plays goes silent while the window is closed, until its tab shows another page', async () => {
+    await go('/')
+    const one = b.current.view.webContents, tab = b.open(), two = tab.view.webContents, silent = () => [one, two].map((w) => w.isAudioMuted())
+    assert.deepEqual(silent(), [false, false])
+    b.hush(true); assert.deepEqual(silent(), [true, true])
+    // The person asked for this page from the phone.
+    await one.loadURL(base + '/tab'); assert.deepEqual(silent(), [false, true])
+    b.hush(false); assert.deepEqual(silent(), [false, false])
+    b.close(tab.id)
+  })
   await check('What a local page keeps never meets the pages of another folder', async () => {
     const { Apps } = require(path.join(CODE, 'live-app.cjs')), list = path.join(dir, 'ports.json'), one = path.join(dir, 'one', 'p.html'), two = path.join(dir, 'two', 'q.html')
     const start = () => new Apps({ first: 56000 + ((process.pid >> 2) % 60) * 150, kept: () => list, handed: (port, first) => b.forget(session.fromPartition('persist:test'), port, first) })
