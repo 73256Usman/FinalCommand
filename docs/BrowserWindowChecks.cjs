@@ -345,6 +345,10 @@ const PAGES = {
   // Words side by side with something without any size or something hidden between them, small digits behind a number, and prices that are struck through on parts with a name of their own.
   '/figures': `<title>Figures</title><style>.f{display:flex;gap:14px}.c{display:block;margin:6px}</style><div class=f><span>194</span><i></i><span>118</span></div><div class=f><span>Total</span><span hidden>before 30.00 €</span><span>24.00 €</span></div><div class=f><b>Kiel</b><svg width=0 height=0></svg><b>Hamburg</b></div><p>Lamp 12<sup>99</sup> €, 10<sup>3</sup> pieces, 1,234<sup>5</sup> people, 24 m<sup>2</sup>, 1<sup>1</sup>/<sub>2</sub> cups</p>
     <a class=c href="/tab">Tent Fjord <del>249.00 €</del><b>199.00 €</b></a><button class=c aria-label="Tent Oslo"><s>89.00 €</s> <b>59.00 €</b></button><button class=c aria-label="Desk lamp">12<sup>99</sup> €</button><a class=c href="/tab">Inbox<span style="margin-left:8px">3</span></a><a class=c href="/tab">sales@<wbr>north.<wbr>com</a>`,
+  // On a slow computer the suggestions come after Enter, and the answer later still: under a new address, in the same place, or only after a click on the button.
+  '/clips': `<title>Clips</title><style>#box{position:absolute;background:#fff;border:1px solid}#m{margin-top:9em}</style><input id=q role=combobox aria-controls=tips aria-expanded=false aria-label="Search clips"><button aria-label=Search onclick="if(k==='?button')go()">Go</button><div id=box hidden><ul id=tips role=listbox></ul><button>Report these words</button></div><div id=m><h2>Search to get started</h2><p>Watch something, and this page fills up.</p></div><script>
+    const k=location.search;let late=0;const open=(on)=>{box.hidden=!on;q.setAttribute('aria-expanded',on)},go=()=>{if(k==='?address')history.pushState({},'','/clips/results?q='+encodeURIComponent(q.value));setTimeout(()=>{open(false);m.innerHTML='<h2>Bread in one hour</h2><p>12K views</p>'},1500)}
+    q.oninput=()=>{clearTimeout(late);late=setTimeout(()=>{tips.innerHTML=['','easy','without yeast'].map((x)=>'<li role=option>'+q.value+' '+x).join('');open(true)},1400)};q.onkeydown=(e)=>{if(e.key==='Enter'&&k!=='?button')go()}</script>`,
   '/sealed': `<title>Sealed</title><button onclick="document.title='Sealed off'">Order</button><div style="position:fixed;inset:0;background:#0008">Terms <button>I agree</button></div>`,
 }
 const server = http.createServer((q, r) => {
@@ -1722,6 +1726,13 @@ app.whenReady().then(async () => {
   await check('Numbers side by side, small digits and old prices are read as a person reads them', async () => {
     const t = await go('/figures')
     for (const x of [/^194 118$/m, /^Total 24\.00 €$/m, /^Kiel Hamburg$/m, /^Lamp 12\.99 €, 10\^3 pieces, 1,234\^5 people, 24 m2, 1 1\/2 cups$/m, /Tent Fjord 249\.00 € \(crossed out\) 199\.00 €\[/, /button "Tent Oslo": 89\.00 € \(crossed out\) 59\.00 €/, /button "Desk lamp": 12\.99 €/, /Inbox 3\[/, /sales@north\.com\[/]) assert.match(t, x)
+  })
+  await check('Suggestions that come after Enter are no answer to it', async () => {
+    for (const k of ['?address', '?place', '?button']) { const said = await seek('/clips' + k, 'bread'); assert.match(said, /Bread in one hour\n[^]*12K views/, k); assert.doesNotMatch(said, /option "/, k) }
+  })
+  await check('Neither are they where the field is filled in and sent by hand', async () => {
+    const n = ref(await go('/clips?place'), 'Search clips'); assert.match(await act({ action: 'type', ref: n, text: 'bread', enter: true }), /Bread in one hour\n[^]*12K views/)
+    const m = ref(await go('/clips?address'), 'Search clips'); await act({ action: 'type', ref: m, text: 'bread' }); assert.match(await act({ action: 'press', key: 'Enter' }), /Bread in one hour\n[^]*12K views/)
   })
   if (process.env.FC_LIVE) await check('Real pages', async () => {
     for (const u of process.env.FC_LIVE.split(' ')) { const at = Date.now(), t = await act({ action: 'open', url: u }); console.log('---', u, Date.now() - at, 'ms', t.length, 'characters\n' + t.slice(0, +process.env.FC_SHOW || 700)) }

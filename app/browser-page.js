@@ -1161,6 +1161,17 @@
       const e = used(), f = e && typing(e) && !secret(e) ? e : find(n), o = f && (globalThis.fcOld = null, this.offers(id(f), ''))
       return o?.open ? o.all.length : 0
     },
+    // What hangs right below a field or above it as its suggestions, line by line. None of that is an answer to words that were sent, also where it comes late.
+    tips(n) {
+      const e = [find(n), used()].find((x) => x && typing(x) && seen(x)), wrap = e?.closest('[role=combobox]')
+      const at = [e, wrap].filter(Boolean).flatMap((x) => told(x, 'aria-controls', 'aria-owns').split(/\s+/)).filter(Boolean).map((k) => e.getRootNode().getElementById?.(k)).find((x) => x && seen(x) && !x.contains(e))
+      let box = null
+      for (let p = e && (at || every('[role=option]').find(seen)); p && p !== document.body && !p.contains(e); p = up(p)) if (/absolute|fixed/.test(getComputedStyle(p).position) || p.matches('[popover]')) box = p
+      if (!box) return []
+      const a = e.getBoundingClientRect(), b = box.getBoundingClientRect()
+      // What fills most of the window is no list of suggestions, unless the field says so.
+      return b.left < a.right && b.right > a.left && Math.max(b.top - a.bottom, a.top - b.bottom) < 60 && (at || b.width * b.height < innerWidth * innerHeight * 0.5) ? lines(box).lines : []
+    },
     took: (n) => taken === +n,
     // Listens to what the page writes in the moment after the next press of Enter. A slogan that goes round hardly ever comes just then.
     sense() {
@@ -1424,6 +1435,8 @@
       window.fcSame = true
       return !f ? [] : [...document.querySelectorAll('input,select,textarea')].filter((e) => e.form !== f && kind(e) && kind(e) !== 'button' && !secret(e) && seen(e) && (/^(?:checkbox|radio)$/.test(e.type) ? e.checked !== e.defaultChecked : e.tagName === 'SELECT' ? [...e.options].some((o) => o.selected && !o.defaultSelected) && [...e.options].some((o) => o.defaultSelected) : e.value !== e.defaultValue)).slice(0, 12).map((e) => `"${name(e) || kind(e)}"${place(e, kind(e))}: ${/^(?:checkbox|radio)$/.test(e.type) ? (e.checked ? 'on' : 'off') : '"' + cut(clean(e.value), 80) + '"'}`)
     },
+    // The field that has the keys.
+    into() { const e = used(); return e && typing(e) ? id(e) : 0 },
     // Where Enter would go.
     active() {
       const e = used()

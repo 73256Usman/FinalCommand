@@ -561,6 +561,7 @@ class Browser {
     return `Attached ${r.names.join(', ')}.`
   }
   async key(t, code, times = 1) {
+    t.did = Date.now()
     const wc = t.view.webContents, char = { Enter: '\r', Space: ' ' }[code] || (code.length === 1 ? code : '')
     await this.run(t, "fcPage.watch('keydown')")
     for (let i = 0; i < times; i++) {
@@ -629,8 +630,8 @@ class Browser {
   arriving(t) { return t.view.webContents.isLoadingMainFrame() && !t.ready }
   async settled(t, longest = 15000) {
     const end = Date.now() + longest
-    // What this step asked the site for. A request that stays open on purpose is not waited for, and neither are those that a page sends all the time.
-    const waits = () => { const now = Date.now(), from = Math.max(t.step, t.ready); return this.pending(t).some(({ at, long, was }) => (!long || (was && !was.end)) && at >= t.step && at < from + 2000 && now - at < 5000) }
+    // What this step asked the site for. The last key or click of it can come much later than its beginning, for example after the person was asked. A request that stays open on purpose is not waited for, and neither are those that a page sends all the time.
+    const waits = () => { const now = Date.now(), from = Math.max(t.step, t.ready, t.did || 0); return this.pending(t).some(({ at, long, was }) => (!long || (was && !was.end)) && at >= t.step && at < from + 2000 && now - at < 5000) }
     t.silent = false
     await nap(120)
     if (t.dialog) await t.dialog
@@ -703,6 +704,7 @@ class Browser {
   }
   // Writes into the field that has the keys, and notes whether the page sends any of that on.
   async write(t, text) {
+    t.did = Date.now()
     t.typing = { words: squash(text) || text, sent: false }
     await t.view.webContents.insertText(text)
   }
@@ -762,6 +764,7 @@ class Browser {
   poke(t, { x, y }) { for (const type of ['mouseMove', 'mouseDown', 'mouseUp']) t.view.webContents.sendInputEvent({ type, x, y, button: 'left', clickCount: 1 }) }
   // A click the way a person makes it. A window that is hidden gets no mouse, so there the page does it itself, and so it does for what has no place on the screen.
   async tap(t, n, r) {
+    t.did = Date.now()
     if (!r.press && !r.hidden) {
       const p = { x: Math.round(r.x), y: Math.round(r.y), button: 'left', clickCount: 1 }
       await this.run(t, "fcPage.watch('pointerdown', 'mousedown', 'click')")
@@ -1346,15 +1349,20 @@ class Browser {
       const asked = await this.inPage(t, '(window.fcAsked || []).splice(0)').catch(() => [])
       for (const m of Array.isArray(asked) ? asked.slice(0, 5) : []) (t.dialogs ??= []).push(`The page asked for a text: "${short(String(m).replace(/\s+/g, ' '), 300)}" ` + (args.answer ? `The answer was "${short(String(args.answer), 200)}".` : 'It got none, so the step counts as cancelled and what the page shows now is not the result. Do it again now: ' + JSON.stringify({ action, ...(args.ref ? { ref: args.ref } : {}), ...(args.key ? { key: args.key } : {}), answer: answered(want) || 'the text' })))
       const said = (t.dialogs || []).splice(0).map((x) => x + '\n').join('')
-      const told = { lines: t.lines, base: t.base }, before = t.typed || t.base || t.lines, from = t.seen
-      t.typed = null
+      const told = { lines: t.lines, base: t.base }, before = t.typed || t.base || t.lines, from = t.seen, into = t.into, tips = new Set()
+      t.typed = t.into = null
+      // What a field suggests can come after Enter. It is no answer to that, and neither is how the field itself looks by then.
+      const tip = async () => { for (const l of into ? await this.run(t, `fcPage.tips(${into})`).catch(() => []) : []) tips.add(unnumbered(l)) }
+      const real = (all) => (into ? all.filter((l) => !l.startsWith(`[${into}] `) && !tips.has(unnumbered(l))) : all)
+      await tip()
       let got = await this.look(t, how)
+      await tip()
       // Some things only show up after a moment, without any request that could be waited for: a list after a click, or all of a page that its scripts draw.
       // known: what became of the step is clear already, such as a form that lacks something.
       // Where only the part behind the question mark is new, a list that got shorter or stands in another order is the answer.
-      const path = (u) => String(u || '').replace(/[?#].*$/, ''), plain = (l) => l.replace(/\[\d+\]/g, ''), lasts = this.steady(t, before, t.lines), [stood, stands] = [before, t.lines].map((all) => all.filter(lasts).map(plain)), gone = path(t.seen) === path(from) && emptied(stood, stands), replied = !gone && path(t.seen) === path(from) && (stands.length !== stood.length || stands.some((l, i) => l !== stood[i]))
-      const step = /^(?:click|press|key|choose|select|type|fill|search|back|forward)$/.test(action), moved = t.seen !== from, old = step && !replied && ((gone && moved) || !this.fresh(t, t.lines, before).length), had = gone ? t.lines : before
-      const most = how?.known ? 0 : moved ? (old ? 4000 : (await this.run(t, 'fcPage.thin()').catch(() => false)) ? 1200 : 0) : step && /^(?!type|fill)/.test(action) && SAME.test(got) ? 1500 : 0
+      const path = (u) => String(u || '').replace(/[?#].*$/, ''), plain = (l) => l.replace(/\[\d+\]/g, ''), lasts = this.steady(t, before, t.lines), [stood, stands] = [before, t.lines].map((all) => real(all.filter(lasts)).map(plain)), gone = path(t.seen) === path(from) && emptied(stood, stands), replied = !gone && path(t.seen) === path(from) && (stands.length !== stood.length || stands.some((l, i) => l !== stood[i]))
+      const step = /^(?:click|press|key|choose|select|type|fill|search|back|forward)$/.test(action), moved = t.seen !== from, old = step && !replied && ((gone && moved) || !real(this.fresh(t, t.lines, before)).length), had = gone ? t.lines : before
+      const most = how?.known ? 0 : moved ? (old ? 4000 : (await this.run(t, 'fcPage.thin()').catch(() => false)) ? 1200 : 0) : step && (into ? old : /^(?!type|fill)/.test(action) && SAME.test(got)) ? 1500 : 0
       let again = false
       for (const start = Date.now(); ; ) {
         // Where nothing is on its way to the page any more, a short moment is enough.
@@ -1364,14 +1372,16 @@ class Browser {
         await this.settled(t, 4000)
         again = true
         // A list of suggestions that closes is not yet what the new address shows.
-        if (!old || this.fresh(t, await this.lines(t), had).length) break
+        const now = await this.lines(t)
+        await tip()
+        if (!old || real(this.fresh(t, now, had)).length) break
       }
       // The first look is not told, so the second one starts from the same text as the first.
       if (again) { if (!moved) Object.assign(t, told); got = await this.look(t, moved ? { ...how, full: true } : how) }
       // The hits of a search may all have stood on the page before, only with more around them.
       const words = action === 'search' ? String(args.text || '').toLowerCase().match(/[\p{L}\p{N}]+/gu) || [] : []
-      const hits = words.length && t.lines.some((l) => !/^\[\d+\] field /.test(l) && words.every((w) => l.toLowerCase().includes(w)))
-      if (old && moved && !hits && !this.fresh(t, t.lines, had).length) got += '\n\nThe address is a new one, but the page shows nothing new yet. If something is missing, use action "wait" once.'
+      const hits = words.length && real(t.lines).some((l) => !/^\[\d+\] field /.test(l) && words.every((w) => l.toLowerCase().includes(w)))
+      if (old && moved && !hits && !real(this.fresh(t, t.lines, had)).length) got += '\n\nThe address is a new one, but the page shows nothing new yet. If something is missing, use action "wait" once.'
       return said + got
     }
     // Paying is always the person's own yes, whatever the chat may do otherwise.
@@ -1401,7 +1411,7 @@ class Browser {
       if (say) { t.vain = null; return same.test(got) ? got.replace(same, `\n\n${say} Nothing else on the page changed.`) : `${say}\n${got}` }
       if (!same.test(got)) { t.vain = null; return got }
       // The site was asked for something and is still busy with it. That does not mean that the click did nothing.
-      if (this.pending(t).some((x) => x.at >= t.step && x.at < t.step + 2000)) { t.vain = null; return got.replace(same, '\n\nNothing on the page changed yet, because the site has not answered so far. Do not click again. Use action "wait" once.') }
+      if (this.pending(t).some((x) => x.at >= t.step && x.at < Math.max(t.step, t.did || 0) + 2000)) { t.vain = null; return got.replace(same, '\n\nNothing on the page changed yet, because the site has not answered so far. Do not click again. Use action "wait" once.') }
       // It shows nothing, but something went out. Whoever clicks once more may send it twice.
       if ((t.wrote || 0) > wrote) { t.vain = null; return got.replace(same, '\n\nNothing on the page changed, but the page sent something when this was clicked. Do not click it again, unless it is meant to happen twice.') }
       t.vain = { n, times: t.vain?.n === n ? t.vain.times + 1 : 1 }
@@ -1731,7 +1741,7 @@ class Browser {
         const others = args.enter ? await this.run(t, `fcPage.others(${n})`).catch(() => []) : []
         const was = t.base || t.lines, wrote = t.wrote || 0
         // What the field suggested while it was typed is no answer to Enter.
-        if (args.enter) { t.typed = await this.lines(t); await this.key(t, 'Enter') }
+        if (args.enter) { t.typed = await this.lines(t); t.into = n; t.step = Date.now(); await this.key(t, 'Enter') }
         // The words that a field suggests come a moment after the last letter.
         else if (await this.run(t, `fcPage.suggests(${n})`).catch(() => false)) await nap(500)
         await this.settled(t)
@@ -1802,7 +1812,7 @@ class Browser {
           await this.write(t, text)
           // The suggestions of the site arrive a moment later. They are only needed when it does nothing on Enter.
           await nap((await this.run(t, `fcPage.suggests(${f.n})`).catch(() => false)) ? 500 : 0)
-          await this.settled(t, 6000)
+          await this.settled(t, 2500)
           over.said += await this.still(t, f.n, text, f.own)
           if (enter) over.said += await this.free(t, f.n)
           if (!current()) throw Error('The request ended.')
@@ -1815,11 +1825,14 @@ class Browser {
           const stood = bare(before).filter((l) => /\p{L}{2}/u.test(l) && known.has(l))
           // A single line without any of the words can have changed by itself, such as a slogan that goes round. Then the button for the search is pressed as well. Not if the words went out, though, or if the line came with the key.
           let faint = false
-          const sought = squash(text).split(' ').filter(Boolean)
+          const sought = squash(text).split(' ').filter(Boolean), tips = new Set()
           const moved = async () => {
             faint = false
             if (wc.getURL() !== url || this.arriving(t) || !(await here())) return true
-            const now = new Set(bare(await this.lines(t))), fresh = [...now].filter((l) => /\p{L}{2}/u.test(l) && !known.has(l)), left = now.size ? stood.filter((l) => !now.has(l)) : []
+            const now = new Set(bare(await this.lines(t)))
+            // Its suggestions can also come after Enter.
+            for (const l of bare(await this.run(t, `fcPage.tips(${f.n})`).catch(() => []))) tips.add(l)
+            const fresh = [...now].filter((l) => /\p{L}{2}/u.test(l) && !known.has(l) && !tips.has(l)), left = now.size ? stood.filter((l) => !now.has(l)) : []
             faint = fresh.length === 1 && left.length === 1 && !sought.some((w) => squash(fresh[0]).includes(w)) && !t.carried && !(await this.run(t, `fcPage.sensed(${JSON.stringify(fresh[0])})`).catch(() => false))
             return fresh.length + left.length > 0
           }
@@ -1828,10 +1841,10 @@ class Browser {
           await this.run(t, 'globalThis.fcHere = true; fcPage.sense()').catch(() => {})
           t.carried = false
           t.words = squash(text)
-          if (enter) { await this.key(t, 'Enter'); t.step = Date.now(); await this.settled(t); went = await moved() }
+          if (enter) { t.step = Date.now(); await this.key(t, 'Enter'); await this.settled(t); went = await moved() }
           if (!went || faint) {
             const b = by && !MONEY.test(by.name) && (await this.run(t, `fcPage.at(${by.n})`).catch(() => null))
-            if (b && !b.error && !b.covered) { await this.tap(t, by.n, b); t.step = Date.now(); await this.settled(t); how = `clicked "${by.name}"`; went = (await moved()) || went }
+            if (b && !b.error && !b.covered) { t.step = Date.now(); await this.tap(t, by.n, b); await this.settled(t); how = `clicked "${by.name}"`; went = (await moved()) || went }
           }
           t.words = ''
           said = `${over.said || ''}Typed "${short(text, 100)}" into ${f.name ? `the field "${f.name}"` : 'the search field'}${first} and ${how}.`
@@ -1850,15 +1863,16 @@ class Browser {
           // Some put one of their own suggestions in place of what was typed.
           if (now?.holds && plain(now.holds) !== plain(text) && plain(now.holds).includes(plain(text))) said += ` The site made "${short(now.holds, 100)}" of it.`
           t.typed = was
+          t.into = f.n
           return said + '\n' + (await shown(t, wc.getURL() === url ? {} : { full: true }))
         }
         // A list that gets shorter with every letter needs nothing more.
         if (this.news(was, before, f.n).length || this.news(before, was, f.n).length) return `${said} The page changed while this was typed, and nothing more came after it. If it only suggests something below, click the one that fits.\n` + (await shown(t))
         // Then the site wants one of its suggestions to be clicked. They come up again with the text.
         await this.run(t, `fcPage.ready(${f.n})`)
+        t.step = Date.now()
         await wc.insertText(text)
         await nap(600)
-        t.step = Date.now()
         await this.settled(t, 6000)
         return `${said} The site did nothing with that. If it suggests something below, click the one that fits.\n` + (await shown(t))
       }
@@ -1898,6 +1912,7 @@ class Browser {
         if (!(await pays(goes)) && (code === 'Enter' || FINAL.test(goes)) && !full) await ask(`Press ${code} on this page?`, host(t.url) + '\n\nThis can send what stands in the form.', `Press ${code}`)
         if (code === 'Enter') { const l = await last(t, 'fcPage.active()', 'press Enter again'); if (l) return l }
         const others = code === 'Enter' ? await this.run(t, 'fcPage.others(fcPage.active())').catch(() => []) : []
+        if (code === 'Enter') t.into = await this.run(t, 'fcPage.into()').catch(() => 0)
         await this.key(t, code)
         await this.settled(t)
         return `Pressed ${code}.${aim.deaf ? ` Ref ${to} takes no keys, so it went to the page.` : ''}${await gone(t, others)}\n` + (await shown(t))
