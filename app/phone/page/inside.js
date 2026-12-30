@@ -354,7 +354,7 @@ function follow() {
  * Lines get longer or shorter when the phone is turned, so the same number is another place then. What stands below the head is
  * remembered instead, and how much of it has gone by. iOS moves the lines by itself for a moment after a turn, too.
  */
-let turned = -1e4, spot = null, calm
+let turned = -1e4, spot = null, settle
 const turning = () => !held && performance.now() - turned < 1000
 const edge = () => { const s = $('chatScroll'); return s.getBoundingClientRect().top + parseFloat(getComputedStyle(s).scrollPaddingTop) }
 function seen() {
@@ -630,8 +630,8 @@ function bind() {
     // On the way down to the newest line more of the answer comes in. Only who goes up again leaves it.
     low = under() < 60 || (low && s.scrollTop >= was)
     was = s.scrollTop
-    clearTimeout(calm)
-    calm = setTimeout(() => turning() || (spot = low ? null : seen()), 100)
+    clearTimeout(settle)
+    settle = setTimeout(() => turning() || (spot = low ? null : seen()), 100)
     arrow()
     if (s.scrollTop < 30 && talk.ready && !low) void older()
   }, { passive: true })
