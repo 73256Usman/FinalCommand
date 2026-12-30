@@ -590,7 +590,7 @@ function register(ctx, defineTool) {
         other: string('For compare_files: path of the newer version.', false),
         find: string('For extract_doc: words or phrases separated by commas. Gives every place with its page and sentence.', false),
         pages: string('For extract_doc: pages, slides or sheets to read in full, for example "3" or "10-20". For change_pdf: the pages that are meant, in the order that is wanted, or "every 5" for split.', false),
-        change: string('For change_pdf: keep_pages, remove_pages, split (outputPath is a folder), rotate, fill_form (without values it lists the fields), add_picture (a signature), shrink, or black_out (takes the texts out for good).', false),
+        change: string('For change_pdf only the name: keep_pages or remove_pages (with pages, such as change: "keep_pages", pages: "2,4", and the name of the new file as outputPath), split (outputPath is a folder), rotate, fill_form (without values it lists the fields), add_picture (a signature), shrink, or black_out (takes the texts out for good).', false),
         values: { type: 'object', additionalProperties: true, description: 'For fill_form: field and value, such as {"Name": "Anna Berg", "Agreed": "yes"}. Only what the request or a file says.' },
         texts: { type: 'array', items: { type: 'string' }, description: 'For black_out: every name, number or phrase that has to go, spelled as in the PDF.' },
         picture: string('For add_picture: path of the PNG or JPG.', false),
@@ -618,7 +618,7 @@ function register(ctx, defineTool) {
       async execute(args, exec) {
         const wd = exec.agent?.session?.header?.cwd || process.cwd()
         const wish = require('./wish.cjs'), id = exec.agent?.session?.id
-        return proWorkbench.docAnalytics(args || {}, wd, exec.signal, { ...wish.load(id), since: wish.since(id), only: require('./harmless.cjs').only.get(exec) })
+        return proWorkbench.near(await proWorkbench.docAnalytics(args || {}, wd, exec.signal, { ...wish.load(id), since: wish.since(id), only: require('./harmless.cjs').only.get(exec) }), wd)
       },
     }),
   )
