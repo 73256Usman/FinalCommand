@@ -77,17 +77,17 @@ function register(ctx, defineTool) {
   for (const [name, description] of Object.entries(pro.catalog)) add(name, description)
   add(
     'web_browser',
-    'Use a real web page in the browser panel beside the chat: sites that need a click, a form or a sign-in, and local pages under development. It also opens a page or picture file of this PC: give its path as url. Every answer shows the page as text with numbers in square brackets. Use such a number as ref. For plain facts from the web use research_web, which is faster. The person types passwords, card numbers and codes in the panel: say what is needed, then use wait.',
+    'Use a real web page in the browser panel beside the chat: sites that need a click, a form or a sign-in, and local pages under development. It also opens a page or picture file of this PC: give its path as url. To look something up on a site, such as a player, a product or a video, use search with url and text: that is one step. Every answer is the text of the whole page, also of what lies further down, with numbers in square brackets. Use such a number as ref. So do not scroll to look around: use find with a word. For plain facts from the web use research_web, which is faster. The person types passwords, card numbers and codes in the panel: say what is needed, then use wait.',
     {
       action: {
         type: 'string',
         required: true,
-        enum: ['open', 'read', 'find', 'click', 'type', 'choose', 'press', 'scroll', 'wait', 'back', 'forward', 'reload', 'tabs', 'switch', 'close', 'screenshot', 'pdf', 'size', 'errors', 'check'],
-        description: 'open (url), read (part for long pages), find (text), click (ref, and answer if the page asks for a text), type (ref, text, enter; for a file field text is the path of the file), choose (ref, text), or type with fields to fill in a whole form in one step, press (key), scroll (to: down, up, top, bottom), wait (text or a new page), switch or close (tab), screenshot or pdf (file), size (to: phone, tablet, desktop), errors, check (tries out a page under development: errors, dead buttons, phone width).',
+        enum: ['open', 'search', 'read', 'find', 'click', 'type', 'choose', 'press', 'scroll', 'wait', 'back', 'forward', 'reload', 'tabs', 'switch', 'close', 'screenshot', 'pdf', 'size', 'errors', 'check'],
+        description: 'open (url), search (text, and url if the site is not open yet: uses the search field of the site), read (part for long pages), find (text: looks through the whole page and what it loads further down), click (ref, and answer if the page asks for a text; the answer shows what changed), type (ref, text, enter; for a file field text is the path of the file), choose (ref, text), or type with fields to fill in a whole form in one step, press (key), scroll (to: down, up, top, bottom; only to load more), wait (text or a new page), switch or close (tab), screenshot or pdf (file), size (to: phone, tablet, desktop), errors, check (tries out a page under development: errors, dead buttons, phone width).',
       },
-      url: string('Address for open, or the path of a file such as page.html.', false),
+      url: string('Address for open or search, or the path of a file such as page.html.', false),
       ref: { type: 'number', description: 'Number of the part to click, type into or choose from.' },
-      text: string('Text to type, find, choose or wait for.', false),
+      text: string('Text to type, search for, find, choose or wait for.', false),
       answer: string('The text for a small window in which the page asks for one.', false),
       fields: string('For a form: every field at once as JSON, number to value, such as {"4": "Ana", "7": "Evening", "9": "off"}.', false),
       enter: { type: 'boolean', description: 'Press Enter after typing.' },

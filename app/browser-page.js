@@ -55,6 +55,8 @@
   // A box with something waiting for a click, but without any sign of it. Only the page's own scripts can tell which ones these are, see ACTS in browser.cjs.
   const acts = new WeakSet()
   const waits = (e) => acts.has(e) && !/^(?:LABEL|UL|OL|DL|TABLE|TBODY|FORM|MAIN|BODY|HTML)$/.test(e.tagName) && !e.querySelector(PARTS) && !e.closest('a[href],button,[role=button],[role=link],[role=option],[role=tab],[role=menuitem]') && clean(e.innerText).length < 400 && tall(e) < innerHeight * 0.7
+  // Everything of a kind, also in the parts that a page keeps in boxes with a root of their own.
+  const every = (what, from = document) => { const all = [...from.querySelectorAll(what)]; for (const e of from.querySelectorAll('*')) if (e.shadowRoot) all.push(...every(what, e.shadowRoot)); return all }
   const within = (e) => [...e.querySelectorAll(PARTS)].filter((x) => x.tagName !== 'LABEL' && kind(x))
   // A card is pressed as a whole, although a heart or a box to tick stands in it. When its title is a link, that link is enough.
   const card = (e) => {
@@ -153,6 +155,10 @@
     return cut(clean(told || (e.title && !/[\p{L}\p{N}]/u.test(sign) ? e.title : own) || e.title || e.alt || (field && !/^(?:submit|button|reset|image)$/.test(e.type) ? above(e) || e.name || meant(e) : hint(e) || (field && e.name))), 110)
   }
   // Many buttons can carry the same word. Then the row it stands in tells which one it is.
+  // The name of a month in some words, with its year.
+  const MONTH = /(?<!\p{L})(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|mär|mai|okt|dez|ene|abr|ago|dic|fév|avr|juin|juil|aoû|déc|gen|mag|giu|lug|ott)[\p{L}]*/iu
+  const YEAR = /(?<!\d)20\d\d(?!\d)/, OF_MONTH = /(?<![\d:.$€£])(0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th|\.)?(?![\d:])/
+  const month = (s) => { const m = MONTH.exec(s); return m ? [m[0], YEAR.exec(s)?.[0]].filter(Boolean).join(' ') : '' }
   let twins = null
   const alike = () => {
     if (twins) return twins
@@ -164,6 +170,8 @@
   const place = (e, k) => {
     const own = name(e)
     if (k === 'radio' || (own && (alike().get(k + own) || 0) < 2)) return ''
+    // The day of a calendar belongs to its month. The names of the other days say nothing.
+    if (/^(?:0?[1-9]|[12]\d|3[01])$/.test(own)) for (let p = e.parentElement, i = 0; p && p !== document.body && i < 9; p = p.parentElement, i++) { const m = month(clean(p.innerText).slice(0, 50)); if (m) return ` for "${m}"` }
     for (let p = e.parentElement, i = 0; p && p !== document.body && i < 7; p = p.parentElement, i++) {
       const t = clean([...p.querySelectorAll('button,[role=button],select')].reduce((s, b) => s.replace(clean(b.innerText) || '\u0000', ' '), clean(p.innerText)))
       if (t && t.toLowerCase() !== own.toLowerCase()) return [...p.querySelectorAll(e.tagName)].filter((x) => x !== e && kind(x) === k && name(x) === own).length ? '' : ` for "${cut(t, 60)}"`
@@ -201,11 +209,15 @@
   }
   // A menu that only opens under the mouse is part of the page already. Its links can be used without opening it.
   const MENU = 'nav,header,menu,[role=navigation],[role=menubar],[class*="nav" i],[class*="menu" i],[id*="nav" i],[id*="menu" i]'
+  let shown = null
   const closed = (n) => {
     if (!/^(?:UL|OL|DIV|NAV|SECTION|MENU)$/.test(n.tagName) || !(n.parentElement?.tagName === 'LI' || n.parentElement?.closest(MENU))) return ''
     const box = n.parentElement, near = box.children.length < 4 ? clean(box.innerText) : clean(n.previousElementSibling?.innerText), of = near.length < 50 ? near : ''
     if (/^(?:BODY|MAIN)$/.test(box.tagName)) return ''
-    const all = [...n.querySelectorAll('a[href]')].filter((a) => !/^(?:#|javascript:)/i.test(a.getAttribute('href')) && clean(a.textContent))
+    // What stands openly on the page as well is not told twice.
+    const plain = (a) => a.href + '\n' + clean(a.textContent)
+    shown ||= new Set([...document.links].filter(seen).map(plain))
+    const all = [...n.querySelectorAll('a[href]')].filter((a) => !/^(?:#|javascript:)/i.test(a.getAttribute('href')) && clean(a.textContent) && !shown.has(plain(a)))
     if (!all.length) return ''
     const most = globalThis.fcAll ? 200 : 14
     return `(menu${of && ` "${of}"`}) ${all.slice(0, most).map((a) => `${cut(clean(a.textContent), 60)}[${id(a)}]`).join(' ')}${all.length > most ? ` and ${all.length - most} more, use action "find" with a word to see them` : ''}`
@@ -220,8 +232,37 @@
     }
     return l
   }
+  // The days of a calendar share one line for each month. A line for every day would cost more than all the rest of the page.
+  const days = (rows) => {
+    const day = (l) => {
+      const m = /^\[(\d+)\] (?:button|link|checkbox|radio|option|menuitem|tab) "([^"]{1,70})"(?: for "[^"]*")?((?: \([^()]*\))*)$/.exec(l)
+      if (!m) return null
+      const s = m[2].replace(/^(?:choose|select|pick)\s+/i, ''), of = month(s), rest = s.replace(MONTH, ' ').replace(YEAR, ' '), d = OF_MONTH.exec(rest)?.[1]
+      if (!d || (!of && s !== d)) return null
+      const week = /(?<!\p{L})(?:mon|tue|wed|thu|fri|sat|sun)(?=\p{L}*day|[^\p{L}]|$)/iu.exec(rest)?.[0] || '', more = clean(rest.replace(OF_MONTH, ' ').replace(/(?<!\p{L})(?:mon|tue|wed|thu|fri|sat|sun)\p{L}*/iu, ' ').replace(/[\s,]+/g, ' '))
+      if (more.length > 28) return null
+      return { n: m[1], d: +d, of, say: (week ? week + ' ' : '') + +d + (more ? ` (${more})` : ''), off: /greyed out/.test(m[3]), state: m[3].replace(' (off)', '') }
+    }
+    const out = []
+    for (let i = 0; i < rows.length; i++) {
+      const run = []
+      for (let j = i, d; j < rows.length && (d = day(rows[j])); j++) run.push(d)
+      const title = out.at(-1) || '', near = title.length < 40 ? month(title) : ''
+      if (run.length < (near ? 2 : 10)) { out.push(rows[i]); continue }
+      i += run.length - 1
+      if (near && clean(title.replace(/^#+ /, '')) === (run[0].of || near)) out.pop()
+      while (run.length) {
+        // A new month begins with its name, or where the days begin again.
+        const k = run.findIndex((x, j) => j && (x.of !== run[0].of || (!x.of && x.d < run[j - 1].d))), part = run.splice(0, k < 0 ? run.length : k), free = part.filter((x) => !x.off), no = part.filter((x) => x.off).map((x) => x.d)
+        const rows2 = no.reduce((l, d) => { const a = l.at(-1); if (a && d === a[1] + 1) a[1] = d; else l.push([d, d]); return l }, []).map(([a, b]) => (a === b ? a : b === a + 1 ? `${a} ${b}` : `${a} to ${b}`)).join(', ')
+        out.push(`${part[0].of || near || 'Days'}: ${free.map((x) => `${x.say}[${x.n}]${x.state}`).join(' ')}${rows2 ? `${free.length ? ' ' : ''}(greyed out: ${rows2})` : ''}`)
+      }
+    }
+    return out
+  }
   function lines() {
     const out = []
+    shown = null
     let line = ''
     const end = () => {
       const t = clean(line)
@@ -238,7 +279,11 @@
       return said.includes(plain(m[2])) ? s.replace(m[1], '') : s
     }
     // While a window lies over the page, only that window can be used.
-    const over = [...document.querySelectorAll('dialog:modal,[role=dialog][aria-modal=true],[role=alertdialog][aria-modal=true]')].filter((e) => seen(e) && +getComputedStyle(e).opacity > 0.02).at(-1)
+    // One that is pushed out of the window, or waits at the foot of the page for its turn, does not lie over it.
+    const over = every('dialog:modal,[role=dialog][aria-modal=true],[role=alertdialog][aria-modal=true]').filter((e) => {
+      const r = e.getBoundingClientRect()
+      return seen(e) && +getComputedStyle(e).opacity > 0.02 && (e.matches('dialog:modal') || (e.getAttribute('aria-hidden') !== 'true' && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth))
+    }).at(-1)
     const walk = (n) => {
       if (n.nodeType === 3) return void (line += n.data)
       if (n.nodeType !== 1 || n.getAttribute('aria-hidden') === 'true') return
@@ -311,7 +356,7 @@
         if (said) out.push(`(behind the tab "${name(t)}") ${cut(said, 900)}`)
       })
     }
-    return { over: !!over, lines: out.filter((l) => /[^\s|\-#]/.test(l) && !/^(?:advertisement|advertising|adverti[sz]ing)$/i.test(l)) }
+    return { over: !!over, lines: days(out).filter((l) => /[^\s|\-#]/.test(l) && !/^(?:advertisement|advertising|adverti[sz]ing)$/i.test(l)) }
   }
   const find = (n) => {
     const e = byId.get(+n)?.deref()
@@ -520,40 +565,61 @@
       return { chosen: clean(hit.text) }
     },
     // The words that stand on the page before a list opens. What is new afterwards belongs to the list.
-    mark: () => { globalThis.fcOld = new WeakSet([...document.querySelectorAll('body *')].filter((e) => !e.firstElementChild && seen(e))); return true },
+    mark: () => { globalThis.fcOld = new WeakSet(every('body *').filter((e) => !e.firstElementChild && seen(e))); return true },
     // What an open list offers, and the one that was asked for.
-    offers(n, want) {
+    offers(n, want, first) {
       const e = find(n)
       if (!e) return { error: 'gone' }
       const at = [e, inner(e)].filter(Boolean).flatMap((x) => ['aria-controls', 'aria-owns'].flatMap((a) => (x.getAttribute(a) || '').split(/\s+/))).filter(Boolean).map((k) => e.getRootNode().getElementById?.(k)).find((x) => x && seen(x))
       const shows = (x) => { const r = x.getBoundingClientRect(); if (!seen(x) || !r.width) return false; for (let p = up(x), i = 0; p && i < 4; p = up(p), i++) { const q = p.getBoundingClientRect(); if ((q.height < 3 || q.width < 3) && getComputedStyle(p).overflow !== 'visible') return false } return true }
       const plain = (x) => clean(x.innerText || x.textContent)
-      let all = [...(at || document).querySelectorAll('[role=option],[role=menuitemradio],[role=menuitem],[role=treeitem]')].filter((x) => !e.contains(x) && shows(x))
+      let all = every('[role=option],[role=menuitemradio],[role=menuitem],[role=treeitem]', at || document).filter((x) => !e.contains(x) && shows(x))
       // Without such marks, a list is what was not there before.
       const bare = !all.length && globalThis.fcOld
-      if (bare) all = [...document.querySelectorAll('body *')].filter((x) => !x.firstElementChild && !globalThis.fcOld.has(x) && !SKIP.test(x.tagName) && plain(x).length > 0 && plain(x).length < 80 && shows(x))
+      if (bare) all = every('body *').filter((x) => !x.firstElementChild && !globalThis.fcOld.has(x) && !SKIP.test(x.tagName) && plain(x).length > 0 && plain(x).length < 80 && shows(x))
       const rows = all.map((x) => ({ x, t: clean(bare ? plain(x) : name(x) || plain(x)) })).filter((r) => r.t), w = clean(want).toLowerCase()
       const whole = new RegExp('(?<![\\p{L}\\p{N}])' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\p{L}\\p{N}])', 'u')
       const one = (f) => { const l = w ? rows.filter((r) => f(r.t.toLowerCase())) : []; return l.length === 1 ? l[0] : null }
-      const same = w && rows.find((r) => r.t.toLowerCase() === w), got = same || one((t) => t.startsWith(w)) || one((t) => whole.test(t)) || one((t) => t.includes(w))
-      return { n: got ? id(got.x) : 0, name: got?.t || '', off: got ? got.x.getAttribute('aria-disabled') === 'true' : false, on: got ? got.x.getAttribute('aria-selected') === 'true' || got.x.getAttribute('aria-checked') === 'true' : false, all: rows.map((r) => r.t).slice(0, 40), open: e.getAttribute('aria-expanded') === 'true' || inner(e)?.getAttribute('aria-expanded') === 'true' || !!at }
+      const same = w && rows.find((r) => r.t.toLowerCase() === w), got = same || one((t) => t.startsWith(w)) || one((t) => whole.test(t)) || one((t) => t.includes(w)) || (first && w && (rows.find((r) => r.t.toLowerCase().startsWith(w)) || rows.find((r) => whole.test(r.t.toLowerCase()))))
+      return { n: got ? id(got.x) : 0, name: got?.t || '', off: got ? got.x.getAttribute('aria-disabled') === 'true' : false, on: got ? got.x.getAttribute('aria-selected') === 'true' || got.x.getAttribute('aria-checked') === 'true' : false, all: rows.map((r) => r.t).slice(0, 40), fits: w ? rows.filter((r) => r.t.toLowerCase().includes(w)).length : 0, open: e.getAttribute('aria-expanded') === 'true' || inner(e)?.getAttribute('aria-expanded') === 'true' || !!at }
     },
+    // How many entries the field suggests right now. Some sites move on to a field of their own as soon as somebody types.
+    hints(n) {
+      let e = document.activeElement
+      while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement
+      const f = e && typing(e) && !secret(e) ? e : find(n), o = f && (globalThis.fcOld = null, this.offers(id(f), ''))
+      return o?.open ? o.all.length : 0
+    },
+    // The field that a site put in place of the one where somebody began to type.
+    instead(n) { let e = document.activeElement; while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement; const f = find(n); return e && f && e !== f && typing(e) && !secret(e) && !f.contains(e) && !e.contains(f) ? id(e) : 0 },
+    blur() { document.activeElement?.blur?.() },
     // A field that suggests words while somebody types.
     suggests(n) {
       const e = find(n)
       return !!e && (e.getAttribute('role') === 'combobox' || /list|both/.test(e.getAttribute('aria-autocomplete')) || !!e.getAttribute('aria-controls') || !!e.getAttribute('aria-owns') || !!e.closest('[role=combobox]') || !!e.list || /search|suche|buscar|recherche|cerca|where|from|to|city|address|name/i.test(e.type + ' ' + name(e)))
     },
-    // The field in which this site searches, or the button that brings it up.
-    searcher(open) {
+    // The field in which this site searches, or what brings it up: a sign with a glass, else the menu, where a narrow window has it. tried: what was clicked for that already.
+    searcher(tried = []) {
       const word = /\b(?:search|find|look ?up|suche\w*|finden|buscar|busca|recherche\w*|chercher|cerca|zoek\w*|keywords?|query)\b/i
       const said = (e) => [name(e), e.placeholder, e.getAttribute('aria-label'), e.title, e.name, e.id, e.getAttribute('data-testid')].join(' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[-_]+/g, ' ')
-      const all = [...document.querySelectorAll('input,textarea,[contenteditable=true],[role=searchbox],[role=combobox]')].filter((e) => seen(e) && kind(e) === 'field' && !secret(e) && !e.disabled && !e.readOnly && /^(?:|text|search|textarea|url)$/.test(e.tagName === 'INPUT' ? e.type : ''))
+      const all = every('input,textarea,[contenteditable=true],[role=searchbox],[role=combobox]').filter((e) => seen(e) && kind(e) === 'field' && !secret(e) && !e.disabled && !e.readOnly && /^(?:|text|search|textarea|url)$/.test(e.tagName === 'INPUT' ? e.type : ''))
       const rate = (e) => (e.type === 'search' || e.getAttribute('role') === 'searchbox' ? 6 : 0) + (word.test(said(e)) ? 5 : 0) + (/^(?:q|query|s|k|p|kw|search\w*)$/i.test(e.name || '') ? 4 : 0) + (e.closest('[role=search],search,form[action*="search" i],[class*="search" i],[id*="search" i]') ? 3 : 0) + (e.closest('header,[role=banner]') ? 1 : 0) - (/mail|newsletter|subscribe|phone|zip|password|coupon|comment|reply|message/i.test(said(e)) ? 9 : 0) - (e.closest('footer') ? 2 : 0)
       const best = all.map((e) => ({ e, r: rate(e) })).filter((x) => x.r > 2).sort((a, b) => b.r - a.r)[0]
-      if (best) return { n: id(best.e), name: name(best.e), lines: best.e.tagName === 'TEXTAREA' && best.e.getAttribute('role') !== 'combobox' && best.e.rows > 1 }
-      if (open) return null
-      const way = [...document.querySelectorAll('a,button,[role=button],summary,[onclick],svg,i,span,div')].filter((e) => seen(e) && /^(?:button|link)$/.test(kind(e)) && /^\(?(?:open |show |toggle |go to )?(?:the )?(?:site |website )?(?:search|suche|buscar|recherche|zoeken|cerca)\b.{0,24}$/i.test(name(e)))[0]
-      return way ? { open: id(way), name: name(way) } : null
+      if (best) return { n: id(best.e), name: name(best.e), lines: best.e.tagName === 'TEXTAREA' && best.e.getAttribute('role') !== 'combobox' && best.e.rows > 1, holds: clean(best.e.isContentEditable ? best.e.innerText : best.e.value) }
+      const done = tried.map(find), signs = every('a,button,[role=button],summary,[onclick],svg,i,span,div').filter((e) => seen(e) && /^(?:button|link)$/.test(kind(e)) && !done.includes(e))
+      const glass = signs.find((e) => /^\(?(?:open |show |toggle |go to )?(?:the )?(?:site |website )?(?:search|suche|buscar|recherche|zoeken|cerca)\b.{0,24}$/i.test(name(e))), way = glass || signs.find((e) => (e.tagName !== 'A' || /^(?:#|javascript:|$)/i.test(e.getAttribute('href') || '')) && /^\(?(?:(?:open|show|toggle|main|mobile|site|the|hamburger) )*(?:menu|navigation|nav|navigation drawer|menü)\b(?: menu| button| icon)?\)?$/i.test(name(e)))
+      return way ? { open: id(way), name: name(way), menu: !glass } : null
+    },
+    // Many sites tell browsers themselves at which address they search: one with a gap for the words.
+    template() {
+      const all = [], gap = /\{[^{}]*\}/
+      const look = (x, depth) => {
+        if (!x || typeof x !== 'object' || depth > 6) return
+        if (/SearchAction/.test(x['@type'])) for (const y of [x.target].flat()) { const u = typeof y === 'string' ? y : y?.urlTemplate; if (typeof u === 'string' && gap.test(u)) all.push(u) }
+        for (const y of Object.values(x)) look(y, depth + 1)
+      }
+      for (const e of [...document.querySelectorAll('script[type="application/ld+json"]')].slice(0, 20)) try { look(JSON.parse(e.textContent), 0) } catch {}
+      return { all: all.slice(0, 3), file: document.querySelector('link[rel~=search][type="application/opensearchdescription+xml"]')?.href || '' }
     },
     // The button that belongs to a field: the one of its form, or the nearest one behind it.
     sender(n, search) {
@@ -567,7 +633,7 @@
       }
       return null
     },
-    fields: () => [...document.querySelectorAll('input,textarea,select,[contenteditable],[role=combobox],[role=searchbox],[role=textbox]')].filter((e) => seen(e) && /^(?:field|choice)$/.test(kind(e))).slice(0, 8).map((e) => about(e, kind(e)).slice(0, 120)),
+    fields: () => every('input,textarea,select,[contenteditable],[role=combobox],[role=searchbox],[role=textbox]').filter((e) => seen(e) && /^(?:field|choice)$/.test(kind(e))).slice(0, 8).map((e) => about(e, kind(e)).slice(0, 120)),
     // Enter begins a new line here, and what was typed still stands in the field.
     lined: (n) => { const e = find(n); return !!e && (e.tagName === 'TEXTAREA' || e.isContentEditable) && !!clean(e.isContentEditable ? e.innerText : e.value) && !/^(?:combobox|searchbox)$/.test(e.getAttribute('role')) },
     // Whether the keys go into a field right now, such as the one inside of an open list.
@@ -696,7 +762,7 @@
       // The settings that such a question opens hold many more words.
       const about = (e) => { const l = layer(e); return !!l && /cookie/i.test(l.innerText) && l.innerText.length < 30000 && !l.querySelector('main,nav') }
       const stays = (e) => e.tagName !== 'A' || !e.getAttribute('href') || /^(?:#|javascript:)/i.test(e.getAttribute('href'))
-      const all = [...document.querySelectorAll('button,[role=button],a,input[type=button],input[type=submit],span,div')].filter((e) => (!/^(?:SPAN|DIV)$/.test(e.tagName) || e.textContent.length < 50) && seen(e) && !e.disabled)
+      const all = every('button,[role=button],a,input[type=button],input[type=submit],span,div').filter((e) => (!/^(?:SPAN|DIV)$/.test(e.tagName) || e.textContent.length < 50) && seen(e) && !e.disabled)
       const pick = (re, fits) => all.find((e) => re.test(name(e)) && (/^(?:BUTTON|A|INPUT)$/.test(e.tagName) || kind(e) === 'button') && fits(e))
       const NO = /^(?:(?:use |allow |accept )?(?:only )?(?:strictly )?(?:necessary|essential|required)(?: cookies)?(?: only)?|(?:reject|decline|refuse|deny)(?: all| optional| non-essential| cookies| all cookies)?|continue without (?:accepting|agreeing)|(?:alle )?ablehnen|nur notwendige(?: cookies)?|tout refuser|rechazar(?: todo)?)$/i
       const no = pick(NO, (e) => asks(e) || (further && about(e)))
