@@ -116,7 +116,11 @@ class Tailscale {
     this.world = { ...this.world, ...more }
     const next = path.join(this.place, 'next.json')
     fs.writeFileSync(next, JSON.stringify(this.world))
-    fs.renameSync(next, path.join(this.place, 'world.json'))
+    // Windows says no for the moment in which one of the scripts reads the old file.
+    for (let tries = 0; ; tries++) {
+      try { return fs.renameSync(next, path.join(this.place, 'world.json')) } catch (e) { if (tries > 200) throw e }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10)
+    }
   }
   /** Ends the way that is open, as if Tailscale had stopped. Nothing of it may stay behind after a run. */
   static end() { try { process.kill(JSON.parse(fs.readFileSync('serving.json', 'utf8')).pid) } catch {} }
