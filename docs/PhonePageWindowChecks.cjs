@@ -1039,10 +1039,10 @@ const CHECKS = {
     await s.until(`words.value === 'Not sent yet'`, 'the words')
     await wait(1300)
     assert.equal(loads, 0)
-    await s.js(`words.value = ''; words.dispatchEvent(new Event('input'))`)
-    await s.tap('#back')
+    // Once they are deleted nothing waits any more, and nobody has to leave the chat for it.
+    await s.js(`words.value = ''; words.dispatchEvent(new Event('input')); words.blur()`)
     await until(() => loads === 1, 'the newer page')
-    await s.until(`sessionStorage.getItem('tried')?.startsWith('newer ') && document.querySelector('#rows .row')`, 'the newer page')
+    await s.until(`sessionStorage.getItem('tried')?.startsWith('newer ') && !inside.hidden && flow.innerText.includes('Can you plan')`, 'the same chat on the newer page')
   },
   async 'Older messages come in above, and what is being read does not move'() {
     const { s } = await world({ chats: async (c) => { c.add('long', { title: 'A long talk', at: ago(1), place: 'w1' }); for (let i = 0; i < 60; i++) await c.turn('long', 'Question ' + i, [['Answer ' + i + ' with a few more words to it.']], { time: ago(100 - i) }) } })
@@ -1075,7 +1075,7 @@ const CHECKS = {
     assert.equal(await s.js('history.state?.chat ?? null'), null)
   },
   async 'Words that were not sent stay in their chat'() {
-    const { s } = await world({ chats: few }), typed = () => s.js('words.value'), back = async () => { await s.tap('#back'); await s.until(`inside.dataset.at === 'list'`, 'the list') }
+    const { pc, s } = await world({ chats: few }), typed = () => s.js('words.value'), back = async () => { await s.tap('#back'); await s.until(`inside.dataset.at === 'list'`, 'the list') }
     await s.chat('Plan for the week', 'Can you plan')
     await s.write('For the plan')
     await back()
@@ -1091,6 +1091,40 @@ const CHECKS = {
     await back()
     await s.tap('Fix the shop page'); await s.sees('It works again.')
     assert.equal(await typed(), 'For the shop')
+    // They also wait behind the lock. Words that are deleted after that do not come back with the next Face ID.
+    const locked = async () => {
+      await pc.calls.phoneSet({ phone: false }); await pc.calls.phoneSet({ phone: true })
+      await s.sees('FinalCommand was started again on your PC', 9000)
+      await s.tap('Open with Face ID'); await s.sees('It works again.')
+    }
+    await locked()
+    assert.equal(await typed(), 'For the shop')
+    await s.js(`words.value = ''; words.dispatchEvent(new Event('input'))`)
+    await locked()
+    assert.equal(await typed(), '')
+  },
+  async 'A keyboard from outside brings only a narrow bar, and the button stays free above it'() {
+    const { s } = await world({ chats: few }), low = () => s.js('Math.round(box.getBoundingClientRect().bottom)')
+    const keys = (tall) => s.js(`${tall ? `Object.defineProperty(visualViewport, 'height', { configurable: true, get: () => ${tall} })` : 'delete visualViewport.height'}; visualViewport.dispatchEvent(new Event('resize'))`)
+    await s.chat('Plan for the week', 'Can you plan')
+    const rest = await low()
+    // iOS says nothing about the bar.
+    await s.tap('#words')
+    await s.until('box.getBoundingClientRect().bottom <= 852 - 68', 'the box above the bar')
+    // It does say when a keyboard comes to the screen after all.
+    await keys(456); await wait(450)
+    const above = await low()
+    assert(above <= 456 && above > 430, 'above the keyboard, at ' + above)
+    await keys(0)
+    await s.js('words.blur()')
+    await s.until(`Math.round(box.getBoundingClientRect().bottom) === ${rest}`, 'the box at its place')
+  },
+  async 'In Safari the narrow bar lies below the page, so nothing makes way for it'() {
+    const { s } = await world({ home: false, chats: few }), low = () => s.js('Math.round(box.getBoundingClientRect().bottom)')
+    await s.chat('Plan for the week', 'Can you plan')
+    const rest = await low()
+    await s.tap('#words'); await wait(1700)
+    assert.equal(await low(), rest)
   },
   async 'A chat that was deleted at the PC closes on the phone too'() {
     const { pc, s } = await world({ chats: few })
