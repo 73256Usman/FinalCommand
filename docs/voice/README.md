@@ -66,6 +66,13 @@ A person answers within a second or two, so everything before the first word was
 - **Thinking.** What the model knows by heart is answered without a silent thought: knowledge, small talk, and what the app has worked out itself (`known` in `app/truth.cjs`). Something to look at, to look up or to work out (`works` in `app/need.cjs`) keeps its thought, and so does every step after the first.
 - **Reading.** While the voice is on, everything that stands before a first request is read ahead, also on a fast PC (`listens` in `app/read-ahead.cjs`).
 
+```
+runtime\harness\node.exe docs/voice/Answers.cjs --save after
+runtime\harness\node.exe docs/voice/Answers.cjs --compare before after
+```
+
+asks the real model 39 spoken questions through the voice itself, only without a microphone and a speaker. It shows how long somebody waits for the first word and whether the right thing is heard. `FC_ROOT` names another copy of the app, so an older version can be asked the same.
+
 ## When it seems slow or deaf
 
 `app/voice/diary.cjs` writes one line for every talk into `logs/voice.jsonl`: how loud the microphone was, how much sound was lost, every pause with what the words and the tone said, and when the request was sent, when the model wrote its first word and when the first sound came. Sound is never kept. The words of the request are in the line, and the file stays on the PC.
