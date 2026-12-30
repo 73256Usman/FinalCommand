@@ -95,7 +95,7 @@
   const SIGNS = Object.entries({
     search: 'search|magnif\\w*|loupe', close: 'close|dismiss|x-?mark|cross|fa-times|times-circle|btn-x', menu: 'hamburger|burger|(?:nav|menu)-?toggle\\w*|toggle-?(?:nav|menu)|menu|fa-bars|bars',
     next: 'next|(?:chevron|arrow|angle|caret|keyboard-arrow)-?(?:right|forward)|right-?arrow|arrow-?r', back: 'prev|previous|(?:chevron|arrow|angle|caret|keyboard-arrow)-?(?:left|back)|left-?arrow|arrow-?l|go-?back',
-    cart: 'cart|basket|shopping-?bag|minicart', settings: 'settings|gear|cog|preferences', account: 'account|profile|avatar|(?:fa|icon)-user|user-?(?:icon|menu|circle)|person', 'delete': 'trash|trashcan|delete|recycle-?bin|remove',
+    cart: 'cart|basket|shopping-?bag|minicart', settings: 'settings|gear|cog|preferences', account: 'account|profile|avatar|user(?=\\s|$)|user-?(?:icon|menu|circle)|person', 'delete': 'trash|trashcan|delete|recycle-?bin|remove',
     edit: 'pencil|edit|(?:fa|icon)-pen', like: 'heart|favou?rites?|wishlist|like|thumbs?-?up|upvote', dislike: 'dislike|thumbs?-?down|downvote', share: 'share', pause: 'pause', play: 'play|play-?(?:arrow|circle|button)', sound: 'volume\\w*|mute\\w*|unmute|speaker', 'full screen': 'full-?screen|maximi[sz]e',
     download: 'download', upload: 'upload', filter: 'filters?-?(?:btn|button|icon|toggle)|(?:icon|fa)-filter|funnel|sliders', sort: 'sort|sort-?\\w+', send: 'send|paper-?plane\\w*', add: 'plus|add|plus-?circle', less: 'minus',
     open: '(?:chevron|arrow|angle|caret|keyboard-arrow)-?down|down-?arrow|arrow-?d|expand|expand-more|dropdown-?(?:toggle|icon|arrow)', up: '(?:chevron|arrow|angle|caret|keyboard-arrow)-?up|up-?arrow|collapse|expand-less',
@@ -103,14 +103,17 @@
     microphone: 'mic|microphone', camera: 'camera', 'attach a file': 'paper-?clip|attach\\w*', star: 'star', show: 'eye', 'load again': 'refresh|reload|arrows?-?rotate\\w*', home: 'home|house', print: 'print\\w*', bookmark: 'bookmark\\w*', 'show on the map': 'map|map-?(?:pin|marker)|location\\w*', 'log out': 'log-?out|sign-?out', mail: 'envelope|mail', comments: 'comments?|chat|message|speech-?bubble',
   }).map(([word, all]) => [word, new RegExp(`(?:^|[^a-z])(?:${all})(?![a-z])(?!-(?:to|none|auto|both|cover|center|end|start|full|wrap|self)\\b)`)])
   const guess = (s) => { const t = String(s || '').replace(/([a-z])([A-Z])/g, '$1-$2').replace(/[_.\s]+/g, ' ').toLowerCase(); return t.trim() && SIGNS.find(([, is]) => is.test(t))?.[0] }
+  const told = (x, ...k) => k.map((a) => x.getAttribute(a) || '').join(' ')
   const hint = (e) => {
-    const all = [...e.querySelectorAll('svg,use,i,span,img,div')].slice(0, 12), told = (x, ...k) => k.map((a) => x.getAttribute(a) || '').join(' ')
+    const all = [...e.querySelectorAll('svg,use,i,span,img,div')].slice(0, 12)
     for (const x of all) { const t = clean(x.getAttribute('aria-label') || x.getAttribute('title') || x.getAttribute('alt')); if (t) return t }
     const file = (x) => /([^/#?]+?)(?:\.\w{2,4})?(?:[?].*)?$/.exec(x.getAttribute('href') || x.getAttribute('xlink:href') || x.getAttribute('src') || '')?.[1] || ''
     const drawing = all.filter((x) => /^(?:svg|use|i|img)$/i.test(x.tagName) || /icon|glyph|fa-/i.test(x.getAttribute('class')))
     const g = drawing.map((x) => guess(told(x, 'data-icon', 'data-testid', 'data-name', 'class', 'id') + ' ' + (/^data:/.test(x.getAttribute('src')) ? '' : file(x)))).find(Boolean) || guess(told(e, 'data-testid', 'data-test', 'data-qa', 'data-action', 'data-icon', 'name', 'id')) || guess(told(e, 'class'))
     return g ? `(${g})` : ''
   }
+  // What a field without any words is for.
+  const meant = (e) => { const g = guess(told(e, 'data-testid', 'id')) || guess(told(e, 'class')); return /^(?:search|mail|account|calendar|comments)$/.test(g) ? `(${g})` : '' }
   // Without any word, the address of a link still says where it leads.
   const leads = (e) => {
     let u
@@ -147,7 +150,7 @@
       : e.innerText || e.querySelector('img[alt]:not([alt=""])')?.alt || e.querySelector('svg title')?.textContent
     // A star or a cross alone says nothing. The note that a person sees over it does.
     const sign = clean(own), told = e.getAttribute('aria-label') || said
-    return cut(clean(told || (e.title && !/[\p{L}\p{N}]/u.test(sign) ? e.title : own) || e.title || e.alt || (field && !/^(?:submit|button|reset|image)$/.test(e.type) ? above(e) || e.name : hint(e) || (field && e.name))), 110)
+    return cut(clean(told || (e.title && !/[\p{L}\p{N}]/u.test(sign) ? e.title : own) || e.title || e.alt || (field && !/^(?:submit|button|reset|image)$/.test(e.type) ? above(e) || e.name || meant(e) : hint(e) || (field && e.name))), 110)
   }
   // Many buttons can carry the same word. Then the row it stands in tells which one it is.
   let twins = null
@@ -277,7 +280,11 @@
         // With other parts in it, the number stands behind the first words of the card itself, and these come before the heart in its corner.
         end()
         const i = out.findIndex((l, j) => j >= from && !/^\[\d+\] /.test(l) && /\p{L}{2}/u.test(l))
-        if (i >= 0) out.splice(from, 0, `${out.splice(i, 1)[0]} [${id(n)}]`)
+        if (i >= 0) {
+          out.splice(from, 0, `${out.splice(i, 1)[0]} [${id(n)}]`)
+          // Right below its card, a sign needs no words about which card it belongs to.
+          for (let j = from + 1; j < out.length; j++) out[j] = out[j].replace(/^(\[\d+\] \w+ "[^"]*") for "[^"]*"/, '$1')
+        }
       } else if (soft && (clean(line) || out.length === from)) line += `[${id(n)}] `
       else if (soft) out[out.length - 1] += `[${id(n)}]`
       if (/^T[DH]$/.test(n.tagName)) line += ' | '
@@ -342,6 +349,8 @@
         let a = setTimeout(end, quiet)
         const b = setTimeout(end, most), o = news(() => { clearTimeout(a); a = setTimeout(end, quiet) })
       }),
+    // A page that its scripts still have to draw.
+    thin: () => clean(document.body?.innerText).length < 300 && [...document.scripts].some((x) => x.src),
     // Whether anything on the page changes at all in this time.
     stirs: (most) => new Promise((done) => { const end = (yes) => { clearTimeout(a); o.disconnect(); done(yes) }, a = setTimeout(end, most, false), o = news(() => end(true)) }),
     // Something turns or shimmers where the content is going to stand. What does so for ever is no sign of anything.

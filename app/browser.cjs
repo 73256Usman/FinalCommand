@@ -15,6 +15,10 @@ const SCRIPT = `globalThis.fcAds ??= ${ADS};\n` + fs.readFileSync(path.join(__di
 // of React, Vue, Svelte, Solid, Preact, Angular and jQuery. Each such box is pointed out with an event whose name nobody else knows.
 const ACTS = (name) => `(() => {
   const says = (e) => {
+    const keys = Object.keys(e), react = keys.find((k) => /^__react(?:Props|EventHandlers)\\$/.test(k))
+    // React hangs an empty handler on every box with a click of its own, and on the box around the whole page as well.
+    if (react) return typeof e[react]?.onClick === 'function'
+    if (keys.some((k) => /^__reactContainer\\$/.test(k))) return false
     if (e.onclick || e.__click || e.$$click || e.l?.clickfalse || e.__zone_symbol__clickfalse?.length) return true
     if (['@click', 'x-on:click', 'ng-click', 'data-ng-click', 'wire:click', 'phx-click', 'hx-get', 'hx-post'].some((a) => e.hasAttribute(a))) return true
     for (const k of Reflect.ownKeys(e)) { const name = typeof k === 'symbol' ? k.description : k; if (name === '_vei' ? e[k]?.onClick : /^jQuery\\d/.test(name) && e[k]?.events?.click) return true }
@@ -763,11 +767,13 @@ class Browser {
       const asked = await this.inPage(t, '(window.fcAsked || []).splice(0)').catch(() => [])
       for (const m of Array.isArray(asked) ? asked.slice(0, 5) : []) (t.dialogs ??= []).push(`The page asked for a text: "${short(String(m), 300)}" ` + (args.answer ? `The answer was "${short(String(args.answer), 200)}".` : 'It got none, so the step counts as cancelled and what the page shows now is not the result. Do it again now: ' + JSON.stringify({ action, ...(args.ref ? { ref: args.ref } : {}), ...(args.key ? { key: args.key } : {}), answer: answered(want) || 'the text' })))
       const said = (t.dialogs || []).splice(0).map((x) => x + '\n').join('')
-      const got = await this.look(t, how)
-      // Some things only show up after a moment, without any request that could be waited for.
-      if (!/^(?:click|press|key|choose|select)$/.test(action) || !/\n\nNothing on the page changed\.$/.test(got) || !(await this.run(t, 'fcPage.stirs(1500)').catch(() => true))) return said + got
-      await this.settled(t, 4000)
-      return said + (await this.look(t, how))
+      const before = t.lines, from = t.seen
+      let got = await this.look(t, how)
+      // Some things only show up after a moment, without any request that could be waited for: a list after a click, or all of a page that its scripts draw.
+      const step = /^(?:click|press|key|choose|select|type|fill|search|back|forward)$/.test(action), moved = t.seen !== from
+      const most = moved ? ((await this.run(t, 'fcPage.thin()').catch(() => false)) || (step && !this.news(t.lines, before, 0).length) ? 2500 : 0) : step && /^(?!type|fill)/.test(action) && /\n\nNothing on the page changed\.$/.test(got) ? 1500 : 0
+      if (most && (await this.run(t, `fcPage.stirs(${most})`).catch(() => true))) { await this.settled(t, 4000); got = await this.look(t, moved ? { ...how, full: true } : how) }
+      return said + got
     }
     // Paying is always the person's own yes, whatever the chat may do otherwise.
     const pays = async (name) => MONEY.test(name) && (await ask('Let FinalCommand press "' + short(name, 60) + '"?', host(t0().url) + '\n\nThis may cost money. Check the amount in the browser panel first.', 'Press it'), true)
@@ -963,11 +969,11 @@ class Browser {
         const others = r.submit ? await this.run(t, `fcPage.others(${n})`).catch(() => []) : []
         // Asked before the click: a form that was sent is often emptied, and then it looks as if everything were missing.
         const early = r.submit ? await this.run(t, `fcPage.missing(${n})`).catch(() => []) : [], wrote = t.wrote || 0
-        const was = await this.run(t, `fcPage.marks(${n})`).catch(() => null)
+        const was = /^(?:checkbox|radio|switch|field)$/.test(r.kind) ? null : await this.run(t, `fcPage.marks(${n})`).catch(() => null)
         t.refused = ''; t.took = false
         await this.tap(t, n, r)
         await this.settled(t)
-        const did = `${closed}Clicked ${r.say.replace(/^\[\d+\] /, '')}.`
+        const did = `${closed}Clicked ${r.say.replace(/^\[\d+\] /, '').replace(/ \((?:on|off|open|current)\)$/, '')}.`
         if (this.files.length > files) return did + '\n' + (await this.downloaded(files))
         if (this.tabs.length > tabs) { await this.settled(this.current); return did + ' It opened in a new tab.\n' + (await shown(this.current, { full: true })) }
         if (this.current !== t) { await this.settled(this.current); return did + ` It leads to a page that was open already, in tab ${this.current.id}, so that tab is shown now.\n` + (await shown(this.current, { full: true })) }
@@ -1060,7 +1066,7 @@ class Browser {
           const by = await this.run(t, `fcPage.sender(${f.n}, true)`).catch(() => null), b = by && (await this.run(t, `fcPage.at(${by.n})`).catch(() => null))
           if (b && !b.error && !b.covered) { await this.tap(t, by.n, b); t.step = Date.now(); await this.settled(t); how = `clicked "${by.name}"`; went = await moved() }
         }
-        const said = `Typed "${short(text, 100)}" into the field "${f.name}"${first} and ${how}.`
+        const said = `Typed "${short(text, 100)}" into ${f.name ? `the field "${f.name}"` : 'the search field'}${first} and ${how}.`
         if (went) return said + '\n' + (await shown(t, wc.getURL() === url ? {} : { full: true }))
         // Then the site wants one of its suggestions to be clicked. They come up again with the text.
         await this.run(t, `fcPage.ready(${f.n})`)
