@@ -58,6 +58,14 @@ What the voice itself says comes back through the microphone when there are no h
 
 Without the name, only the person who asked before is listened to. Their voice is turned into 256 numbers (`voice` in `app/voice/ear.cjs`) and compared with the numbers of what is heard then (`his` in `app/voice/index.cjs`). The numbers stay in memory and are forgotten at the next call by name. This part is extra too: until it is downloaded, everybody in the room is listened to in these moments. With recordings of 40 people and sentences of one to two seconds, the same person reached the limit of 0.25 in 98 of 100 cases, and somebody else in 5 to 8.
 
+## Why it does not wait longer than it has to
+
+A person answers within a second or two, so everything before the first word was measured on a PC with an RTX 4060 Ti: of five seconds, 0.8 were the wait for the end of the request, 0.6 the sorting of the request, 0.9 the reading of the prompt, 1.0 a silent thought, 0.6 the wait for a second sentence, and the rest writing and speaking.
+
+- **Sorting.** The first thing the app wants to know in Work is what kind of request it is: this PC, the web, knowledge or talk. It asks the model that in the pause behind the last word, in the second place of the engine (`soon` in `app/voice/desk.cjs` and `app/need.cjs`). When the person goes on speaking, the question is given up.
+- **Thinking.** What the model knows by heart is answered without a silent thought: knowledge, small talk, and what the app has worked out itself (`known` in `app/truth.cjs`). Something to look at, to look up or to work out (`works` in `app/need.cjs`) keeps its thought, and so does every step after the first.
+- **Reading.** While the voice is on, everything that stands before a first request is read ahead, also on a fast PC (`listens` in `app/read-ahead.cjs`).
+
 ## When it seems slow or deaf
 
 `app/voice/diary.cjs` writes one line for every talk into `logs/voice.jsonl`: how loud the microphone was, how much sound was lost, every pause with what the words and the tone said, and when the request was sent, when the model wrote its first word and when the first sound came. Sound is never kept. The words of the request are in the line, and the file stays on the PC.
