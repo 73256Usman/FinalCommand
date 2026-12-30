@@ -764,7 +764,7 @@ const CHECKS = {
     }
   },
   async 'On its side nothing lies beside the camera, and above a keyboard there is room to write and to search'() {
-    const { pc, s } = await world({ width: 874, height: 402, chats: async (c) => { await few(c); for (let i = 0; i < 9; i++) c.add('x' + i, { title: 'Chat number ' + i, at: ago(50 + i), place: 'w1' }) } })
+    const { pc, s } = await world({ home: false, width: 874, height: 402, chats: async (c) => { await few(c); for (let i = 0; i < 9; i++) c.add('x' + i, { title: 'Chat number ' + i, at: ago(50 + i), place: 'w1' }) } })
     await s.here()
     await s.js(`for (const n of ['left', 'right']) document.documentElement.style.setProperty('--' + n, '62px');`)
     const beside = async (screen) => {
@@ -773,7 +773,7 @@ const CHECKS = {
         const shown = [...document.querySelectorAll('body *')].filter((n) => n.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && (n.matches('button, input, textarea, svg') || [...n.childNodes].some((c) => c.nodeType === 3 && c.data.trim())))
         return shown.filter((n) => { const r = n.getBoundingClientRect(); return r.width > 1 && r.right > 0 && r.left < 874 && (r.left < 62 || r.right > 812) }).map((n) => n.id || n.tagName + ' ' + n.textContent)`), [], screen)
     }
-    await beside('the list')
+    await s.sees('Put it on your Home Screen'); await beside('the list')
     await s.tap('Plan for the week'); await s.sees('Here is the plan'); await beside('a chat')
     // Of 402 points a keyboard leaves 110.
     const keys = async (tall) => { await s.js(`Object.defineProperty(visualViewport, 'height', { configurable: true, get: () => ${tall} }); visualViewport.dispatchEvent(new Event('resize'))`); await wait(450) }
@@ -785,7 +785,16 @@ const CHECKS = {
     await s.write('A long text that goes on and on. '.repeat(12)); await wait(200)
     const long = await place('#box')
     assert(long[0] >= 0 && long[1] <= 110 && long[1] - long[0] > 60, 'the box with a long text, at ' + long)
-    await s.js(`words.value = ''; words.dispatchEvent(new Event('input')); words.blur()`); await keys(402)
+    // Without a keyboard the button stands beside the words as well, and all lines are there, however the phone is turned.
+    const write = (text) => s.js(`words.value = ${JSON.stringify(text)}; words.dispatchEvent(new Event('input')); words.blur()`)
+    const turn = (width, height) => s.cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: true })
+    const whole = (beside) => s.until(`const [a, b] = [words, send].map((n) => n.getBoundingClientRect()); return words.scrollHeight - words.clientHeight < 2 && (${beside} ? b.left >= a.right - 1 : b.top >= a.bottom - 1)`)
+    await write('A long text that goes on and on. '.repeat(5)); await keys(402); await whole(true)
+    await turn(402, 874); await whole(false)
+    await turn(874, 402); await whole(true)
+    await write(''); await wait(200)
+    const low = await place('#box')
+    assert(low[1] - low[0] < 50, 'the empty box, at ' + low)
     // Own words for a question of the PC take the place of the message box.
     const plan = pc.chats.all.get('plan'), done = pc.chats.question(plan, 'user-questions/request', { questions: [{ id: 'a', question: 'Which day?', options: [{ label: 'Monday' }, { label: 'Tuesday' }] }] })
     await s.sees('Which day?'); await beside('a question')
@@ -797,13 +806,23 @@ const CHECKS = {
     await s.js(`document.activeElement.blur();`); await keys(402)
     plan.answer({ answers: [] }); await done
     await s.until(`!document.querySelector('.ask')`, 'the end of the question')
+    // A short step fits between the head and the message box, with both of its buttons.
+    await s.js(`document.documentElement.style.setProperty('--bottom', '20px')`)
+    asksFor(pc.chats, ['write', { file_path: 'notes.txt', content: 'five' }])
+    await s.send('Write it'); await s.sees('Write this file?'); await beside('a step')
+    const [head, name, pair, edge] = [await place('#chat header'), await place('.ask h2'), await place('.ask .pair'), await place('#below')]
+    assert(name[0] >= head[1] && pair[1] <= edge[0], JSON.stringify([head, name, pair, edge]))
+    await s.tap('Reject'); await s.sees('Not allowed')
+    // The search and what it finds have the place above the keyboard to themselves.
     await s.tap('#back'); await s.until(`inside.dataset.at === 'list'`)
     await s.tap('#query'); await keys(110)
     await s.cdp('Input.insertText', { text: 'number 3' })
     await s.until(`document.querySelectorAll('#rows .row').length === 1`)
-    const [find, row] = [await place('#query'), await place('#rows h2')]
+    const [find, row] = [await place('#query'), await place('#rows .row')]
     assert(find[0] >= 0 && row[0] >= find[1] && row[1] <= 110, JSON.stringify([find, row]))
     assert.equal(await place('#below'), false)
+    await s.cdp('Input.insertText', { text: ' and nothing like it' }); await s.until(`document.querySelector('.none')`)
+    assert((await place('.none'))[1] <= 110, 'that nothing was found is said above the keyboard')
     await s.js(`query.value = ''; query.dispatchEvent(new Event('input')); query.blur()`); await keys(402)
     await s.tap('#more'); await s.tap('Lock now'); await s.sees('Locked'); await beside('the lock')
   },
@@ -1179,7 +1198,7 @@ const CHECKS = {
     assert.equal(await s.js('strip.hidden'), true)
   },
 }
-for (const [width, height, letters, what] of [[320, 568, 0, 'the smallest phone'], [393, 852, 0, 'a usual phone'], [320, 568, 28, 'the smallest phone with large letters'], [393, 852, 53, 'a usual phone with the largest letters'], [844, 390, 0, 'a phone that lies on its side']])
+for (const [width, height, letters, what] of [[320, 568, 0, 'the smallest phone'], [393, 852, 0, 'a usual phone'], [320, 568, 28, 'the smallest phone with large letters'], [393, 852, 53, 'a usual phone with the largest letters'], [844, 390, 0, 'a phone that lies on its side'], [844, 390, 53, 'a phone on its side with the largest letters']])
   CHECKS['Every screen fits on ' + what] = async () => {
     const { pc, s } = await world({ width, height, letters, dark: width !== 320, chats: async (c) => { await few(c); c.add('full', { title: 'All rights', at: ago(1), place: 'w1', preset: 'full-files' }); await c.turn('full', 'Sort it', [['Sorted.']]) } })
     const look = async (screen) => {
@@ -1200,6 +1219,7 @@ for (const [width, height, letters, what] of [[320, 568, 0, 'the smallest phone'
         }
         const mode = document.querySelector('#mode span')
         if (on(mode) && mode.scrollWidth > mode.clientWidth) out.push('what it may do is cut off')
+        if (on(words) && words.clientWidth < 0.38 * box.clientWidth) out.push('the words have only ' + words.clientWidth + ' of ' + box.clientWidth)
         return out`)
       assert.deepEqual(slips, [], screen)
     }
@@ -1208,6 +1228,7 @@ for (const [width, height, letters, what] of [[320, 568, 0, 'the smallest phone'
     await s.tap('#mode'); await look('mode'); await s.tap('#shut'); await s.until('!sheet.open')
     await s.tap('#new'); await s.until('welcome.innerText'); await look('new')
     await s.write('Words that need more than one line in the box. '.repeat(3)); await look('typed')
+    await s.js(`document.querySelector('#model span').textContent = 'A model of your own with quite a long name'`); await look('a long name')
     await s.js(`words.value = ''; words.dispatchEvent(new Event('input'))`)
     await s.tap('#back'); await s.until(`inside.dataset.at === 'list'`)
     const c = pc.chats, job = async (reply) => { c.folder = project; c.pace = 10; void c.turn('plan', 'Go on', reply, { pace: 10 }); await s.until(`document.querySelector('.ask')`, 'the card') }
