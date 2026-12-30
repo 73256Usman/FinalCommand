@@ -46,12 +46,12 @@
   transition:
     box-shadow var(--fc-slow) var(--fc-in),
     background-color var(--fc-slow) !important;
-  box-shadow: inset 0 0 0 1px var(--c-gray-64) !important;
+  --fc-frame: inset 0 0 0 1px var(--c-gray-64);
+  box-shadow: var(--fc-frame) !important;
 }
 .uV2eYG_card:has(.uV2eYG_input:focus) {
-  box-shadow:
-    0 0 19px -4px color-mix(in srgb, var(--fc-accent) 40%, transparent),
-    inset 0 0 0 1px color-mix(in srgb, var(--fc-accent) 58%, transparent) !important;
+  /* The line inside comes first in every frame. In another order they can't fade into each other, and the frame would flash. */
+  --fc-frame: inset 0 0 0 1px color-mix(in srgb, var(--fc-accent) 58%, transparent), 0 0 19px -4px color-mix(in srgb, var(--fc-accent) 40%, transparent);
 }
 /* The light of the message box: one soft round spot that follows the edge. On the start screen, and while the model works.
    Both parts lie behind the box, so nothing that holds them may be a layer of its own (an opacity, a transform, an
@@ -72,7 +72,14 @@
   z-index: -1;
   pointer-events: none;
   opacity: 0;
-  transition: opacity var(--fc-slow) linear;
+  /* The light goes out slowly, and it keeps moving until it is gone. So what moves changes only after that. */
+  --fc-run: paused;
+  --fc-go: none;
+  --fc-wait: 0s;
+  transition:
+    opacity calc(var(--fc-slow) * 2.4) cubic-bezier(0.45, 0, 0.4, 1),
+    --fc-run 0s calc(var(--fc-slow) * 2.4) allow-discrete,
+    --fc-go 0s calc(var(--fc-slow) * 2.4) allow-discrete;
 }
 .fc-edge {
   /* A whole number of the screen's own dots, or the edge is thicker on one side. workspace-preload.cjs works it out. */
@@ -121,21 +128,36 @@
   --fc-under: var(--fc-side);
   --fc-low: var(--fc-room);
 }
-/* Personalize says when: always, only while the model works, or never. */
+/* Personalize says when: always, only while the model works, or never. Where the light shines, the box has no frame of its
+   own. */
+.wSkVaW_root:is([data-phase='hero'], :has([data-chat-running]:not([data-holding]))) .uV2eYG_card.uV2eYG_card {
+  box-shadow: inset 0 0 0 1px transparent !important;
+}
+@container style(--fc-glow: off) {
+  .wSkVaW_root.wSkVaW_root .uV2eYG_card.uV2eYG_card.uV2eYG_card {
+    box-shadow: var(--fc-frame) !important;
+  }
+}
+@container style(--fc-glow: work) {
+  .wSkVaW_root.wSkVaW_root:not(:has([data-chat-running]:not([data-holding]))) .uV2eYG_card.uV2eYG_card.uV2eYG_card {
+    box-shadow: var(--fc-frame) !important;
+  }
+}
 @container not style(--fc-glow: off) {
   .wSkVaW_root:has([data-chat-running]:not([data-holding])) :is(.fc-halo, .fc-edge) {
+    --fc-run: running;
+    --fc-go: fcHurry;
     opacity: 1;
-  }
-  .wSkVaW_root:has([data-chat-running]:not([data-holding])) .uV2eYG_card.uV2eYG_card {
-    box-shadow: none !important;
+    transition: opacity var(--fc-slow) var(--fc-in);
   }
 }
 @container not (style(--fc-glow: off) or style(--fc-glow: work)) {
   .wSkVaW_root[data-phase='hero'] :is(.fc-halo, .fc-edge) {
+    --fc-run: running;
+    --fc-go: fcSweep;
+    --fc-wait: calc(var(--fc-slow) * 1.2);
     opacity: 1;
-  }
-  .wSkVaW_root.wSkVaW_root[data-phase='hero'] .uV2eYG_card.uV2eYG_card {
-    box-shadow: none !important;
+    transition: opacity var(--fc-slow) var(--fc-in);
   }
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -170,15 +192,39 @@
         transparent
       );
       will-change: transform;
-      animation: fcAlong calc(14s * var(--fc-pace, 1)) steps(560) infinite paused;
+      /* One calm round after the other, and on top of it a short run when the light comes on and when a message is sent. */
+      animation:
+        fcAlong calc(14s * var(--fc-pace, 1)) steps(560) infinite var(--fc-run),
+        var(--fc-go) calc(2.4s * var(--fc-pace, 1)) var(--fc-wait) cubic-bezier(0.3, 0.5, 0.2, 1) both;
+      animation-composition: replace, add;
     }
     .fc-halo::before {
       opacity: 0.7;
       offset-path: inset(var(--fc-room) var(--fc-room) var(--fc-low) round 24px);
     }
-    .wSkVaW_root:is([data-phase='hero'], :has([data-chat-running]:not([data-holding]))) :is(.fc-halo, .fc-edge)::before {
-      animation-play-state: running;
-    }
+  }
+  /* A new chat: first the box takes its place, then its edge lights up, then the glow around it. */
+  .wSkVaW_root[data-phase='hero'] .fc-edge {
+    animation: fcFadeIn calc(var(--fc-slow) * 2) calc(var(--fc-slow) * 1.2) cubic-bezier(0.3, 0, 0.3, 1) backwards;
+  }
+  .wSkVaW_root[data-phase='hero'] .fc-halo {
+    animation: fcFadeIn calc(var(--fc-slow) * 2.6) calc(var(--fc-slow) * 1.6) cubic-bezier(0.3, 0, 0.3, 1) backwards;
+  }
+}
+@keyframes fcSweep {
+  from {
+    offset-distance: -34%;
+  }
+  to {
+    offset-distance: 0%;
+  }
+}
+@keyframes fcHurry {
+  from {
+    offset-distance: 0%;
+  }
+  to {
+    offset-distance: 28%;
   }
 }
 @keyframes fcAlong {
@@ -593,10 +639,10 @@ body:not([data-ds-dark-theme])
 }
 body:not([data-ds-dark-theme]) .uV2eYG_card {
   background-color: var(--c-white) !important;
-  box-shadow: inset 0 0 0 1px var(--c-gray-208) !important;
+  --fc-frame: inset 0 0 0 1px var(--c-gray-208);
 }
 body:not([data-ds-dark-theme]) .uV2eYG_card:has(.uV2eYG_input:focus) {
-  box-shadow: 0 0 16px -6px var(--c-gray-74-a105) !important;
+  --fc-frame: inset 0 0 0 1px transparent, 0 0 16px -6px var(--c-gray-74-a105);
 }
 body:not([data-ds-dark-theme]) :is(.uV2eYG_placeholder, .hHd-Xa_brand.hHd-Xa_wide::after) {
   color: var(--c-gray-107) !important;
@@ -990,6 +1036,15 @@ html.fc-in .pXSMma_titleGroup {
 html.fc-in .uV2eYG_root.uV2eYG_hero {
   animation: fcFromBelow 0.7s 0.24s cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
+/* From the middle of the start screen to the lower end of the chat. workspace-preload.cjs measures the way. */
+.uV2eYG_root.fc-glide {
+  animation: fcFromPlace calc(var(--fc-slow) * 1.4) cubic-bezier(0.3, 0.7, 0.1, 1);
+}
+@keyframes fcFromPlace {
+  from {
+    translate: 0 var(--fc-way);
+  }
+}
 @keyframes fcArrive {
   from {
     opacity: 0;
@@ -1018,7 +1073,7 @@ html.fc-in .uV2eYG_root.uV2eYG_hero {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  html.fc-in :is(body, .hHd-Xa_root, .pXSMma_titleGroup, .uV2eYG_root, .fc-word) {
+  html.fc-in :is(body, .hHd-Xa_root, .pXSMma_titleGroup, .uV2eYG_root.uV2eYG_root, .fc-word) {
     animation: none;
   }
 }

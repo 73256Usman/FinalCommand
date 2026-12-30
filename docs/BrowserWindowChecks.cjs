@@ -61,7 +61,7 @@ const PAGES = {
   // The message box at the lower edge of a page that scrolls, with the names of the chat page.
   '/light': `<title>Light</title><style>body{margin:0}#sc{height:400px;overflow:auto}.wSkVaW_composerSeat{position:sticky;bottom:0;padding:0 16px 16px}.uV2eYG_card{height:100px}</style>
     <div id=root class=wSkVaW_root data-phase=active><div id=sc><div style="height:900px">Text</div><div class=wSkVaW_composerSeat><div class=uV2eYG_card>Box</div></div></div></div><script>
-    const light = () => { const e = document.querySelector('.fc-edge'), spot = getComputedStyle(e, '::before'); return [getComputedStyle(e).opacity > 0, spot.content !== 'none' && spot.animationPlayState === 'running'].join() }
+    const light = () => { const e = document.querySelector('.fc-edge'), spot = getComputedStyle(e, '::before'); return [getComputedStyle(e).opacity > 0, spot.content !== 'none' && spot.animationPlayState.startsWith('running')].join() }
     const room = () => [sc.scrollHeight, sc.scrollWidth - sc.clientWidth].join()
   </script>`,
   '/device': `<title>Device</title>` + Array.from({ length: 8 }, (_, i) => `<input maxlength=1 id=user-code-${i}>`).join('') + `<button>Continue</button>`,
@@ -745,15 +745,32 @@ app.whenReady().then(async () => {
         assert.equal(end, wide, 'the light is as wide as the room beside the box')
         assert.equal(fades.length, 4); for (const f of fades) assert(parseFloat(/rgba\(0, 0, 0, 0\) ([\d.]+px)/.exec(f)?.[1]) >= parseFloat(cut), f)
       }
-      await js("document.querySelector('[data-chat-running]').dataset.holding = ''"); await rest(700)
+      await js("document.querySelector('[data-chat-running]').dataset.holding = ''"); await rest(300)
+      assert.equal(await js('light()'), 'true,true', 'it goes on moving while it goes out'); await rest(1400)
       assert.equal(await js('light()'), 'false,false', 'it rests while a question waits for the person')
       await js("root.dataset.phase = 'hero'"); await page.webContents.insertCSS(':root{--fc-still:1}'); await rest(700)
       assert.equal(await js('light()'), 'true,false', 'without a graphics card it stays still')
+      // Frames that begin with another kind of line can't fade into each other. Then the box flashes each time a message is sent.
+      const frame = "getComputedStyle(document.querySelector('.uV2eYG_card')).boxShadow.split(/,(?![^(]*\\))/)[0]"
+      assert.match(await js(frame), /inset/); await js("root.dataset.phase = 'active'"); await rest(700); assert.match(await js(frame), /inset/); await js("root.dataset.phase = 'hero'")
       // The switch in Personalize: only while working, or never.
       const themes = require(path.join(CODE, 'themes.cjs')), shown = "getComputedStyle(document.querySelector('.fc-edge')).display !== 'none'"
       const key = await page.webContents.insertCSS(themes.css({ glow: 'work' }, 'chat')); assert.equal(await js(shown), false)
       await js("root.dataset.phase = 'active'"); assert.equal(await js(shown), true)
       await page.webContents.removeInsertedCSS(key); await page.webContents.insertCSS(themes.css({ glow: 'off' }, 'chat')); assert.equal(await js(shown), false)
+      await js("root.dataset.phase = 'hero'"); await rest(700); assert.doesNotMatch(await js("getComputedStyle(document.querySelector('.uV2eYG_card')).boxShadow"), /^rgba\(0, 0, 0, 0\)/, 'a box without the light keeps its frame')
+    } finally { page.destroy() }
+  })
+  await check('The message box glides from the middle of the start screen to its lower end', async () => {
+    const page = new BrowserWindow({ show: false, width: 500, webPreferences: { offscreen: true, preload: path.join(CODE, 'workspace-preload.cjs') } }), js = (code) => page.webContents.executeJavaScript(code), rest = (ms) => new Promise((r) => setTimeout(r, ms))
+    try {
+      await page.loadURL(base + '/light')
+      await page.webContents.insertCSS(['colors.css', 'motion.css', 'workspace.css'].map((f) => fs.readFileSync(path.join(CODE, f), 'utf8')).join('\n'))
+      await js("window.card = document.querySelector('.uV2eYG_card'), window.seat = card.parentNode, window.holder = document.createElement('div'), holder.className = 'uV2eYG_root uV2eYG_hero', seat.append(holder), holder.append(card), window.y = () => Math.round(card.getBoundingClientRect().y), window.go = (phase) => { root.dataset.phase = phase; holder.classList.toggle('uV2eYG_hero', phase === 'hero'); seat.style.cssText = phase === 'hero' ? 'position:relative;bottom:850px' : ''; holder.style.padding = 0 }, go('hero')")
+      await rest(500)
+      const [middle, start, end] = await js("(async () => { const a = y(); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); go('active'); await null; await new Promise(requestAnimationFrame); const b = y(); await new Promise((r) => setTimeout(r, 1200)); return [a, b, y()] })()")
+      assert(Math.abs(middle - end) > 100, 'the place is another one'); assert(Math.abs(start - middle) < Math.abs(end - middle) / 2, `it begins where it was: ${[middle, start, end]}`)
+      assert.equal(await js("holder.classList.contains('fc-glide')"), false, 'and is done afterwards')
     } finally { page.destroy() }
   })
   await check('Back, forward and reload', async () => {
