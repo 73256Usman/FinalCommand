@@ -18,6 +18,7 @@
   // Words that are only there to be read out loud, such as "Sale price" before "$15", have a box of their own without a size.
   const aloud = (x) => x.nodeType === 1 && x.offsetWidth < 2 && /\S/.test(x.textContent) && /absolute|fixed/.test(getComputedStyle(x).position)
   // What stands before a part. One without any size, such as an empty box or a hidden one, says nothing about that, but the place where a long address may be broken does.
+  const sized = (n) => parseFloat(getComputedStyle(n.nodeType === 1 ? n : n.parentNode).fontSize) || 16
   const before = (e) => { let p = e.previousSibling; while (p && (p.nodeType === 8 || (p.nodeType === 1 && p.tagName !== 'WBR' && !aloud(p) && !(rect(p).width > 0)))) p = p.previousSibling; return p }
   const apart = (e) => {
     const loud = aloud(e), b = rect(e)
@@ -28,17 +29,24 @@
     const a = rect(p)
     // A sign between two numbers parts them.
     if (p.nodeType === 1 && a.width > 2 && (SKIP.test(p.tagName) || !/\S/.test(p.textContent))) return true
-    return a.width > 0 && (b.left - a.right > 2 || a.left - b.right > 2 || b.top > a.bottom - 2 || a.top > b.bottom - 2)
+    if (!(a.width > 0)) return false
+    // A word that runs on in the next line is still one word. Only a box begins a line by itself.
+    if (b.top > a.bottom - 2 || a.top > b.bottom - 2) return [e, p].some((x) => x.nodeType === 1 && getComputedStyle(x).display !== 'inline')
+    // The colour behind a part of a word keeps the letters a little apart, and so do the boxes in which the digits of a clock stand. Both are less than a space.
+    const gap = Math.max(b.left - a.right, a.left - b.right)
+    return gap > 2 && gap > Math.min(sized(e), sized(p)) * ([e, p].every((x) => clean(x.textContent).length === 1) ? 0.3 : 0.2)
   }
   // The small digits right behind a number are no part of it: in "12⁹⁹ €" they are the cents, and otherwise a footnote or a power.
   const MONEY = /[$€£¥₹]|\b(?:EUR|USD|GBP|CHF|kr|zł)\b/i
   const small = (a, b) => {
     if (!/\d$/.test(a.data) || !/^\d/.test(b.data)) return ''
-    const size = (n) => parseFloat(getComputedStyle(n.parentNode).fontSize), x = rect(a), y = rect(b)
-    if (!(size(b) < size(a) * 0.87) || Math.abs(y.left - x.right) > 4 || y.top > x.bottom - 2) return ''
+    const S = sized(a), s = sized(b), x = rect(a), y = rect(b), gap = y.left - x.right
+    if (!(s < S * 0.87) || Math.abs(gap) > 4 || y.top > x.bottom - 2) return ''
     if (/^\s*[/⁄]/.test(b.parentNode.nextSibling?.textContent || '')) return ' '
-    for (let p = up(b), i = 0; p && i < 4 && p.textContent.length < 60; p = up(p), i++) if (/^\d\d(?!\d)/.test(b.data) && MONEY.test(p.textContent)) return '.'
-    return '^'
+    // What only stands on the same line in smaller letters is no cent: "$20 10% off", "$4 12 oz".
+    const raised = x.bottom - y.bottom > (S - s) * 0.25 + S * 0.15, close = gap < 2
+    if ((raised || close) && !/[.,]\d{1,2}$/.test(a.data) && /^\d\d\s*(?:$|[$€£¥₹*/]|(?:EUR|USD|GBP|CHF|kr|zł)(?!\p{L}))/iu.test(b.data)) for (let p = up(b), i = 0; p && i < 4 && p.textContent.length < 60; p = up(p), i++) if (MONEY.test(p.textContent)) return '.'
+    return !close || /^[\d.,\s]*[%°\p{L}]/u.test(b.data) ? ' ' : raised ? '^' : ''
   }
   // The words of a part as the eye reads them. Those of two boxes side by side are two words, also where the page has nothing between them, and an old price is struck through.
   const spelled = (e) => {
@@ -46,12 +54,15 @@
     if (!e.firstElementChild || !/\S/.test(s)) return s
     for (let w = document.createTreeWalker(e, 4), n = w.nextNode(); n && bits.length < 99; n = w.nextNode()) if (/\S/.test(n.data)) bits.push(n)
     if (bits.length < 2) return s
-    const flat = s.replace(/[^\S\n]/g, ' ').toLowerCase(), prices = /\d[\d.,]*(?![\d.,])\D+\d/.test(s)
+    // In small letters every sign has to keep its place, which the Turkish İ alone does not.
+    const low = (x) => x.replace(/İ/g, 'i').toLowerCase(), flat = low(s.replace(/[^\S\n]/g, ' ')), prices = /\d[\d.,]*(?![\d.,])\D+\d/.test(s)
     const old = (n) => { for (let x = n.parentNode; x; x = x.parentNode) { if (getComputedStyle(x).textDecorationLine.includes('line-through')) return x; if (x === e) return null } return null }
     const gap = (n) => { for (let x = n; x !== e; x = x.parentNode) if (before(x)) return apart(x); return false }
     let out = '', done = 0, at = 0, last = null, was = null
     for (const n of bits) {
-      const t = clean(n.data).toLowerCase(), i = rect(n).width > 0 ? flat.indexOf(t, at) : -1
+      let t = low(clean(n.data)), i = rect(n).width > 0 ? flat.indexOf(t, at) : -1
+      // Written in capitals, "Straße" stands there as "STRASSE".
+      if (i < 0 && rect(n).width > 0) i = flat.indexOf((t = low(clean(n.data).toUpperCase())), at)
       if (i < 0) continue
       const now = prices ? old(n) : null, sign = was && now !== was ? ' (crossed out) ' : last && i === at ? small(last, n) || (gap(n) ? ' ' : '') : ''
       if (sign) { out += s.slice(done, at) + sign; done = at }
@@ -123,20 +134,34 @@
   const ROLE = { A: 'link', BUTTON: 'button', SELECT: 'choice', TEXTAREA: 'field', SUMMARY: 'button' }
   const ACT = 'button link checkbox radio switch tab menuitem menuitemcheckbox menuitemradio option combobox textbox searchbox slider spinbutton treeitem'.split(' ')
   // What belongs to the person alone: passwords, cards and one-time codes.
-  const PRIVATE = /pass(?:word|code|phrase|wort)|kennwort|geheimzahl|mot de passe|contrase[nñ]a|wachtwoord|\bcvv\b|\bcvc\b|security code|sicherheitscode|(?:card|karten) ?num(?:ber|mer)|\biban\b|\bssn\b|social security|\botp\b|(?<![a-z])one.?time|verification code|sms.?code|(?<!(?:promo|coupon|voucher|gift|discount|invit\w+|booking|reservation|tracking|parcel|shipping|order|ticket|reference|referral|rsvp|event|class|course|meeting|game|room|product)[- ]?)code (?:that |which )?we (?:have )?(?:just )?(?:sent|texted|e?-?mailed)|2fa|two.?factor|authenticat\w+ (?:code|app)|(?:recovery|seed|secret) (?:phrase|code)|\bpin\b/i
+  // A code for a discount, a booking or a parcel is none of these.
+  const CODE = String.raw`(?<!(?:promo|coupon|voucher|gift|discount|invit\w+|booking|reservation|tracking|parcel|shipping|order|ticket|reference|referral|rsvp|event|class|course|meeting|game|room|product)[- ]?)code`, SENT = '(?:just )?(?:sent|texted|e?-?mailed)'
+  const PRIVATE = new RegExp([
+    String.raw`pass(?:word|code|phrase|wort)|kennwort|geheimzahl|mot de passe|contrase[nñ]a|wachtwoord|\bcvv\b|\bcvc\b|security (?:code|key)|sicherheitscode|(?:card|karten) ?num(?:ber|mer)|\biban\b|\bssn\b|social security|\botp\b|verification code|sms.?code|2fa|two.?factor|authenticat\w+ (?:code|app)|(?:recovery|seed|secret) (?:phrase|code)|\bpin\b`,
+    // Not "one time you helped somebody", "one time zone" and "a one-time gift".
+    String.raw`(?<![a-z])one.?time(?!\W{0,2}(?:you|i|we|they|he|she|when|or|zone|donation|gift|payment|purchase|offer|fee|event|visit|order|deal)(?![a-z]))`,
+    `${CODE} (?:that |which )?we (?:have )?${SENT}`,
+    `${CODE} (?:(?:was|has been|is) )?${SENT}`,
+    String.raw`${SENT} (?:you |to you )?(?:an?|the|your) (?:(?:new|\d+|four|six|eight|digit|security|verification|confirmation|log-?in|sign-?in|access|sms|text|numeric)[- ]){0,3}code(?![^.\n]{0,30}(?:%|\boff\b|discount|rabatt))`,
+    String.raw`${CODE} (?:from|in|on) (?:your|the|an?) (?:\w+[- ]){0,2}(?:app|sms|text|message|authenticator|phone|e-?mail)(?![a-z])`,
+  ].join('|'), 'i')
   const PRIVATES = new RegExp(PRIVATE.source, 'gi')
   // Words that ask for something without a word about what it is, such as "Enter here", "Your code" or "4 digits".
   const VAGUE = /^(?:[^\p{L}]|(?<!\p{L})(?:please|enter|type|write|insert|fill|in|new|old|current|confirm|repeat|again|choose|create|set|my|your|the|an?|it|this|here|to|or|and|of|e\.?g|codes?|digits?|characters?|numbers?|value|answer|text|input|field|required|optional|x+|bitte|hier|ihr|ihren?|dein|deinen?|den|das|und|neues?|eingeben|eingabe|ziffern|zahl|entrez|saisissez|saisir|le|la|votre|ici|introduce|introduzca|ingresa|ingrese|el|tu|su|c[oó]digo|aqu[ií])(?!\p{L}))*$/iu
   // Hints that plainly name something else, such as "Write a reply" or "First name". What stands over such a field does not make it private. "Your answer" names nothing: what is asked stands over it.
   const OTHER = /^(?:\P{L}|(?<!\p{L})(?:please|enter|type|write|add|leave|send|give|choose|your|my|our|the|an?|new|short|optional|public|bitte|ihre?n?|deine?n?|eine?n?|neue[rns]?|votre|une?|su|tu)(?!\p{L}))*(?:message|reply|comments?|notes?|post|review|question|ask|anything|title|subject|(?:(?:first|last|full|middle|user|nick|sur|account|company|display|benutzer|vor|nach)[- ]?)?names?(?! on)|(?:user|customer|member|client|benutzer|kunden)[- ]?(?:id|no|nr|numbers?|nummer)|length|folder|file|group|team|project|company|topic|search\w*|find|filter|look|what|who|where|when|why|how|task|to-?do|item|e-?mails?|phone|mobile|telephone|address|street|city|town|zip|postal|postcode|country|state|date|day|month|year|birth\w*|age|amount|price|quantity|url|website|link|label|tags?|category|description|nachricht|kommentar|frage|länge|ordner|gruppe|titel|betreff|such\w+|aufgabe|adresse|stra(?:ß|ss)e|ort|stadt|plz|land|datum|betrag|commentaire|titre|nom|prénom|recherche\w*|ville|mensaje|comentario|título|nombre|buscar|dirección|ciudad)(?!\p{L})/iu
+  // "What is your PIN?" asks for it. "How often should a PIN be changed?" and "What does PIN stand for?" only talk about it, as the questions of a form do.
+  const TALKS = /^\P{L}*(?:(?:question|frage|pregunta|q)\P{L}+)?(?:(?:please|bitte) )?(?:how|why|which|who|tell|describe|explain|compare|define|discuss|name (?:the|an?|one|two|three)|should|would|could|warum|wieso|wie(?! (?:lautet|ist|hei(?:ß|ss)t))|welche\w*|nenne\w*|erklär\w*|beschreib\w*|vergleich\w*|pourquoi|comment|expliquez|décrivez|por qué|cómo|describ[ae]|explique)(?!\p{L})|(?<!\p{L})(?:stands? for|means?|difference|used for|kostet|bedeutet|unterschied)(?!\p{L})/iu
+  const YOURS = /(?<!\p{L})(?:the|your|my|das|die|den|dem|ihre?n?|deine?n?|le|la|votre|ton|ta|el|su|tu)(?!\p{L})/iu
+  const asks = (s) => (s || '').split(/(?<=[.?!？])\s+|\n/).filter((x) => VAGUE.test(x.replace(PRIVATES, ' ')) || !(TALKS.test(x) || (/[?？]\W*$/.test(x) && !YOURS.test(x)))).join(' ')
   const secret = (e) => {
     if (e.tagName !== 'INPUT' && e.tagName !== 'TEXTAREA') return false
-    const own = [e.name, e.id, e.placeholder, e.getAttribute('aria-label'), e.labels?.[0]?.innerText].join(' ')
+    const own = [e.name, e.id, e.placeholder, asks(e.getAttribute('aria-label')), asks(e.labels?.[0]?.innerText)].join(' ')
     // Over a field for the mail address often stands "Forgot your password?". That does not make the address a password.
     // Neither does a message about a password over the field for the answer. So a field that says what it takes only becomes private by words that are nothing but the name for something private.
     // A hint such as "At least 8 characters" or "As printed on the card" names nothing, so the words over the field count.
     const says = given(e), over = /^(?:email|search)$/.test(e.type) || /e-?mail/i.test(own) ? '' : above(e, true)
-    let all = own + ' ' + says + (over && ((e.tagName === 'INPUT' && !OTHER.test(says)) || VAGUE.test(over.replace(PRIVATES, ' '))) ? ' ' + over : '')
+    let all = own + ' ' + asks(says) + (over && ((e.tagName === 'INPUT' && !OTHER.test(says)) || VAGUE.test(over.replace(PRIVATES, ' '))) ? ' ' + (/(?<!\p{L})(?:answer|antwort|réponse|respuesta|risposta)/iu.test(says) ? asks(over) : over) : '')
     // Beside a city, "PIN code" is the postal code, as in India.
     if (/\bpin.?code\b/i.test(all) && !/card|bank|atm/i.test(all) && [...(e.form?.elements || [])].some((x) => x !== e && /(?<![a-z])(?:city|town|street|district)(?![a-z])/i.test([x.name, x.id, x.placeholder, x.labels?.[0]?.innerText].join(' ')))) all = all.replace(/\bpin.?code\b/gi, '')
     return (
@@ -327,8 +352,17 @@
   }
   const filled = (e) => /^(?:INPUT|SELECT|TEXTAREA)$/.test(e.tagName) || e.isContentEditable
   // Which field heard the keys last, and which one was emptied by the page right after that. The page may have put another field in its place meanwhile, so the number tells.
-  let heard = 0, taken = 0, stood = new WeakSet()
-  addEventListener('input', (ev) => { const e = ev.composedPath()[0], n = ids.get(e) || 0, holds = () => clean(e.isContentEditable ? e.innerText : e.value); if (holds()) { heard = n; setTimeout(() => { if (!holds()) taken = n }) } }, true)
+  // swift: the one that the page took out or drew anew in the very moment in which it heard the words. That was its answer to them.
+  let heard = 0, taken = 0, swift = 0, stood = new WeakSet()
+  addEventListener('input', (ev) => {
+    const e = ev.composedPath()[0], n = ids.get(e) || 0, holds = () => clean(e.isContentEditable ? e.innerText : e.value), at = performance.now()
+    if (!holds()) return
+    heard = n
+    setTimeout(() => { if (!holds()) taken = n })
+    const o = new MutationObserver(() => { const late = performance.now() - at > 100; if (!e.isConnected && !late) swift = n; if (!e.isConnected || late) o.disconnect() })
+    for (const r of new Set([document, e.getRootNode()])) o.observe(r, { subtree: true, childList: true })
+    setTimeout(() => o.disconnect(), 200)
+  }, true)
   // What the page itself calls a part.
   // The entries of a branch or of a menu often stand inside of the entry that opens them. They are no part of its name.
   const nested = (e) => (/^(?:treeitem|menuitem)/.test(e.getAttribute('role') || '') && e.firstElementChild ? [...e.querySelectorAll('[role=group],[role=menu],[role=tree]')] : [])
@@ -529,28 +563,37 @@
     return b.top - r.top < 64 && Math.min(r.right - b.right, b.left - r.left) < 64
   }
   // A cross that takes an article out of the cart looks just like the one that closes a window. Its row has a price or a number of pieces, its maker called it "remove", or the whole window is about buying. What it probably takes away is given back.
-  const BUYS = /check-?out|(?<!\p{L})(?:cart|basket|subtotal|warenkorb|kasse|zwischensumme|panier|carrito|cesta)(?!\p{L})/iu
+  const BUYS = /check-?out|(?<!\p{L})(?:cart|basket|bag|(?:sub-?|grand )?total|your order|order (?:now|total|summary)|warenkorb|kasse|(?:zwischen|gesamt)summe|bestellübersicht|panier|carrito|cesta)(?!\p{L})/iu
   const COSTS = /[$€£¥]\s?\d|\d\s?(?:[$€£¥]|(?:EUR|USD|GBP|x|×)(?![a-z]))/i
   const drops = (x, l) => {
-    const says = (e) => told(e, 'id', 'class', 'name', 'data-action', 'data-testid', 'onclick').replace(/\.remove\(/g, '('), box = up(x), buys = BUYS.test(l.innerText), shuts = /close|dismiss/i.test(says(x))
+    const says = (e) => told(e, 'id', 'class', 'name', 'data-action', 'data-testid', 'data-dismiss', 'data-bs-dismiss', 'onclick').replace(/\.remove\(/g, '('), box = up(x), all = clean(l.innerText), buys = BUYS.test(all), shuts = /close|dismiss/i.test(says(x))
     let row = box
     while (row && row !== l && !less(clean(row.innerText), [x])) row = up(row)
-    const t = less(clean((row || l).innerText), [x]) || '?'
-    return /remove|delete|(?<![a-z])(?:del|trash)(?![a-z])|entfern|lösch|supprim|elimin/i.test(says(x) + (box && box !== l ? ' ' + says(box) : '')) || (row !== l && (buys || !shuts) && COSTS.test(t)) || (buys && !shuts) ? t : ''
+    const own = clean((row || l).innerText), t = less(own, [x]) || '?', known = shuts && /modal|dialog|pop-?up|overlay|lightbox|banner|drawer|newsletter|toast/i.test(says(x))
+    // The cross of a window stands beside its first words. One further down belongs to what stands beside it there: an article, a filter, a file.
+    const part = !!row && row !== l && !known && (!all.startsWith(own.slice(0, 40)) || ((buys || !shuts) && COSTS.test(t)))
+    return /remove|delete|(?<![a-z])(?:del|trash|chip|pill|token|facet)(?![a-z])|entfern|lösch|supprim|elimin/i.test(says(x) + (box && box !== l ? ' ' + says(box) : '')) || part || (buys && !shuts) ? t : ''
   }
   // Whether nothing is lost when a layer goes away: an open menu, a list, or the small cart of a shop. Anything else can be a question, an upload on its way or a half finished choice, and what Escape or a click beside it does there only the page knows.
-  const LISTS = '[role=menu],[role=menubar],[role=listbox],[role=tree],[popover]:not([popover=manual])'
+  const LISTS = '[role=menu],[role=menubar],[role=listbox],[role=tree]', SAYS = '[role=status],[role=alert],[role=tooltip],[role=log],[aria-live]:not([aria-live=off])'
+  // A question that somebody has to decide: "Delete 3 files?", "Do you want to keep them?". "Need help?" is none.
+  const DECIDE = /(?<!\p{L})(?:(?:are )?you sure|want|wish|would you|delete|remove|discard|keep|leave|cancel|quit|stop|send|submit|save|unsaved|overwrite|replace|continue|confirm|erase|reset|pay|möchte\w*|wollen|willst|wirklich|löschen|verwerfen|abbrechen|speichern|senden|voulez|supprimer|annuler|quiere\w*|seguro|eliminar|cancelar)(?!\p{L})[^?？.!\n]{0,120}[?？]/iu
+  // Whether a layer is mostly made of such parts.
+  const mostly = (l, what) => l.matches(what) || [...l.querySelectorAll(what)].some((x) => clean(x.innerText).length > clean(l.innerText).length * 0.6)
+  // A message that comes and goes by itself, or a hint with nothing in it to press.
+  const fades = (l, all) => !all.length || mostly(l, SAYS)
   const passing = (l, all, takes) => {
-    const t = clean(l.innerText), kinds = all.map(kind)
-    if (/(?<!\p{L})esc(?:ape)?(?!\p{L})/iu.test(t) || l.querySelector('progress,[role=progressbar],[aria-busy=true]')) return false
+    const t = l.innerText
     // A choice that was made there, and words that were written there.
-    if (all.some((x) => (kind(x) === 'field' && (x.isContentEditable ? clean(x.innerText) : x.value !== x.defaultValue)) || (/^(?:checkbox|radio)$/.test(x.type) && x.checked !== x.defaultChecked) || (x.tagName === 'SELECT' && x.selectedIndex !== Math.max(0, [...x.options].findIndex((o) => o.defaultSelected))) || (/^(?:checkbox|radio|switch)$/.test(x.getAttribute('role')) && x.getAttribute('aria-checked') === 'true'))) return false
-    const window = l.matches('dialog,[role=dialog],[role=alertdialog]') || !!l.querySelector('dialog,[role=dialog],[role=alertdialog]'), entry = (k) => /^(?:link|option|menuitem\w*|treeitem)$/.test(k)
-    if (!window && (l.matches(LISTS) || [...l.querySelectorAll(LISTS)].some((x) => clean(x.innerText).length > t.length * 0.6))) return true
-    if (/[?？]/.test(t)) return false
-    // What opens below its button and has nothing but links in it is a menu as well, whatever it is called.
-    const by = l.id && every('[aria-expanded=true]').some((x) => /^(?:true|menu|listbox|tree|grid)$/.test(x.getAttribute('aria-haspopup')) && told(x, 'aria-controls', 'aria-owns').split(/\s+/).includes(l.id))
-    if (!window && (by || (all.length > 1 && kinds.every(entry) && getComputedStyle(l).position === 'absolute'))) return true
+    if (all.some((x) => (kind(x) === 'field' && (x.isContentEditable ? clean(x.innerText) : x.value !== x.defaultValue)) || (/^(?:checkbox|radio)$/.test(x.type) && x.checked !== x.defaultChecked) || (x.tagName === 'SELECT' && x.selectedIndex !== Math.max(0, [...x.options].findIndex((o) => o.defaultSelected))))) return false
+    const window = l.matches('dialog,[role=dialog],[role=alertdialog]') || !!l.querySelector('dialog,[role=dialog],[role=alertdialog]')
+    if (!window && mostly(l, LISTS)) return true
+    // "Press Esc to cancel" is a warning, "Esc to close" is none.
+    if ((/(?<!\p{L})esc(?:ape)?(?!\p{L})/iu.test(t) && !/(?<!\p{L})(?:clos\w*|dismiss|hide|schließ\w*|fermer|cerrar)(?!\p{L})[^.!?\n]{0,16}(?<!\p{L})esc|(?<!\p{L})esc(?:ape)?(?!\p{L})[^.!?\n]{0,16}(?:clos|dismiss|hide|schließ|fermer|cerrar)/iu.test(t)) || l.querySelector('progress,[role=progressbar],[aria-busy=true]') || DECIDE.test(t)) return false
+    if (all.some((x) => /^(?:checkbox|radio|switch)$/.test(x.getAttribute('role')) && x.getAttribute('aria-checked') === 'true')) return false
+    const { width: w, height: h } = l.getBoundingClientRect()
+    // What hangs at its button is a menu, a hint or a small choice, whatever it is called. Something as large as the page is a part of it.
+    if (!window && (l.matches('[popover]:not([popover=manual])') || mostly(l, SAYS) || (/absolute/.test(getComputedStyle(l).position) && w * h < innerWidth * innerHeight * 0.5))) return true
     return BUYS.test(t) && (takes || (!window && COSTS.test(t))) && all.every((x) => !/^(?:checkbox|radio|switch|tab)$/.test(kind(x)) && (kind(x) !== 'field' || /^(?:number|tel)$/.test(x.type) || x.inputMode === 'numeric'))
   }
   // A spot beside a layer where a click presses nothing. home: the window in which it has to be, because a click beside that one would close it. A drawing and a box that listens can take every spot in it for something.
@@ -575,8 +618,12 @@
     return l
   }
   // Of a window and the shade behind it, the window has the words and the way out. Both often stand side by side.
+  // Of a bar and the menu that hangs out of it, only the menu lies over the page.
   const front = (over, e) => {
-    const l = layer(over, e) || over, free = (x) => /fixed|absolute/.test(getComputedStyle(x).position) && clean(x.innerText) && seen(x) && ((r) => r.width > 0 && r.bottom > 0 && r.top < innerHeight)(x.getBoundingClientRect())
+    const bar = layer(over, e) || over, r = bar.getBoundingClientRect()
+    let l = bar
+    if (!bar.matches('dialog,[role=dialog],[role=alertdialog]')) for (let p = over; p && p !== bar && holds(bar, p); p = up(p)) { const b = p.getBoundingClientRect(); if (/absolute|fixed/.test(getComputedStyle(p).position) && clean(p.innerText).length > 3 && (b.bottom > r.bottom + 8 || b.top < r.top - 8 || b.right > r.right + 8 || b.left < r.left - 8)) l = p }
+    const free = (x) => /fixed|absolute/.test(getComputedStyle(x).position) && clean(x.innerText) && seen(x) && ((r) => r.width > 0 && r.bottom > 0 && r.top < innerHeight)(x.getBoundingClientRect())
     if (clean(l.innerText) || l.querySelector('iframe,video,img')) return l
     for (let p = l, i = 0; p && p !== document.body && i < 3; p = up(p), i++) for (const x of up(p)?.children || []) {
       const w = x !== p && !x.contains(e) && !e.contains(x) && [x, ...[...x.querySelectorAll('*')].slice(0, 40)].find(free)
@@ -727,7 +774,7 @@
     if (!over && !only && [...(document.body?.children || [])].some((x) => x.inert || x.getAttribute('aria-hidden') === 'true')) {
       const all = [...document.body.children].filter((x) => !SKIP.test(x.tagName) && seen(x) && /\S/.test(x.innerText)), rest = all.filter((x) => !x.inert && !mute(x))
       // A few words out of sight, with which a chart measures its letters, are not the rest of the page.
-      const page = all.some((x) => !rest.includes(x) && onScreen(x) && (x.querySelector(PARTS) || clean(x.innerText).length > 60))
+      const page = all.some((x) => !rest.includes(x) && inView(x) && (x.querySelector(PARTS) || clean(x.innerText).length > 60))
       const hangs = rest.map((x) => [x, ...parts(x)].find((p) => boxy(p) && /fixed|absolute/.test(getComputedStyle(p).position) && clear(p) && inView(p) && /\S/.test(p.innerText) && !less(clean(x.innerText), [p])))
       const open = hangs.filter((x) => x && !x.matches('[role=status],[role=alert],[aria-live]'))
       if (page && hangs.every(Boolean)) over = open.find((x) => holds(x, used())) || open.at(-1) || null
@@ -978,16 +1025,19 @@
         press = !!r && r.width * r.height < Math.max(b.width * b.height * 8, 40000) && !layer(over, e)?.matches('dialog,[role=dialog],[role=alertdialog]')
         if (press) over = null
       }
-      let way = [], leave = 0, beside = null
+      let way = [], leave = 0, beside = null, brief = false
       if (over) {
         const l = front(over, e), all = [...l.querySelectorAll('a,button,input,select,textarea,[role=button],[onclick],[tabindex],i,b,p,li,img,span,div,svg')].filter((x) => seen(x) && kind(x))
         // What somebody has filled in is not thrown away with its window.
         const full = all.some((x) => kind(x) === 'field' && (x.isContentEditable ? clean(x.innerText) : x.value))
-        const outs = full ? [] : all.filter((x) => LEAVE.test(name(x))).sort((a, b) => (kind(b) === 'button') - (kind(a) === 'button')), sure = outs.filter((x) => /\p{L}{2}/u.test(given(x)))
+        const outs = full ? [] : all.filter((x) => LEAVE.test(name(x))).sort((a, b) => (kind(b) === 'button') - (kind(a) === 'button')), words = (x) => [x, ...x.querySelectorAll('*')].some((y) => !aloud(y) && [...y.childNodes].some((c) => c.nodeType === 3 && /\p{L}{2}/u.test(c.data)))
+        // "No thanks" says what it does. A cross that is only called "Close" can still stand beside a filter, away from the corner.
+        const sure = outs.filter((x) => /\p{L}{2}/u.test(given(x)) && (words(x) || corner(x, l) || !drops(x, l)))
         // A bare cross can just as well belong to something in the window, such as an article in the cart. In the corner of the window, and as the only one, it is meant for the window, unless something speaks against it.
         const takes = new Map(outs.filter((x) => !sure.includes(x)).map((x) => [x, drops(x, l)]).filter(([, t]) => t))
         const out = sure.length > 1 ? sure.find((x) => corner(x, l)) || sure[0] : sure[0] || outs.filter((x) => outs.length < 2 && corner(x, l) && !takes.has(x))[0]
         leave = out ? id(out) : 0
+        brief = fades(l, all)
         way = all.slice(0, 8).map((x) => about(x, kind(x)) + (takes.has(x) ? ` (it stands beside "${cut(takes.get(x), 60)}" and may take that out)` : ''))
         // A menu, a list or the small cart of a shop often has no way out of its own. Then a person presses Escape, or clicks where nothing is. A window with a question waits for its answer, though.
         if (!out && !full && passing(l, all, takes.size)) {
@@ -999,7 +1049,7 @@
         const f = w.frameElement.getBoundingClientRect()
         x += f.left; y += f.top
       }
-      return { ...what, x, y, press, covered: over ? cut(clean(front(over, e).innerText || over.getAttribute('aria-label') || over.title || (over.tagName === 'IFRAME' && elsewhere(over)?.host) || over.tagName.toLowerCase()), 80) : '', way, leave, beside }
+      return { ...what, x, y, press, covered: over ? cut(clean(front(over, e).innerText || over.getAttribute('aria-label') || over.title || (over.tagName === 'IFRAME' && elsewhere(over)?.host) || over.tagName.toLowerCase()), 80) : '', way, leave, beside, fades: brief }
     },
     // A window that is hidden or minimised gets no mouse and no keys. So each one is watched for,
     // and done in the page itself when it did not arrive. A page can swallow the later signs of a click, so the first one counts.
@@ -1043,7 +1093,7 @@
       if (secret(e)) return { error: 'private', say: about(e, 'field') }
       if (e.readOnly && !e.disabled) return { error: 'fixed', say: about(e, 'field') }
       if (e.disabled) return { error: 'disabled', say: about(e, 'field') }
-      heard = taken = 0
+      heard = taken = swift = 0
       stood = new WeakSet(every('input,textarea,[contenteditable=true],[contenteditable=""]').filter((x) => typing(x) && seen(x)))
       e.scrollIntoView({ block: 'center', behavior: 'instant' })
       e.focus()
@@ -1121,7 +1171,7 @@
       return x ? { x: Math.round(x), y: Math.round(y) } : { keys: !!layer(used(), e) }
     },
     // What a list or its field shows right now.
-    holds(n) { const e = find(n), f = e && (filled(e) ? e : inner(e)); return !e || (f && secret(f)) ? '' : clean(f ? (f.isContentEditable ? f.innerText : f.value) : e.innerText) },
+    holds(n) { const e = find(n), f = e && (filled(e) ? e : inner(e)); return !e || (f && secret(f)) ? '' : clean(f ? (f.isContentEditable ? f.innerText : f.value) : spelled(e)) },
     // was: what the list or its field showed before anything was typed there. Many lists mark the entry that Enter would take in the same way as the chosen one, so only these words tell.
     offers(n, want, first, was = '') {
       const e = find(n)
@@ -1141,8 +1191,9 @@
       const shut = clean(was).toLowerCase(), held = (x) => { x = x.toLowerCase(); return !!shut && !/^(?:choose|select|pick|please)\b/.test(shut) && (x === shut || wordsOf(x).test(shut) || (x.startsWith(shut) && !/[\p{L}\p{N}]/u.test(x[shut.length]))) }
       const kept = !!got && held(got.t) && rows.every((r) => r === got || !held(r.t) || got.t.toLowerCase().includes(r.t.toLowerCase()))
       // now: what a list that takes no typing shows as chosen while it is closed.
-      const now = kind(e) === 'choice' && ![e, inner(e)].some((x) => x && filled(x)) ? clean(e.innerText) : ''
-      return { now, n: got ? id(got.x) : 0, name: got?.t || '', acts: kind(e) === 'button', off: got ? got.x.getAttribute('aria-disabled') === 'true' : false, on: !!got && (got.x.getAttribute('aria-checked') === 'true' || (got.x.getAttribute('aria-selected') === 'true' && (!!got.x.closest('[aria-multiselectable=true]') || kept))), all: rows.map((r) => r.t).slice(0, 40), fits: w ? rows.filter((r) => r.t.toLowerCase().includes(w)).length : 0, open: e.getAttribute('aria-expanded') === 'true' || inner(e)?.getAttribute('aria-expanded') === 'true' || !!at }
+      const now = kind(e) === 'choice' && ![e, inner(e)].some((x) => x && filled(x)) ? clean(spelled(e)) : ''
+      // shut: the list says that it is closed, also while it still fades away.
+      return { now, shut: [e, inner(e)].some((x) => x?.getAttribute('aria-expanded') === 'false'), n: got ? id(got.x) : 0, name: got?.t || '', acts: kind(e) === 'button', off: got ? got.x.getAttribute('aria-disabled') === 'true' : false, on: !!got && (got.x.getAttribute('aria-checked') === 'true' || (got.x.getAttribute('aria-selected') === 'true' && (!!got.x.closest('[aria-multiselectable=true]') || kept))), all: rows.map((r) => r.t).slice(0, 40), fits: w ? rows.filter((r) => r.t.toLowerCase().includes(w)).length : 0, open: e.getAttribute('aria-expanded') === 'true' || inner(e)?.getAttribute('aria-expanded') === 'true' || !!at }
     },
     // A field for people or an account. Which one of several is meant there, only the person can say.
     whom(n) {
@@ -1173,6 +1224,7 @@
       return b.left < a.right && b.right > a.left && Math.max(b.top - a.bottom, a.top - b.bottom) < 60 && (at || b.width * b.height < innerWidth * innerHeight * 0.5) ? lines(box).lines : []
     },
     took: (n) => taken === +n,
+    swift: (n) => swift === +n,
     // Listens to what the page writes in the moment after the next press of Enter. A slogan that goes round hardly ever comes just then.
     sense() {
       const w = (globalThis.fcSense = { key: 0, said: [] }), hear = (e) => { if (e.key === 'Enter') w.key ||= performance.now() }

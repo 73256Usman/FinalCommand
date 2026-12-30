@@ -345,6 +345,34 @@ const PAGES = {
   // Words side by side with something without any size or something hidden between them, small digits behind a number, and prices that are struck through on parts with a name of their own.
   '/figures': `<title>Figures</title><style>.f{display:flex;gap:14px}.c{display:block;margin:6px}</style><div class=f><span>194</span><i></i><span>118</span></div><div class=f><span>Total</span><span hidden>before 30.00 €</span><span>24.00 €</span></div><div class=f><b>Kiel</b><svg width=0 height=0></svg><b>Hamburg</b></div><p>Lamp 12<sup>99</sup> €, 10<sup>3</sup> pieces, 1,234<sup>5</sup> people, 24 m<sup>2</sup>, 1<sup>1</sup>/<sub>2</sub> cups</p>
     <a class=c href="/tab">Tent Fjord <del>249.00 €</del><b>199.00 €</b></a><button class=c aria-label="Tent Oslo"><s>89.00 €</s> <b>59.00 €</b></button><button class=c aria-label="Desk lamp">12<sup>99</sup> €</button><a class=c href="/tab">Inbox<span style="margin-left:8px">3</span></a><a class=c href="/tab">sales@<wbr>north.<wbr>com</a>`,
+  // Offers with small letters beside a price, parts of a word in a box of their own, and words in capitals.
+  '/offers': `<title>Offers</title><style>.r{display:flex;align-items:baseline;gap:4px}.r b{font-size:24px}mark{padding:.19em}.w{display:block;width:90px}.k{display:block;margin:6px}</style>${[['$20', '10% off'], ['$4', '12 oz'], ['4.8', '120 reviews'], ['$90', '2 nights']].map(([a, b]) => `<div class=r><b>${a}</b><span>${b}</span></div>`).join('')}<p>Total 1,250<small>00</small> kr</p>
+    <a class=k href="/tab"><b style="font-size:22px">$1,049</b><small>24 months warranty</small></a><a class=k href="/tab"><b>$35</b><small>25 left</small></a><a class=k href="/tab"><mark>Head</mark>phones Sony</a><a class=k href="/tab">Over<mark>head</mark> light</a><a class=w href="/tab">Kranken&shy;<b>versicherung</b></a>
+    <a class=k href="/tab" style="text-transform:uppercase">Straße am Markt<span style="margin-left:8px">4 Häuser</span></a><a class=k href="/tab">İstanbul Havalimanı<span style="margin-left:8px">12 uçuş</span></a>`,
+  // What lies over a button: a bag or a filter whose cross takes something out, menus and small choices that go away by themselves, a hint under the mouse, and a question.
+  '/covers': `<title>Covers</title><style>#h>*{position:absolute;top:70px;left:10px;width:420px;height:230px;margin:0;box-sizing:border-box;background:#fff;border:1px solid;padding:10px;z-index:9}#b{margin-top:90px}.tip{display:none;position:absolute;top:100%;left:0;width:260px;height:190px;background:#222;color:#fff;z-index:5}#t:hover .tip{display:block}</style><h1>Desk</h1><div id=t style="position:relative;display:inline-block"><button onclick="o.textContent='Copied.'">Copy the link</button><div class=tip role=tooltip>Puts the address on your clipboard.</div></div><p><button id=b onclick="o.textContent+=' Saved'">Save</button></p><p id=o style="margin-top:180px"></p><div id=h></div><script>
+    const k=location.search.slice(1),row=(x,y)=>'<div>'+x+' <button aria-label=Close onclick="lost(\\''+x+' taken out\\')">×</button></div>',lost=(x)=>o.textContent+=x+'.'
+    h.innerHTML={bag:'<div role=dialog style="position:fixed"><h3>Your bag</h3>'+row('Silk scarf, blue $80')+'<p>Total $80</p><a href="#1">Order now</a></div>',filters:'<div><b>Your filters</b>'+row('up to $50')+'</div>',sort:'<div><button>Newest first</button><button>Oldest first</button></div>',dark:'<div role=menu><div role=menuitem tabindex=0>Settings</div><div role=menuitemcheckbox aria-checked=true tabindex=0>Dark mode</div></div>',account:'<div><a href="#1">Profile</a> <a href="#2">Need help?</a><button>Log out</button></div>',
+      model:'<ul role=listbox><li role=option>Ford Focus</li><li role=option>Ford Escape</li></ul>',keys:'<div><a href="#1">Open file</a><p>Esc to close</p></div>',toast:'<div role=status>Moved to the bin <button>Undo</button></div>',ask:'<div><b>Delete 3 files?</b> <button onclick="lost(\\'Deleted\\')">Delete</button> <button>Keep</button></div>'}[k]||''
+    if(k!=='bag'&&k!=='filters'){addEventListener('keydown',(e)=>{if(e.key==='Escape'&&h.innerHTML){h.innerHTML='';lost('Closed')}});if(k==='toast')setTimeout(()=>h.innerHTML='',2200)}</script>`,
+  // The app of a page behind the window that it has opened: hidden from everybody, though it still stands there.
+  '/office': `<title>Office</title><style>#a{position:fixed;inset:0;padding:20px}</style><div id=root><div id=a><h1>Projects</h1><p>Website, due in May</p><p>Shop app, due in June</p><button onclick="root.setAttribute('aria-hidden',true);const w=document.createElement('div');w.innerHTML='<div style=&quot;position:fixed;inset:0;background:#0008&quot;></div><div role=dialog style=&quot;position:fixed;top:120px;left:200px;width:360px;background:#fff&quot;><h2>New project</h2><label>Name <input></label><button>Create</button></div>';document.body.append(w);w.querySelector('input').focus()">Start one</button></div></div>`,
+  // A field that takes the words as soon as they are complete, and is drawn anew in that moment.
+  '/vouchers': `<title>Vouchers</title><p id=s>No voucher yet</p><div id=b></div><script>let v=0;const one=()=>{b.innerHTML='<label>Voucher code <input></label>';const f=b.querySelector('input');f.oninput=()=>{if(/^[A-Z]{6}\\d{2}$/.test(f.value)){v++;s.textContent=v+' x 10% off taken from the total';one()}}};one()</script>`,
+  // A line that says how far the work is.
+  '/maker': `<title>Maker</title><button onclick="i=0;o.textContent=S[0]">Make the report</button><p id=o>Nothing made yet</p><p>Your reports stay here for a week.</p><script>let i=0;const S=['Reading the files','Sorting the rows','Adding up the sales','Drawing the charts','Writing the summary'],next=()=>o.textContent=S[++i]</script>`,
+  // A list that is closed at once and only fades away.
+  '/fading': `<title>Fading</title><style>[role=listbox]{transition:opacity .9s}.out{opacity:.1}</style><button id=b role=combobox aria-haspopup=listbox aria-expanded=false aria-controls=l>Colour: Blue</button><div id=l role=listbox hidden>${['Red', 'Blue', 'Green'].map((x) => `<div role=option aria-selected=${x === 'Blue'}>${x}</div>`).join('')}</div><script>let on=false,n=0;const set=(x)=>{on=x;b.setAttribute('aria-expanded',x);if(x){n++;l.hidden=false;l.className=''}else{l.className='out';setTimeout(()=>{if(!on)l.hidden=true},900)}};b.onclick=()=>set(!on);addEventListener('keydown',(e)=>{if(e.key==='Escape'&&on)set(false)})</script>`,
+  // A page that asks its site for news again and again, faster than the answers come.
+  '/pulse': `<title>Pulse</title><h1>Board</h1><button onclick="o.textContent='Pinned'">Keep this board</button><p id=o>Not kept</p><script>setInterval(()=>fetch('/awhile?ms=700&t='+Date.now()),400)</script>`,
+  // Closing something changes the address as well, and nothing comes after that.
+  '/details': `<title>Details</title><h1>Orders</h1><p>Order 101, Anna</p><p>Order 102, Ben</p><div id=d><h2>Order 102</h2><p>12 Hill Road</p><button onclick="d.remove();history.pushState(0,'','/details?')">Hide the details</button></div>`,
+  // Days of which most are taken: greyed out, without a button, and in a table whose first row holds none.
+  '/taken': `<title>Taken</title><style>.g{display:grid;grid-template-columns:repeat(7,40px)}</style><h1>Termin</h1><button>‹</button> <b id=m></b> <button>›</button><div id=g class=g></div><p>Nothing chosen</p><script>const k=location.search,free=[15,16,17,18,19,24];m.textContent=k==='?table'?'March 2027':k==='?grey'?'marzec 2027':'03 / 2027'
+    if(k==='?table')g.outerHTML='<table>'+[0,1,2,3,4].map((w)=>'<tr>'+[1,2,3,4,5,6,7].map((d)=>{d+=w*7;return '<td>'+(d>31?'':d>14&&d<22?'<a href="#d">'+d+'</a>':d)+'</td>'}).join('')+'</tr>').join('')+'</table>';else g.innerHTML=Array.from({length:30},(_,i)=>k==='?grey'?'<button '+(free.includes(i+1)?'':'disabled')+'>'+(i+1)+'</button>':free.includes(i+1)?'<button>'+(i+1)+'</button>':'<span>'+(i+1)+'</span>').join('')</script>`,
+  // Questions about private things that ask for nothing private, and other ways to ask for a code.
+  '/interview': `<title>Interview</title>${[['Tell us about one time you solved a hard problem. What did you do?', 'Your answer'], ['How often should a team change its passwords?', 'Your answer'], ['What does 2FA stand for?', 'Type your answer here'], ['Which PIN of the chip is ground?', 'Answer'], ['Was kostet das Passwort-Programm im Jahr?', 'Ihre Antwort'], ['A one-time or a monthly donation?', 'Amount'], ['Take 10% off with the promo code from your e-mail', 'Code'],
+    ['We sent a code to +49 151 23', '6-digit code'], ['Enter the 6-digit code sent to your phone', '123456'], ['Enter the code from your app', 'Code'], ['A code was sent to a***@example.org', 'Enter code'], ['PIN?', 'Your answer'], ['What is your password?', 'Your answer']].map(([a, b]) => `<div style="margin:0 0 30px"><p>${a}</p><input placeholder="${b}"></div>`).join('')}<label>How long should a password be? <input></label>`,
   // On a slow computer the suggestions come after Enter, and the answer later still: under a new address, in the same place, or only after a click on the button.
   '/clips': `<title>Clips</title><style>#box{position:absolute;background:#fff;border:1px solid}#m{margin-top:9em}</style><input id=q role=combobox aria-controls=tips aria-expanded=false aria-label="Search clips"><button aria-label=Search onclick="if(k==='?button')go()">Go</button><div id=box hidden><ul id=tips role=listbox></ul><button>Report these words</button></div><div id=m><h2>Search to get started</h2><p>Watch something, and this page fills up.</p></div><script>
     const k=location.search;let late=0;const open=(on)=>{box.hidden=!on;q.setAttribute('aria-expanded',on)},go=()=>{if(k==='?address')history.pushState({},'','/clips/results?q='+encodeURIComponent(q.value));setTimeout(()=>{open(false);m.innerHTML='<h2>Bread in one hour</h2><p>12K views</p>'},1500)}
@@ -1733,6 +1761,48 @@ app.whenReady().then(async () => {
   await check('Neither are they where the field is filled in and sent by hand', async () => {
     const n = ref(await go('/clips?place'), 'Search clips'); assert.match(await act({ action: 'type', ref: n, text: 'bread', enter: true }), /Bread in one hour\n[^]*12K views/)
     const m = ref(await go('/clips?address'), 'Search clips'); await act({ action: 'type', ref: m, text: 'bread' }); assert.match(await act({ action: 'press', key: 'Enter' }), /Bread in one hour\n[^]*12K views/)
+  })
+  await check('Small letters beside a price are no cents, and a word in two boxes is one word', async () => {
+    const t = await go('/offers')
+    for (const x of [/^\$20 10% off$/m, /^\$4 12 oz$/m, /^4\.8 120 reviews$/m, /^\$90 2 nights$/m, /^Total 1,250\.00 kr$/m, /\$1,049 24 months warranty\[/, /\$35 25 left\[/, /Headphones Sony\[/, /Overhead light\[/, /Kranken\u00ad?versicherung\[/, /STRASSE AM MARKT 4 HÄUSER\[/, /İstanbul Havalimanı 12 uçuş\[/]) assert.match(t, x)
+  })
+  await check('A cross that takes an article or a filter out is not pressed to get at a button', async () => {
+    for (const [k, x] of [['bag', 'Silk scarf'], ['filters', 'up to $50']]) { const said = await act({ action: 'click', ref: ref(await go('/covers?' + k), 'Save') }).catch((e) => e.message); assert.equal(await js('o.textContent'), '', k); assert.match(said, new RegExp(`button "(?:×|Close)"[^\n]*it stands beside "${x.replace('$', '\\$')}[^\n]*may take that out`), k) }
+  })
+  for (const [part, all] of Object.entries({ 'menus and lists': ['sort', 'dark', 'account'], 'other small things': ['model', 'keys', 'toast'] })) await check('What only lies over a button for a moment goes away by itself: ' + part, async () => {
+    for (const k of all) { const said = await act({ action: 'click', ref: ref(await go('/covers?' + k), 'Save') }); assert.match(await js('o.textContent'), k === 'toast' ? /^ Saved$/ : /^Closed\. Saved$/, k + '\n' + said) }
+  })
+  await check('A hint under the mouse is no hindrance, and a question stays', async () => {
+    const t = await go('/covers?'); await act({ action: 'click', ref: ref(t, 'Copy the link') }); await act({ action: 'click', ref: ref(t, 'Save') }); assert.equal(await js('o.textContent'), 'Copied. Saved')
+    const said = await act({ action: 'click', ref: ref(await go('/covers?ask'), 'Save') }).catch((e) => e.message); assert.match(said, /behind something else: "Delete 3 files\?[^]*button "Delete"[^]*button "Keep"/); assert.equal(await js('o.textContent'), '')
+  })
+  await check('Of an app behind its open window nothing is shown, and that is said', async () => {
+    const said = await act({ action: 'click', ref: ref(await go('/office'), 'Start one') }); assert.match(said, /A window lies over the page\. Only it is shown here\.\n+## New project[^]*field "Name"/); assert.doesNotMatch(said, /Website, due in May/)
+  })
+  await check('Words that a field took are not typed twice where it is drawn anew in that moment', async () => {
+    const t = await go('/vouchers'); await new Promise((r) => setTimeout(r, 200)); assert.match(await act({ action: 'type', ref: ref(t, 'Voucher code'), text: 'SUMMER25' }), /1 x 10% off/); assert.equal(await js('v'), 1)
+  })
+  await check('Every new word about how far the work is counts as news', async () => {
+    await act({ action: 'click', ref: ref(await go('/maker'), 'Make the report') })
+    for (const x of ['Sorting the rows', 'Adding up the sales', 'Drawing the charts', 'Writing the summary']) { await js('next()'); assert.match(await act({ action: 'wait' }), new RegExp('^The page changed\\.[^]*New on the page[^]*' + x), x) }
+  })
+  await check('A list that still fades away is not opened a second time', async () => {
+    assert.match(await act({ action: 'choose', ref: ref(await go('/fading'), 'Colour'), text: 'Blue' }), /was chosen already/); assert.equal(await js('n+" "+on'), '1 false')
+  })
+  await check('A page that asks its site all the time holds nobody up', async () => {
+    const t = await go('/pulse'); await new Promise((r) => setTimeout(r, 4200)); const at = Date.now(); assert.match(await act({ action: 'click', ref: ref(t, 'Keep this board') }), /Pinned/); assert(Date.now() - at < 2600, `${Date.now() - at} ms`)
+  })
+  await check('Where a click takes something away, nothing more is waited for', async () => {
+    const t = await go('/details'), at = Date.now(), said = await act({ action: 'click', ref: ref(t, 'Hide the details') }); assert(Date.now() - at < 1500, `${Date.now() - at} ms`); assert.doesNotMatch(said, /12 Hill Road|nothing new yet/)
+  })
+  await check('The arrow beside a month of which most days are taken turns no page of a list', async () => {
+    for (const k of ['?grey', '?bare', '?table']) { const t = await go('/taken' + k); assert.match(t, /›|24/); assert.doesNotMatch(t, /The list goes on/, k) }
+  })
+  await check('A question about passwords asks for none, and a code that was sent is private in any words', async () => {
+    const t = await go('/interview'), l = t.split('\n'), of = (q) => l[l.findIndex((x) => x.includes(q)) + 1]
+    for (const q of ['one time you solved', 'How often should', '2FA stand for', 'PIN of the chip', 'Was kostet', 'monthly donation', 'promo code from']) assert.match(of(q), / = ""$/, q)
+    for (const q of ['We sent a code', 'sent to your phone', 'code from your app', 'A code was sent', 'PIN?', 'What is your password?']) assert.match(of(q), /\(private, only the person fills this in\)$/, q)
+    assert.match(t, /field "How long should a password be\?" = ""/)
   })
   if (process.env.FC_LIVE) await check('Real pages', async () => {
     for (const u of process.env.FC_LIVE.split(' ')) { const at = Date.now(), t = await act({ action: 'open', url: u }); console.log('---', u, Date.now() - at, 'ms', t.length, 'characters\n' + t.slice(0, +process.env.FC_SHOW || 700)) }

@@ -18,6 +18,8 @@ const COOKIE = {
 }
 // A line of a calendar: the month and its days.
 const MONTH = /^(?:(?:before|after) )?(?:jan(?:uar[yi]|vier|eiro)?|feb(?:ruar[yi]|rero|braio)?|f[eé]v(?:rier|ereiro)?|m[aä]r(?:ch|z|s|zo|ço)?|maart|mrt|apr(?:ile?)?|abr(?:il)?|avr(?:il)?|ma[iy]o?|mei|maggio|june?|juni|junio|junho|juin|july?|juli|julio|julho|juil(?:let)?|giugno|luglio|aug(?:ust(?:us)?)?|ago(?:sto)?|ao[uû]t|sep(?:t|tem\w+|tiembre)?|sett?i?embre|setembro|o[ck]t(?:ob\w+)?|ottobre|outubro|nov(?:em\w+|iembre)?|d[eé][cz](?:em\w+)?|dic(?:iembre|embre)?|ene(?:ro)?|gen(?:naio)?)\.?(?: 20\d\d)?: /iu
+// The name of a month and nothing else.
+const ALONE = new RegExp(MONTH.source.replace(/: $/, '\\W*$'), 'iu')
 const SCRIPT = `globalThis.fcAds ??= ${ADS};globalThis.fcCookie ??= {${Object.entries(COOKIE).map(([k, v]) => k + ':' + v)}};\n` + fs.readFileSync(path.join(__dirname, 'browser-page.js'), 'utf8')
 // Runs in the page's own world, the only one that sees on which boxes its scripts have hung a click: as a plain handler, or in the way
 // of React, Vue, Svelte, Solid, Preact, Angular and jQuery. Each such box is pointed out with an event whose name nobody else knows.
@@ -49,6 +51,8 @@ const SIGN = /^(?:[0-9a-f-]{24,}|[^]*[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[^]*|(?=[^]*
 const GATE = /verify(?:ing)? (?:that )?you(?:'re| are) (?:a )?human|are you (?:a )?(?:human|robot)|i'?m not a robot|checking (?:your browser|if the site connection is secure)|just a moment\.\.\.|unusual traffic|press (?:&|and) hold\b[^]{0,80}\b(?:human|robot|bot|verif\w+)|solve the challenge|client challenge|human verification|performing security verification|security checkpoint|(?:prove|confirm) (?:that )?you(?:'re| are) (?:not a (?:ro)?bot|(?:a )?human)|you have been blocked|pardon our interruption|enable javascript and cookies to continue|complete the (?:security check|captcha)/i
 // This PC, a device of the home network by its number, or one word with a port such as nas:5000.
 const NEAR = /^(?:(?:localhost|\d{1,3}(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?|(?!tel:|sms:)[a-z][\w-]*:(?:80|443|\d{4,5}))(?:[/?#]|$)/i
+// A button that only takes something away.
+const OFF = /(?<!\p{L})(?:hide|close|less|collapse|dismiss|clear|remove|delete|discard|reset|cancel|got it|ausblenden|schließen|weniger|löschen|entfernen|zurücksetzen|fermer|masquer|effacer|supprimer|cerrar|ocultar|borrar|quitar)(?!\p{L})|^\W*[x×✕✖⨯]\W*$/iu
 const CRASHED = 'The page stopped working. Use action "reload" to load it again.'
 const nap = (ms) => new Promise((r) => setTimeout(r, ms))
 const short = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s)
@@ -165,6 +169,8 @@ const swapped = (a, b) => {
   }
   return { pairs, rest }
 }
+// What to do about something that lies over a part of the page.
+const behind = (r) => `${r.say} is behind something else: "${r.covered}". ${r.way?.length ? 'Close or answer that first. It has:\n' + r.way.join('\n') : 'Nothing in it can be pressed. If it is not needed any more, use action "press" with key "Escape". If something is still going on there, use action "wait".'}`
 const figures = (l) => l.replace(/\d+/g, '0'), SAME = /\n\nNothing (?:else )?on the page changed\.$/
 class Browser {
   // own(): addresses of FinalCommand itself, which no page and no model may open.
@@ -238,8 +244,13 @@ class Browser {
     const was = t.stood?.get(url), open = was && was.at < t.step && !(was.end < t.step) ? t.step - was.at : 0, long = open > 5000, again = open > 0 && (was.again || (was.self && open > 8000) || (was.long && long))
     // self: the first questions of a page are not the answer to anything that was done on it either.
     // due: asked right after something was done on the page, or right after the answer to that. This is what the step is there for, also where the page asks the same by itself all the time.
+    // Of what the page also asks by itself, only the first one after a step is due. A page that asks its site several times a second would never be done otherwise.
+    const from = Math.max(t.step, t.did || 0)
+    if (t.due?.from !== from) t.due = { from, urls: new Set() }
+    const first = !(this.selves.get(url) > 1) || !t.due.urls.has(url)
+    t.due.urls.add(url)
     // was: the one that stood open before. As long as it still does, this one does not take its place, so somebody waits for the answer.
-    const x = { at: now, url, again, long, self: calm || !t.ready || now - t.ready < 1500, due: !!t.step && now >= t.step && now - Math.max(t.step, t.did || 0, t.got || 0) < 500, was: open ? was : null }
+    const x = { at: now, url, again, long, self: calm || !t.ready || now - t.ready < 1500, due: first && !!t.step && now >= t.step && now - Math.max(t.step, t.did || 0, t.got || 0) < 500, was: open ? was : null }
     if (was) was.was = null
     t.asks.set(d.id, x);
     (t.stood ??= new Map()).set(url, x)
@@ -288,7 +299,7 @@ class Browser {
     wc.on('input-event', (_e, x) => { if (/down|up|key|char|wheel/i.test(x?.type)) t[this.working ? 'did' : 'input'] = Date.now() })
     wc.on('dom-ready', () => (t.ready = Date.now()))
     // What the next page sends says nothing any more about the form that led to it.
-    wc.on('did-navigate', (_e, u, status) => { for (const off of t.open) off(); t.open.clear(); if (t.hushed) wc.setAudioMuted((t.hushed = false)); t.refused ||= null; t.status = status >= 400 ? status : 0; t.twice = false; if (siteOf(u) !== siteOf(t.url)) t.icon = ''; t.url = u === HOME ? '' : u; t.error = ''; t.trouble = []; t.looked = t.told = t.asked = ''; t.looks = 0; if (u !== HOME) view.setBackgroundColor('#ffffff'); tell() })
+    wc.on('did-navigate', (_e, u, status) => { for (const off of t.open) off(); t.open.clear(); if (t.hushed) wc.setAudioMuted((t.hushed = false)); t.refused ||= null; t.status = status >= 400 ? status : 0; t.twice = false; if (siteOf(u) !== siteOf(t.url)) t.icon = ''; t.url = u === HOME ? '' : u; t.error = ''; t.trouble = []; t.looked = t.told = t.asked = ''; t.looks = 0; t.prior = t.past = null; if (u !== HOME) view.setBackgroundColor('#ffffff'); tell() })
     // Where the person went themselves, their next keys are for the page.
     wc.on('did-navigate', () => { t.went = true; t.crashed = false; t.wants = null; this.unpaper(t); const own = !this.working && this.active === t.id && Date.now() - t.own < 20000; t.own = 0; if (own) this.keys?.(wc) })
     wc.on('focus', () => this.working || this.rest(t))
@@ -669,20 +680,23 @@ class Browser {
     const at = (k) => this.run(t, `fcPage.at(${k})`)
     let r = await at(n), said = ''
     if (r.error || !r.covered) return { ...r, said }
-    // It may still be moving away.
+    // It may still be moving away, and a hint stays for as long as the mouse lies where the last click was.
+    this.leave(t)
     await nap(500)
     r = await at(n)
     if (r.covered && /cookie|consent|privacy|gdpr/i.test(r.covered + r.way)) {
       const cookies = await this.cookies(t)
       if (cookies) { await this.settled(t, 4000); said = cookies + '\n'; r = await at(n) }
     }
+    // A message goes away by itself after a moment.
+    for (let i = 0; i < 6 && r.covered && r.fades; i++) { await nap(400); r = await at(n) }
     const x = r.covered && r.leave && (await at(r.leave).catch(() => null)), here = (u) => u.split('#')[0] === t.view.webContents.getURL().split('#')[0]
     if (x && !x.error && !x.covered && !x.hidden && !MONEY.test(x.name) && !FINAL.test(x.name) && (!/^https?:/i.test(x.link) || here(x.link))) {
       const what = r.covered, way = x.say.replace(/^\[\d+\] /, '')
       await this.tap(t, r.leave, x)
       await this.settled(t, 4000)
       r = await at(n)
-      said += r.covered === what ? `"${what}" lay over it. The app pressed ${way} to close it, and it still lies there.\n` : `"${what}" lay over it, so the app closed that first with ${way}.\n`
+      said += !r.error && !r.covered ? `"${what}" lay over it, so the app closed that first with ${way}.\n` : `"${what}" lay over it. The app pressed ${way} to close it, and ${r.error ? 'the page changed' : r.covered === what ? 'it still lies there' : `now this lies there: "${r.covered}"`}.\n`
     }
     if (r.covered && r.beside) {
       const what = r.covered, free = async () => { await this.settled(t, 2000); r = await at(n); return !r.error && !r.covered }, did = []
@@ -721,8 +735,10 @@ class Browser {
       if (i > 0 || t.typing?.with) return true
       const news = this.fresh(t, await this.lines(t), t.base || t.lines, n).filter((l) => !/^\[\d+\] (?:field|choice) /.test(l))
       // Where the page has drawn the field anew, the words went with the old one. What else it draws or sends then says nothing about them, unless it has them in it, or they were a number to look up.
-      if (await this.run(t, `fcPage.anew(${n})`).catch(() => false)) return news.some((l) => squash(l).includes(squash(text))) || (/^(?=\P{L}*\p{L}{0,4}\P{L}*$)(?=(?:\D*\d){3})/u.test(text) && (!!t.typing?.sent || news.length > 0))
-      return !!t.typing?.sent || (Date.now() - t.ready > 10000 && !t.view.webContents.isLoadingMainFrame()) || news.length > 0
+      const starts = Date.now() - t.ready <= 10000 || t.view.webContents.isLoadingMainFrame()
+      // A field that is drawn anew in the very moment in which it hears the words is the answer to them, unless the page is only just starting.
+      if ((await this.run(t, `fcPage.anew(${n})`).catch(() => false)) && !((!starts || news.length > 0) && (await this.run(t, `fcPage.swift(${n})`).catch(() => false)))) return news.some((l) => squash(l).includes(squash(text))) || (/^(?=\P{L}*\p{L}{0,4}\P{L}*$)(?=(?:\D*\d){3})/u.test(text) && (!!t.typing?.sent || news.length > 0))
+      return !!t.typing?.sent || !starts || news.length > 0
     }
     for (let i = 0; i < 5 && (await this.run(t, `fcPage.now(${n})`).catch(() => '')) === 'gone'; i++) await nap(200)
     for (let i = 0; i < 2 && /[\p{L}\p{N}]/u.test(text) && (await lost()); i++) {
@@ -743,7 +759,7 @@ class Browser {
     if (!(await strays())) return ''
     const r = await this.reach(t, n)
     if (!r.error && !r.covered) { await this.run(t, `fcPage.back(${n})`).catch(() => {}); if (!(await strays())) return r.said }
-    throw Error(`${r.said || ''}${r.covered ? `${r.say} is behind something else: "${r.covered}"` : 'Something else on the page takes the keys now'}. Enter was not pressed, so nothing was sent. ${r.covered ? `Close or answer that first${r.way?.length ? '. It has:\n' + r.way.join('\n') : '.'}` : 'Look at the page again.'}`)
+    throw Error(`${r.said || ''}Enter was not pressed, so nothing was sent. ${r.covered ? behind(r) : 'Something else on the page takes the keys now. Look at the page again.'}`)
   }
   // The lines of the page as they are now, without a word about it to the model.
   async lines(t) { return (await this.run(t, 'fcPage.read()').catch(() => ({ lines: [] }))).lines }
@@ -787,20 +803,26 @@ class Browser {
     return (l) => !out.has((l = unnumbered(l))) && !(turns.get(l) >= often)
   }
   // The page as it is right before a step. What changed since the last look, nobody did: that is an answer which came late, or a line that changes by itself. One that did so twice will do it again.
-  async since(t) {
-    if (!t.lines.length || !(Date.now() - t.looked > 1000) || this.arriving(t)) return
+  // soon: also right after the last look.
+  async since(t, soon) {
+    if (!t.lines.length || !(soon || Date.now() - t.looked > 1000) || this.arriving(t)) return
     const p = await this.sight(t).catch(() => null)
     if (!p?.lines.length || p.url.split('#')[0] !== t.seen || !!p.over !== t.over) return
     const now = this.sifted(t, p.lines)
     if (!t.base && !t.busy) {
       const turns = t.turns ||= new Map(), ticks = t.ticks ||= new Map(), { pairs, rest } = swapped(t.lines.map(unnumbered), now.map(unnumbered)), going = new Set()
       if (turns.size > 500) turns.clear()
-      const turn = (old, news) => { const n = Math.min(...old.map((l) => turns.get(l) || 0)) + 1; for (const l of [...old, ...news]) turns.set(l, Math.max(n, turns.get(l) || 0)) }
+      // What stood there before comes round again, as adverts do. Anything else in the place where the answer to the last step stands is news, such as "Reading the files" and then "Sorting the rows".
+      const past = (t.past ??= new Set()), said = (l) => !!t.prior && !t.prior.has(l) && !turns.get(l)
+      if (past.size > 5000) past.clear()
+      for (const l of t.lines) past.add(unnumbered(l))
+      const turn = (old, news) => { const round = news.some((l) => past.has(l)); if (!round && old.every(said)) return; const n = Math.min(...old.map((l) => turns.get(l) || 0)) + (round ? 2 : 1); for (const l of [...old, ...news]) turns.set(l, Math.max(n, turns.get(l) || 0)) }
       for (const [a, b] of pairs) if (figures(a) === figures(b)) going.add(figures(a)); else turn([a], [b])
       for (const [old, news] of rest) turn(old, news)
       // A clock goes on every time. What only counted one thing more, such as a cart, does not.
       for (const l of ticks.keys()) if (!going.has(l)) ticks.delete(l)
       for (const l of going) ticks.set(l, (ticks.get(l) || 0) + 1)
+      for (const l of now) past.add(unnumbered(l))
     }
     t.base = now
   }
@@ -855,7 +877,8 @@ class Browser {
         await this.key(t, 'Escape')
         // Some only close with a second click on their button.
         let up = o.all.length > had
-        for (let i = 0; i < 6 && up; i++) { await nap(100); up = (await offers()).all.length >= o.all.length }
+        // One that says that it is closed only fades away.
+        for (let i = 0; i < 6 && up; i++) { await nap(100); const q = await offers(); up = (o.shut || !q.shut) && q.all.length >= o.all.length }
         const r = up && (await at(n).catch(() => null))
         if (r && !r.error && !r.covered && r.kind !== 'field') await this.tap(t, n, r)
       }
@@ -1219,10 +1242,20 @@ class Browser {
     const by = new RegExp(String.raw`\[(\d+)\] button "((?:go to )?(?:next(?! (?:month|week|year|day|slide|photo|image|picture|song|track|video|question|lesson)\b)|more${own ? '(?!")' : ''}|load more|show more|see more|weiter|suivant|siguiente)\b[^"]{0,30}|[›»>]+)"(?!(?: for "[^"]*")?(?: \((?:open|current)\))* \((?:greyed out|menu)\))`, 'gi'), to = /((?:Next|Load more|Show more|More results)(?: page)?|[›»])\s?\[(\d+)\](?! \(greyed out\))/g
     // And neither do the arrows beside the days of a calendar. Where no month stands before them, only what counts on to the end of a month is one: "1 2 3 4 ›" under a list are its pages.
     const days = lines.map((l) => (/^(?:(?:(?:before|after) )?\p{L}+\.?(?: 20\d\d)?: |[|\d]|\[\d+\]\W)/iu.test(l) && !/\p{L}{4}/u.test(l.replace(/^[^:]*:|\([^()]*\)/g, '')) ? (l.match(/(?<![\d,.])\d{1,2}(?=(?: \([^()]*\))*\[\d+\])/g) || []).map(Number) : []))
+    // The numbers of a whole month, which no list of pages has: also with most of its days taken already, and with a line for each of them.
+    const whole = (l) => { const s = new Set(); for (const [, a, b] of l.replace(/\[\d+\]/g, ' ').matchAll(/(?<!\d|\d[.,])(\d{1,2})(?: to (\d{1,2}))?(?!\d|[.,]\d)/g)) for (let d = +a; d <= +(b || a); d++) s.add(d); return s.size > 26 && Math.max(...s) < 32 }
+    const bare = lines.map((l) => ((s) => (/\d/.test(s) && !/[^\d\s|]/.test(s) ? s : ''))(l.replace(/^\[\d+\] \w+ "(\d{1,2})"/, '$1').replace(/\[\d+\]|\([^()]*\)/g, ' ')))
     const near = (m) => {
-      const at = all.slice(0, m.index).split('\n').length - 1, from = Math.max(0, at - 12), by = days.slice(from, at + 13), row = by.flat()
+      const at = all.slice(0, m.index).split('\n').length - 1, from = Math.max(0, at - 12), here = lines.slice(from, at + 13), by = days.slice(from, at + 13), row = by.flat()
       const steps = row.filter((d, i) => i && (d === row[i - 1] + 1 || d === row[i - 1] + 7)).length
-      return by.some((d, i) => d.length > 4 && MONTH.test(lines[from + i])) || (steps > 8 && steps > row.length / 2 && Math.max(...row) > 27 && Math.max(...row) < 32)
+      if (steps > 8 && steps > row.length / 2 && Math.max(...row) > 27 && Math.max(...row) < 32) return true
+      // The name of the month stands before its days, or alone over them.
+      if (by.some((d, i) => d.length > 4 && (MONTH.test(here[i]) || here.some((l) => ALONE.test(l.replace(/[^\s[\]]*\[\d+\]/g, ' ').replace(/^[#\s]+/, '')))))) return true
+      if (here.some((l) => /^Numbers: /.test(l) && whole(l))) return true
+      let i = from, run = []
+      while (i > 0 && bare[i] && bare[i - 1]) i--
+      for (; i <= lines.length; i++) if (bare[i]) run.push(bare[i]); else { if (run.length > 3 && whole(run.join(' '))) return true; if (i > at + 12) break; run = [] }
+      return false
     }
     const m = [...all.matchAll(by), ...all.matchAll(to)].find((x) => !near(x))
     return m && (/^\d+$/.test(m[1]) ? { ref: +m[1], name: m[2], button: true } : { ref: +m[2], name: m[1] })
@@ -1360,9 +1393,12 @@ class Browser {
       // Some things only show up after a moment, without any request that could be waited for: a list after a click, or all of a page that its scripts draw.
       // known: what became of the step is clear already, such as a form that lacks something.
       // Where only the part behind the question mark is new, a list that got shorter or stands in another order is the answer.
-      const path = (u) => String(u || '').replace(/[?#].*$/, ''), plain = (l) => l.replace(/\[\d+\]/g, ''), lasts = this.steady(t, before, t.lines), [stood, stands] = [before, t.lines].map((all) => real(all.filter(lasts)).map(plain)), gone = path(t.seen) === path(from) && emptied(stood, stands), replied = !gone && path(t.seen) === path(from) && (stands.length !== stood.length || stands.some((l, i) => l !== stood[i]))
+      const path = (u) => String(u || '').replace(/[?#].*$/, '')
+      if (action !== 'wait') t.prior = new Set(path(t.seen) === path(from) ? before.map(unnumbered) : [])
+      const plain = (l) => l.replace(/\[\d+\]/g, ''), lasts = this.steady(t, before, t.lines), [stood, stands] = [before, t.lines].map((all) => real(all.filter(lasts)).map(plain)), gone = path(t.seen) === path(from) && emptied(stood, stands), replied = !gone && path(t.seen) === path(from) && (stands.length !== stood.length || stands.some((l, i) => l !== stood[i]))
       const step = /^(?:click|press|key|choose|select|type|fill|search|back|forward)$/.test(action), moved = t.seen !== from, old = step && !replied && ((gone && moved) || !real(this.fresh(t, t.lines, before)).length), had = gone ? t.lines : before
-      const most = how?.known ? 0 : moved ? (old ? 4000 : (await this.run(t, 'fcPage.thin()').catch(() => false)) ? 1200 : 0) : step && (into ? old : /^(?!type|fill)/.test(action) && SAME.test(got)) ? 1500 : 0
+      // "Hide the details", "Clear the filter": where such a click takes something away, that is all of the answer.
+      const clear = how?.known || (how?.off && gone && !this.pending(t).length), most = clear ? 0 : moved ? (old ? 4000 : (await this.run(t, 'fcPage.thin()').catch(() => false)) ? 1200 : 0) : step && (into ? old : /^(?!type|fill)/.test(action) && SAME.test(got)) ? 1500 : 0
       let again = false
       for (const start = Date.now(); ; ) {
         // Where nothing is on its way to the page any more, a short moment is enough.
@@ -1381,7 +1417,7 @@ class Browser {
       // The hits of a search may all have stood on the page before, only with more around them.
       const words = action === 'search' ? String(args.text || '').toLowerCase().match(/[\p{L}\p{N}]+/gu) || [] : []
       const hits = words.length && real(t.lines).some((l) => !/^\[\d+\] field /.test(l) && words.every((w) => l.toLowerCase().includes(w)))
-      if (old && moved && !hits && !real(this.fresh(t, t.lines, had)).length) got += '\n\nThe address is a new one, but the page shows nothing new yet. If something is missing, use action "wait" once.'
+      if (old && moved && !hits && (!gone || this.pending(t).length) && !real(this.fresh(t, t.lines, had)).length) got += '\n\nThe address is a new one, but the page shows nothing new yet. If something is missing, use action "wait" once.'
       return said + got
     }
     // Paying is always the person's own yes, whatever the chat may do otherwise.
@@ -1634,7 +1670,7 @@ class Browser {
           r = await this.reach(t, n)
           lost(r, n)
           closed = r.said
-          if (r.covered) throw Error(`${closed}${r.say} is behind something else: "${r.covered}". Close or answer that first${r.way?.length ? '. It has:\n' + r.way.join('\n') : '.'}`)
+          if (r.covered) throw Error(closed + behind(r))
         }
         const sent = r.submit ? await this.run(t, `fcPage.filled(${n})`).catch(() => []) : []
         const others = r.submit ? await this.run(t, `fcPage.others(${n})`).catch(() => []) : []
@@ -1654,7 +1690,7 @@ class Browser {
         const tick = ['checkbox', 'radio', 'switch'].includes(r.kind) ? '\n' + (await waits(n)).trimEnd() : ''
         const moved = sent.length && !(await this.run(t, 'window.fcSame === true').catch(() => true)), no = t.refused || (moved && t.status && `The server answered with error ${t.status}`)
         const fate = no && t.took && !moved ? `${no} for one thing that the page sent, but another got through. Go by what the page says now. The form held` : no ? `${no}, so this was probably not accepted` : moved || t.wrote > wrote ? 'This was sent' : 'The app did not see this being sent. Go by what the page says now. The form held'
-        return did + tick + (need.length ? '\nIt was not sent. This is still missing:\n' + need.join('\n') : sent.length ? `\n${fate}: ` + sent.map((x) => x.name + ' = ' + (x.empty ? '(empty)' : '"' + x.value + '"')).join(', ') + (sent.some((x) => x.empty) ? '. What is empty was not given. Say so, and do not report a value for it.' : '') : '') + (await gone(t, others)) + '\n' + (await vain(t, n, await shown(t, need.length || no ? { known: true } : {}), was, wrote))
+        return did + tick + (need.length ? '\nIt was not sent. This is still missing:\n' + need.join('\n') : sent.length ? `\n${fate}: ` + sent.map((x) => x.name + ' = ' + (x.empty ? '(empty)' : '"' + x.value + '"')).join(', ') + (sent.some((x) => x.empty) ? '. What is empty was not given. Say so, and do not report a value for it.' : '') : '') + (await gone(t, others)) + '\n' + (await vain(t, n, await shown(t, need.length || no ? { known: true } : { off: OFF.test(r.name) }), was, wrote))
       }
       // Several fields in one step.
       if (args.fields && ['type', 'fill', 'choose', 'select'].includes(action)) {
@@ -1887,7 +1923,7 @@ class Browser {
           if (!box?.list) throw Error('This is not a list. Click it, then click the choice.')
           const p = await this.pick(t, n, text, { may })
           lost(p, n)
-          if (p.covered) throw Error(`${p.said || ''}${p.say} is behind something else: "${p.covered}". Close or answer that first.`)
+          if (p.covered) throw Error((p.said || '') + behind(p))
           if (p.off) throw Error(`"${p.chosen}" is greyed out and cannot be chosen.`)
           if (!p.chosen) throw Error(!p.all?.length ? (p.typed ? `The site suggests nothing for "${short(text, 100)}", so nothing was chosen. Try fewer letters or other words.` : 'The list did not open. Click it, then click the choice.') : (text ? (p.fits > 1 ? 'More than one choice fits, so none was taken. It offers: ' : 'There is no such choice. It offers: ') : `This is a list, and the call did not say what to choose. Use action "choose" again with ref ${n} and text set to one of these: `) + p.all.join(' | '))
           return args.quiet ? '' : `${p.said || ''}${p.same ? `"${p.chosen}" was chosen already, so nothing changed.` : `Chose "${p.chosen}".`}\n` + (await waits(n)) + (await shown(t, { known: !!p.same }))
@@ -1920,7 +1956,7 @@ class Browser {
       if (action === 'wait') {
         const text = String(args.text || args.find || ''), from = wc.getURL(), coming = !text && this.arriving(t)
         // Often it is there already when the model asks for it, because writing that took a moment as well.
-        await this.since(t)
+        await this.since(t, true)
         const came = !!t.base && !this.pending(t).length && this.news(t.base.filter(this.steady(t, t.lines, t.base, 3)), t.lines, 0).length > 0
         t.base = null
         const lines = async () => (await this.run(t, 'fcPage.read()').catch(() => null))?.lines

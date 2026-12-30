@@ -113,13 +113,23 @@ function wants(text) {
   if (server && new RegExp(op === 'disconnect' ? `${UNDO.source}(?:\\s+[\\w-]+){0,5}?\\s+(?:connectors?|mcp servers?)\\b(?!\\s+(?:from|in|on|of|at|for|to|between|and|with|that|which)\\b(?!\\s+(?:the |this |my )?(?:app|pc|computer)\\b))` : `^\\W*(?:is|does)\\b.*\\b(?:connector|mcp server)\\s+(?:${ON}|work\\b)\\W*$`, 'i').test(s)) return { op: op === 'disconnect' ? op : 'status', kind: 'connector', named: true }
   return null
 }
-// Whether an answer offers to set something up, to connect it or to undo that. "Shall I connect it?" says enough by itself. "Add", "remove" or "turn off" also need the name of a service or of a part of the app, since they are said of rows and files as well.
-const TIES = /\b(?:(?:re-?|dis)?connect(?:ing)?|un-?link(?:ing)?|(?<!\b(?:an?|the|this|that|your|my) )link(?:ing)?|(?:set(?:ting)?|hook(?:ed|ing)?)[ -](?:\w+ ){0,4}up|setup|(?:sign|log)(?:ing|ging)? you (?:\w+ )?(?:in(?:to)?|out)|(?:sign|log)(?:ing|ging)? (?:in(?:to)?|out)|(?:re-?)?authori[sz]\w*)\b/i
+// Words for tying something to the app. They are also said of roads, chapters and tables, so the name of a service or of a part of the app has to be there as well.
+const TIES = /\b(?:(?:re-?|dis)?connect(?:ing)?|un-?link(?:ing)?|(?<!\b(?:an?|the|this|that|your|my) )link(?:ing)?|(?:set(?:ting)?|hook(?:ed|ing)?)[ -](?:\w+ ){0,4}up|setup|pair(?:ed|ing)?|(?:sign|log)(?:ing|ging)? you (?:\w+ )?(?:in(?:to)?|out)|(?:sign|log)(?:ing|ging)? (?:in(?:to)?|out)|(?:re-?)?authori[sz]\w*|(?:verbind|verkn|koppel|einricht|anmeld|einlogg|conect|vincul|connect|reli)(?:e[nrz]?|ar|er|\S*en))\b/i
 const OFFERED = new RegExp(`${DO.source}|${UNDO.source}|\\b(?:(?:log|sign)-?in|(?:turn|switch)(?:ing)? (?:\\w+ ){0,3}(?:on|off)|(?:de-?)?activat\\w+|(?:en|dis)abl\\w+|install\\w*|adding|remov\\w+|register|pair|download|start|back(?:ing)? (?:\\w+ ){0,3}up|(?:make|create) (?:\\w+ ){0,3}back-?ups?|(?:giv|grant|allow)\\w* (?:\\w+ ){0,3}access)\\b`, 'i')
+// "I am not connected to Outlook yet", "Notion needs a key".
+const LACKS = /\b(?:not|never|\w+n['’]t)(?: yet| been| currently)* (?:connected|linked|paired|set up|(?:signed|logged) in(?:to)?|authori[sz]ed)\b|\bneeds? (?:an?|the|your) (?:\w+ )?(?:key|token|sign-?in|log-?in|password)\b/i
+const named = (s) => !!find(s) || SERVER.test(s) || /\b(?:accounts?|sign-?in|log-?in|connections?|calendar|konto|konten|kalender|cuenta|compte)\b/i.test(s)
+// A question that goes back to what was said before it: "Shall I do that?", "Should I?", "Continue?".
+const BACK = /\b(?:it|that|this|them|those|these|so|one)\b|\b(?:go (?:on|ahead)|continue|proceed|start|begin)\b|\b(?:i|me to|we)\W*$/i
+// Whether an answer offers to connect something, to set it up or to undo that.
 function offers(answer) {
-  const s = String(answer || '').trim(), end = s.slice(-400)
-  return TIES.test(end) || (OFFERED.test(end) && (!!find(s.slice(-900)) || SERVER.test(s.slice(-900)) || /\b(?:accounts?|sign-?in|log-?in|connections?|calendar)\b/i.test(s.slice(-900))))
+  const s = String(answer || '').trim(), end = s.slice(-400), asks = end.split(/(?<=[.!?])\s+|\n+/).filter((x) => /\?\W*$/.test(x))
+  if (asks.some((q) => (TIES.test(q) && (named(q) || BACK.test(q) || /\byour\b|\bfor you\b|\b(?:sign|log)\w* you\b/i.test(q))) || (OFFERED.test(q) && named(q)))) return true
+  // A question about something else is the one that a "yes" belongs to.
+  return !(asks.length && !asks.some((q) => BACK.test(q))) && [TIES, LACKS, OFFERED].some((x) => x.test(end)) && named(s.slice(-900))
 }
+// Whether the person asks for that in the same breath: "yes, connect my Gmail", or "okay, connect it" after an answer about Gmail.
+const orders = (text, before) => (TIES.test(text) && (named(text) || (BACK.test(text) && named(before)))) || (OFFERED.test(text) && (!!find(text) || SERVER.test(text) || /\b(?:accounts?|connections?)\b/i.test(text)))
 // A request to set something up starts with the list of what can be set up. An address in it is not a page to read.
 const input = (want) => ({ action: want.op, ...(want.id && { service: want.label || want.id }) })
 function first(call, turn, tools) {
@@ -287,4 +297,4 @@ const table = (report) => {
   const [now, more = ''] = report.split('\n\n')
   return now.split('\n').map((l) => l.replace(/^([^:]+): (.*)$/, '- **$1**: $2')).join('\n') + '\n\n' + more.replace('Can be connected by asking:', '**You can ask me to connect:**').replace('Used through the browser panel after a sign-in there:', '\n**Used in the browser panel after you sign in there:**')
 }
-module.exports = { table, wants, offers, first, input, find, desktop, connect, report, split, nameFor, CONNECTORS, SITES, PARTS }
+module.exports = { table, wants, offers, orders, first, input, find, desktop, connect, report, split, nameFor, CONNECTORS, SITES, PARTS }
