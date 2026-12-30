@@ -573,13 +573,13 @@ const READS = /\b(?:summar\w*|overview|compar\w*|order of|post office|make (?:me
 // True when web_browser was used, and only to look.
 function uses0(messages) {
   const all = messages.flatMap((m) => m.tool_calls || []).filter((c) => c.function?.name === 'web_browser')
-  return all.length > 0 && messages.every((m) => (m.tool_calls || []).every((c) => c.function?.name === 'web_browser')) && all.every((c) => /"action"\s*:\s*"(?:open|read|find|scroll|wait|tabs|back|forward|reload)"/.test(c.function.arguments || ''))
+  return all.length > 0 && messages.every((m) => (m.tool_calls || []).every((c) => c.function?.name === 'web_browser')) && all.every((c) => /"action"\s*:\s*"(?:open|search|read|find|scroll|wait|tabs|back|forward|reload)"/.test(c.function.arguments || ''))
 }
 // Steps on a page that the answer tells about, and that no call of this job has done.
 function story(said, calls) {
   const s = String(said || '')
   const told = /(?:^|[.!?:\n]\s*)(?:\*\*)?(?:(?:now |then |next |first,? )?(?:clicking|pressing|tapping|typing|selecting|submitting|filling in)\b|i(?:'ve| have)? (?:now |then |also |just )?(?:clicked|pressed|tapped|typed|selected|submitted|filled in|ticked|unticked)\b)/i.test(s)
-  return told && !/"action"\s*:\s*"(?:click|press|type|fill|choose|select)"/.test(calls)
+  return told && !/"action"\s*:\s*"(?:click|press|type|fill|choose|select|search)"/.test(calls)
 }
 // "You declined that", and nobody was asked. A small model repeats such a line from earlier in the conversation.
 const DECLINED = /\byou(?:['’]ve| have| just)?\s+(?:declined|rejected|denied|refused|cancell?ed|said no)\b/i
@@ -713,8 +713,10 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
   }
   // A form that was filled in but never sent. The words "is now saved" would be false.
   const steps = new Map(body.messages.slice(start).filter((m) => m.role === 'tool').map((m) => [m.tool_call_id, text(m)]))
-  const page = body.messages.slice(start).flatMap((m) => m.tool_calls || []).filter((c) => c.function?.name === 'web_browser' && /"action"\s*:\s*"(?:click|type|choose|press)"/.test(c.function.arguments)).map((c) => steps.get(c.id) || '').at(-1)
-  const waits = /^Not sent yet\. It only counts after a click on (.+)\.$/m.exec(page || '')?.[1] || (/^(?:Typed\. )?Not sent yet\. (?:Compare|The request)/m.test(page || '') && (/\bclick (ref \d+) again\b/.exec(page)?.[1] || 'the button that sends it'))
+  const page = body.messages.slice(start).flatMap((m) => m.tool_calls || []).filter((c) => c.function?.name === 'web_browser' && /"action"\s*:\s*"(?:click|type|choose|press|search)"/.test(c.function.arguments)).map((c) => steps.get(c.id) || '').at(-1)
+  // Only the words of the tool count. They stand above the title and the address of the page, and a page can hold such a line as well.
+  const rows = (page || '').split('\n'), at = rows.findIndex((l) => /^https?:\/\//.test(l)), own = rows.slice(0, at < 0 ? rows.length : Math.max(0, at - 1)).join('\n')
+  const waits = /^Not sent yet\. It only counts after a click on (.+)\.$/m.exec(own)?.[1] || (/^(?:Typed\. )?Not sent yet\. (?:Compare|The request)/m.test(own) && (/\bclick (ref \d+) again\b/.exec(own)?.[1] || 'the button that sends it'))
   if (waits && (turn.toldUnsent || 0) < 3 && !/\(private, only the person/.test(page) && !HOLD.test(ask)) {
     turn.toldUnsent = (turn.toldUnsent || 0) + 1
     const request = { ...body, stream: false, tool_choice: 'required', max_tokens: Math.min(body.max_tokens || 512, 512), messages: [...sent.messages, { role: 'user', content: `<system-reminder>The form is filled in but not sent, so nothing has changed yet and there is no result to report. Correct what differs from the request. If all of it is right, click ${waits} now.</system-reminder>` }] }

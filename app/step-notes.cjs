@@ -518,7 +518,7 @@ function annotate(messages, turn, folder) {
     const shut = f && folder && !notes.has(m.tool_call_id) && (bad && /^(?:write|edit)$/.test(f.name) && /: permission denied/i.test(said) ? String(input.file_path || '') : /PermissionError: \[Errno 13\] Permission denied: '([^'\n]+)'/.exec(said)?.[1])
     if (shut) note += closed(path.resolve(folder, shut.replaceAll('\\\\', '\\')))
     if (/^(?:pwsh|bash)$/.test(f?.name) && !bad && turn && !notes.has(m.tool_call_id)) note += notThere(String(input.command || ''), folder)
-    if (f && turn && !notes.has(m.tool_call_id)) note += gaps.absent(turn, f.name, said) + gaps.circles(turn, f.name, input, said, goals, goals.filter((g) => !saved.has(g))) + (bad ? '' : gaps.later(turn, messages, f.name, said) + gaps.silent(f.name, input, said, folder, turn.lookedAt) + gaps.pending(turn, f.name, input, folder))
+    if (f && turn && !notes.has(m.tool_call_id)) note += gaps.absent(turn, f.name, said) + gaps.circles(turn, f.name, input, said, goals, goals.filter((g) => !saved.has(g))) + (bad ? '' : gaps.later(turn, messages, f.name, said) + gaps.silent(f.name, input, said, folder, turn.lookedAt) + gaps.pending(turn, f.name, input, folder) + gaps.planned(f.name, messages, asking, at, ask))
     if (f && !bad) {
       const args = String(f.arguments || '').replace(/\\+/g, '/').toLowerCase()
       const looks = /^(?:read|read_document|read_image|glob|grep|inspect_table|more_tools|todo_write)$/.test(f.name)

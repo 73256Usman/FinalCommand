@@ -77,17 +77,17 @@ function register(ctx, defineTool) {
   for (const [name, description] of Object.entries(pro.catalog)) add(name, description)
   add(
     'web_browser',
-    'Use a real web page in the browser panel beside the chat: sites that need a click, a form or a sign-in, and local pages under development. It also opens a page or picture file of this PC: give its path as url. Every answer shows the page as text with numbers in square brackets. Use such a number as ref. For plain facts from the web use research_web, which is faster. The person types passwords, card numbers and codes in the panel: say what is needed, then use wait.',
+    'Use a real web page in the browser panel beside the chat: sites that need a click, a form or a sign-in, and local pages under development. It also opens a page or picture file of this PC: give its path as url. To look something up on a site, such as a player, a product or a video, use search with url and text: that is one step. Every answer is the text of the whole page, also of what lies further down, with numbers in square brackets. Use such a number as ref. So do not scroll to look around: use find with a word. For plain facts from the web use research_web, which is faster. The person types passwords, card numbers and codes in the panel: say what is needed, then use wait.',
     {
       action: {
         type: 'string',
         required: true,
-        enum: ['open', 'read', 'find', 'click', 'type', 'choose', 'press', 'scroll', 'wait', 'back', 'forward', 'reload', 'tabs', 'switch', 'close', 'screenshot', 'pdf', 'size', 'errors', 'check'],
-        description: 'open (url), read (part for long pages), find (text), click (ref, and answer if the page asks for a text), type (ref, text, enter; for a file field text is the path of the file), choose (ref, text), or type with fields to fill in a whole form in one step, press (key), scroll (to: down, up, top, bottom), wait (text or a new page), switch or close (tab), screenshot or pdf (file), size (to: phone, tablet, desktop), errors, check (tries out a page under development: errors, dead buttons, phone width).',
+        enum: ['open', 'search', 'read', 'find', 'click', 'type', 'choose', 'press', 'scroll', 'wait', 'back', 'forward', 'reload', 'tabs', 'switch', 'close', 'screenshot', 'pdf', 'size', 'errors', 'check'],
+        description: 'open (url), search (text, and url if the site is not open yet: uses the search field of the site), read (part for long pages), find (text: looks through the whole page and what it loads further down), click (ref, and answer if the page asks for a text; the answer shows what changed), type (ref, text, enter; for a file field text is the path of the file), choose (ref, text), or type with fields to fill in a whole form in one step, press (key), scroll (to: down, up, top, bottom; only to load more), wait (text or a new page), switch or close (tab), screenshot or pdf (file), size (to: phone, tablet, desktop), errors, check (tries out a page under development: errors, dead buttons, phone width).',
       },
-      url: string('Address for open, or the path of a file such as page.html.', false),
+      url: string('Address for open or search, or the path of a file such as page.html.', false),
       ref: { type: 'number', description: 'Number of the part to click, type into or choose from.' },
-      text: string('Text to type, find, choose or wait for.', false),
+      text: string('Text to type, search for, find, choose or wait for.', false),
       answer: string('The text for a small window in which the page asks for one.', false),
       fields: string('For a form: every field at once as JSON, number to value, such as {"4": "Ana", "7": "Evening", "9": "off"}.', false),
       enter: { type: 'boolean', description: 'Press Enter after typing.' },
@@ -986,6 +986,16 @@ function stopped(body, turn, calls) {
   delete body.parallel_tool_calls
   return true
 }
+// "Yes" to an offer of the last answer, such as to connect an account. Most messages that begin with "Okay" ask for something of their own, above all spoken ones.
+// A tool that comes for one message and goes for the next makes the model read the whole chat again each time, which takes up to half a minute.
+const YES = /^\W*(?:yes|yep|yeah|sure|ok(?:ay)?|do it|go ahead|please do)\b/i, GO_ON = /\b(?:go (?:on|ahead)|continue|proceed|start|do (?:it|that|this|so)|i|me to)(?: (?:it|that|this|now|with (?:it|that|this)))*\W*\?\W*$/i
+function agrees(text, messages) {
+  if (!YES.test(text)) return false
+  const { offers, orders } = require('./setup.cjs'), said = (m) => (typeof m.content === 'string' ? m.content : m.content.map((p) => p.text || '').join('\n'))
+  // Between the offer and the "yes" can stand one more answer, such as to a question about it. A new question in that is the one that is meant, unless it only asks whether to go on.
+  const [last = '', before = ''] = (messages || []).filter((m) => m.role === 'assistant' && m.content?.length).slice(-2).reverse().map(said)
+  return orders(text, `${before}\n${last}`) || offers(last) || ((!/\?\W*$/.test(last) || GO_ON.test(last)) && /\?/.test(before.slice(-400)) && offers(before))
+}
 function route(body, turn, text, calls) {
   if (stopped(body, turn, calls)) return
   if (!body.tools || !turn) return
@@ -1030,6 +1040,8 @@ function route(body, turn, text, calls) {
     const desktopOnly = new Set(['set_up', 'control_app', 'download_app', 'compose_email', 'github_account', 'integration_status'])
     const wantDesktopAction =
       i.control || i.download || i.email || i.connect || i.integration
+    // What was used in this chat stays in its list.
+    const used = new Set((body.messages || []).flatMap((m) => (m.tool_calls || []).map((c) => c.function?.name)))
     body.tools = body.tools.filter((t) => {
       const n = t.function?.name || ''
       if (n && n === helper) return true
@@ -1039,10 +1051,10 @@ function route(body, turn, text, calls) {
       if (n === 'web_browser' || n === 'run_app') return !!turn.canBrowse
       if (desktopOnly.has(n)) {
         if (n === 'control_app') return !!i.control
-        if (n === 'set_up') return !!i.setup || /^\W*(?:yes|yep|yeah|sure|ok(?:ay)?|do it|go ahead|please do)\b/i.test(i.text)
+        if (n === 'set_up') return !!i.setup || (i.agreed ??= agrees(i.text, body.messages)) || used.has(n)
         if (n === 'download_app') return !!i.download
         // An address says enough in every language. It is only offered then, never forced.
-        if (n === 'compose_email') return !!i.email || (i.explicit && i.text.length < 2000 && /[^\s@]+@[^\s@]+\.[a-z]{2,}/i.test(i.text))
+        if (n === 'compose_email') return !!i.email || (i.explicit && i.text.length < 2000 && /[^\s@]+@[^\s@]+\.[a-z]{2,}/i.test(i.text)) || used.has(n)
         if (n === 'github_account') return !!i.connect
         if (n === 'integration_status') return !!i.integration
         return wantDesktopAction
@@ -1370,7 +1382,7 @@ function route(body, turn, text, calls) {
     body.tools = body.tools.filter((t) => alwaysKeep.has(t.function?.name) || !names.includes(t.function?.name))
   }
 }
-module.exports = { register, intent, route, names, stopped, keeps }
+module.exports = { register, intent, route, names, stopped, keeps, YES }
 
 function observe(ctx, scope) {
   const sid = String(scope?.session?.id || '')

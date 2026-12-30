@@ -141,14 +141,58 @@ function wished(ask) {
   if (!rest) return true
   return !NOT.test(rest) && !(YOURS.test(rest) && !ME.test(rest)) && (INTO.test(marked) || (PLACE.test(marked) && !TOLD.test(marked)) || OWN.test(marked) || CONTENT.test(rest) || SAYS.test(marked) || plain)
 }
+// ---- A site that is named without https:// ----
+// "Go to u.gg and search for ..." names the page as clearly as a whole address does. A model that has to work this out by itself may look for
+// the site on the web first, or write "Buy stamps" into its own list of tasks instead of the one on that site, and call it done.
+// An ending that is a kind of file (.sh, .md) or a word of its own (.in, .it) only counts with www. in front.
+const ENDS = 'com|org|net|edu|gov|mil|int|info|biz|io|ai|app|dev|gg|tv|fm|co|cc|ly|xyz|online|site|website|web|shop|club|social|news|blog|live|tech|cloud|space|fun|games?|world|today|life|wiki|media|art|design|studio|agency|digital|company|zone|land|house|homes|kitchen|recipes|restaurant|pizza|cafe|bar|beer|coffee|food|health|care|clinic|dental|doctor|fitness|yoga|school|academy|college|university|education|courses|photos?|gallery|pictures|travel|flights|hotels?|holiday|tours|rentals|cars|auto|bike|equipment|supply|market|marketing|deals|sale|fashion|clothing|shoes|jewelry|gifts|toys|money|finance|bank|insurance|tax|legal|law|lawyer|jobs|careers|events|dating|chat|vip|city|eu|uk|de|ch|se|dk|fi|nl|fr|es|pt|cz|sk|hu|ro|bg|hr|gr|ie|lt|lv|ee|ca|au|nz|jp|kr|cn|tw|hk|sg|th|vn|ph|br|mx|ar|cl|pe|za|ng|ke|tr|il|ae|ru|ua'
+// "this.app" and "document.info" stand in a program, "ASP.NET" is no site.
+const CODE = String.raw`(?!(?:this|self|window|document|console|module|process|props|state|req|res|ctx|node|event|item|user|data|file|config|obj|object|app)\.(?!(?:com|org|net|edu|gov|io|gg|tv|co|ai|dev)(?![\p{L}\p{N}-]))|(?:asp|vb|ado|ml|system)\.net(?![\p{L}\p{N}-])|socket\.io(?![\p{L}\p{N}-]))`
+const BARE = new RegExp(String.raw`(?<![\p{L}\p{N}@.\\/:_$#-])${CODE}(?:www\.(?:[a-z\d](?:[a-z\d-]*[a-z\d])?\.)+[a-z]{2,}|(?:[a-z\d](?:[a-z\d-]*[a-z\d])?\.)+(?:${ENDS}))(?![\p{L}\p{N}_@(-]|\.[\p{L}\p{N}])(?::\d{2,5})?(?:\/[^\s<>"'` + '`' + String.raw`)\]]*)?`, 'giu')
+// Spoken words come as "riftscout dot gg".
+const DOT = new RegExp(String.raw`(?<=[\p{L}\p{N}])\s+dot\s+(?=(?:[a-z\d-]+\s+dot\s+)*(?:${ENDS})(?![\p{L}\p{N}]))`, 'giu')
+const NAMED = String.raw`(?:(?:the|this|that|my|our|a)\s+)?(?:(?:official|main|real)\s+)?(?:(?:web\s?)?site|web\s?page|page|url|address)?(?:\s*(?:called|named|at|is))?\s*:?\s*${SPOT}`
+const POLITE = String.raw`(?:(?:please|pls|hey|hi|ok(?:ay)?|alright|now|so|then|and|next|also|just|first|go ahead and|let['’]?s|(?:can|could|would|will)\s+(?:yo)?u|(?:i|we)\s+(?:want|need)\s+(?:yo)?u\s+to|(?:i|we)['’]?d\s+like\s+you\s+to|you|bitte)[,\s]+)*`
+const BEGIN = String.raw`(?:^|[.!?\n;:]\s*|,\s*|(?<![\p{L}])(?:and|then|please|now|so|just|first|to|let['’]?s|und|dann|bitte)\s+)`
+// "Go to X", "open X and", "log in to X".
+const GO = new RegExp(BEGIN + POLITE + String.raw`(?:(?:go|get|hop|jump|head|switch|navigate|move)(?:\s+(?:back|over|straight|on|ahead|now))*\s*(?:to|onto|into|on)|(?:take|bring)\s+(?:me|us)\s+(?:to|onto)|(?:open|pull|bring|load)(?:\s+up)?|visit|browse(?:\s+(?:to|on))?|check(?:\s+out)?|look\s+(?:at|on|around|through)|search(?:\s+(?:on|in|through))?|use|log\s?(?:in|on)(?:to|\s+(?:to|on|at|into))?|sign\s?in(?:to|\s+(?:to|on|at|into))?|geh\p{L}*\s+(?:auf|zu)|öffne|besuche?|such\p{L}*\s+(?:auf|bei))\s+` + NAMED, 'iu')
+// What is done on a site. "On X, add ..." starts with the place, "Book a table on X" ends with it.
+const DEEDS = String.raw`(?:add|put|book|reserve|order|buy|purchase|play|watch|find|search|look(?:\s+(?:up|for|at))?|check|show|filter|sort|select|choose|pick|turn|switch|set|change|update|rename|mark|post|reply|comment|vote|like|follow|subscribe|unsubscribe|register|sign|log|fill|enter|submit|cancel|delete|remove|track|upload|save|such\p{L}*|finde|buch\p{L}*|bestell\p{L}*|kauf\p{L}*|zeig\p{L}*|trag\p{L}*|schreib\p{L}*)`
+const MORE = String.raw`(?:${DEEDS}|open|go|get|give|tell|read|list|compare|type|click|press|use|see|make|create|write|send|message|try|start|join|apply|download|count)`
+const PLACED = String.raw`(?:on|at|in|from|via|using|with|over\s+(?:on|at)|auf|bei)\s+(?:(?:my|the|our)\s+(?:[\p{L}-]+\s+){1,3}(?:on|at|in|from)\s+)?${NAMED}`
+const THERE = new RegExp(String.raw`(?:^|[.!?\n]\s*)${POLITE}${PLACED}(?:['’]s(?!\p{L}))?\s*,?\s*${POLITE}${MORE}(?!\p{L})`, 'iu')
+// "On X somebody posted about a red umbrella. Find that post ..."
+const LATER = new RegExp(String.raw`^\W*${POLITE}${PLACED}(?!\p{L})[^]*?[.!?\n]\s*${POLITE}(?:${DEEDS}|open|read)\s+(?:that|this|the|it|them|those|these)(?!\p{L})`, 'iu')
+const WITHIN = new RegExp(BEGIN + POLITE + DEEDS + String.raw`(?!\p{L})(?:[^.!?\n]|\.(?=[\p{L}\p{N}])){0,240}?\s(?:on|at|from|via|through|over\s+(?:on|at)|auf|bei|von)\s+` + NAMED, 'iu')
+// "What happens if I go to X" and "how do I use X" are questions, and work on the site's own code or its server is another job.
+const MUSED = new RegExp(String.raw`(?:^|[.!?\n]\s*)(?:(?:so|ok(?:ay)?|and|but|hey|hi|well)[,\s]+)*(?:how|why|what|which|who|whose|when|where|if|is|are|am|was|were|do|does|did|has|have|had|should|shall|may|might|(?:can|could|would|will)\s+(?!(?:yo)?u(?!\p{L}))|wie|warum|was|wer|wann|wo|ist|sind|kann|soll)(?!\p{L})(?:[^.!?\n]|\.(?=[\p{L}\p{N}]))*${SPOT}`, 'iu')
+// "What does a student pay at X? Look on their website."
+const LOOKS = /\b(?:look|check|search|see|find (?:it|out)|use|go)\b[^.!?\n]{0,30}\b(?:on|at|in|through|to|use)\s+(?:the|their|there|its|his|her|this|that)\s+(?:own\s+)?(?:web ?)?(?:site|page|home ?page)\b/i
+// What happened to somebody, or a message that was pasted: "The caller told me to log in at X", "Hi mum, please pay at X". "Hey, could you open X" is an order.
+const TALE = new RegExp(String.raw`(?:^|[.!?\n]\s*)(?:the|an?|this|that|these|those|my|our|your|his|her|their|he|she|they|it|there|some\w*|dear|(?:hi|hello|hey|hallo)(?=[,\s]+(?![,\s]|(?:alfred|sir|there|can|could|would|will|please|pls|go|open|on|at|look|search|find|check|use|visit|take|let|i|so|ok(?:ay)?|now)(?!\p{L})))|der|die|das|ein\p{L}*|mein\p{L}*|er|sie|es)(?!\p{L})[^.!?\n]*${SPOT}`, 'iu')
+const BUILT = /\b(?:css|html|react|vue|svelte|tailwind|favicon|stylesheet|back-?end|front-?end|deploy\w*|codebase|(?:our|my) (?:site|website|page|app)|ssl|tls|dns|mx records?|spf|dkim|whois|registrar|name ?servers?|sub-?domains?|uptime|reachable|ip address)\b|\b(?:add|put|place|insert|create|build|implement|fix|restyle|design)\b[^.!?\n]{0,40}\b(?:components?|footer|nav ?bar|header|contact form|landing page|section|dark mode|plugin|widget)\b/i
+// The request with https:// in front of the one site that it names and that something is to be done on. Otherwise nothing.
+function spelled(ask) {
+  if (ask.length > 2000 || links(ask).length) return ''
+  const said = ask.replace(DOT, '.'), out = said.replace(BARE, (m) => 'https://' + m), all = links(out)
+  if (all.length !== 1) return ''
+  const marked = mark(out), rest = around(out), front = marked.slice(0, marked.indexOf(SPOT)).split(/[.!?\n]\s/).at(-1)
+  if (NOT.test(front) || TALE.test(marked) || (MUSED.test(marked) && !LOOKS.test(rest)) || BUILT.test(rest) || (YOURS.test(rest) && !ME.test(rest))) return ''
+  // "Open u.gg" and nothing more is meant for the person's own browser, see open-thing.cjs.
+  const pure = require('./open-thing.cjs').wants(said)
+  return !(pure && !/\s/.test(pure.name)) && (GO.test(marked) || THERE.test(marked) || WITHIN.test(marked) || LATER.test(marked) || LOOKS.test(rest)) ? out : ''
+}
 // The one page that a request is about. Opening it needs no thought, so the app does it at once.
 function start(ask, tools, known = '') {
+  const bare = spelled(ask)
+  if (bare) ask = bare
   if (ask.length > 2000 || OTHER.test(around(ask))) return null
   const all = links(ask)
-  if (all.length !== 1 || DATA.test(all[0].pathname) || known.includes(all[0].host)) return null
+  if (all.length !== 1 || DATA.test(all[0].pathname) || (bare ? ['//', '//www.'].some((x) => known.includes(x + same(all[0]))) : known.includes(all[0].host))) return null
   const u = all[0]
-  if (asked(u, ask) || (distant(u) && !wished(ask))) return null
-  if (browser(u, ask) && tools.has('web_browser')) return { tool: 'web_browser', input: FAULT.test(around(ask)) && !ERRAND.test(around(ask)) && (local(u) || /\b(?:my|our) (?:\w+ )?(?:site|web ?site|page|app|shop|form)\b/i.test(ask)) ? { action: 'check', url: u.href } : { action: 'open', url: u.href, ...(WHOLE.test(around(ask)) && { all: true }) } }
+  if (asked(u, ask) || (!bare && distant(u) && !wished(ask))) return null
+  if (bare && !tools.has('web_browser')) return null
+  if ((bare || browser(u, ask)) && tools.has('web_browser')) return { tool: 'web_browser', input: FAULT.test(around(ask)) && !ERRAND.test(around(ask)) && (local(u) || /\b(?:my|our) (?:\w+ )?(?:site|web ?site|page|app|shop|form)\b/i.test(ask)) ? { action: 'check', url: u.href } : { action: 'open', url: u.href, ...(WHOLE.test(around(ask)) && { all: true }) } }
   return tools.has('web_fetch') && !local(u) ? { tool: 'web_fetch', input: { url: u.href } } : null
 }
 // A call that only reads, for a page that has to be used. It becomes the call that can do both.
@@ -168,8 +212,52 @@ function redirect(call, ask, tools) {
   const inside = name === 'research_web' && args.action !== 'fetch_url' && links(String(args.query || ''))
   if (inside && !(inside.length === 1 && links(ask).some((l) => l.href === inside[0].href))) return false
   const u = inside ? inside[0] : parse(String(args.url || args.query || ''))
-  if (!u || !(local(u) || links(ask).some((l) => l.host === u.host)) || !browser(u, ask) || asked(u, ask)) return false
+  if (!u || !(local(u) || links(named(ask)).some((l) => same(l) === same(u))) || !browser(u, ask) || asked(u, ask)) return false
   call.function = { ...call.function, name: 'web_browser', arguments: JSON.stringify({ action: 'open', url: u.href, ...(WHOLE.test(around(ask)) && { all: true }) }) }
   return true
 }
-module.exports = { start, redirect, doubt, barred, forbids, links, touches, local }
+// Signs and digits that were said aloud, as they are typed: "kite. zero zero hashtag four eight eight four" is "kite 00 #4884". Speech recognition
+// writes them as words, and no site finds a name like that. It takes a hash sign with a number or a short code: "one two three" alone can be a song.
+const ONES = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' '), TENS = 'twenty thirty forty fifty sixty seventy eighty ninety'.split(' ')
+const HASH = new RegExp(String.raw`[\s.,;:]*\b(?:hash ?tag|(?:hash|pound|number) sign|hash(?=(?:[\s.,]+(?:${ONES.slice(0, 10).join('|')}|oh|\d)\b){3}))\b[\s.,;:]*`, 'i')
+const cut = (s) => s.match(/[\p{L}\p{N}]+|[^\p{L}\p{N}]+/gu) || []
+// The digits at the beginning of a row of words and gaps, and how many of these belong to them.
+function count(row, letters) {
+  let out = '', used = 0, words = 0
+  for (let k = 0; k < row.length; k += 2) {
+    if (k && !/^(?:[,.]? |-)$/.test(row[k - 1])) break
+    const w = row[k].toLowerCase(), many = { double: 2, triple: 3 }[w], n = ONES.indexOf(many ? row[k + 2]?.toLowerCase() : w), ten = TENS.indexOf(w), one = ten >= 0 ? ONES.indexOf(row[k + 2]?.toLowerCase()) : -1
+    if (many && n >= 0 && n < 10) { out += String(n).repeat(many); k += 2; words += many }
+    else if (many) break
+    else if (n >= 0 && (n < 10 || letters)) { out += n; words++ }
+    else if (w === 'oh') { out += 0; words++ }
+    else if (ten >= 0 && letters) { out += one > 0 && one < 10 ? `${ten + 2}${one}` : (ten + 2) * 10; if (one > 0 && one < 10) k += 2; words++ }
+    else if (letters ? /^\d+$/.test(w) : /^\d$/.test(w)) { out += w; words++ }
+    // A code such as "NA one" or "E U W". A longer word is one only in capitals or with digits in it.
+    else if (letters && (w.length === 1 || (!k && w.length < 6 && (/\d/.test(w) || row[0] === row[0].toUpperCase() || (w.length < 5 && count(row.slice(2)).words))))) out += row[k]
+    else break
+    used = k + 1
+  }
+  return { out, used, words }
+}
+// Only a name with its tag and nothing around it is written that way. In a sentence, a path or a choice the same words can be meant as they stand.
+function aloud(text) {
+  if (text.length > 120 || /[\n!?"()@/\\#<>]/.test(text)) return text
+  const parts = text.trim().split(HASH)
+  let done = '', name = parts[0]
+  for (let k = 1; k < parts.length; k++) {
+    const row = cut(parts[k]), tag = count(row, true), rest = row.slice(tag.used).join(''), more = k < parts.length - 1, next = /^(,? (?:and|or|und|oder|y|et|en) |, )(.+)$/i.exec(rest)
+    // "Best hashtag tools" stays as it is.
+    if (tag.out.length < 2 || (more ? !next : /[^\s.,]/.test(rest))) return text
+    const words = cut(name), spoken = words.filter((w) => /[\p{L}\p{N}]/u.test(w)).length
+    if (!spoken || spoken > 6) return text
+    // The digits at the end of the name. One alone can be a word of it, as in "player one".
+    const from = words.findIndex((w, i) => { const n = /^[\p{L}\p{N}]/u.test(w) && count(words.slice(i)); return n && n.words > 1 && n.used === words.length - i })
+    if (from >= 0) name = words.slice(0, from).join('') + count(words.slice(from)).out
+    // A point there was only a pause, unless it belongs to a short form such as "Dr."
+    done += `${name.replace(/(?<=\p{L}{4}|\d)[.,;:]+(?=\s|$)|(?<=\p{L})[.,;:]+(?=\s+\d)/gu, '')} #${tag.out}${more ? next[1] : ''}`
+    name = more ? next[2] : ''
+  }
+  return done || text
+}
+module.exports = { start, spelled, redirect, doubt, barred, forbids, links, touches, local, aloud, ENDS }

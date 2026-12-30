@@ -99,7 +99,7 @@ function steps(messages, whole) {
   return { start, list }
 }
 // To open and read a page changes nothing there.
-const onPage = (s) => s.name !== 'web_browser' || /"action"\s*:\s*"(?:click|press|choose|select|type|fill|key)"/.test(s.args)
+const onPage = (s) => s.name !== 'web_browser' || /"action"\s*:\s*"(?:click|press|choose|select|type|fill|key|search)"/.test(s.args)
 const outside = (s) => !s.look && ((REACH.test(s.name) && onPage(s)) || (/^(?:run_python|pwsh|bash)$/.test(s.name) && NET.test(s.args)))
 
 // "Done, the email to Bo was sent." The words before the verb have to be about the thing itself.
