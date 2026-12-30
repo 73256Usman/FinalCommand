@@ -732,7 +732,7 @@ app.whenReady().then(async () => {
     try {
       await page.loadURL(base + '/light')
       const before = await js('room()')
-      await page.webContents.insertCSS(css); await js("root.append('')"); await rest(500)
+      await page.webContents.insertCSS(css); await js("root.append('')"); await rest(1700) // The light takes a second to go out.
       assert.equal(await js("document.querySelectorAll('.uV2eYG_card > :is(.fc-halo, .fc-edge)').length"), 2)
       assert.equal(await js('light()'), 'false,false', 'a quiet chat has no moving light')
       await js("sc.firstChild.insertAdjacentHTML('beforeend', '<i data-chat-running></i>')"); await rest(700)
@@ -771,6 +771,10 @@ app.whenReady().then(async () => {
       const [middle, start, end] = await js("(async () => { const a = y(); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); go('active'); await null; await new Promise(requestAnimationFrame); const b = y(); await new Promise((r) => setTimeout(r, 1200)); return [a, b, y()] })()")
       assert(Math.abs(middle - end) > 100, 'the place is another one'); assert(Math.abs(start - middle) < Math.abs(end - middle) / 2, `it begins where it was: ${[middle, start, end]}`)
       assert.equal(await js("holder.classList.contains('fc-glide')"), false, 'and is done afterwards')
+      // An old chat brings a page and a box of its own.
+      await js("go('hero')"); await rest(300)
+      const [from, begins, ends] = await js("(async () => { const a = y(); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); go('active'); const next = root.cloneNode(true); next.querySelectorAll('.fc-halo, .fc-edge').forEach((e) => e.remove()); next.querySelector('.uV2eYG_root').classList.remove('fc-glide'); root.replaceWith(next); const box = next.querySelector('.uV2eYG_card'), at = () => Math.round(box.getBoundingClientRect().y); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); const b = at(); await new Promise((r) => setTimeout(r, 1200)); return [a, b, at()] })()")
+      assert(Math.abs(from - ends) > 100 && Math.abs(begins - from) < Math.abs(ends - from) / 2, `the box of another chat begins there too: ${[from, begins, ends]}`)
     } finally { page.destroy() }
   })
   await check('Back, forward and reload', async () => {
