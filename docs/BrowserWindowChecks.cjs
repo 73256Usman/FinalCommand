@@ -297,8 +297,8 @@ const PAGES = {
     const k=location.search.slice(1),M=['February','March','April','May','June'],day=(d,m,own)=>'<button onclick="o.textContent=\\'Chose '+d+' '+M[m]+'\\'">'+(own?'<abbr aria-label="'+M[m]+' '+d+', 2027">'+d+'</abbr>':d)+'</button>',row=(a,z,m,own)=>{let s='';for(let d=a;d<=z;d++)s+=day(d,m,own);return s}
     r.innerHTML=k==='both'?'<div><div class=t><b>May 2027</b><b>June 2027</b></div><div class=t><div class=g>'+row(1,31,3)+'</div><div class=g>'+row(1,30,4)+'</div></div></div>':k==='abbr'?'<div><button>‹</button><button>March 2027</button><button>›</button><div class=g>'+row(28,28,0,1)+row(1,31,1,1)+row(1,3,2,1)+'</div></div>':[[1,28,28,31,3],[2,28,31,30,1]].map(([m,a,z,n,x])=>'<div><div><a href="#">'+M[m-1]+'</a> <strong>'+M[m]+' 2027</strong> <a href="#">'+M[m+1]+'</a></div><div class=g>'+row(a,z,m-1)+row(1,n,m)+row(1,x,m+1)+'</div></div>').join('')</script>`,
   // Cards that go by another name than what stands on them.
-  '/tents': `<title>Tents</title><style>.c{cursor:pointer}</style><h1>Tents</h1>${[['Fjord 3', '199.00 €', 'In stock'], ['Fjord 4', '249.00 €', 'Sold out']].map(([n, p, s]) => `<div class=c onclick="document.title='${n}'" aria-label="View the details of the tent ${n} on its own page"><h3>${n}</h3><p>${p}</p><p>${s}</p></div>`).join('')}<a href="/tab" aria-label="Open the cart"><i style="font-family:Material Icons">shopping_cart</i> 3 articles</a> <a href="/tab" aria-label="Monday, March 1st">Mon 1</a> <button aria-label="Large">L</button>`,
-  '/imprint': `<title>Imprint</title><p>Write to accounts.receivable@<wbr>northwind-trading.<wbr>com</p><p style="width:210px">src/<wbr>components/<wbr>UserProfile<wbr>Card.tsx</p><p>Parcel 1Z999<!-- -->AA1<b></b>0123</p>`,
+  '/tents': `<title>Tents</title><style>.c{cursor:pointer}</style><h1>Tents</h1>${[['Fjord 3', '199.00 €', 'In stock'], ['Fjord 4', '249.00 €', 'Sold out']].map(([n, p, s]) => `<div class=c onclick="document.title='${n}'" aria-label="View the details of the tent ${n} on its own page"><h3>${n}</h3><p>${p}</p><p>${s}</p></div>`).join('')}<a href="/tab" aria-label="Open the cart"><i style="font-family:Material Icons">shopping_cart</i> 3 articles</a> <a href="/tab" aria-label="Monday, March 1st">Mon 1</a> <button aria-label="Large">L</button> <button aria-label="Currency USD"><span>Currency</span><span style="margin-left:9px">USD</span></button> <button aria-label="Sign in to copy it"><span>Copy</span><span style="margin-left:9px">18k</span><span style="position:absolute;width:1px;height:1px;overflow:hidden">(18k)</span></button>`,
+  '/imprint': `<title>Imprint</title><p>Write to accounts.receivable@<wbr>northwind-trading.<wbr>com</p><p style="width:210px">src/<wbr>components/<wbr>UserProfile<wbr>Card.tsx</p><p>Parcel 1Z999<!-- -->AA1<b></b>0123</p><p><span><svg width=9 height=9></svg>194</span><span><svg width=9 height=9></svg>118</span></p>`,
   // A chat that keeps a question to its server open until there is news. Whatever somebody does there is news as well.
   '/chatter': `<title>Chat</title><p id=l>Hi, are you there?</p><button onclick="l.textContent+=' ♥';c.abort()">Like</button><button onclick="c.abort()">Mute</button><script>let c;(async()=>{for(;;){c=new AbortController();await fetch('/awhile?ms=25000&since='+Date.now(),{signal:c.signal}).catch(()=>{})}})()</script>`,
   // One line that moves among equal ones, and a slogan that goes round while only the button searches.
@@ -474,10 +474,10 @@ app.whenReady().then(async () => {
   await check('What stands on a card is read, also where it goes by another name', async () => {
     const t = await go('/tents')
     assert.match(t, /\[1\] button "View the details of the tent Fjord 3 on its own page": 199\.00 €, In stock\n\[2\] button "View the details of the tent Fjord 4 on its own page": 249\.00 €, Sold out\n/)
-    assert.match(t, /Open the cart\[3\] \(3 articles\) Monday, March 1st\[4\]\n\[5\] button "Large"$/m)
+    assert.match(t, /Open the cart\[3\] \(3 articles\) Monday, March 1st\[4\]\n\[5\] button "Large"\n\[6\] button "Currency USD"\n\[7\] button "Sign in to copy it": Copy 18k$/m)
   })
   await check('A place where a long word may be broken leaves no gap in it', async () => {
-    assert.match(await go('/imprint'), /accounts\.receivable@northwind-trading\.com\nsrc\/components\/UserProfileCard\.tsx\nParcel 1Z999AA10123$/m)
+    assert.match(await go('/imprint'), /accounts\.receivable@northwind-trading\.com\nsrc\/components\/UserProfileCard\.tsx\nParcel 1Z999AA10123\n194 118$/m)
   })
   await check('A question that a page keeps open all the time holds nobody up', async () => {
     const t = await go('/chatter')

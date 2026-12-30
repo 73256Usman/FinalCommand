@@ -23,6 +23,8 @@
     if (!p || p.nodeType > 3 || p.nodeType === 2 || p.tagName === 'WBR' || e.tagName === 'WBR') return false
     if (aloud(p) || aloud(e)) return !/^[).,;:!?%\]]/.test(e.textContent)
     const a = rect(p), b = rect(e)
+    // A sign between two numbers parts them.
+    if (p.nodeType === 1 && a.width > 2 && (SKIP.test(p.tagName) || !/\S/.test(p.textContent))) return true
     return a.width > 0 && b.width > 0 && (b.left - a.right > 2 || a.left - b.right > 2 || b.top > a.bottom - 2 || a.top > b.bottom - 2)
   }
   // The boxes around a part, without and with their places.
@@ -424,13 +426,20 @@
   const unsaid = (e, k) => {
     const said = /^(?:link|button|option|menuitem|tab|checkbox|radio|switch)$/.test(k) && !filled(e) && (e.hasAttribute('aria-label') || e.hasAttribute('aria-labelledby')) && given(e).toLowerCase().match(/\p{L}+|\p{N}+/gu)
     if (!said) return ''
-    const fresh = (l) => (l.toLowerCase().match(/\p{L}+|\p{N}+/gu) || []).some((w) => !said.some((x) => x.startsWith(w)))
+    const words = (l) => l.toLowerCase().match(/\p{L}+|\p{N}+/gu) || [], fresh = (l) => words(l).some((w) => !said.some((x) => x.startsWith(w)))
     let all = e.innerText.split('\n').map(clean).filter(fresh)
     if (!all.length) return ''
+    // Words of two boxes side by side are two words, also where the page has nothing between them.
+    const gap = (n) => { for (let x = n; x !== e; x = x.parentNode) if (x.previousSibling) return apart(x) }
+    for (let w = document.createTreeWalker(e, 4), n = w.nextNode(), was = ''; n; n = w.nextNode()) if (/\S/.test(n.data)) {
+      const a = was.slice(-20), b = clean(n.data).slice(0, 20)
+      if (a && gap(n)) all = all.map((l) => l.replace(a + b, () => a + ' ' + b))
+      was = clean(n.data)
+    }
     // The heart or the button in it speaks for itself, and in a font of signs the name of a sign is no word.
     const own = new Set(inside(e, k).flatMap((x) => (x.innerText || '').split('\n').map(clean))), signs = [...e.querySelectorAll('*')].filter((x) => /icon|symbol|glyph|awesome/i.test(getComputedStyle(x).fontFamily)).map((x) => clean(x.innerText)).filter(Boolean)
     all = all.filter((l) => !own.has(l)).map((l) => clean(signs.reduce((t, w) => t.replace(w, ' '), l))).filter(fresh)
-    return cut([...new Set(all)].join(', '), 160)
+    return cut(all.filter((l, i) => !all.slice(0, i).some((m) => words(l).every((w) => words(m).includes(w)))).join(', '), 160)
   }
   const SHAPE = { date: '2027-03-14', time: '15:30', month: '2027-03', week: '2027-W11', 'datetime-local': '2027-03-14T15:30' }
   const about = (e, k) => {
@@ -715,7 +724,8 @@
         if (k === 'link' && line.length < 400) line += ` ${name(n) || leads(n) || (n.querySelector('img,svg') ? '(picture)' : '(link)')}[${id(n)}]${/ \([^()]*\)$/.exec(state(n))?.[0] || ''}${also && ` (${also})`} `
         else {
           end()
-          out.push(brief(about(n, k)) + (also && `: ${also}`))
+          const said = brief(about(n, k))
+          out.push(said + (also && !also.split(', ').every((x) => said.includes(x)) ? `: ${also}` : ''))
           // A text that can only be read, such as the code of a file on GitHub, is part of the page.
           if (n.tagName === 'TEXTAREA' && (n.readOnly || n.getAttribute('aria-readonly') === 'true') && n.value.length > 90 && !secret(n)) for (const l of n.value.split('\n')) out.push(l.trimEnd())
         }
