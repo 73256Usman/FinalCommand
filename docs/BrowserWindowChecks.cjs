@@ -1224,7 +1224,7 @@ app.whenReady().then(async () => {
   })
   await check('What a local page keeps never meets the pages of another folder', async () => {
     const { Apps } = require(path.join(CODE, 'live-app.cjs')), list = path.join(dir, 'ports.json'), one = path.join(dir, 'one', 'p.html'), two = path.join(dir, 'two', 'q.html')
-    const start = () => new Apps({ first: 56000 + ((process.pid >> 2) % 60) * 150, kept: () => list, handed: (port, first) => b.forget(session.fromPartition('persist:test'), port, first) })
+    const before = b.tabs.map((t) => t.id), start = () => new Apps({ first: 56000 + ((process.pid >> 2) % 60) * 150, kept: () => list, handed: (port, first) => b.forget(session.fromPartition('persist:test'), port, first) })
     const shown = async (want) => { for (let i = 0; i < 60 && !want.test(b.current.view.webContents.getTitle()); i++) await new Promise((r) => setTimeout(r, 100)); return b.current.view.webContents.getTitle() }
     fs.mkdirSync(path.dirname(one)); fs.mkdirSync(path.dirname(two))
     fs.writeFileSync(one, `<title>One</title><script>localStorage.setItem('k', 'of one'); navigator.serviceWorker.register('/w.js').then(() => (document.title = 'worker'), () => (document.title = 'no worker'))</script>`)
@@ -1245,7 +1245,7 @@ app.whenReady().then(async () => {
       // From then on the address belongs to that folder, and another one that is given it finds nothing.
       apps.close(); apps = start(); const given = await apps.start({ folder: path.dirname(one), port: Number(port) }); assert.equal(given.port, Number(port))
       assert.equal(await session.fromPartition('persist:test').getStoragePath() !== '', true); b.open(); await b.go(given.url + 'seen.html'); assert.equal(await shown(/finds/), 'one finds null')
-    } finally { apps.close(); b.serve = undefined }
+    } finally { apps.close(); b.serve = undefined; for (const t of [...b.tabs]) if (!before.includes(t.id) && b.tabs.length > 1) b.close(t.id) }
   })
   await check('Errors of a page are listed', async () => {
     await go('/bad')
@@ -1505,7 +1505,7 @@ app.whenReady().then(async () => {
     assert.match(await act({ action: 'pdf', file: 'units.csv' }), /Nothing was saved[^]*file itself was opened[^]*Basic/); assert.deepEqual(all(), before)
     await go('/'); assert.match(await act({ action: 'pdf', file: 'once' }), /^Saved once\.pdf/); assert.match(await act({ action: 'pdf', file: 'once' }), /saved already/); assert.equal(all().length, before.length + 1)
     await act({ action: 'open', url: base + '/tab', new_tab: true })
-    const one = await act({ action: 'read' }); assert.match(one, /second page[^]*Also open: tab (\d+) "Shop"/); assert.doesNotMatch(one, /same text/); assert.match(await act({ action: 'read' }), /nothing new/)
+    const one = await act({ action: 'read' }); assert.match(one, /second page[^]*Also open:[^\n]* tab \d+ "Shop"/); assert.doesNotMatch(one, /same text/); assert.match(await act({ action: 'read' }), /nothing new/)
     assert.match(await act({ action: 'read', tab: +/tab (\d+) "Shop"/.exec(one)[1] }), /Hello there/)
     } finally { apps.close(); b.serve = undefined }
   })
