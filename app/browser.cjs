@@ -169,8 +169,8 @@ const swapped = (a, b) => {
   }
   return { pairs, rest }
 }
-// What to do about something that lies over a part of the page.
-const behind = (r) => `${r.say} is behind something else: "${r.covered}". ${r.way?.length ? 'Close or answer that first. It has:\n' + r.way.join('\n') : 'Nothing in it can be pressed. If it is not needed any more, use action "press" with key "Escape". If something is still going on there, use action "wait".'}`
+// What to do about something that lies over a part of the page. so: what did not happen because of it.
+const behind = (r, so = '') => `${r.say} is behind something else: "${r.covered}". ${so}${r.way?.length ? 'Close or answer that first. It has:\n' + r.way.join('\n') : 'Nothing in it can be pressed. If it is not needed any more, use action "press" with key "Escape". If something is still going on there, use action "wait".'}`
 const figures = (l) => l.replace(/\d+/g, '0'), SAME = /\n\nNothing (?:else )?on the page changed\.$/
 class Browser {
   // own(): addresses of FinalCommand itself, which no page and no model may open.
@@ -759,7 +759,8 @@ class Browser {
     if (!(await strays())) return ''
     const r = await this.reach(t, n)
     if (!r.error && !r.covered) { await this.run(t, `fcPage.back(${n})`).catch(() => {}); if (!(await strays())) return r.said }
-    throw Error(`${r.said || ''}Enter was not pressed, so nothing was sent. ${r.covered ? behind(r) : 'Something else on the page takes the keys now. Look at the page again.'}`)
+    const so = 'Enter was not pressed, so nothing was sent. '
+    throw Error((r.said || '') + (r.covered ? behind(r, so) : `Something else on the page takes the keys now. ${so}Look at the page again.`))
   }
   // The lines of the page as they are now, without a word about it to the model.
   async lines(t) { return (await this.run(t, 'fcPage.read()').catch(() => ({ lines: [] }))).lines }

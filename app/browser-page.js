@@ -1031,8 +1031,8 @@
         // What somebody has filled in is not thrown away with its window.
         const full = all.some((x) => kind(x) === 'field' && (x.isContentEditable ? clean(x.innerText) : x.value))
         const outs = full ? [] : all.filter((x) => LEAVE.test(name(x))).sort((a, b) => (kind(b) === 'button') - (kind(a) === 'button')), words = (x) => [x, ...x.querySelectorAll('*')].some((y) => !aloud(y) && [...y.childNodes].some((c) => c.nodeType === 3 && /\p{L}{2}/u.test(c.data)))
-        // "No thanks" says what it does. A cross that is only called "Close" can still stand beside a filter, away from the corner.
-        const sure = outs.filter((x) => /\p{L}{2}/u.test(given(x)) && (words(x) || corner(x, l) || !drops(x, l)))
+        // "No thanks" and "Close the cart" say what they do. A cross that is only called "Close" can still stand beside a filter, away from the corner.
+        const sure = outs.filter((x) => /\p{L}{2}/u.test(given(x)) && (words(x) || /\p{L}\s+\p{L}/u.test(given(x)) || corner(x, l) || !drops(x, l)))
         // A bare cross can just as well belong to something in the window, such as an article in the cart. In the corner of the window, and as the only one, it is meant for the window, unless something speaks against it.
         const takes = new Map(outs.filter((x) => !sure.includes(x)).map((x) => [x, drops(x, l)]).filter(([, t]) => t))
         const out = sure.length > 1 ? sure.find((x) => corner(x, l)) || sure[0] : sure[0] || outs.filter((x) => outs.length < 2 && corner(x, l) && !takes.has(x))[0]
