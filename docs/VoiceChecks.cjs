@@ -248,7 +248,9 @@ t.close()`, tarball])
   v.patience = 200; await ask1(); v.event('complete', 's1'); await wait(300); assert.ok(!v.log.some((x) => x[0] === 'say' && /moment|on it\b|looking into|little while/i.test(x[1])), 'nothing is said over the answer'); v.stop()
   v.patience = 30; await ask1(); await v.talk(); await wait(60); assert.ok(!last(v, 'say'), 'nothing is said while somebody talks')
   // The answer is being written already: its first sentence does not have to wait behind a filler.
-  await ask1(); v.event('start', 's1'); { const give = v.follow('s1'); give({ text: 'It is in the' }); await wait(120); assert.ok(!last(v, 'say'), JSON.stringify(last(v, 'say'))); give({ text: ' old folder. It' }); await until(() => last(v, 'say')); assert.match(last(v, 'say')[1], /^It is in the old folder/) } v.close()
+  await ask1(); v.event('start', 's1'); { const give = v.follow('s1'); give({ text: 'It is in the' }); await wait(120); assert.ok(!last(v, 'say'), JSON.stringify(last(v, 'say'))); give({ text: ' old folder. It' }); await until(() => last(v, 'say')); assert.match(last(v, 'say')[1], /^It is in the old folder/) } v.stop()
+  // A look into the web takes seconds, so the word comes at once. A look into a folder is over before anybody has said it.
+  v.patience = 5000; for (const [tool, soon] of [['glob', false], ['web_search', true]]) { await ask1(); v.event('start', 's1'); const give = v.follow('s1'); give({ tool }); give({ end: true }); if (soon) { await until(() => last(v, 'say')); assert.match(last(v, 'say')[1], /moment|on it|looking|little while/i) } else { await wait(120); assert.ok(!last(v, 'say'), tool) } v.stop() } v.close()
   pass('work that takes a while is not silent')
   // ---- a talk that flows
   { const { overhear } = require('../app/overhear.cjs'), res = new (require('node:events'))(), sent = [], heard = []

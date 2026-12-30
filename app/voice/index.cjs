@@ -10,6 +10,8 @@ const MAIN = 'natural', LIGHT = 'Hugh', REST = 600000
 const SILENT = 3500, SOON = 1200, EARLY = 4000, LEFT = 700, HOLD = 900, SPARE = 1200, PAUSE = 2500, THOUGHT = 48
 // Steps that only look at something. They can be stopped and done again. After any other step something may have changed already.
 const LOOKS = /^(?:read|read_image|read_document|inspect_table|glob|grep|repo_map|this_pc|research_web|web_search|web_fetch|check_python|todo_write|more_tools|ask_user_question|list_\w+)$/
+// A look into the web takes seconds. Who waits for one hears at once that the work goes on.
+const FAR = /^(?:research_web|web_search|web_fetch|browser\w*)$/
 // How near two voices are, from -1 to 1. The same person comes to 0.25 in 98 of 100 short sentences, somebody else in 5 to 8 (docs/voice/README.md).
 const alike = (a, b) => { let d = 0, p = 0, q = 0; for (let i = 0; i < a.length; i++) { d += a[i] * b[i]; p += a[i] * a[i]; q += b[i] * b[i] } return d / Math.sqrt(p * q || 1) }
 const SAME = 0.25
@@ -650,7 +652,7 @@ class Voice {
     if (l.dead) return
     if (x.text) { this.diary.mark('word'); l.first ??= Date.now(); l.out.push(...l.flow.push(x.text)) }
     // What stands before a tool is one sentence such as "Let me look". More of it is not worth telling.
-    else if (x.tool) { l.used = true; if (!LOOKS.test(x.tool)) l.tool = true; if (!l.called) { l.called = true; l.out.push(...l.flow.end()); l.out.splice(1) } }
+    else if (x.tool) { l.used = true; l.far ||= FAR.test(x.tool); if (!LOOKS.test(x.tool)) l.tool = true; if (!l.called) { l.called = true; l.out.push(...l.flow.end()); l.out.splice(1) } }
     else if (x.end) { if (!l.called) l.out.push(...l.flow.end()); l.called = false }
     if (l.out.length) this.diary.mark('sentence')
     this.now?.wake?.()
@@ -713,7 +715,7 @@ class Voice {
       if (s.over) break
       // Somebody who stands across the room cannot see that the work goes on. Once, after a while, it is said. When the answer is being written
       // already, its first sentence comes in a moment, and that one would have to wait behind it.
-      const left = Math.max(s.at + silent, (this.live.get(s.sid)?.first || 0) + PAUSE) - Date.now()
+      const l = this.live.get(s.sid), left = l?.far ? 0 : Math.max(s.at + silent, (l?.first || 0) + PAUSE) - Date.now()
       if (left <= 0 && !s.said && !s.patient) { s.patient = true; const text = this.line('wait'); if (text) { s.list.push(text); s.lines = true }; continue }
       await new Promise((r) => { s.wake = r; this.later(r, s.said || s.patient ? 60000 : Math.max(20, left)) })
       if (!mine()) return
