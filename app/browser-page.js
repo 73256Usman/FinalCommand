@@ -104,6 +104,12 @@
   const inner = (e) => [...e.querySelectorAll('input,textarea,[contenteditable]')].find((x) => typing(x) && seen(x))
   // A list that the page draws itself. Around a field such a box is only its frame: what is in it, and the words that it suggests, count for themselves.
   const drawn = (e) => !typing(e) && (e.getAttribute('role') === 'combobox' || (e.getAttribute('aria-haspopup') === 'listbox' && !/^(?:LI|UL)$/.test(e.tagName)))
+  // An area that only takes clicks, with no word, sign or picture in it, tells nobody anything.
+  const blank = (e) => {
+    if (name(e) || e.querySelector('svg,img,canvas,video,picture')) return false
+    const b = e.getBoundingClientRect(), draws = (x) => { const s = getComputedStyle(e, x); return (s.backgroundImage !== 'none' || (s.maskImage || 'none') !== 'none' || !/^rgba\(.*, 0\)$|^transparent$/.test(s.backgroundColor)) && (!x || !/^(?:none|normal)$/.test(s.content)) || (!!x && /[^"'\s]/.test(s.content.replace(/^(?:none|normal)$/, ''))) }
+    return b.width < 1 || b.height < 1 || ![undefined, '::before', '::after'].some(draws)
+  }
   // What only holds other parts together. A window that catches the clicks inside of it is no button for that.
   const HOLDS = /^(?:dialog|alertdialog|document|application|radiogroup|group|menu|menubar|listbox|tablist|tabpanel|toolbar|grid|treegrid|table|rowgroup|list|region|main|navigation|banner|contentinfo|complementary|form|search|tree|feed)$/
   const kind = (e) => { const { kinds } = once(); let k = kinds.get(e); if (k === undefined) kinds.set(e, (k = sort(e))); return k }
@@ -121,7 +127,7 @@
     if (e.isContentEditable && !e.parentElement?.isContentEditable) return 'field'
     // A box around half of the page is no button, whatever hangs on it.
     if (e.hasAttribute('onclick') || (e.tabIndex >= 0 && e.hasAttribute('tabindex') && getComputedStyle(e).cursor === 'pointer')) { const n = e.querySelector(PARTS) ? within(e).length : 0; return n > 6 || (n && tall(e) > innerHeight * 0.8) ? '' : 'button' }
-    return hand(e) || waits(e) || card(e) ? 'button' : ''
+    return (hand(e) || waits(e) || card(e)) && !blank(e) ? 'button' : ''
   }
   // The text of a label without the choices of a list that stands inside it.
   const label = (l) => {

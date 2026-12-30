@@ -182,6 +182,8 @@ const PAGES = {
   // As on Booking: a moment after the page has loaded, a window comes up that takes the keys and gives them to nobody. Or a script empties the field once it takes over.
   '/offers': `<title>Offers</title><form action="/results"><input name=q aria-label="Search for a place"><button>Search</button></form><div id=w hidden role=dialog aria-modal=true style="position:fixed;inset:0;background:#fff"><p>Sign in, save money</p><a href="/account" id=a>Sign in or register</a><button id=x onclick="w.remove()">Dismiss sign-in info.</button></div><script>const q=document.querySelector('input'),up=()=>{if(w.isConnected){w.hidden=false;a.focus()}};if(location.search)x.remove();q[/late/.test(location.hash)?'oninput':'onfocus']=up</script>`,
   '/takeover': `<title>Takeover</title><form action="/results"><input name=q aria-label=Search><button>Go</button></form><input aria-label=Town><script>for(const e of document.querySelectorAll('input'))e.addEventListener('input',()=>setTimeout(()=>e.value='',e.name?150:700),{once:true})</script>`,
+  '/papers': `<title>Papers</title><h1>Papers</h1><a href=/file target=_blank>The list as a file</a> <a href=/done target=_blank>Confirm my address</a> <span class=x onclick="document.title='Empty pressed'" style="cursor:pointer;display:inline-block;width:90px;height:20px"></span><button onclick="const i=document.createElement('input');i.type='file';i.onchange=()=>this.textContent='Got '+i.files[0].name+' '+i.files[0].size;i.click()">Send my picture</button>`,
+  '/done': `<title>Done</title><p>Your address is confirmed.</p><button onclick="setTimeout(()=>window.close(),300)">Close this page</button>`,
   '/dates': `<title>Dates</title><h3>December 2026</h3><table>${[0, 1, 2, 3, 4].map((w) => `<tr>${Array.from({ length: 7 }, (_, d) => w * 7 + d + 1).map((d) => `<td>${d > 31 ? '' : `<span role=checkbox aria-checked=false tabindex=0 aria-label="${['Tues', 'Wednes', 'Thurs', 'Fri', 'Satur', 'Sun', 'Mon'][(d - 1) % 7]}day, December ${d}, 2026"${d < 29 ? ' aria-disabled=true' : ''}>${d}</span>`}</td>`).join('')}</tr>`).join('')}</table>`,
   '/sealed': `<title>Sealed</title><button onclick="document.title='Sealed off'">Order</button><div style="position:fixed;inset:0;background:#0008">Terms <button>I agree</button></div>`,
 }
@@ -268,6 +270,16 @@ app.whenReady().then(async () => {
     // A page may ask for any file. Only one that the request names goes without a question, and in Ask none does.
     answer = false
     for (const [text, more] of [['../private.txt', wish], ['receipt.txt', { want: 'Fill in the form' }], ['receipt.txt', { ...wish, full: false }]]) { asks = []; await assert.rejects(act({ action: 'type', ref: field, text }, more), /Cancelled/); assert.equal(asks.length, 1) }
+  })
+  await check('A button that asks for a file gets it from the model, and no window of the system opens', async () => {
+    fs.writeFileSync(path.join(project, 'cat.png'), 'a picture')
+    const n = ref(await go('/papers'), 'Send my picture'), step = { action: 'type', ref: n, text: 'cat.png' }, wish = { want: 'send them cat.png' }
+    await assert.rejects(act(step, wish), /Nothing can be typed there/)
+    assert.match(await act({ action: 'click', ref: n }, wish), new RegExp(`It asks for a file now\\. Use action "type" with ref ${n} and text`))
+    answer = false; await assert.rejects(act(step, { ...wish, full: false }), /Cancelled/); assert.equal(asks.length, 1); asks = []
+    assert.match(await act(step, wish), /Attached cat\.png\.[^]*Got cat\.png 9/); assert.deepEqual(asks, [])
+    // The person's own click opens the window as always.
+    assert.equal(b.current.catches, false)
   })
   await check('A file of the project opens like any page, a missing one is reported', async () => {
     const { Apps } = require(path.join(process.env.FC_APP || path.join(__dirname, '..', 'app'), 'live-app.cjs')), apps = new Apps({ first: 36000 + ((process.pid >> 2) % 60) * 150 })
@@ -645,6 +657,20 @@ app.whenReady().then(async () => {
     assert.match(await act({ action: 'switch', tab: first }), /# Shop/)
     await act({ action: 'close', tab: b.tabs.find((x) => x.id !== first).id })
     assert.equal(b.tabs.length, 1)
+  })
+  await check('A page that closes itself, or opens only for a file, takes its tab with it', async () => {
+    const t = await go('/papers'), first = b.active
+    assert.doesNotMatch(t, /button ""/, 'an area without a word, a sign or a colour is no part of the text')
+    assert.match(await act({ action: 'click', ref: ref(t, 'The list as a file') }), /Downloaded/); assert.deepEqual(b.tabs.map((x) => x.id), [first])
+    const u = await act({ action: 'click', ref: ref(t, 'Confirm my address') }); assert.match(u, /in a new tab[^]*Your address is confirmed/)
+    assert.match(await act({ action: 'click', ref: ref(u, 'Close this page') }), new RegExp(`^The page "Done" closed itself during this step[^]*Tab ${first} is in front now:\nPapers`))
+    assert.deepEqual(b.state().tabs.map((x) => x.id), [first]); assert.match(await act({ action: 'read' }), /# Papers/)
+  })
+  await check('A page that stopped working is loaded again instead of waited for', async () => {
+    await go('/papers'); b.current.view.webContents.forcefullyCrashRenderer()
+    for (let i = 0; !b.current.error && i < 50; i++) await new Promise((r) => setTimeout(r, 50))
+    for (const action of ['wait', 'click', 'read']) await assert.rejects(act({ action, ref: 1 }), /stopped working\. Use action "reload"/)
+    assert.match(await act({ action: 'reload' }), /# Papers/)
   })
   await check('A sign-in window can answer the page that opened it', async () => {
     const t = await go('/popup')
@@ -1238,5 +1264,5 @@ app.whenReady().then(async () => {
   console.log(`${count - failed.length} of ${count} passed`)
   app.exit(failed.length ? 1 : 0)
 })
-setTimeout(() => { console.log('FAIL the whole run took too long'); app.exit(2) }, 110000)
+setTimeout(() => { console.log('FAIL the whole run took too long'); app.exit(2) }, 200000)
 process.on('exit', () => { try { fs.rmSync(dir, { recursive: true, force: true }) } catch {} })

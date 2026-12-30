@@ -45,6 +45,7 @@ const SIGN = /^(?:[0-9a-f-]{24,}|[^]*[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[^]*|(?=[^]*
 const GATE = /verify(?:ing)? (?:that )?you(?:'re| are) (?:a )?human|are you (?:a )?(?:human|robot)|i'?m not a robot|checking (?:your browser|if the site connection is secure)|just a moment\.\.\.|unusual traffic|press (?:&|and) hold|solve the challenge|client challenge|human verification|performing security verification|security checkpoint|(?:prove|confirm) (?:that )?you(?:'re| are) (?:not a (?:ro)?bot|(?:a )?human)|you have been blocked|pardon our interruption|enable javascript and cookies to continue|complete the (?:security check|captcha)/i
 // This PC, a device of the home network by its number, or one word with a port such as nas:5000.
 const NEAR = /^(?:(?:localhost|\d{1,3}(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?|(?!tel:|sms:)[a-z][\w-]*:(?:80|443|\d{4,5}))(?:[/?#]|$)/i
+const CRASHED = 'The page stopped working. Use action "reload" to load it again.'
 const nap = (ms) => new Promise((r) => setTimeout(r, ms))
 const short = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s)
 // A file of the person without the name of their Windows account. The file tools and PowerShell know "~" as well.
@@ -153,7 +154,12 @@ class Browser {
     session.webRequest.onResponseStarted((d) => { if (/event-stream/i.test(String(Object.entries(d.responseHeaders || {}).find(([k]) => /^content-type$/i.test(k))?.[1]))) from(d)?.asks.delete(d.id) })
     session.webRequest.onCompleted((d) => { this.heard(from(d), d.id); if (d.statusCode >= 400) failed(d, String(d.statusCode)); else if (own(d)) from(d).took = true })
     session.webRequest.onErrorOccurred((d) => { this.heard(from(d), d.id); failed(d, d.error) })
-    session.on('will-download', (_e, item, wc) => this.save(item, wc))
+    session.on('will-download', (_e, item, wc) => {
+      this.save(item, wc)
+      // A link that opens a tab only for a file leaves that tab empty. Browsers close it at once.
+      const t = this.tabs.find((x) => x.by && x.view.webContents === wc)
+      if (t && !t.went) this.close(t.id)
+    })
   }
   // An answer came, or nobody waits for it any more. What took this long was kept open on purpose, to hear of news, and is not waited for the next time.
   heard(t, id) {
@@ -165,13 +171,14 @@ class Browser {
     if (t.trouble.at(-1) !== text) t.trouble.push(text)
     if (t.trouble.length > 40) t.trouble.shift()
   }
-  open(url = HOME, { show = true } = {}) {
+  // by: the tab with the link that opened this one.
+  open(url = HOME, { show = true, by } = {}) {
     const view = new this.View({
       // The model opens pages while the person writes in the chat. No page takes the keys away from there.
       webPreferences: { partition: this.place(), sandbox: true, backgroundThrottling: false, contextIsolation: true, nodeIntegration: false, spellcheck: true, devTools: false, plugins: true, focusOnNavigation: false },
     })
     view.setBackgroundColor('#161617')
-    const wc = view.webContents, t = { id: ++this.count, view, title: 'New tab', url: '', loading: false, error: '', trouble: [], lines: [], asks: new Map(), open: new Set(), ready: 0, step: 0, own: this.working ? 0 : Date.now() }
+    const wc = view.webContents, t = { id: ++this.count, view, title: 'New tab', url: '', loading: false, error: '', trouble: [], lines: [], asks: new Map(), open: new Set(), ready: 0, step: 0, own: this.working ? 0 : Date.now(), by }
     this.prepare(wc.session)
     // The first tab was made before its session lost the name of the app.
     wc.setUserAgent(wc.session.getUserAgent())
@@ -186,10 +193,10 @@ class Browser {
     // What the next page sends says nothing any more about the form that led to it.
     wc.on('did-navigate', (_e, u, status) => { for (const off of t.open) off(); t.open.clear(); if (t.hushed) wc.setAudioMuted((t.hushed = false)); t.refused ||= null; t.status = status >= 400 ? status : 0; t.twice = false; if (siteOf(u) !== siteOf(t.url)) t.icon = ''; t.url = u === HOME ? '' : u; t.error = ''; t.trouble = []; t.looked = t.told = t.asked = ''; t.looks = 0; if (u !== HOME) view.setBackgroundColor('#ffffff'); tell() })
     // Where the person went themselves, their next keys are for the page.
-    wc.on('did-navigate', () => { const own = !this.working && this.active === t.id && Date.now() - t.own < 20000; t.own = 0; if (own) this.keys?.(wc) })
+    wc.on('did-navigate', () => { t.went = true; t.crashed = false; t.wants = null; const own = !this.working && this.active === t.id && Date.now() - t.own < 20000; t.own = 0; if (own) this.keys?.(wc) })
     wc.on('focus', () => this.working || this.rest(t))
     wc.on('did-navigate-in-page', (_e, u, main) => { if (main) { t.url = u; tell() } })
-    wc.on('did-fail-load', (_e, code, why, u, main) => { if (main && code !== -3) { t.error = why || 'error ' + code; t.url = u; tell() } })
+    wc.on('did-fail-load', (_e, code, why, u, main) => { if (main && code !== -3) { t.crashed = false; t.error = why || 'error ' + code; t.url = u; tell() } })
     wc.on('page-favicon-updated', async (_e, list) => {
       const at = list.find((x) => /^(?:https?:|data:image)/.test(x))
       if (!at) return
@@ -217,7 +224,11 @@ class Browser {
     }
     // Leaving a page with unsaved words asks in the same way.
     wc.on('will-prevent-unload', (e) => this.working && e.preventDefault())
-    wc.on('render-process-gone', () => { t.error = 'The page stopped working'; tell() })
+    wc.on('render-process-gone', () => { t.error = 'The page stopped working'; t.crashed = true; tell() })
+    wc.debugger.on('message', (_e, what, x) => { if (what === 'Page.fileChooserOpened') t.wants = { node: x.backendNodeId, many: x.mode === 'selectMultiple' } })
+    wc.debugger.on('detach', () => (t.catches = false))
+    // Some pages close themselves when they are done, such as the last one of a sign-in. Their tab goes with them, and nobody waits for an answer of it.
+    wc.once('destroyed', () => { t.shut = true; for (const off of t.open) off(); this.close(t.id) })
     wc.on('console-message', (e) => e.level === 'error' && this.trouble(t, 'Script: ' + short(String(e.message), 240) + (e.lineNumber && e.sourceId ? ` (line ${e.lineNumber} of ${short(e.sourceId.replace(/^https?:\/\/[^/]+/, '') || '/', 90)})` : '')))
     wc.on('will-navigate', (e, to) => { const u = to || e.url; if (!/^(?:https?:|about:blank|blob:)/i.test(u) || this.blocked(u)) e.preventDefault() })
     // A new window becomes a new tab. Sign-in windows need their link to the page that opened them.
@@ -234,7 +245,7 @@ class Browser {
       if (this.tabs.length >= 20) { if (this.working) (t.dialogs ??= []).push('20 tabs are open already, so no new one was opened. Close some first.'); return { action: 'deny' } }
       if (disposition === 'new-window' || u === HOME)
         return { action: 'allow', overrideBrowserWindowOptions: { width: 560, height: 720, autoHideMenuBar: true, backgroundColor: '#161617', webPreferences: { partition: this.place(), sandbox: true, contextIsolation: true, nodeIntegration: false, devTools: false } } }
-      this.open(u, { show: disposition !== 'background-tab' })
+      this.open(u, { show: disposition !== 'background-tab', by: t.id })
       return { action: 'deny' }
     })
     wc.on('did-create-window', (win) => (t.popup = win).once('closed', () => (t.popup = null)))
@@ -267,6 +278,14 @@ class Browser {
       else await d.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: false })
     } catch {}
   }
+  // A button that asks for a file opens a window of the system, which nobody answers while the model works. So for that long the page tells the app instead.
+  async catch(t, on) {
+    const d = t.view.webContents?.debugger
+    if (!d?.isAttached() || !!t.catches === on) return
+    t.catches = on
+    const all = (on ? [d.sendCommand('Page.enable')] : []).concat(d.sendCommand('Page.setInterceptFileChooserDialog', { enabled: on }))
+    await Promise.race([Promise.all(all).catch(() => {}), nap(700)])
+  }
   // The window was closed. What plays here goes silent until it is back, or until the tab shows another page: that one was
   // asked for from the phone.
   hush(on) {
@@ -281,7 +300,7 @@ class Browser {
     if (i < 0) return
     const [t] = this.tabs.splice(i, 1)
     clearTimeout(t.resting)
-    if (this.active === id) this.active = (this.tabs[i] || this.tabs[i - 1])?.id ?? null
+    if (this.active === id) this.active = (this.tab(t.by) || this.tabs[i] || this.tabs[i - 1])?.id ?? null
     this.gone?.(t.view)
     try { t.view.webContents.close() } catch {}
     this.changed()
@@ -326,7 +345,7 @@ class Browser {
       active: this.active,
       tabs: this.tabs.map((t) => ({
         id: t.id, title: t.title, url: t.url, loading: t.loading, error: t.error, icon: t.icon || '',
-        back: t.view.webContents.navigationHistory.canGoBack(), forward: t.view.webContents.navigationHistory.canGoForward(),
+        back: !!t.view.webContents?.navigationHistory.canGoBack(), forward: !!t.view.webContents?.navigationHistory.canGoForward(),
       })),
       files: this.files.slice(-6).map(({ name, state, part }) => ({ name, state, part })),
     }
@@ -363,6 +382,7 @@ class Browser {
 
   /* ---- What the model uses ---- */
   run(t, code) {
+    if (t.crashed && t.error) return Promise.reject(Error(CRASHED))
     // A script waits until its page has arrived. One that never does must not hold the whole job. The person may think as long as they like.
     let late
     const limit = (no) => (late = setTimeout(() => (t.dialog ? t.dialog.then(() => limit(no)) : no(Error('The page does not answer.'))), 16000))
@@ -410,8 +430,8 @@ class Browser {
     await d.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 })
   }
   // A file for a field of the page. The site gets what is in it, so a file is asked for unless the request itself names it.
-  async attach(t, n, text, { folder, full, want, ask, host, lost }) {
-    const calm = require('./harmless.cjs'), files = []
+  async attach(t, n, text, { folder, full, want, ask, host, lost, asked }) {
+    const calm = require('./harmless.cjs'), files = [], paths = []
     for (const s of text.split(/\s*[|\n]\s*/).map((x) => x.trim().replace(/^["']|["']$/g, '')).filter(Boolean)) {
       if (/^[\\/]{2}|^\w{2,}:/.test(s)) throw Error('Only a file of this PC can be attached. Nothing was attached.')
       const file = calm.real(path.resolve(folder || '.', s)), is = fs.statSync(file, { throwIfNoEntry: false })
@@ -419,9 +439,17 @@ class Browser {
       // shortcut: the file goes through the page script as text, so up to 25 MB. Larger ones need DOM.setFileInputFiles.
       if (is.size > 25 * 1024 * 1024) throw Error(`${path.basename(file)} is larger than 25 MB. The person has to pick it in the browser panel. Nothing was attached.`)
       if (!full || calm.SECRET.test(file) || !want.toLowerCase().includes(path.basename(file).toLowerCase())) await ask(`Give this file to ${host || 'this page'}?`, file + '\n\nThe site can read everything in it.', 'Attach it')
-      files.push({ name: path.basename(file), type: require('./live-app.cjs').TYPES[path.extname(file).slice(1).toLowerCase()] || '', data: fs.readFileSync(file).toString('base64') })
+      files.push({ name: path.basename(file), type: require('./live-app.cjs').TYPES[path.extname(file).slice(1).toLowerCase()] || '', data: asked ? '' : fs.readFileSync(file).toString('base64') })
+      paths.push(file)
     }
     if (!files.length) throw Error('Give the path of the file as text. Nothing was attached.')
+    // The field that the button asked for can be one that stands nowhere on the page.
+    if (asked) {
+      if (files.length > 1 && !asked.many) throw Error('This takes one file only. Nothing was attached.')
+      await t.view.webContents.debugger.sendCommand('DOM.setFileInputFiles', { files: paths, backendNodeId: asked.node })
+      t.wants = null
+      return `Attached ${files.map((f) => f.name).join(', ')}.`
+    }
     const r = await this.run(t, `fcPage.give(${n}, ${JSON.stringify(files)})`)
     if (r?.error === 'one') throw Error('This field takes one file only. Nothing was attached.')
     lost(r, n)
@@ -1077,6 +1105,7 @@ class Browser {
     // The person said in the request what to answer there.
     if (action === 'click' && args.answer === undefined && answered(want)) args = { ...args, answer: answered(want) }
     this.changed()
+    let at = this.current
     try {
       const given = turn && this.given?.turn === turn && args.tab === undefined && !/^(?:tabs|switch|close)$/.test(action) && this.given.id
       // Without its tab a number would press something else in the one that is left.
@@ -1094,7 +1123,8 @@ class Browser {
         if (mine) sites.add(u.host)
         if (this.blocked(u)) throw Error('FinalCommand itself does not open in its browser.')
         await permit(u)
-        const t = args.new_tab || !this.current ? this.open() : this.current
+        const t = args.new_tab || !this.current ? this.open(HOME, { by: this.active }) : this.current
+        at = t
         this.active = t.id
         await show()
         t.error = ''
@@ -1107,7 +1137,7 @@ class Browser {
           t.ready = 0
           const loads = wc.loadURL(u.href).catch((e) => { if (e.code !== 'ERR_ABORTED' && e.errno !== -3) t.error = String(e.code || e.message).replace(/^ERR_/, '').replaceAll('_', ' ').toLowerCase() })
           // The text can be read as soon as it is there. Only the check of an own page waits for everything.
-          const there = async () => { for (const end = Date.now() + 25000; (!t.ready || action === 'check') && Date.now() < end; ) await nap(50) }
+          const there = async () => { for (const end = Date.now() + 25000; (!t.ready || action === 'check') && !t.shut && Date.now() < end; ) await nap(50) }
           await Promise.race([loads, there()])
           // Many servers are only away for a moment. The page is asked for once more, unless it or the person went on meanwhile.
           const away = () => codes.length === 1 && [502, 503, 504].includes(codes[0]) && !t.error && this.files.length === files && this.tab(t.id)
@@ -1153,9 +1183,12 @@ class Browser {
       const other = args.tab !== undefined && Number(args.tab)
       if (other && other !== this.active && this.tab(other)) this.select(other)
       const t = need()
+      at = t
+      if (t.crashed && t.error && !/^(?:reload|errors)$/.test(action)) throw Error(CRASHED)
       await permit(t.url)
       await show()
       await this.front(t)
+      await this.catch(t, true)
       const wc = t.view.webContents
       const nothing = async () => !(await this.run(t, 'fcPage.read()').catch(() => ({ lines: [''] }))).lines.length
       if (/^(?:wait|reload|read|find|scroll)$/.test(action) && this.blanks(t) >= 3 && !local({ hostname: new URL(wc.getURL()).hostname }) && !wc.isLoadingMainFrame() && await nothing()) return `${wc.getURL()}\n\n${this.empty(t)}`
@@ -1243,13 +1276,14 @@ class Browser {
         // Asked before the click: a form that was sent is often emptied, and then it looks as if everything were missing.
         const early = r.submit ? await this.run(t, `fcPage.missing(${n})`).catch(() => []) : [], wrote = t.wrote || 0
         const was = /^(?:checkbox|radio|switch|field)$/.test(r.kind) ? null : await this.run(t, `fcPage.marks(${n})`).catch(() => null)
-        t.refused = ''; t.took = false
+        t.refused = ''; t.took = false; t.wants = null
         await this.tap(t, n, r)
         await this.settled(t)
         const did = `${closed}Clicked ${r.say.replace(/^\[\d+\] /, '').replace(/ \((?:on|off|open|current)\)$/, '')}.`
         if (this.files.length > files) return did + '\n' + (await this.downloaded(files))
         if (this.tabs.length > tabs) { await this.settled(this.current); return did + ' It opened in a new tab.\n' + (await shown(this.current, { full: true })) }
         if (this.current !== t) { await this.settled(this.current); return did + ` It leads to a page that was open already, in tab ${this.current.id}, so that tab is shown now.\n` + (await shown(this.current, { full: true })) }
+        if (t.wants) { t.wants.n = n; return `${did} It asks for a file now. Use action "type" with ref ${n} and text set to the path of the file.\n` + (await shown(t, { known: true })) }
         if (t.popup) return did + ' A sign-in window opened. The person finishes it there. Then use action "wait" or "read".'
         const need = early.length ? await this.run(t, `fcPage.missing(${n})`).catch(() => []) : []
         const tick = ['checkbox', 'radio', 'switch'].includes(r.kind) ? '\n' + (await waits(n)).trimEnd() : ''
@@ -1306,9 +1340,10 @@ class Browser {
         if (/^(?:choice|radio|checkbox|switch)$/.test(box?.kind || '') && !box.typed) return await this.act({ ...args, action: 'choose' }, { sid, full, want, decide, ask, current, folder, show })
         // Behind the sign with the glass is the field to search in.
         if (text && /^(?:button|link)$/.test(box?.kind || '') && /\bsearch\b/i.test(box.name) && !args.quiet) return await this.act({ action: 'search', text }, { sid, full, want, decide, ask, current, folder, show })
-        if (/^(?:button|link|tab)$/.test(box?.kind || '')) throw Error(`Number ${n} is the ${box.kind} "${box.name}". Nothing can be typed there, so nothing was done. Give the number of a field.`)
-        if (box?.kind === 'file') {
-          const said = await this.attach(t, n, text, { folder, full, want, ask, host: host(t.url), lost })
+        const asked = t.wants?.n === n && t.wants
+        if (/^(?:button|link|tab)$/.test(box?.kind || '') && !asked) throw Error(`Number ${n} is the ${box.kind} "${box.name}". Nothing can be typed there, so nothing was done. Give the number of a field.`)
+        if (box?.kind === 'file' || (box && asked)) {
+          const said = await this.attach(t, n, text, { folder, full, want, ask, host: host(t.url), lost, asked })
           if (args.quiet) return ''
           await this.settled(t)
           return `${said}\n${await waits(n)}${await shown(t)}`
@@ -1546,6 +1581,12 @@ class Browser {
       }
       throw Error('Unknown action. Use open, search, read, find, click, type, choose, press, scroll, back, forward, reload, wait, tabs, switch, close, screenshot, pdf, size, errors or check.')
     } catch (e) {
+      // The page itself is away a moment before the word about it comes.
+      const left = !args.quiet && at && (at.shut || !at.view.webContents || at.view.webContents.isDestroyed()) && !/^Cancelled\b/.test(e.message)
+      if (left) {
+        this.close(at.id)
+        return `The page "${short(at.title || at.url, 80)}" closed itself during this step, as some do when they are done. ` + (this.current ? `Tab ${this.current.id} is in front now:\n` + (await this.look(this.current, { full: true })) : 'No page is open any more.')
+      }
       if (!e.gone || !this.current) throw e
       return e.message + '\n\n' + (await this.look(this.current, { full: true }))
     } finally {
@@ -1553,6 +1594,7 @@ class Browser {
         this.working = null
         for (const t of this.tabs) {
           t.held = null
+          if (t.catches) void this.catch(t, false).catch(() => {})
           // The next step mostly comes within seconds. A tab that was left has nothing to wait for.
           if (t.front && t.id !== this.active) void this.rest(t)
           else if (t.front) { clearTimeout(t.resting); t.resting = setTimeout(() => this.rest(t), 120000) }
