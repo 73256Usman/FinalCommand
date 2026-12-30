@@ -72,10 +72,10 @@ const MAY = /burn my hand/, WEB = /^(?:research_web|web_search|web_fetch)$/
 const mid = (list) => { const l = list.filter(Number.isFinite).sort((a, b) => a - b); return l.length ? l[l.length >> 1] : undefined }
 const sec = (n) => (Number.isFinite(n) ? n.toFixed(1) + ' s' : '-')
 // One line for each kind: how many were right, the seconds behind the last word of the question until the model writes, until its first sentence stands
-// there and until the first real word is heard, how many words were told, and what the engine had to read.
+// there, until something is heard, be it only "One moment", and until the first real word is heard, how many words were told, and what the engine had to read.
 function table(rows) {
   const at = (r, k) => sec(mid(r.map((x) => x.times?.[k] / 1000)))
-  const line = (r) => ({ right: `${r.filter((x) => x.pass).length} of ${r.length}`, 'model writes': at(r, 'word'), 'first sentence': at(r, 'sentence'), 'first word heard': sec(mid(r.map((x) => x.first))), 'slowest': sec(Math.max(...r.map((x) => x.first || 0))), 'filler first': r.filter((x) => x.filler).length, 'words told': mid(r.map((x) => x.words)), 'words on the screen': mid(r.map((x) => x.of)), 'pieces read': mid(r.map((x) => x.read)), 'tool used': r.filter((x) => x.calls.length).length })
+  const line = (r) => ({ right: `${r.filter((x) => x.pass).length} of ${r.length}`, 'model writes': at(r, 'word'), 'first sentence': at(r, 'sentence'), 'first sound': sec(mid(r.map((x) => x.said?.[0]?.[0]))), 'first word heard': sec(mid(r.map((x) => x.first))), 'slowest': sec(Math.max(...r.map((x) => x.first || 0))), 'filler first': r.filter((x) => x.filler).length, 'words told': mid(r.map((x) => x.words)), 'words on the screen': mid(r.map((x) => x.of)), 'pieces read': mid(r.map((x) => x.read)), 'tool used': r.filter((x) => x.calls.length).length })
   return Object.fromEntries([...[...new Set(rows.map((x) => x.kind))].map((k) => [k, line(rows.filter((x) => x.kind === k))]), ['all', line(rows)]])
 }
 // What is wrong with an answer, or ''. The words come from what was spoken after the first sentence of the answer stood there: all before that is a filler.
