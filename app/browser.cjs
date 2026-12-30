@@ -715,7 +715,10 @@ class Browser {
       const sign = 'e' + require('node:crypto').randomUUID().replaceAll('-', '')
       await this.run(t, `fcPage.hear(${JSON.stringify(sign)})`)
       await Promise.race([this.inPage(t, ACTS(sign)).catch(() => {}), nap(1500)])
-      return await this.run(t, `fcPage.read(${all})`)
+      const from = Date.now(), r = await this.run(t, `fcPage.read(${all})`)
+      t.raw = r.lines
+      t.slow = Date.now() - from
+      return r
     } catch (e) {
       // Some sites load themselves once more after a first check.
       if (!e.left || i > 3) throw e
@@ -826,7 +829,7 @@ class Browser {
   }
   // The hint of a part is as much the word of the site as every line on it.
   async hint(t, n) { const s = await this.run(t, `fcPage.note(${n})`).catch(() => ''); return s && this.sifted(t, [s]).join(' ') }
-  // What is looked for may only show while the mouse is on a part, such as the cost of a spell under its name. So it goes to the part with the words that come closest, and to the one that the request names.
+  // What is looked for may only show while the mouse is on a part, such as the cost of a spell under its name. So it goes to the part with the words that come closest, and to the one that the request names. Gives what came up.
   async beneath(t, sought, want) {
     const words = [...new Set(sought.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || [])], names = [partly(sought, t.missed), ...mentioned(t.lines, want || '').sort((a, b) => b.x.length - a.x.length).map((m) => m.x)]
     for (const on of [...new Set(names.filter(Boolean))].slice(0, 2)) {
@@ -834,25 +837,26 @@ class Browser {
       const n = left.length && (await this.run(t, `fcPage.spot(${JSON.stringify(on)})`).catch(() => null))?.n
       if (!n || t.barred?.has(n)) continue
       const note = await this.hint(t, n)
-      if (tells(note)) return { on, note }
-      const r = await this.run(t, `fcPage.at(${n}, true)`).catch(() => ({ error: 'gone' }))
+      if (tells(note)) return `\n\nThe hint on "${on}" says: "${note}"`
+      const r = await this.run(t, `fcPage.at(${n}, true)`).catch(() => ({ error: 'gone' })), before = t.raw
       if (r.error || r.hidden || r.covered || r.frame !== undefined) continue
-      const before = await this.lines(t)
       let news = []
+      const came = async () => { const now = await this.run(t, 'fcPage.read(true)').catch(() => null); return now ? this.fresh(t, now.lines, before, n) : [] }
       await this.drawn(t, async () => {
         await this.tap(t, n, r, 'over')
-        for (const end = Date.now() + 1300; Date.now() < end; ) {
-          await nap(150)
-          const had = news.length
-          news = this.fresh(t, await this.lines(t), before, n)
-          if (news.some(tells) || (had && had === news.length)) break
-        }
-        if (news.length) await this.settled(t, 1500)
+        // Some hints take half a second. A giant page takes longer than that to read, so there one look has to do.
+        for (const end = Date.now() + 1300; Date.now() + t.slow < end && !news.length; news = await came()) await nap(Math.min(500, Math.max(150, t.slow)))
+        // Others fetch their words first.
+        if (news.length) { await this.settled(t, 1500); news = await came() }
       })
       // A hint is short. What is long is a menu, and that only helps when it holds the missing words.
-      if (news.some(tells) || (news.length && news.length <= 15)) { t.hovers = n; return { on } }
+      if (news.length && news.length <= (news.some(tells) ? 60 : 15)) {
+        t.hovers = n
+        return `\n\nThe app put the mouse on "${on}" for it. This shows there now:\n${this.sifted(t, news).map((l) => short(l, 600)).join('\n')}`
+      }
       this.leave(t)
     }
+    return ''
   }
   // A click on a place and not on a part.
   poke(t, { x, y }) { for (const type of ['mouseMove', 'mouseDown', 'mouseUp']) t.view.webContents.sendInputEvent({ type, x, y, button: 'left', clickCount: 1 }) }
@@ -1780,10 +1784,7 @@ class Browser {
       if (word) await this.seek(t, word)
       t.missed = null
       // Words that stand nowhere may show under the mouse.
-      const further = async (got) => {
-        const tip = t.missed && (await this.beneath(t, word, want)), so = `"${short(word, 80)}" does not stand on the page itself, but `, now = tip && !tip.note ? await shown(t) : ''
-        return !tip || SAME.test(now) ? got : tip.note ? `${got.split('\n\n')[0]}\n\n${so}the hint on "${tip.on}" says: "${tip.note}"` : `${so}more shows while the mouse is on "${tip.on}". The app put it there.\n${now}`
-      }
+      const further = async (got) => got + (t.missed ? await this.beneath(t, word, want) : '')
       if (action === 'read') {
         const got = await further(await this.look(t, { full: true, part: Number(args.part) || 1, sheet: Number(args.part), find: args.find, all: args.all === true }))
         // Reading again what did not change gives nothing new. What the model may be looking for stands in another tab.

@@ -1886,16 +1886,16 @@ app.whenReady().then(async () => {
   })
   await check('What is looked for is found where it only shows under the mouse', async () => {
     const want = 'How much mana does Night Bloom cost?', t = await go('/spells', { want }); assert.doesNotMatch(t, /Mana cost|Cooldown/)
-    assert.match(await act({ action: 'find', text: 'Night Bloom mana' }, { want }), /^"Night Bloom mana" does not stand on the page itself, but more shows while the mouse is on "Night Bloom"\. The app put it there\.\n[^]*Mana cost: 100/)
+    assert.match(await act({ action: 'find', text: 'Night Bloom mana' }, { want }), /"Night Bloom mana" is not on this page word for word\. These lines come closest:\n[^]*Night Bloom\n\nThe app put the mouse on "Night Bloom" for it\. This shows there now:\nMana cost: 100$/)
     // The words alone that are missing do as well, because the request names the part. A hint that a style draws is told without a mouse.
-    await go('/spells'); assert.match(await act({ action: 'find', text: 'mana' }, { want: 'How much mana does Misty Step cost?' }), /mouse is on "Misty Step"[^]*Mana cost: 40/)
-    assert.match(await act({ action: 'find', text: 'Dark Ray cooldown' }), /but the hint on "Dark Ray" says: "Cooldown 9 seconds"$/)
+    await go('/spells'); assert.match(await act({ action: 'find', text: 'mana' }, { want: 'How much mana does Misty Step cost?' }), /"mana" is not on this page\.[^]*mouse on "Misty Step" for it\. This shows there now:\nMana cost: 40$/)
+    assert.match(await act({ action: 'find', text: 'Dark Ray cooldown' }), /\n\nThe hint on "Dark Ray" says: "Cooldown 9 seconds"$/)
     // A hint can use other words than the request.
-    await go('/spells'); assert.match(await act({ action: 'find', text: 'Night Bloom price' }), /more shows while the mouse is on "Night Bloom"[^]*Mana cost: 100/)
+    await go('/spells'); assert.match(await act({ action: 'find', text: 'Night Bloom price' }), /mouse on "Night Bloom" for it\. This shows there now:\nMana cost: 100$/)
     // Where the mouse brings nothing, or a long menu without the words, the answer stays as it is, and the mouse goes away again.
     await go('/spells'); assert.match(await act({ action: 'find', text: 'Win rate support' }), /"Win rate support" is not on this page word for word\. These lines come closest:\n[^]*Win rate 51\.8%$/)
     assert.match(await act({ action: 'find', text: 'Shop hours' }), /"Shop hours" is not on this page word for word/); await new Promise((r) => setTimeout(r, 150)); assert.equal(await js('getComputedStyle(wide).display'), 'none')
-    assert.match(await act({ action: 'find', text: 'Shop hats' }), /more shows while the mouse is on "Shop"[^]*Hats 7/)
+    assert.match(await act({ action: 'find', text: 'Shop hats' }), /mouse on "Shop" for it\. This shows there now:[^]*Hats 7\n/)
   })
   await check('A cell that opens with a double click is filled in', async () => {
     const t = await go('/cells'), open = await act({ action: 'double_click', text: '12' }); assert.match(open, /^Double clicked part "12"\.\n[^]*field "Pieces of Lamp" = "12"/)
