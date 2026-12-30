@@ -173,12 +173,14 @@ const meant = (s, answer) => [...s.matchAll(TOWARD)].every(([, verb, who]) => ne
 // lines of it were not told, they hear that it is there.
 const NOUN = '(?!(?:is|was|does|do|did|has|have|had|can|could|should|shall|will|would|must|may|of|the|my|this|its|in|on|at|to|for)\\b)\\p{L}'
 const MANY = new RegExp(`\\b(?:list|compare|overview|everything|every|all|each)\\b|\\b(?:what|which)\\s+(?:(?:are|were)\\b|(?:${NOUN}+\\s+){0,2}${NOUN}{2,}[^s\\W]s\\b(?!\\s+(?:is|was|has|does)\\b))`, 'iu')
-// "How do I tie a bow tie?" asks for steps, also where the model knows them by itself.
-const HOW = /\bhow (?:to|(?:do|can|could|should|would|must) (?:i|we|you|one))\b|\b(?:show me how|walk me through|steps?|instructions|recipe)\b/i
-function shows(question, answer, said, looked) {
-  const all = String(answer).replace(/```[\s\S]*?(?:```|$)/g, '').split('\n'), untold = (l) => l.filter((x) => heard(x, said) < 0.5).length > 1
+// "How do I jump start a car?" asks for steps, also where the model knows them by itself. It writes them as a list, below headings or as plain sentences,
+// so what counts is that clearly more stands there than was told. Seen on a real PC: "Connect the cables, then start both cars", and the order of the
+// clamps was only on the screen. "Left": the sentences that were not told.
+const HOW = /\bhow (?:to|(?:do|can|could) (?:i|we|you|one))\b|\b(?:show me how|walk me through|steps?|instructions|recipe)\b/i, MUCH = 40
+function shows(question, answer, said, looked, left) {
+  const all = String(answer).replace(/```[\s\S]*?(?:```|$)/g, '').split('\n'), fresh = (x) => heard(x, said) < 0.5, untold = (l) => l.filter(fresh).length > 1
   if (/\bscreen\b/i.test(said)) return ''
-  if (HOW.test(question) && untold(all.filter((l) => /^\s*\d{1,3}[.)]\s+\S/.test(l)))) return 'steps'
+  if (HOW.test(question) && (untold(all.filter((l) => /^\s*\d{1,3}[.)]\s+\S/.test(l))) || count(left.filter(fresh).join(' ')) >= MUCH)) return 'steps'
   if (!looked || !MANY.test(question)) return ''
   return untold(all.filter((l) => /^\s*\|.*\p{L}/u.test(l)).slice(1)) ? 'table' : untold(all.filter((l) => /^\s*(?:[-*\u2022+]|\d{1,3}[.)])\s+\S/.test(l))) ? 'list' : ''
 }
@@ -191,7 +193,7 @@ async function missing({ question, answer, said, looked = true, cut = false, nam
   const first = lead(answer), shown = plain(answer), whole = sentences(sayable(answer)), known = fold(said)
   const left = whole.filter((s) => !known.includes(fold(s)) && !idle(s))
   // Where nothing has to be added, a list that the person asked for is at least mentioned.
-  const kind = shows(question, answer, said, looked), hint = kind ? manner.line(kind, { style }) : ''
+  const kind = shows(question, answer, said, looked, left), hint = kind ? manner.line(kind, { style }) : ''
   if (!left.length) return hint
   const last = /\?["'*_)\u201d]*$/.test(whole.at(-1)) && left.includes(whole.at(-1)) && !idle(whole.at(-1)) ? whole.at(-1) : '', none = `${hint} ${last}`.trim()
   const tidy = (t) => `${kind === 'steps' ? hint : ''} ${t} ${last && !t.includes('?') ? last : ''}`.replace(/ +/g, ' ').trim()
