@@ -542,7 +542,9 @@
     return top
   }
   // A clock, a bar that fills up or an advert changes the same spot again and again. That is no reason to wait for it.
-  const times = new WeakMap()
+  // With every step on the page the count starts anew, because the answer to each of them often comes into the same spot as well.
+  let times = new WeakMap()
+  for (const kind of ['pointerdown', 'click', 'keydown', 'input', 'change']) addEventListener(kind, () => (times = new WeakMap()), true)
   const news = (heard) => {
     const o = new MutationObserver((all) => {
       if (all.filter((m) => {

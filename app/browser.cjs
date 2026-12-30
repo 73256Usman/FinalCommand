@@ -108,7 +108,7 @@ class Browser {
     this.active = null
     this.count = 0
     this.files = []
-    this.kept = new Set()
+    this.kept = new Map()
     this.allowed = new Map()
   }
   tab(id) {
@@ -138,7 +138,7 @@ class Browser {
     const own = (d) => writes(d) && from(d) && family(d.url) === family(from(d).url)
     session.webRequest.onBeforeRequest((d, done) => {
       const t = writes(d) && from(d)
-      if (d.resourceType === 'xhr' && !ADS.test(d.url) && !this.kept.has(d.url.split('?')[0])) from(d)?.asks.set(d.id, { at: Date.now(), url: d.url.split('?')[0] })
+      if (d.resourceType === 'xhr' && !ADS.test(d.url)) from(d)?.asks.set(d.id, { at: Date.now(), url: d.url.split('?')[0] })
       if (own(d)) { t.wrote = (t.wrote || 0) + 1; if (t.words && !t.carried) t.carried = carries(d, t.words) }
       // While a page is tried out, nothing that it wants to send or delete leaves it.
       if (t?.held) { t.held.push(`${d.method} ${short(d.url, 160)}`); return done({ cancel: true }) }
@@ -152,7 +152,7 @@ class Browser {
     }
     // A line for news stays open for as long as the page does.
     session.webRequest.onResponseStarted((d) => { if (/event-stream/i.test(String(Object.entries(d.responseHeaders || {}).find(([k]) => /^content-type$/i.test(k))?.[1]))) from(d)?.asks.delete(d.id) })
-    session.webRequest.onCompleted((d) => { this.heard(from(d), d.id); if (d.statusCode >= 400) failed(d, String(d.statusCode)); else if (own(d)) from(d).took = true })
+    session.webRequest.onCompleted((d) => { this.heard(from(d), d.id, true); if (d.statusCode >= 400) failed(d, String(d.statusCode)); else if (own(d)) from(d).took = true })
     session.webRequest.onErrorOccurred((d) => { this.heard(from(d), d.id); failed(d, d.error) })
     session.on('will-download', (_e, item, wc) => {
       this.save(item, wc)
@@ -161,12 +161,22 @@ class Browser {
       if (t && !t.went) this.close(t.id)
     })
   }
-  // An answer came, or nobody waits for it any more. What took this long was kept open on purpose, to hear of news, and is not waited for the next time.
-  heard(t, id) {
-    for (const [k, x] of t ? [...t.asks] : []) if (id === undefined || k === id) { if (Date.now() - x.at > 12000 && this.kept.size < 500) this.kept.add(x.url); t.asks.delete(k) }
+  // An answer came, or nobody waits for it any more. An address that mostly takes this long is kept open on purpose, to hear of news, and is not waited for.
+  // One that also answers quickly is the only one that some sites have for everything.
+  heard(t, id, came) {
+    for (const [k, x] of t ? [...t.asks] : []) if (id === undefined || k === id) {
+      const slow = Date.now() - x.at > 12000, n = this.kept.get(x.url) || 0
+      t.asks.delete(k)
+      if (!slow && !came) continue
+      this.kept.delete(x.url)
+      this.kept.set(x.url, slow ? Math.min(n + 1, 3) : Math.max(n - 1, -3))
+      if (this.kept.size > 500) this.kept.delete(this.kept.keys().next().value)
+    }
   }
+  // What a page asked its site for and still waits for.
+  pending(t) { return [...t.asks.values()].filter((x) => !(this.kept.get(x.url) > 0)) }
   // Whether the site was asked for something just now.
-  asks(t) { return [...t.asks.values()].some((x) => Date.now() - x.at < 3000) }
+  asks(t) { return this.pending(t).some((x) => Date.now() - x.at < 3000) }
   trouble(t, text) {
     if (t.trouble.at(-1) !== text) t.trouble.push(text)
     if (t.trouble.length > 40) t.trouble.shift()
@@ -526,7 +536,7 @@ class Browser {
   async settled(t, longest = 15000) {
     const end = Date.now() + longest
     // What this step asked the site for. A request that stays open on purpose is not waited for, and neither are those that a page sends all the time.
-    const waits = () => { const now = Date.now(), from = Math.max(t.step, t.ready); return [...t.asks.values()].some(({ at }) => at >= t.step && at < from + 2000 && now - at < 5000) }
+    const waits = () => { const now = Date.now(), from = Math.max(t.step, t.ready); return this.pending(t).some(({ at }) => at >= t.step && at < from + 2000 && now - at < 5000) }
     t.silent = false
     await nap(120)
     if (t.dialog) await t.dialog
@@ -1104,7 +1114,7 @@ class Browser {
       let again = false
       for (const start = Date.now(); ; ) {
         // Where nothing is on its way to the page any more, a short moment is enough.
-        const left = start + (t.asks.size ? most : Math.min(most, 1500)) - Date.now()
+        const left = start + (this.pending(t).length ? most : Math.min(most, 1500)) - Date.now()
         if (left <= 0) break
         if (!(await this.run(t, `fcPage.stirs(${Math.min(left, 400)})`).catch(() => true))) continue
         await this.settled(t, 4000)
@@ -1145,6 +1155,8 @@ class Browser {
       const say = !now || now.look === was.look ? '' : now.chosen > was.chosen ? 'It is marked as chosen now.' : now.chosen < was.chosen ? 'It is no longer marked as chosen.' : same.test(got) ? 'It looks different now, so the click did something.' : ''
       if (say) { t.vain = null; return same.test(got) ? got.replace(same, `\n\n${say} Nothing else on the page changed.`) : `${say}\n${got}` }
       if (!same.test(got)) { t.vain = null; return got }
+      // The site was asked for something and is still busy with it. That does not mean that the click did nothing.
+      if (this.pending(t).some((x) => x.at >= t.step && x.at < t.step + 2000)) { t.vain = null; return got.replace(same, '\n\nNothing on the page changed yet, because the site has not answered so far. Do not click again. Use action "wait" once.') }
       // It shows nothing, but something went out. Whoever clicks once more may send it twice.
       if ((t.wrote || 0) > wrote) { t.vain = null; return got.replace(same, '\n\nNothing on the page changed, but the page sent something when this was clicked. Do not click it again, unless it is meant to happen twice.') }
       t.vain = { n, times: t.vain?.n === n ? t.vain.times + 1 : 1 }
