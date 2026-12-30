@@ -76,6 +76,14 @@ const check = async (name, fn) => { await fn(); n++; console.log('ok', name) }
       assert.equal(log.body.tool_choice, 'required'); assert.doesNotMatch(log.said, /on the device itself/)
       assert.match((await go('How do I unlock my phone abroad?', -0.1, { kind: 'W' })).said, /research_web/)
     })
+    await check('where words are all that is wanted, a spoken answer ends with them', async () => {
+      const words = async (ask, more) => !!(await go(ask, -0.1, more)).turn.onlyWords, later = [{ role: 'user', content: 'fix the page' }, { role: 'assistant', content: 'Done.' }]
+      for (const before of [[], later]) for (const ask of ['What is compound interest?', 'How do I tie a bow tie?', 'whats the capital of australia', 'What is 17 times 23?', 'How do I reset my router?']) assert.equal(await words(ask, { before }), true, ask)
+      assert.equal(await words('cheers', { kind: 'T' }), true)
+      // In the middle of a chat a short word can be a go ahead, and "does it work" is about what was made there.
+      assert.equal(await words('go ahead', { kind: 'T', before: later }), false); assert.equal(await words('Does it work now?', { before: later }), false)
+      for (const [ask, kind] of [['Make a presentation about volcanoes.', 'K'], ['What is 17 times 23? Then save it in a file.', 'K'], ['disk usage please', 'L'], ['cheapest 27 inch monitor', 'W'], ['Fix the typos in my essay.', 'K']]) assert.equal(await words(ask, { kind }), false, ask)
+    })
     await check('186: a unit is converted by the app and not in the head of the model', async () => {
       for (const mode of ['work', 'chat']) {
         const r = await go('convert 25 kWh to BTU', -0.05, { mode, ...(mode === 'chat' && { tools: [] }) })

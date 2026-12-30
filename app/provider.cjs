@@ -989,7 +989,8 @@ class Bridge {
       if (!compress) require('./overflow.cjs').again(body.messages, { kept, gone })
       const spoken = body.stream && !compress && !lookup && this.aloud?.(session, body.messages)
       // A thought before the first word is a second of silence. What the model knows by heart needs none, and a step that has to look keeps it.
-      if (spoken && liveTurn?.known && !liveTurn.truth?.act && (frame?.step || 1) <= 1) body.chat_template_kwargs.enable_thinking = false
+      const quick = spoken && liveTurn?.known && !liveTurn.truth?.act && (frame?.step || 1) <= 1
+      if (quick) body.chat_template_kwargs.enable_thinking = false
       let used = await measurePrompt(body.messages)
       // Close to the end of the room, old pictures are the first to go. They have been looked at.
       if (images.count && used + 1280 > capacity) {
@@ -1281,6 +1282,8 @@ class Bridge {
       const sent = mode === 'work' ? { ...body, messages: require('./script-change.cjs').view(require('./plain-results.cjs').view(projects.steady(projects.settle(require('./final-check.cjs').explain(feedback.forModel(body.messages, activeFolder, liveTurn), liveTurn)), liveTurn), activeFolder), this.small) } : body
       if (mode === 'work' && !lookup && !compress) sent.messages = require('./ask-order.cjs').order(sent.messages)
       if (mode === 'work' && !lookup && !compress) await require('./asked-enough.cjs').stop(eng, sent, body.messages, stepQuestion, signal, activeFolder).catch(() => {})
+      // The answer ends with its words then: neither the model nor a check of the app goes on with a tool.
+      const onlyWords = quick && mode === 'work' && liveTurn.onlyWords && body.tool_choice !== 'required' && (await require('./asked-enough.cjs').onlyWords(eng, sent, signal).catch(() => false))
       if (!eng.ownTemplate) sent.messages = require('./added.cjs').fold(sent.messages)
       if (mode === 'work' && !lookup && session && sent.messages[0]?.role === 'system' && body.tools?.length) {
         this.heads.delete(session)
@@ -1400,6 +1403,7 @@ class Bridge {
           codeExecGuard:
             mode === 'work' &&
             !lookup &&
+            !onlyWords &&
             body.tools?.some((t) => ['run_python', 'write', 'edit'].includes(t.function?.name))
               ? async (proseText) => {
                   const page = !liveTurn?.pageSaved && current() && activeFolder && harnessIntel.shownPage(stepQuestion, proseText, body.tools, (f) => require('node:fs').existsSync(require('node:path').join(activeFolder, f)))
