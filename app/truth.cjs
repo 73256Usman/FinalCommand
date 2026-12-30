@@ -217,9 +217,11 @@ async function certainty(engine, ask, before, signal) {
   return DENIED.test(reply.choices[0].message?.content || '') ? Math.min(sure, 2 * LIMIT) : sure
 }
 
+// A question about the past has one answer for good, so it is only looked up where the model is not sure of it.
+const past = (ask) => factual(ask) && /\b(?:was|were|did|had)\b/i.test(ask) && !/\b(?:last|latest|recent|current|this)\b/i.test(ask)
 // Somebody who talks waits in silence, so both questions about a request are asked while the pause behind it is still running. The second one only
 // where it will be asked: about a fact that stands on its own and needs no look.
-const soon = (engine, ask) => require('./need.cjs').soon(engine, ask, (kind, signal) => (!kind && ask.length < 1200 && factual(ask) && !BACK.test(ask) && !lookup.chained(ask) ? certainty(engine, ask, [], signal) : undefined))
+const soon = (engine, ask) => require('./need.cjs').soon(engine, ask, (kind, signal) => ((!kind || (kind === 'web' && past(ask))) && ask.length < 1200 && factual(ask) && !BACK.test(ask) && !lookup.chained(ask) ? certainty(engine, ask, [], signal) : undefined))
 
 const note = (s) => ({ role: 'user', content: '<system-reminder>' + s + '</system-reminder>' })
 const PAGE = 'This request is about a page that is open in web_browser. Do everything on it with web_browser: click, type and choose with the numbers in square brackets, and open lists or further pages until you have seen all of it. After each step, read what the page says now. Report only what it really shows. If something does not work, look at action "errors", and at action "size" for phones. Only the person types passwords and codes: if a sign-in is needed, say so.'
@@ -233,6 +235,8 @@ const AROUND = /\b(?:hey|hi|hello|ok|okay|so|and|then|please|pls|again|now|right
 // A locked or damaged memory file must never stop an answer.
 const aboutThem = (turn) => { try { return turn.aboutMe?.() || '' } catch { return '' } }
 const personal = (ask) => { const rest = ask.replace(SELF, ' '); return rest !== ask && !/\b(?:work|job)\b[^?]*\b(?:today|this|week|now)\b/i.test(ask) && /\b(?:who|what|where|how|which|know|remember|recall|tell|say)/i.test(ask) && !/[\p{L}\d]/u.test(rest.replace(AROUND, ' ')) }
+// Nothing to look at, to make or to work out: the model can say it at once.
+const atOnce = (ask) => { const n = require('./need.cjs'), calc = require('./worked-out.cjs'); return n.question(ask) && !n.works(ask) && !personal(ask) && !calc.needed(ask) && !calc.puzzle(ask) && !lookup.problem(ask) && !lookup.riddle(ask) }
 // "Read q4.csv and tell me the top rep and the exact total payout": a small model then says only the payout of the top rep. "The top 5 and total sales",
 // "the best paid one and the total paid to him" and "total per month" mean something else.
 const BOTH = /(?:^|(?<!\w)(?:the|me|which|who|whose|what|name|find|show|is|and) )(?:top|best|highest|largest|biggest|leading|lowest|smallest|worst)(?:[ -](?!(?:\d+|two|three|four|five|six|seven|eight|nine|ten|few|and)\b)[a-z]+){1,4}(?: (?:in|from|of) [\w./\\-]+)?,? and (?:the )?(?:(?:exact|overall|grand|combined|full) )*total\b(?! (?:row|column|line|cell|header)s?\b)(?!(?:(?!,|;| and )[^?!\n])*\b(?:per|by|each|every|they|them|he|him|she|it|their|his|her|its|whose|(?:(?:of|for|to|by|from|with) (?:that|this|the same)|this) (?!file|sheet|table|list|workbook|week|month|quarter|year)\w+)\b)/i
@@ -446,7 +450,7 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     const lists = !total && !clock && mode === 'work' && ask.length < 2000 && folder && tools.has('run_python') ? require('./payment-list.cjs') : null, paid = lists?.first(ask, lists.named(ask, folder).map((file) => ({ file, as: path.relative(folder, file) })))
     const exact = !total && !clock && !paid ? await require('./quantitative.cjs').settled(ask, signal) : ''
     // What the app or the model knows at once. Somebody who talks is not kept waiting with a thought about it.
-    turn.known = !paid && !!(clock || exact || total)
+    turn.known = !paid && !!(clock || exact || total) && require('./need.cjs').question(ask)
     if (paid) turn.truth = paid
     else if (clock) turn.truth = { note: clock }
     else if (exact) turn.truth = { note: `The app calculated this exactly: ${exact}. Give this result, rounded as usual. Do not calculate it yourself.` }
@@ -571,17 +575,17 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     if (!turn.truth && mode === 'work' && tools.size && cheapest && ask.length < 1200) {
       const alone = !before.some((m) => m.role === 'assistant')
       need = alone && require('./need.cjs').greeting(ask) ? 'talk' : await require('./need.cjs').sort(engine, ask, signal, (p) => { sorted = p }).catch(() => { signal.throwIfAborted() })
-      turn.known = need === 'talk' || (sorted?.K > 0.5 && !require('./need.cjs').works(ask) && !calc.needed(ask) && !calc.puzzle(ask) && !lookup.problem(ask) && !lookup.riddle(ask))
+      turn.known = need === 'talk' || (sorted?.K > 0.5 && sorted.L < 0.1 && atOnce(ask))
       // Later in a chat the answer can already stand above, and "ok" can be a go ahead. A look that failed has shown nothing.
       const fresh = !lookup.showed(before)
       // "Yorick doesn't have hooks": the answer before came from the model's own mind, so another one from there is no better.
       const doubted = web && need !== 'look' && lookup.doubted(ask, before)
+      if (doubted) turn.known = false
       // "Wait, double check the minimum bandwidth": then the search is for what the message names.
       const point = doubted && lookup.checks(ask, before)
       if (doubted && ((await require('./need.cjs').sort(engine, doubted, signal).catch(() => { signal.throwIfAborted() })) === 'web' || factual(doubted))) turn.truth = await outside(lookup.AGAIN + JSON.stringify(doubted) + (point ? lookup.POINT + JSON.stringify(point) + '. Search for exactly that.' : ''))
-      // A question about the past has one answer for good, so it is only looked up where the model is not sure of it.
       // Two generations side by side, such as "USB4 vs Thunderbolt 4 specs", are looked up also where the model sorted them as known.
-      else if ((need === 'web' || (!need && lookup.specs(ask) && factual(ask))) && web && !lookup.story(ask) && !(factual(ask) && /\b(?:was|were|did|had)\b/i.test(ask) && !/\b(?:last|latest|recent|current|this)\b/i.test(ask)) && !lookup.covered(ask, before, missingWords)) turn.truth = await outside(lookup.chained(ask) ? lookup.CHAIN : lookup.WEB)
+      else if ((need === 'web' || (!need && lookup.specs(ask) && factual(ask))) && web && !lookup.story(ask) && !past(ask) && !lookup.covered(ask, before, missingWords)) turn.truth = await outside(lookup.chained(ask) ? lookup.CHAIN : lookup.WEB)
       else if (need === 'look' && fresh) turn.truth = { act: true, note: LOOK, home: !!inner(ask) }
       if (need === 'talk' && alone) {
         turn.truth = { note: TALK }
@@ -610,6 +614,7 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
         const sure = told ?? (await certainty(engine, ask, context, signal).catch(() => { signal.throwIfAborted() }))
         const rare = sure !== undefined && sure >= LIMIT && sure < RARE_LIMIT && (await rareName(ask, pieces).catch(() => ''))
         turn.sure = { value: sure, ms: Date.now() - at, ...(rare ? { rare } : {}) }
+        if (sure >= LIMIT && !rare && atOnce(ask)) turn.known = true
         if (sure !== undefined && (sure < LIMIT || rare)) {
           const web = tools.has('research_web'), own = mode === 'work' && tools.size && (await ownName(ask, folder, signal)), mine = !own && mode === 'work' && tools.size ? inner(ask) : ''
           turn.truth = {

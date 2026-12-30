@@ -71,7 +71,7 @@ test('A spoken request is sorted in the pause behind its last word', async () =>
   await need.sort(e, 'What did the scan find?')
   assert.equal(e.asked, 3, 'another model says it for itself')
   // Whether the model is sure of a fact is asked there too, but only for a question that needs no look and that stands on its own.
-  for (const [ask, letters, want] of [['How tall is Mount Everest?', { K: 0.9 }, 'kind,sure'], ['How tall is he?', { K: 0.9 }, 'kind'], ['How tall is Mount Everest?', { W: 0.9 }, 'kind'], ['Rename my photos.', { K: 0.9 }, 'kind']]) {
+  for (const [ask, letters, want] of [['How tall is Mount Everest?', { K: 0.9 }, 'kind,sure'], ['How tall is he?', { K: 0.9 }, 'kind'], ['How tall is Mount Everest?', { W: 0.9 }, 'kind'], ['When did the Titanic sink?', { W: 0.9 }, 'kind,sure'], ['Rename my photos.', { K: 0.9 }, 'kind']]) {
     const x = engine(letters), kind = x.json.bind(x), list = []
     x.json = async (route, body, signal) => { list.push(body.max_tokens > 1 ? 'sure' : 'kind'); return body.max_tokens > 1 ? { choices: [{ logprobs: { content: [-0.1, -0.2, -0.3].map((logprob) => ({ logprob })) } }] } : kind(route, body, signal) }
     require('../app/truth.cjs').soon(x, ask); await need.sort(x, ask)
@@ -82,6 +82,11 @@ test('A spoken request is sorted in the pause behind its last word', async () =>
   const broken = Object.assign(engine({}), { readyAt: 9, json: async () => { throw Error('gone') } })
   need.soon(broken, 'y')
   await assert.rejects(need.sort(broken, 'y'), /gone/, 'a failure in the pause is no answer')
+})
+test('Only a question gets its answer at once: something to make, to look up or to open keeps its thought', () => {
+  // Every one of the second list was sorted as knowledge by the model of the setup.
+  for (const s of ['How do I fold a fitted sheet?', 'Okay, and how do I cook asparagus?', 'Can you explain how a black hole forms?', 'Give me a name for my new cafe.', 'Tell me a joke about cats.', 'Can dogs eat chocolate?', 'How do I ask my boss for a raise?', 'What happens when I crack my knuckles?', 'Calculate 18 percent of 240.', 'So, what’s a hard link?', 'Is it better to rent or to buy a house?']) assert.ok(need.question(s), s)
+  for (const s of ['Make a presentation about volcanoes.', 'Can you make me a presentation about Rome?', 'Fix the typos in my essay.', 'Translate my letter into Spanish.', 'Look up how to fold a fitted sheet.', 'Search for a good pancake recipe.', 'Draw a picture of a cat.', 'Give me a picture of a dragon.', 'Could you write that down for me?', 'What is a mortgage and can you put that in a document?', 'What is my name?', 'What did I ask you last week?', 'What does the letter say?', 'How do I fix this error?']) assert.ok(!need.question(s), s)
 })
 test('What has to be worked out keeps its thought', () => {
   for (const s of ['If all bloops are razzies and all razzies are lazzies, are all bloops lazzies?', 'Which is bigger, 9.11 or 9.9?', 'What is heavier, a pound of feathers or a pound of gold?', 'Write a function that reverses a list.', 'How many weeks are in a year?', 'One holds apples, one holds pears, and two of the three labels are wrong.', 'x'.repeat(300)]) assert.ok(need.works(s), s)

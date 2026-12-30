@@ -130,6 +130,19 @@ async function sort(engine, ask, signal, told = () => {}) {
 const WORK = /\bif\b[^.?!]*\b(?:are|is|was|were|does|do|did|has|have|how|what|who|which|when|where)\b|\b(?:code|scripts?|functions?|program|algorithm|formula|regex|query|sql|prove|proof|puzzle|riddle|logic\w*|solve|calculate|compute|how (?:many|much)|(?:\w{3,}er|more|less)\b[^.?!]*\bor)\b/i
 const COUNT = /\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|hundred|thousand|dozen|half|quarter|third|double|twice|triple|\d[\d.,]*)\b/gi
 const works = (ask) => ask.length > 220 || WORK.test(ask) || (ask.match(COUNT) || []).length > 1
+// Are words all that is wanted? "How do I fold a sheet?" and "tell me about Rome" ask for nothing else. The model sorted "make a presentation about Rome",
+// "fix the typos in my essay" and "look up how to fold a sheet" as knowledge too, and there a thought has to find the right tool. So only what is clearly
+// a question counts, without a second wish behind it, and not about the person's own things or a letter that somebody has to open first.
+const LEAD = /^(?:[^\p{L}\d]*(?:so|and|okay|ok|well|now|hey|hi|hello|please|also|but|then|um+|uh+|hm+|oh|yes|yeah|no|right|just|thanks|thank you|alright|great|cool|actually|sir|(?:one more|another|a|quick) (?:quick )?(?:thing|question))\b)*[^\p{L}\d]*/iu
+const POLITE = /^(?:can|could|would|will) you (?:(?:please|just|also|quickly) )*/i
+const ASKS = /^(?:how|what|whats|why|when|where|who|whose|which|is|are|am|was|were|does|did|should|would|(?:do|have|has|can|could|will) (?!you |me |an? |the |it |this |that |some |my |your )|do you|have you|(?:calculate|compute|work out|convert|add|multiply|divide)\b(?=.*\d)|(?:say|sing|tell|explain|describe|define|give (?:me|us)|(?:show|remind) (?:me|us) (?:how|what|why|when|who|which)))\b/i
+const MORE = /(?:\band|\bthen|[,;.])\s+(?:(?:then|please|also|can you|could you) )*(?:make|create|save|write|put|send|open|add|store|build|draw|export|turn|convert|show|print|copy|move|play|start|set|remind|remember|look|search|find|check|google|email|mail|note)\b/i
+const MADE = /^give\b.*\b(?:files?|documents?|pdfs?|word|excel|csv|spreadsheets?|powerpoints?|slides?|presentations?|images?|pictures?|photos?|videos?|charts?|graphs?|diagrams?|web ?(?:page|site)s?|checklists?)\b/i
+const THEIRS = /\b(?:did|have|had|was|were) (?:i|we)\b|\b(?:the|this|that|these|those|your) (?:\w+ )?(?:letter|e-?mail|mail|message|report|notes?|list|plan|invoice|contract|document|files?|text|page|chart|sheet|code|script|error|screen|project|folder)\b/i
+const question = (ask) => {
+  const said = String(ask).replace(/[‘’]/g, "'").replace(LEAD, '').replace(POLITE, (w, at, all) => (/^(?:say|sing|tell|explain|describe|define|give|show|remind)\b/i.test(all.slice(w.length)) ? '' : w))
+  return ASKS.test(said) && !MORE.test(said) && !MADE.test(said) && !THEIRS.test(said) && (!/\b(?:my|our|mine|ours)\b/i.test(said) || /^give\b|\b(?:how|why|should|can|could|would|when i|if i)\b/i.test(said))
+}
 // Several sentences blur this: without any wish some scored 0.60 to 0.68, and "zero lookups" beside them no more. So each sentence is asked about on its
 // own, beside a plain question, because "leave Google out of it" alone says little. A list of words alone let most wishes go to the web, so here it only
 // makes the app more careful. Issue 261: with 0.5 for everything the model of the setup stopped 35 of 70 lookups that nobody wanted offline and missed 4 of
@@ -148,4 +161,4 @@ const offline = async (engine, ask, signal, sentences = []) => {
   return false
 }
 const single = async (engine, ask, { words, to, rows }, signal) => (await letters(engine, LEFT, 'YN', `Request: ${String(ask).slice(0, 4000)}\nChanged: "${words}" to "${to}"\nStill there: ${rows.slice(0, 5).map((r) => r.trim().slice(0, 160)).join(' / ')}`, signal)).N > 0.5
-module.exports = { kind, sort, soon, early, drop, works, offline, single, greeting, ALARM }
+module.exports = { kind, sort, soon, early, drop, works, question, offline, single, greeting, ALARM }
