@@ -1203,6 +1203,8 @@ class Browser {
         const list = Array.isArray(all) ? all.map((x) => [x.ref, x.text ?? x.value]) : Object.entries(all || {})
         if (!list.length) throw Error('Give fields as {"4": "text", "7": "on"}, with the numbers from the page.')
         const said = [], typed = []
+        // A no of the person ends the step. Whatever else goes wrong only concerns its own field.
+        const no = (e) => { if (/^Cancelled\b/.test(e.message)) throw e; return null }
         for (const [k, v] of list.slice(0, 40)) {
           const n = Number(String(k).replace(/\D/g, ''))
           const what = await this.run(t, `fcPage.what(${n})`)
@@ -1216,11 +1218,11 @@ class Browser {
             // Where the entries come up right below the field, the only one that fits is what a person would click.
             let own = null
             if (!other && what.kind === 'field' && String(v ?? '').trim() && (await this.run(t, `fcPage.suggests(${n}, true)`).catch(() => false))) for (let i = 0; i < 6 && !own?.all?.length; i++) { await nap(120); own = await this.run(t, `fcPage.offers(${n}, ${JSON.stringify(String(v).trim())})`).catch(() => null) }
-            if (other || (own?.n && own.fits === 1 && !own.off)) { const p = await this.pick(t, other || n, String(v).trim(), { first: !!other, open: true, may }).catch(() => null); if (p?.chosen && !p.off) took = ` (chosen from what the site suggests${p.fits > 1 ? `, the first of ${p.fits} that fit` : ''}: "${p.chosen}")` }
+            if (other || (own?.n && own.fits === 1 && !own.off)) { const p = await this.pick(t, other || n, String(v).trim(), { first: !!other, open: true, may }).catch(no); if (p?.chosen && !p.off) took = ` (chosen from what the site suggests${p.fits > 1 ? `, the first of ${p.fits} that fit` : ''}: "${p.chosen}")` }
             else if (own?.all?.length) took = ` (it suggests: ${own.all.slice(0, 6).map((x) => short(x, 60)).join(' | ')})`
             if (what.kind === 'field' && String(v ?? '').trim()) typed.push({ n, name: what.name, text: String(v).replace(/\s+/g, ' ').trim(), at: said.length, near })
             said.push(`${what.name}: ${await this.run(t, `fcPage.now(${n})`).catch(() => 'done')}${took}`)
-          } catch (e) { said.push(`${what.name}: NOT DONE. ${e.message}`) }
+          } catch (e) { no(e); said.push(`${what.name}: NOT DONE. ${e.message}`) }
         }
         await this.settled(t)
         // Some fields forget what was typed unless one of their suggestions is clicked, such as the towns of a flight search.
@@ -1231,7 +1233,7 @@ class Browser {
           const part = squash(x.text).split(' ').filter((w) => w.length > 2), sign = (await this.run(t, `fcPage.beside(${x.n})`).catch(() => [])).find((w) => !x.near.includes(w) && (squash(w) === squash(x.text) || part.some((k) => squash(w).split(' ').includes(k))))
           if (sign) { said[x.at] = `${x.name}: "${short(sign, 90)}" (it stands beside the field now)`; continue }
           if (!(await this.run(t, `fcPage.suggests(${x.n})`).catch(() => false))) continue
-          const p = await this.pick(t, x.n, x.text, { first: true, may }).catch(() => null)
+          const p = await this.pick(t, x.n, x.text, { first: true, may }).catch(no)
           said[x.at] = p?.chosen && !p.off ? `${x.name}: ${await this.run(t, `fcPage.now(${x.n})`).catch(() => 'done')} (this field only takes its own suggestions, so the app chose "${p.chosen}"${p.fits > 1 ? ` of ${p.fits} that fit` : ''})` : `${x.name}: NOT DONE. This field only takes its own suggestions${p?.all?.length ? ': ' + p.all.slice(0, 8).join(' | ') + '. Use action "choose" with one of them' : ', and nothing fitted'}.`
         }
         const first = Number(String(list[0][0]).replace(/\D/g, ''))
@@ -1479,7 +1481,9 @@ class Browser {
         this.working = null
         for (const t of this.tabs) {
           t.held = null
-          if (t.front) { clearTimeout(t.resting); t.resting = setTimeout(() => this.rest(t), 120000) }
+          // The next step mostly comes within seconds. A tab that was left has nothing to wait for.
+          if (t.front && t.id !== this.active) void this.rest(t)
+          else if (t.front) { clearTimeout(t.resting); t.resting = setTimeout(() => this.rest(t), 120000) }
         }
         this.changed()
       }
