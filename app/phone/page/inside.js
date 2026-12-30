@@ -13,16 +13,19 @@ const WELCOME = {
   evening: ['Good evening. What are we solving?', 'One more thing before the day ends?'], late: ['Late shift. What is left?', 'Quiet hours. Give me the hard one.'],
 }
 
-// host: ask(name, body), follow(chat, on, over), lock(), leave(), fromHome. at: the open chat, '' for a new one, null for the list.
+// host: ask(name, body), face(name, body) for a yes with Face ID, follow(chat, on, over), lock(), leave(), fromHome. at: the open chat, '' for a new one, null for the list.
 let host, on = false, at = null, chats = [], projects = [], pc = { models: [], levels: [], level: 2, model: 'auto' }, have = '', talk = empty(), drawings = {}
-let poll, round = 0, stop = null, tries = 0, frame = 0, low = true, was = 0, held = false, resting = 0, leaving = false, hintGone = false, welcome = ''
+let poll, round = 0, stop = null, tries = 0, frame = 0, low = true, was = 0, held = false, resting = 0, leaving = false, hintGone = false, welcome = '', shown = ''
 // What the person chose last for a new chat. These are settings, not words, so the phone may remember them.
 const kept = { get: (k) => { try { return localStorage.getItem(k) || '' } catch { return '' } }, set: (k, v) => { try { localStorage.setItem(k, v) } catch {} } }
 const first = { mode: kept.get('mode') === 'auto' ? 'auto' : 'ask', project: '' }
 let area = kept.get('area')
 // talks: the chats that were opened last. drafts: words that wait for their chat. posts: messages on their way to the PC.
 const talks = new Map(), drafts = new Map(), news = new Set(), posts = new Map(), open = new Set()
-function empty(chat = '') { return { chat, items: new Map(), waits: [], run: false, now: '', mode: '', title: '', before: undefined, ready: false } }
+// given: what was chosen for a question of the PC and not sent yet. busy: the questions whose answer is on its way.
+// came: when each card came onto the screen.
+const given = new Map(), busy = new Set(), came = new Map()
+function empty(chat = '') { return { chat, items: new Map(), waits: [], asks: [], cards: new Set(), run: false, now: '', mode: '', title: '', before: undefined, ready: false } }
 
 // ---- Time in words
 const midnight = (ms) => new Date(ms).setHours(0, 0, 0, 0)
@@ -51,20 +54,25 @@ function set(place, rows) {
 // ---- The list
 function list() {
   if (!area && pc.area) area = pc.area
-  for (const b of $('areas').children) b.ariaPressed = String(b.dataset.area === area)
+  for (const b of $('areas').children) {
+    const calls = b.dataset.area !== area && chats.some((c) => c.ask && c.area === b.dataset.area)
+    b.ariaPressed = String(b.dataset.area === area)
+    b.classList.toggle('dot', calls)
+    b.ariaLabel = calls ? b.textContent + ', your PC needs you' : null
+  }
   const asked = $('query').value.toLowerCase().split(/\s+/).filter(Boolean), named = new Map(projects.map((p) => [p.id, p.title]))
-  const found = chats.filter((c) => c.area === area && asked.every((w) => (c.title + ' ' + (named.get(c.project) || '')).toLowerCase().includes(w)))
+  const found = chats.filter((c) => c.area === area && asked.every((w) => (c.title + ' ' + (named.get(c.project) || '')).toLowerCase().includes(w))).sort((a, b) => !!b.ask - !!a.ask)
   const rows = []
   let last
   for (const c of found) {
-    const d = days(c.at), part = c.pin ? 'Pinned' : d <= 0 ? 'Today' : d === 1 ? 'Yesterday' : d < 7 ? 'Previous 7 days' : 'Earlier'
+    const d = days(c.at), part = c.ask ? 'Needs you' : c.pin ? 'Pinned' : d <= 0 ? 'Today' : d === 1 ? 'Yesterday' : d < 7 ? 'Previous 7 days' : 'Earlier'
     if (part !== last) rows.push({ key: 'h' + part, sign: '', make: () => make('h2', { textContent: part }) })
     last = part
     // Most chats are in the first project, where every chat begins. Only the others say where they are.
-    const place = c.project === projects[0]?.id ? '' : named.get(c.project) || '', state = c.run ? 'Working' : news.has(c.id) ? 'Done' : '', time = state || brief(c.at)
-    rows.push({ key: c.id, sign: [c.title, place, time, c.run, state].join('\n'), make: () => make('button', { type: 'button', className: 'row', onclick: () => go(c.id) }), fill: (n) => {
-      n.classList.toggle('run', c.run)
-      n.classList.toggle('done', state === 'Done')
+    const place = c.project === projects[0]?.id ? '' : named.get(c.project) || '', state = c.ask ? '' : c.run ? 'Working' : news.has(c.id) ? 'Done' : '', time = state || brief(c.at)
+    rows.push({ key: c.id, sign: [c.title, place, time, c.run, c.ask, state].join('\n'), make: () => make('button', { type: 'button', className: 'row', onclick: () => go(c.id) }), fill: (n) => {
+      n.classList.toggle('run', state === 'Working')
+      n.classList.toggle('done', state === 'Done' || !!c.ask)
       n.replaceChildren(make('span', { className: 'what', dir: 'auto', textContent: c.title }), make('span', { className: 'time', textContent: time }), ...(place ? [make('span', { className: 'where', dir: 'auto', textContent: place })] : []))
     } })
   }
@@ -88,6 +96,7 @@ function take(r) {
     chats = r.chats
     projects = r.projects
     if (before.has(at) && !chats.some((c) => c.id === at)) closed()
+    for (const [id, g] of given) if (g.chat !== at && !chats.some((c) => c.id === g.chat && c.ask)) given.delete(id)
   }
   const worked = pc.busy
   pc = { ...pc, ...r }
@@ -120,8 +129,9 @@ function line(text) {
   $('line').hidden = !text
 }
 let fading
-function toast(text) {
+function toast(text, calm = false) {
   $('toast').textContent = text
+  $('toast').classList.toggle('calm', calm)
   $('toast').hidden = false
   clearTimeout(fading)
   fading = setTimeout(() => ($('toast').hidden = true), 6000)
@@ -145,6 +155,7 @@ function go(to, { way = 'push', still = false } = {}) {
   tries = 0
   low = true
   held = false
+  shown = ''
   open.clear()
   if (way === 'push') history.pushState({ chat: to, deep: true }, '')
   else if (way === 'replace') history.replaceState({ ...history.state, chat: to }, '')
@@ -209,19 +220,20 @@ function closed() {
   go(null, { way: 'replace' })
 }
 function hear(t, m) {
+  const asked = t.asks
   if (m.t === 'open') {
     // Older messages that are on the screen already stay, if they join on to the new beginning without a gap.
     const older = [...t.items.values()], cut = older.findIndex((x) => x.id === m.items[0]?.id)
     const items = cut > 0 ? [...older.slice(0, cut), ...m.items] : m.items
-    Object.assign(t, { items: new Map(items.map((x) => [x.id, x])), waits: m.waits || [], title: m.title || t.title, mode: m.mode, run: m.run, now: m.now, before: cut > 0 ? t.before : m.before, ready: true })
+    Object.assign(t, { items: new Map(items.map((x) => [x.id, x])), waits: m.waits || [], asks: m.asks || [], title: m.title || t.title, mode: m.mode, run: m.run, now: m.now, before: cut > 0 ? t.before : m.before, ready: true })
     // Whatever the PC has taken is in the chat now, or it waits there, or it was answered long ago.
     for (const x of posts.values()) if (x.chat === t.chat && x.state === 'sent') posts.delete(x.req)
     tries = 0
     line('')
-  } else if (m.t === 'add') {
-    t.items.set(m.item.id, m.item)
-    if (m.item.k === 'ask') $('said').textContent = m.item.text
-  }
+  } else if (m.t === 'add') t.items.set(m.item.id, m.item)
+  else if (m.t === 'asks') t.asks = m.items
+  // Somebody at the PC was faster. Without a word the card would vanish and the step would run, as if nobody had been asked.
+  else if (m.t === 'told') { if (t.cards.has(m.step)) toast(m.yes ? 'Allowed at your PC.' : 'Turned down at your PC.', true) }
   else if (m.t === 'waits') t.waits = m.items
   else if (m.t === 'text') t.items.set(m.id, { k: 'say', id: m.id, at: t.items.get(m.id)?.at || Date.now(), text: (t.items.get(m.id)?.text || '') + m.add })
   else if (m.t === 'drop') t.items.delete(m.id)
@@ -233,6 +245,11 @@ function hear(t, m) {
     t.run = m.on
     t.now = ''
   }
+  for (const x of t.asks) if (x.step) t.cards.add(x.step)
+  const one = t.asks.find((x) => !asked.some((y) => y.id === x.id))
+  if (one) $('said').textContent = 'Your PC waits for you. ' + (one.title || one.questions?.[0]?.text || '')
+  // What was answered elsewhere needs no answer from here any more.
+  for (const [id, g] of given) if (g.chat === t.chat && !t.asks.some((x) => x.id === id)) given.delete(id)
   for (const x of m.t === 'open' ? [...m.items, ...t.waits] : m.t === 'add' ? [m.item] : m.t === 'waits' ? t.waits : []) if (x.req) posts.delete(x.req)
   if (!resting) frame ||= requestAnimationFrame(paint)
 }
@@ -252,17 +269,18 @@ async function older() {
 }
 
 // ---- The messages, one below the other
-const LONG = 700
+/** A long text shows its beginning first. */
+function folded(id, node, text) {
+  if (open.has(id) || (text.length < 700 && text.split('\n').length < 14)) return [node]
+  node.classList.add('cut')
+  return [node, make('button', { type: 'button', textContent: 'Show all', onclick: (e) => { open.add(id); node.classList.remove('cut'); e.target.remove() } })]
+}
 const rowsOf = {
   time: (x) => ({ key: 'w' + x.id, sign: full(x.at), make: () => make('p', { className: 'when' }), fill: (n) => (n.textContent = full(x.at)) }),
   you: (x) => ({
     key: x.id, sign: [x.text, x.files, x.state, x.note, !!x.back].join('\n'), make: () => make('div', { className: 'you' }), fill: (n) => {
-      const text = make('p', { dir: 'auto', textContent: x.text })
-      const whole = open.has(x.id) || (x.text.length < LONG && x.text.split('\n').length < 14)
-      if (!whole) text.className = 'cut'
       n.classList.toggle('fail', x.state === 'fail')
-      n.replaceChildren(...(x.text ? [text] : []))
-      if (!whole) n.append(make('button', { type: 'button', textContent: 'Show all', onclick: (e) => { open.add(x.id); text.className = ''; e.target.remove() } }))
+      n.replaceChildren(...(x.text ? folded(x.id, make('p', { dir: 'auto', textContent: x.text }), x.text) : []))
       if (x.files) n.append(make('small', { textContent: x.files === 1 ? 'With one file' : 'With ' + x.files + ' files' }))
       if (x.note) n.append(make('small', { textContent: x.note }))
       if (x.back) n.append(make('button', { type: 'button', textContent: 'Take back', onclick: x.back }))
@@ -277,9 +295,7 @@ const rowsOf = {
     },
   }),
   // The PC waits for a yes or for an answer, and nothing goes on without it.
-  ask: (x) => ({ key: x.id, sign: x.text + '\n' + x.about, make: () => make('div', { className: 'ask' }), fill: (n) => {
-    n.replaceChildren(make('strong', { dir: 'auto', textContent: x.text }), ...(x.about ? [make('p', { dir: 'auto', className: x.code ? 'run' : '', textContent: x.about })] : []), make('small', { textContent: 'Answer this at your PC.' }))
-  } }),
+  ask: (x) => ({ key: 'q' + x.id, sign: [x.mark, x.title, x.text, begun(x)?.i, busy.has(x.id)].join('\n'), make: () => make('section', { className: 'ask', ariaLabel: 'Your PC waits for you' }), fill: (n) => n.replaceChildren(...cards[x.k](x)) }),
   end: (x) => ({ key: x.id, sign: x.text, make: () => make('p', { className: 'end' }), fill: (n) => (n.textContent = x.text) }),
   steps: (g) => ({ key: 's' + g[0].id, sign: g.map((s) => s.id + s.state + s.title + s.detail).join() + open.has(g[0].id), make: () => make('div', { className: 'steps' }), fill: (n) => steps(n, g) }),
   now: (text) => ({ key: 'now', sign: text, make: () => make('p', { className: 'now' }, drawing('think'), make('span')), fill: (n) => (n.lastChild.textContent = text) }),
@@ -304,6 +320,89 @@ function steps(n, g) {
   const b = make('button', { type: 'button', ariaExpanded: String(whole), onclick: () => { whole ? open.delete(id) : open.add(id); paint() } }, ...kinds.map(drawing), make('span', { textContent: past.length + (past.length === 1 ? ' step' : ' steps') + (bad ? ', ' + bad + ' failed' : '') }), icon('down'))
   n.replaceChildren(b, ...(whole || runs ? [make('ul', {}, ...(whole ? g : g.slice(-1)).map(step))] : []))
 }
+
+// ---- What the PC waits for
+const button = (textContent, onclick, more) => make('button', { type: 'button', textContent, onclick, ...more })
+const telling = (sign, textContent) => make('p', { className: sign }, icon(sign), make('span', { textContent }))
+/** What was chosen so far for a question of the model. */
+function begun(x) {
+  if (x.k !== 'choice' || x.why) return null
+  if (!given.has(x.id)) given.set(x.id, { chat: talk.chat, i: 0, answers: x.questions.map(() => ({ pick: [], own: '' })) })
+  return given.get(x.id)
+}
+/** A card may come up right under a finger that wanted to tap something else. Such a tap does nothing. */
+function calm(key, act) {
+  if (!came.has(key)) came.set(key, performance.now())
+  return () => performance.now() - came.get(key) > 400 && act()
+}
+/** Sends an answer. The card stays until the PC has taken it. */
+async function answer(x, send) {
+  if (busy.has(x.id)) return
+  const t = talk
+  busy.add(x.id)
+  paint()
+  try {
+    await send({ chat: t.chat, id: x.id, mark: x.mark })
+    t.asks = t.asks.filter((y) => y.id !== x.id)
+    given.delete(x.id)
+  } catch (e) {
+    // The answer of the PC may get lost on the way. When the card is gone already, the PC has it.
+    if (e.message && t.asks.some((y) => y.id === x.id)) slip(e)
+  }
+  busy.delete(x.id)
+  paint()
+}
+const cards = {
+  /** May this step run? The PC has decided what is shown here, and whether this iPhone may say yes. */
+  step(x) {
+    const off = busy.has(x.id), tap = (send) => calm(x.mark, () => void answer(x, send))
+    return [
+      make('h2', { dir: 'auto', textContent: x.title }),
+      ...(x.text ? [make('p', { dir: x.code ? 'ltr' : 'auto', className: x.code ? 'run' : 'about', textContent: x.text })] : []),
+      ...(x.place ? [make('small', { dir: 'auto', textContent: x.place })] : []),
+      ...(x.parts || []).map((p, i) => make('div', { className: 'part ' + (p.how || '') }, make('small', { textContent: p.name }), ...folded(x.id + i, make('p', { dir: 'ltr', className: 'run', textContent: p.text }), p.text))),
+      ...(x.note ? [telling('warn', x.note)] : []),
+      ...(x.why ? [telling('screen', x.why)] : []),
+      make('div', { className: 'pair' }, button('Reject', tap((to) => host.ask('deny', to)), { disabled: off }), ...(x.why ? [] : [button('Allow once', tap((to) => host.face('allow', to)), { className: 'main', disabled: off })])),
+      ...(x.why ? [] : [make('small', { className: 'mid', textContent: 'Face ID confirms this one step.' })]),
+    ]
+  },
+  /** What the model wants to know, one question after the other. */
+  choice(x) {
+    const text = (q) => [make('h2', { dir: 'auto', textContent: q.text }), ...(q.detail ? [make('p', { dir: 'auto', className: 'about', textContent: q.detail })] : [])]
+    if (x.why) return [...x.questions.flatMap((q) => [...text(q), ...q.options.map((o) => make('p', { dir: 'auto', className: 'about', textContent: o.label }))]), telling('screen', x.why)]
+    const g = begun(x), q = x.questions[g.i], a = g.answers[g.i], last = g.i === x.questions.length - 1, off = busy.has(x.id)
+    const onward = (skip) => calm(x.mark + g.i, () => {
+      if (skip) Object.assign(a, { pick: [], own: '' })
+      if (!last) { g.i++; return paint() }
+      void answer(x, (to) => host.ask('answer', { ...to, answers: g.answers.map(({ pick, own }, i) => ({ pick, own: x.questions[i].many || !pick.length ? own : '' })) }, 30000))
+    })
+    const send = button(last ? 'Answer' : 'Next', onward(false), { className: 'main' }), field = make('textarea', { rows: 1, value: a.own, placeholder: 'Type your answer', ariaLabel: 'Type your answer', disabled: off })
+    const list = q.options.map((o, i) => make('button', { type: 'button', role: q.many ? 'checkbox' : 'radio', disabled: off, onclick: () => {
+      a.pick = a.pick.includes(i) ? a.pick.filter((n) => n !== i) : q.many ? [...a.pick, i] : [i]
+      show()
+    } }, make('span', {}, make('b', { dir: 'auto' }, o.label, ...(o.best ? [' ', make('i', { textContent: 'Recommended' })] : [])), ...(o.hint ? [make('small', { dir: 'auto', textContent: o.hint })] : [])), icon('check')))
+    // Where only one answer counts, it is what was touched last: a line of the list, or the own words.
+    const show = () => {
+      list.forEach((b, i) => (b.ariaChecked = String(a.pick.includes(i))))
+      field.classList.toggle('off', !q.many && a.pick.length > 0)
+      send.disabled = off || (!a.pick.length && !a.own.trim())
+    }
+    const own = () => { a.own = field.value; if (!q.many && a.own.trim()) a.pick = []; show() }
+    field.onfocus = own
+    field.oninput = () => { own(); grow(field); follow() }
+    show()
+    return [
+      ...(x.questions.length > 1 ? [make('p', { className: 'count' }, ...(g.i ? [make('button', { type: 'button', className: 'round', ariaLabel: 'Previous question', disabled: off, onclick: () => { g.i--; paint() } }, icon('back'))] : []), g.i + 1 + ' of ' + x.questions.length)] : []),
+      ...text(q), ...(q.many ? [make('small', { textContent: 'You can choose more than one.' })] : []),
+      ...(list.length ? [make('div', { className: 'choices', role: q.many ? 'group' : 'radiogroup', ariaLabel: q.text }, ...list)] : []),
+      field, make('div', { className: 'pair' }, button('Skip', onward(true), { disabled: off }), send),
+    ]
+  },
+  /** A window that is open on the PC itself. */
+  pc: (x) => [make('h2', { dir: 'auto', textContent: x.title }), ...(x.text ? [make('p', { dir: 'auto', className: 'about', textContent: x.text })] : []), telling('screen', 'Answer this at your PC.')],
+}
+
 const AFTER = 'Comes after the answer that is being written'
 const DOING = { think: 'Thinking', write: 'Writing', step: 'Choosing the next step', sum: 'Summing up this chat to make room' }
 function paint() {
@@ -311,7 +410,8 @@ function paint() {
   frame = 0
   if (!on || at === null) return
   // The card with a question stands for the step that waits for its answer. That one does not run yet.
-  const t = talk, rows = [], s = $('chatScroll'), all = [...t.items.values()].filter((x, i, list) => !(x.state === 'run' && list[i + 1]?.k === 'ask')), end = all.at(-1), full = locked()
+  const t = talk, waits = (x) => t.asks.some((a) => (a.k === 'choice' ? x.kind === 'ask' : a.step === x.id))
+  const rows = [], all = [...t.items.values()].filter((x) => !(x.k === 'step' && x.state === 'run' && waits(x))), end = all.at(-1), full = locked()
   // A message is on the screen as soon as it was sent, long before the PC has begun with it. The ones that wait come last.
   const later = [], place = (x, on) => (on ? all : later).push(x)
   for (const w of t.waits) place({ ...w, k: 'you', id: 'p' + (w.req || w.id), ...(!w.on && { note: t.run ? AFTER : 'Waits until you send the next message', ...(!full && !w.files && { back: () => void recall(w) }) }) }, w.on)
@@ -327,13 +427,14 @@ function paint() {
       rows.push(rowsOf.steps(g))
     } else if (x.k === 'say') {
       const next = all[i + 1]
-      rows.push(rowsOf.say(x, t.run && !next, next ? !['say', 'step', 'ask'].includes(next.k) : !t.run))
+      rows.push(rowsOf.say(x, t.run && !next, next ? !['say', 'step'].includes(next.k) : !t.run))
     } else rows.push(rowsOf[x.k](x))
   }
-  if (works() && end?.k !== 'ask' && !(end?.k === 'step' && end.state === 'run') && !(end?.k === 'say' && t.now === 'write')) rows.push(rowsOf.now(DOING[t.now] || (pc.loaded === false && /^(?:Load|Check|Choos)/.test(pc.phase || '') ? pc.phase : 'Reading')))
+  if (works() && !t.asks.length && !(end?.k === 'step' && end.state === 'run') && !(end?.k === 'say' && t.now === 'write')) rows.push(rowsOf.now(DOING[t.now] || (pc.loaded === false && /^(?:Load|Check|Choos)/.test(pc.phase || '') ? pc.phase : 'Reading')))
   else if (at && !t.ready && !all.length) rows.push(rowsOf.now('Opening the chat'))
-  rows.push(...later.map(rowsOf.you))
+  rows.push(...later.map(rowsOf.you), ...t.asks.map(rowsOf.ask))
   set($('flow'), rows)
+  for (const box of $('flow').querySelectorAll('textarea')) grow(box)
   $('welcome').textContent = at === '' && !rows.length ? welcome : ''
   $('name').textContent = t.title || (at === '' ? '' : 'New chat')
   $('older').hidden = t.before === undefined
@@ -342,9 +443,21 @@ function paint() {
 }
 // The newest line stays in sight, unless the person reads further up or has a finger on the screen.
 function follow() {
-  const s = $('chatScroll'), hello = $('welcome'), turn = turning()
-  // What the page moves by itself does not count as the person going up.
-  if (low && !held) { s.scrollTop = s.scrollHeight; was = s.scrollTop }
+  // The card is missing as long as a finger on the screen holds back what is new.
+  const s = $('chatScroll'), hello = $('welcome'), first = talk.asks[0], card = $('flow').had?.get('q' + first?.id), box = document.activeElement
+  const turn = turning()
+  if (box?.matches('.ask textarea')) box.scrollIntoView({ block: 'nearest' })
+  else if (low && !held) {
+    s.scrollTop = s.scrollHeight
+    if (card && first.id !== shown) {
+      shown = first.id
+      // A card that is taller than the screen is read from its beginning. The buttons come at its end.
+      const top = card.offsetTop - parseFloat(getComputedStyle(s).scrollPaddingTop)
+      if (top < s.scrollTop) { s.scrollTop = top; low = false }
+    }
+    // What the page moves by itself does not count as the person going up.
+    was = s.scrollTop
+  }
   else if (turn && spot?.n.isConnected) { const r = spot.n.getBoundingClientRect(); s.scrollTop += r.top + spot.part * r.height + spot.gap - edge(); was = s.scrollTop }
   // A long text and the keyboard may leave no room for the greeting.
   hello.classList.toggle('tight', hello.scrollHeight > hello.clientHeight)
@@ -420,15 +533,20 @@ function dress() {
   $('box').hidden = full
   $('halt').hidden = !runs
   $('halt').disabled = $('send').dataset.busy === '1'
-  $('inside').classList.toggle('lit', runs || at === '')
+  const calls = !!at && talk.asks.length > 0, other = chats.some((c) => c.ask && c.id !== at)
+  // The light moves on around the box while the PC works. While it waits for the person, the card has it.
+  $('box').classList.toggle('lit', (runs && !calls) || at === '')
+  $('down').classList.toggle('dot', calls)
+  $('down').ariaLabel = calls ? 'To the question of your PC' : 'To the newest message'
+  $('back').classList.toggle('dot', other)
+  $('back').ariaLabel = other ? 'Back to your chats. Your PC needs you in another one' : 'Back to your chats'
   $('words').placeholder = at === null ? 'Start a new chat' : at === '' ? (area === 'work' ? 'What should get done?' : 'Ask anything') : runs ? 'Write the next message' : 'Reply'
   $('send').ariaLabel = halt ? 'Stop' : 'Send'
   $('send').classList.toggle('halt', halt)
   $('send').querySelector('use').setAttribute('href', halt ? '#i-stop' : '#i-send')
   $('send').disabled = halt ? !at || $('send').dataset.busy === '1' : !text
 }
-function grow() {
-  const box = $('words')
+function grow(box = $('words')) {
   box.style.height = 'auto'
   box.style.height = box.scrollHeight + 'px'
   box.classList.toggle('long', box.scrollHeight > box.clientHeight)
@@ -627,8 +745,8 @@ function bind() {
   box.onkeydown = (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submit() } }
   $('box').onsubmit = (e) => { e.preventDefault(); submit() }
   $('inside').addEventListener('mousedown', (e) => { if (e.target.matches('textarea, input') && e.target !== document.activeElement) { e.preventDefault(); type(e.target) } })
-  // A tap on a button down there does not close the keyboard first, which would move the button away.
-  for (const name of ['pointerdown', 'mousedown']) $('below').addEventListener(name, (e) => e.target.closest('button') && e.preventDefault())
+  // A tap on a button down there or on a card does not close the keyboard first, which would move the button away.
+  for (const id of ['below', 'flow']) for (const name of ['pointerdown', 'mousedown']) $(id).addEventListener(name, (e) => e.target.closest('#below button, .ask button') && e.preventDefault())
   const s = $('chatScroll')
   s.addEventListener('scroll', () => {
     if (turning()) return follow()
@@ -645,7 +763,7 @@ function bind() {
   const sizes = new ResizeObserver(() => { $('inside').style.setProperty('--below', $('below').offsetHeight + 'px'); follow() })
   for (const id of ['below', 'chatScroll']) sizes.observe($(id), { box: 'border-box' })
   // The person may turn the phone, or make all letters larger or smaller, while the page is open.
-  const lines = new ResizeObserver(() => requestAnimationFrame(() => { grow(); follow() }))
+  const lines = new ResizeObserver(() => requestAnimationFrame(() => { for (const b of $('inside').querySelectorAll('textarea')) grow(b); follow() }))
   for (const id of ['said', 'words']) lines.observe($(id))
   for (const name of ['resize', 'scroll']) view?.addEventListener(name, fit)
   for (const name of ['focusin', 'focusout', 'resize', 'scroll']) addEventListener(name, fit)
@@ -688,7 +806,7 @@ export function leave() {
   chats = projects = []
   have = ''
   talk = empty()
-  for (const m of [talks, news, open]) m.clear()
+  for (const m of [talks, news, open, busy, came]) m.clear()
 }
 /** The page is in front again, or it is not. In the background nothing is loaded. */
 export function wake() {
@@ -705,5 +823,5 @@ export function sleep() {
   // A keyboard from outside only has a narrow bar. When the page is back, iOS lays it over the message box and says nothing.
   if (writes() && tall - view.height < 120) document.activeElement.blur()
 }
-/** Whether nothing would be lost if the page loaded anew right now. Words that wait for the next Face ID would be. */
-export const quiet = () => !drafts.size && !posts.size && (!on || (!$('words').value.trim() && !up() && document.activeElement !== $('words')))
+/** Whether nothing would be lost if the page loaded anew right now. What waits for the next Face ID would be. */
+export const quiet = () => !drafts.size && !posts.size && !given.size && (!on || (!$('words').value.trim() && !talk.asks.length && !up() && document.activeElement !== $('words')))

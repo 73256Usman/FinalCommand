@@ -316,7 +316,7 @@ class Bridge {
         if (!res.headersSent) res.writeHead(200, { 'content-type': 'application/json' })
         res.write(' ')
       }
-      const answer = await require('./asking.cjs').run({ current, beat }, () => this.onWorkTool({
+      const answer = await require('./asking.cjs').run({ chat: sid, current, beat }, () => this.onWorkTool({
         sid,
         name,
         args,

@@ -109,6 +109,7 @@ function away() {
   retry = setTimeout(() => document.hidden || start(true), 4000)
 }
 function locked(slip = '') {
+  signing?.abort()
   half = ''
   sessionStorage.removeItem('half')
   gate('locked', { text: 'Locked. Your chats stay on your PC.', go: ['Open with Face ID', open], slip })
@@ -123,20 +124,26 @@ function fell() {
 }
 
 // ---- Face ID
-async function open() {
+/** The PC gives a question to this iPhone and keeps what it is about. The answer counts for exactly that, and once. */
+async function prove(begin, finish, body) {
   // iOS may leave a question open that nobody sees any more. The new one takes its place.
   signing?.abort()
   const mine = (signing = new AbortController())
   try {
-    const q = await ask('open/begin')
+    const q = await ask(begin, body)
     mine.signal.throwIfAborted()
     const c = await navigator.credentials.get({ signal: mine.signal, publicKey: { challenge: bytes(q.challenge), rpId: q.site, allowCredentials: [{ type: 'public-key', id: bytes(q.key), transports: ['internal'] }], userVerification: 'required', timeout: 110000 } })
     const { clientDataJSON, authenticatorData, signature } = c.response
-    entered(await ask('open/finish', { home: fromHome, passkey: { id: c.id, response: { clientDataJSON: b64(clientDataJSON), authenticatorData: b64(authenticatorData), signature: b64(signature) } } }))
+    return await ask(finish, { ...body, passkey: { id: c.id, response: { clientDataJSON: b64(clientDataJSON), authenticatorData: b64(authenticatorData), signature: b64(signature) } } }, 30000)
   } finally {
     if (signing === mine) signing = null
   }
 }
+async function open() {
+  entered(await prove('open/begin', 'open/finish', { home: fromHome }))
+}
+/** A yes that needs the face of the person each time. */
+const face = (name, body) => prove(name, name, body).catch((e) => { throw Object.assign(Error(words(e)), { locked: e.locked, away: e.away }) })
 function entered(r) {
   half = r.half
   taken = false
@@ -149,7 +156,7 @@ function enter() {
   screen = 'inside'
   document.body.classList.remove('busy')
   $('gate').hidden = true
-  inside.enter({ ask, follow, lock, leave, fromHome })
+  inside.enter({ ask, face, follow, lock, leave, fromHome })
   navigator.serviceWorker?.register(rule ? rule.createScriptURL('/worker.js') : '/worker.js', { updateViaCache: 'none' }).catch(() => {})
 }
 // The only address that this page ever hands to the browser as a script.

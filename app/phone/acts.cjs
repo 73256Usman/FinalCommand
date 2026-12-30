@@ -1,14 +1,15 @@
 'use strict'
-// Everything a phone may ask for. What is not in this list does not exist for it: no terminal, no safety settings, no
-// Full access, and nothing that installs, connects, publishes, pays or deletes. Those stay at the PC.
+// Everything a phone may ask for. What is not in this list does not exist for it: no terminal, no safety settings, no Full
+// access, no sign-ins and no payments. Those stay at the PC. A step that a job asks for may get its yes from here, one step at a
+// time and with Face ID. Which steps that are is decided in may.cjs.
 const path = require('node:path'), { createHash } = require('node:crypto')
 const { Story, mode, MODES } = require('./story.cjs')
 const ID = /^[a-zA-Z0-9_.-]{1,144}$/, LEVELS = ['Ping', 'Triage', 'Analysis', 'Forensics'], LONGEST = 40000
 const wrong = (text, more) => Object.assign(Error(text), { said: true, ...more })
 const lost = () => wrong('This chat is not there any more.', { lost: true })
-// host: link, areas, home folder of new chats (work), models(), state(), change(id), level(n), removed()
+// host: link, asks, areas, home folder of new chats (work), models(), state(), change(id), level(n), removed()
 module.exports = (host) => {
-  const { link, areas } = host
+  const { link, asks, areas } = host
   // The engine may still know a chat that was deleted here. For the phone it is gone at once.
   const chatId = (id) => { if (typeof id !== 'string' || !ID.test(id) || host.removed().includes(id)) throw lost(); return id }
   const PRESET = Object.fromEntries(Object.entries(MODES).map(([preset, m]) => [m, preset]))
@@ -49,7 +50,7 @@ module.exports = (host) => {
         for (const w of items) for (const id of w.sessionIds || []) home.set(id, w.workspaceId)
         const chats = list.filter((r) => !hidden.has(r.sessionId)).map((r) => {
           const v = r.projections?.values || {}
-          return { id: r.sessionId, title: String(v.title || 'New chat').slice(0, 200), at: v.sessionListMetadata?.lastPromptAt || r.updatedAt, run: !!r.running, mode: mode(v.permissions?.currentValue), area: areas.of(r.sessionId), ...(home.has(r.sessionId) && { project: home.get(r.sessionId) }), ...(pinned.has(r.sessionId) && { pin: true }) }
+          return { id: r.sessionId, title: String(v.title || 'New chat').slice(0, 200), at: v.sessionListMetadata?.lastPromptAt || r.updatedAt, run: !!r.running, ...(asks.has(r.sessionId) && { ask: true }), mode: mode(v.permissions?.currentValue), area: areas.of(r.sessionId), ...(home.has(r.sessionId) && { project: home.get(r.sessionId) }), ...(pinned.has(r.sessionId) && { pin: true }) }
         })
         chats.sort((a, b) => !!b.pin - !!a.pin || b.at - a.at)
         // The place where new chats begin comes first.
@@ -68,18 +69,24 @@ module.exports = (host) => {
       async run({ chat }, { send, over }) {
         const story = new Story(), sessionId = chatId(chat)
         let waiting = [], stop
+        // What the PC asks right now. The first message brings it along, and after that every change.
+        const quiet = asks.on(sessionId, () => { if (!waiting) send({ t: 'asks', items: asks.of(sessionId) }) })
+        // Who said yes or no is only news when it was not a phone.
+        const tell = (m) => (m.t === 'told' && asks.own.has(sessionId + ' ' + m.step)) || send(m)
+        const leave = () => { quiet(); stop?.() }
         // Only the engine itself knows that a chat is gone. Everything else is a gap, and the page asks again.
-        const end = (e) => { over(e?.code === 'session/not-found' && lost()); stop?.() }
+        const end = (e) => { over(e?.code === 'session/not-found' && lost()); leave() }
         stop = await link.follow('session/follow', { request: { address: { kind: 'session', sessionId }, maxMessages: 40, activate: true, assistantStream: true } }, (value) => {
-          if (value?.type !== 'snapshot') return waiting ? waiting.push(value) : story.take(value).forEach(send)
+          if (value?.type !== 'snapshot') return waiting ? waiting.push(value) : story.take(value).forEach(tell)
           link.call('session/state', { request: { sessionId } }).then(({ running }) => {
-            send(story.open(value, running))
+            const open = asks.of(sessionId)
+            send({ ...story.open(value, running), ...(open.length && { asks: open }) })
             const late = waiting
             waiting = null
-            for (const v of late) story.take(v).forEach(send)
+            for (const v of late) story.take(v).forEach(tell)
           }).catch(() => end())
-        }, end)
-        return stop
+        }, end).catch((e) => { quiet(); throw e })
+        return leave
       },
     },
     older: {
@@ -130,6 +137,35 @@ module.exports = (host) => {
       async run({ chat, id }) {
         if (typeof id !== 'string' || !ID.test(id)) throw wrong('This message could not be taken back.')
         await link.call('session/updateQueue', { request: { sessionId: chatId(chat), itemId: id, action: { kind: 'remove' } } }).catch((e) => { throw e.gone ? e : wrong('Your PC has begun with this message already.') })
+        return {}
+      },
+    },
+    /** Yes to one step, once. The door asks for Face ID first, and that yes counts for this question and no other. */
+    allow: {
+      use: true, note: 'allow',
+      async face({ chat, id, mark }) {
+        const a = asks.find(chatId(chat), id, 'step')
+        await asks.sure(a, mark)
+        return { a, mark }
+      },
+      async run(_body, { about: { a, mark }, here }) {
+        asks.find(chatId(a.chat), a.id, 'step')
+        await asks.sure(a, mark)
+        // Whoever was signed out at the PC in this moment gives no yes any more.
+        if (!here()) throw wrong('Open the page with Face ID again.')
+        await asks.settle(a, 'allowed-once')
+        return {}
+      },
+    },
+    /** No to one step. That is always possible, and the job ends. */
+    deny: { use: true, note: 'deny', run: async ({ chat, id }) => { await asks.settle(asks.find(chatId(chat), id, 'step'), 'rejected'); return {} } },
+    /** What the model wanted to know. */
+    answer: {
+      use: true, note: 'answer',
+      async run({ chat, id, mark, answers }) {
+        const a = asks.find(chatId(chat), id, 'choice')
+        await asks.sure(a, mark)
+        await asks.settle(a, asks.answers(a, answers))
         return {}
       },
     },

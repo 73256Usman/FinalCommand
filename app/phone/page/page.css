@@ -150,6 +150,27 @@ input:focus-visible,
   padding: 0;
   border-radius: 50%;
 }
+/* A finger needs a little more room than these two buttons have. */
+#down::after,
+.count .round::after {
+  position: absolute;
+  inset: -4px;
+  content: '';
+}
+/* Behind this button the PC waits for the person. */
+.dot {
+  position: relative;
+}
+.dot::before {
+  content: '';
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--light);
+}
 
 /* ---- Before the page is open: one thing at a time, and the button where the thumb is. */
 #gate {
@@ -303,6 +324,10 @@ body.busy #gate .mark {
   position: absolute;
   inset: -5px 0;
   content: '';
+}
+#areas .dot::before {
+  top: 4px;
+  right: 6px;
 }
 #areas button[aria-pressed='true'] {
   background: var(--main);
@@ -528,7 +553,7 @@ body.busy #gate .mark {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
-.you p.cut {
+p.cut {
   max-height: 15.6em;
   overflow: hidden;
   -webkit-mask: linear-gradient(#000 70%, transparent);
@@ -731,31 +756,133 @@ math .boxed {
   border: 1px solid var(--dim);
 }
 
-/* What the PC wants to know before it goes on. */
+/* What the PC waits for. The light that runs around the message box while it works stands still around this card. */
 .ask {
   display: grid;
-  gap: 8px;
-  padding: 16px;
-  border: 1px solid var(--line);
-  border-radius: 20px;
+  gap: 12px;
+  margin: 6px 0 4px;
+  padding: 18px 16px 14px;
+  border-radius: 24px;
   background: var(--box);
+  box-shadow:
+    0 0 0 1.5px color-mix(in srgb, var(--light) 62%, transparent),
+    0 0 32px color-mix(in srgb, var(--light) 17%, transparent);
 }
-.ask strong {
-  font-weight: 600;
-  white-space: pre-line;
+.ask > * {
+  min-width: 0;
+}
+.ask h2 {
+  font-size: min(1.14rem, 32px);
+  font-weight: 650;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+.ask :is(h2, p, small, b) {
   overflow-wrap: anywhere;
-}
-.ask p {
-  font-size: var(--small);
   white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
-.ask p.run {
+.ask :is(.about, .warn, .screen) {
+  font-size: var(--small);
+}
+.ask small,
+.ask .count {
+  color: var(--dim);
+  font-size: var(--small);
+}
+/* Letter by letter what will run. Long lines go on below, so nothing hides behind the edge of the screen. */
+.ask .run {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--back);
   font: var(--tiny) / 1.5 ui-monospace, 'SF Mono', Menlo, monospace;
 }
-.ask small {
+.part {
+  display: grid;
+  gap: 6px;
+}
+.part.in .run {
+  border-inline-start: 3px solid var(--green);
+}
+.part.out .run {
+  border-inline-start: 3px solid var(--red);
+}
+.part button {
+  justify-self: start;
+  min-height: 44px;
+  margin: -4px 0;
+  padding: 0 2px;
+  font-size: var(--small);
+  font-weight: 550;
+}
+.warn,
+.screen {
+  display: flex;
+  gap: 10px;
+}
+.warn .icon,
+.screen .icon {
+  width: 22px;
+  height: 22px;
+}
+.warn {
+  font-weight: 550;
+}
+.warn .icon {
+  color: var(--red);
+}
+.ask .mid {
+  text-align: center;
+}
+.count {
+  display: flex;
+  align-items: center;
+}
+.count .round {
+  position: relative;
+  margin: -8px 0 -8px -12px;
+}
+.ask .choices {
+  gap: 8px;
+}
+.ask .choices button {
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.ask .choices button:not([aria-checked='true']) > .icon {
+  visibility: hidden;
+}
+.ask .choices i {
+  margin-inline-start: 6px;
   color: var(--dim);
-  font-size: var(--tiny);
+  font-size: var(--small);
+  font-style: normal;
+  font-weight: 400;
+}
+.ask textarea {
+  display: block;
+  width: 100%;
+  max-height: min(30vh, 0.42 * var(--room, 100vh));
+  padding: 13px 14px;
+  border-radius: 14px;
+  background: var(--back);
+  font-size: max(16px, var(--body));
+  line-height: 1.4;
+  outline: none;
+  resize: none;
+}
+.ask textarea:focus {
+  box-shadow: inset 0 0 0 1.5px var(--dim);
+}
+/* The own words lie ready below what was chosen instead. */
+.ask textarea.off {
+  opacity: 0.5;
+}
+/* Two boxes for words above the keyboard are one too many. On its side the phone has no room for anything else there. */
+#inside:has(.ask textarea:focus) #box,
+.slim:has(.ask textarea:focus) #below {
+  display: none;
+}
+.slim .ask textarea {
+  max-height: calc(var(--room) - 24px);
 }
 
 /* What it does on the way there. */
@@ -868,6 +995,7 @@ math .boxed {
 .slim .scroll {
   padding-top: 8px;
   padding-bottom: calc(var(--below) + 2px);
+  scroll-padding: 12px 0;
 }
 .slim #below {
   padding-top: 14px;
@@ -893,6 +1021,10 @@ math .boxed {
   background: var(--box);
   box-shadow: 0 6px 20px #00000033;
 }
+#down.dot::before {
+  top: 0;
+  right: 0;
+}
 #line,
 #toast {
   padding: 0 8px;
@@ -903,6 +1035,9 @@ math .boxed {
 }
 #toast {
   color: var(--red);
+}
+#toast.calm {
+  color: var(--text);
 }
 /* Only read aloud. Its height tells inside.js when the letters have become larger or smaller. */
 #said {
@@ -950,14 +1085,19 @@ math .boxed {
 #full p {
   font-size: var(--small);
 }
+/* Side by side, or one below the other when the letters are very large. */
 .pair {
   display: grid;
-  grid-auto-columns: 1fr;
-  grid-auto-flow: column;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.6em), 1fr));
   gap: 10px;
 }
 .pair button {
+  padding: 0 10px;
   background: var(--high);
+}
+.pair button.main {
+  background: var(--main);
+  color: var(--on-main);
 }
 .pair button.red {
   color: var(--red);
@@ -1105,7 +1245,7 @@ math .boxed {
 .lit :is(.halo, .edge) {
   opacity: 1;
 }
-.lit #box .card {
+.lit .card {
   box-shadow: none;
 }
 

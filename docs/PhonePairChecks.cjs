@@ -7,7 +7,7 @@ const place = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'fc-
 process.env.FINALCOMMAND_LOGS = path.join(place, 'logs')
 process.on('exit', () => { Tailscale.end(); process.chdir(root); fs.rmSync(place, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }) })
 const at = (...p) => path.join(root, 'app', 'phone', ...p)
-const { wait, until, OWNER, HOST, ORIGIN, SITE, PHONE, PHONE6, Phone, accounts, visitor, from, Tailscale, status, device } = require('./phone/stand-in.cjs')
+const { engine, Chats, wait, until, OWNER, HOST, ORIGIN, SITE, PHONE, PHONE6, Phone, accounts, visitor, from, Tailscale, status, device } = require('./phone/stand-in.cjs')
 const { Book } = require(at('book.cjs')), { Door } = require(at('door.cjs')), { Pairing, LAST } = require(at('pair.cjs')), net = require(at('tailscale.cjs')), { desk, CHOICES, LINKS, PAGE } = require(at('desk.cjs')), { qr } = require(at('qr.cjs')), passkey = require(at('passkey.cjs')), logger = require('../app/logger.cjs')
 
 async function pairing() {
@@ -338,19 +338,30 @@ async function settings(scale) {
   assert.deepEqual(went, [LINKS.get])
   assert(Object.values(LINKS).every((x) => /^https:\/\/(?:tailscale\.com|login\.tailscale\.com|support\.apple\.com|apps\.apple\.com)\//.test(x)))
   // Signing out a phone asks first, and the switch closes everything.
-  const book = await new Book({ home: path.join(place, 'home2'), accounts }).open()
-  await book.add({ name: 'iPhone 17', node: 'n1', addresses: [PHONE], key: { id: 'x', x: 'x', y: 'y' } })
+  const book = await new Book({ home: path.join(place, 'home2'), accounts }).open(), phone = new Phone(), made = { challenge: passkey.question(), origin: ORIGIN, site: SITE }
+  await book.add({ name: 'iPhone 17', node: 'n1', addresses: [PHONE], key: passkey.create(phone.make(made.challenge), made) })
   await it.close()
   it = own()
   Object.assign(calls, it.calls)
-  s = await calls.phone()
+  // As long as a phone is signed in, the app hears the questions of its jobs, also when the engine starts again.
+  const chats = new Chats(), pc = engine({ answers: chats.answers, streams: chats.streams }), url = await pc.open()
+  it.engine(url)
+  s = await to((x) => x.cert === 'ready', 'the page of the app that started again')
   assert.equal(s.phones[0].name, 'iPhone 17')
+  assert.equal(chats.rings.size, 0)
+  const { openIt } = visitor({ port: +scale.asked().at(-1).split(':').at(-1) })
+  assert.equal((await openIt(phone)).status, 200)
+  await until(() => chats.rings.size === 1, 'somebody who hears the questions')
+  it.engine('')
+  await until(() => !chats.rings.size, 'the end of the engine')
+  it.engine(url)
+  await until(() => chats.rings.size === 1, 'somebody who hears the questions again')
   yes = false
   assert.equal((await calls.phoneDrop(s.phones[0].id)).phones.length, 1)
   yes = true
   assert.equal((await calls.phoneDrop(s.phones[0].id)).phones.length, 0)
   assert.match(asked.at(-1)[0], /Sign out “iPhone 17”/)
-  await to((x) => x.cert === 'ready', 'the page of the app that started again')
+  await until(() => !chats.rings.size, 'nobody who hears the questions after that')
   const door = /127\.0\.0\.1:\d+$/.exec(scale.asked().at(-1))[0]
   await fetch('http://' + door)
   await calls.phoneSet({ phone: false })
@@ -359,6 +370,7 @@ async function settings(scale) {
   assert.deepEqual([(await calls.phone()).way, options.phoneHost], ['', SITE])
   assert.deepEqual(problems, [])
   await it.close()
+  pc.close()
   console.log('PASS the switch opens the page only under a name the person agreed to, and closes everything again')
 }
 

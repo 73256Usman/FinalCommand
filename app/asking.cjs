@@ -5,11 +5,19 @@ const jobs = new AsyncLocalStorage()
 const LOOK = 400, // how often the job is checked
   BEAT = 20000, // how often the waiting program hears that it goes on
   SILENCE = 240000
-// job: { current(), beat() }. Everything that is asked inside fn belongs to it.
+// The questions in the window that a job waits with right now: { id, chat, title, text }. The phone tells of them.
+const waiting = new Map(), watchers = new Set()
+let count = 0
+const tell = (chat) => { for (const fn of watchers) fn(chat) }
+/** Hears the chat of every question that comes or goes. Gives back what ends it. */
+const watch = (fn) => { watchers.add(fn); return () => watchers.delete(fn) }
+// job: { chat, current(), beat() }. Everything that is asked inside fn belongs to it.
 const run = (job, fn) => jobs.run(job, fn)
-async function hold(open, signal) {
+// about: { title, text }, what the person reads in the window.
+async function hold(open, signal, about) {
   const job = jobs.getStore()
   if (!job) return open(signal)
+  const id = about && job.chat ? 'pc' + ++count : ''
   const over = new AbortController()
   let last = Date.now()
   const look = () => {
@@ -21,9 +29,11 @@ async function hold(open, signal) {
   const timer = setInterval(look, LOOK)
   try {
     if (!job.current()) return false
+    if (id) { waiting.set(id, { id, chat: job.chat, ...about }); tell(job.chat) }
     return await open(signal ? AbortSignal.any([signal, over.signal]) : over.signal)
   } finally {
     clearInterval(timer)
+    if (waiting.delete(id)) tell(job.chat)
   }
 }
 // The other side: a call ends after a long silence, not after a long wait for a person.
@@ -47,4 +57,4 @@ async function call(url, options, signal, silence = SILENCE) {
     clearTimeout(timer)
   }
 }
-module.exports = { run, hold, call }
+module.exports = { run, hold, call, waiting, watch }
