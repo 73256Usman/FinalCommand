@@ -168,6 +168,8 @@ const PAGES = {
   '/harbors': `<title>Harbors</title><div id=c role=combobox aria-expanded=false aria-haspopup=listbox tabindex=0 aria-label=Harbor style="border:1px solid;width:200px">Choose</div><div id=p hidden><input id=i aria-label=Filter><ul role=listbox id=l></ul></div>
     <script>let w;c.onclick=()=>{p.hidden=false;c.setAttribute('aria-expanded',true);i.focus()};i.oninput=()=>{clearTimeout(w);l.innerHTML='';w=setTimeout(()=>{l.innerHTML=['Porto','Portland'].filter((x)=>x.startsWith(i.value)).map((x)=>'<li role=option>'+x).join('')},1700)};l.onclick=(e)=>{c.textContent=e.target.textContent;p.hidden=true;c.setAttribute('aria-expanded',false)}</script>`,
   '/toppings': `<title>Toppings</title><label for=s>Toppings</label><select id=s multiple><option>Olives<option>Basil<option>Corn<option disabled>Ham</select><p id=o></p><script>s.onchange=()=>o.textContent='On it: '+[...s.selectedOptions].map((x)=>x.text).join(' + ')</script>`,
+  // As on op.gg: a coloured ring turns around a button for ever. The same ring is drawn in a button that is at work, and boxes stand where links come in a moment.
+  '/ring': `<title>Tiers</title><style>@keyframes r{to{transform:rotate(1turn)}}.animate-spin{display:block;width:40px;height:40px;animation:r 2s linear infinite;background:conic-gradient(red,blue)}.skeleton{width:200px;height:30px;background:#eee}</style><h1>Tier list</h1><a href="/tab"><span class="animate-spin"></span><svg width=20 height=20><circle cx=10 cy=10 r=8 /></svg></a><a href="/tab"><span class="animate-spin"></span>Get the app</a><div id=c></div><button onclick="const i=document.createElement('span');i.className='animate-spin';this.append(i);setTimeout(()=>{i.remove();o.textContent='It comes on Friday'},1500)">Track it</button><p id=o></p><script>if(location.search){c.innerHTML='<a href="/parts"><div class=skeleton></div></a>';setTimeout(()=>{c.innerHTML='<a href="/parts">Blue lamp</a>'},1300)}</script>`,
   '/parcel': `<title>Parcel</title><button onclick="o.textContent='Loading...';setTimeout(()=>o.textContent='Your parcel arrives on Friday',4800)">Track it</button><p id=o></p>`,
   // Every box of this window waits for a click, and so does the shade behind it.
   '/stall': `<title>Fruit stall</title><style>.s,.w{position:fixed;z-index:5}.s{inset:0;background:#000a}.w{left:200px;top:100px;width:300px;background:#fff}.c{cursor:pointer}</style><h1>Fruit stall</h1><button onclick="o.textContent='Plums are in the bag'">Take plums</button><p id=o></p>
@@ -852,6 +854,11 @@ app.whenReady().then(async () => {
     await go('/counted')
     for (const e of [Object.assign(Error('Another page came up meanwhile.'), { left: true }), Error('The page does not answer.')]) { b.sight = async () => { throw e }; try { assert.match(await act({ action: 'read' }), /not finished loading[^]*action "wait"/) } finally { delete b.sight } }
     const from = Date.now(); assert.match(await act({ action: 'wait' }), /^The page has loaded\.\n[^]*Open until 6 pm/); assert(Date.now() - from < 4000, 'waited for nothing: ' + (Date.now() - from) + ' ms')
+  })
+  await check('A ring around a button is no sign of loading, one that comes with a click is', async () => {
+    let from = Date.now(), t = await go('/ring'); assert.match(t, /Tier list/); assert(Date.now() - from < 3000, 'waited for a drawing')
+    assert.match(await act({ action: 'click', ref: ref(t, 'Track it') }), /It comes on Friday/)
+    assert.match(await go('/ring?cards'), /Blue lamp/)
   })
   await check('Words that were said aloud are typed as signs and digits', async () => {
     const said = 'kite. zero zero hashtag four eight eight four'

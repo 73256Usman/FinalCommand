@@ -976,9 +976,16 @@
     // Whether anything on the page changes at all in this time.
     stirs: (most) => new Promise((done) => { const end = (yes) => { clearTimeout(a); o.disconnect(); done(yes) }, a = setTimeout(end, most, false), o = news(() => end(true)) }),
     // Something turns or shimmers where the content is going to stand. What does so for ever is no sign of anything.
-    busy(enough) {
-      const signs = (e) => `${e.getAttribute('class') || ''} ${e.id}`, here = (e) => {
+    busy(enough, fresh) {
+      const signs = (e) => `${e.getAttribute('class') || ''} ${e.id}`
+      // A ring that turns around the words or the picture of a button from the beginning is only how that button is drawn. After a click it says that the button is at work.
+      const frame = (e) => {
+        const p = fresh && /spin/i.test(signs(e)) && e.closest('a[href],button:enabled,[role=button]'), says = p && clean(p.innerText)
+        return p && !p.closest('[aria-busy=true],[aria-disabled=true]') && (says ? !/\p{L}ing(?!\p{L})|\bwait\b|\.{2}|…/iu.test(says) : [...p.querySelectorAll('svg,img')].some((x) => seen(x) && !x.contains(e) && !e.contains(x)))
+      }
+      const here = (e) => {
         if (idle.has(e) || e.closest(AD) || !seen(e)) return false
+        if (frame(e)) return !idle.add(e)
         const r = e.getBoundingClientRect()
         return r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth && +getComputedStyle(e).opacity > 0.02
       }

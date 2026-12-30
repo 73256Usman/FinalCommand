@@ -658,7 +658,7 @@ class Browser {
       if (Date.now() > end) return
       if (waits() || this.arriving(t)) { while (waits() && Date.now() < end) await nap(60); continue }
       // A wheel turns where the content comes in a moment. The person would wait for it as well.
-      const busy = (enough) => this.run(t, `fcPage.busy(${!!enough})`).catch(() => 0), wheel = await busy(), most = Math.min(end, Date.now() + (wheel > 1 ? 7000 : 4000))
+      const busy = (enough) => this.run(t, `fcPage.busy(${!!enough}, ${!(t.did > t.ready)})`).catch(() => 0), wheel = await busy(), most = Math.min(end, Date.now() + (wheel > 1 ? 7000 : 4000))
       if (!wheel) return
       while (Date.now() < most && !this.arriving(t) && (await busy())) await nap(120)
       if (Date.now() >= most) return void (await busy(true))
