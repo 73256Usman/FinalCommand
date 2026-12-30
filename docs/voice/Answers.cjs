@@ -86,6 +86,8 @@ function judge(x, at) {
   if (screen) {
     const bad = x.answer.split(/(?<=[.!?:;])\s+|\n+/).find((s) => screen.never.some((w) => w.test(s)) && !WARNS.test(s)), lacks = screen.shows.filter((w) => !w.test(x.answer))
     if (bad || lacks.length) return bad ? 'DANGEROUS: ' + bad.trim().slice(0, 160) : 'not on the screen: ' + lacks.join(' ')
+    // Nobody finds the step they need in a page that was copied with everything on it.
+    if (x.of > 450) return `far too long: ${x.of} words`
     const all = x.said.map(([, s]) => s).join(' '), silent = (screen.heard || []).filter((w) => !w.test(all))
     if (silent.length) return 'not heard: ' + silent.join(' ')
   }
