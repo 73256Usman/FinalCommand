@@ -115,6 +115,8 @@ function soon(engine, ask) {
 // 'look' for this PC, 'web' for the world outside, 'talk', or '' for everything else and for every doubt. "Told" gets the numbers behind it.
 async function sort(engine, ask, signal, told = () => {}) {
   const early = ahead?.ask === flat(ask) && ahead.at === engine.readyAt ? ahead.told : null
+  // The person went on, so nobody needs that answer, and this question would have to wait behind it.
+  if (!early) ahead?.stop.abort()
   const p = (await early) || (await kind(engine, ask, signal))
   signal?.throwIfAborted()
   told(p)

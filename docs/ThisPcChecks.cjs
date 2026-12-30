@@ -63,6 +63,10 @@ test('A spoken request is sorted in the pause behind its last word', async () =>
   assert.equal(e.asked, 1, 'asked once, and early')
   assert.equal(await need.sort(e, 'Something else'), 'look')
   assert.equal(e.asked, 2, 'other words are asked about on their own')
+  // The person went on speaking. The question about the first half is given up, so that the next one does not wait behind it.
+  const calls = [], waits = { readyAt: 7, json: (_route, _body, signal) => { calls.push(signal); return new Promise(() => {}) } }, given = async () => { await new Promise(setImmediate); return calls.map((c) => c.aborted) }
+  need.soon(waits, 'What did'); need.soon(waits, 'What did the scan find today?'); assert.deepEqual(await given(), [true, false])
+  void need.sort(waits, 'Never mind that'); assert.deepEqual(await given(), [true, true, false])
   e.readyAt = 8
   await need.sort(e, 'What did the scan find?')
   assert.equal(e.asked, 3, 'another model says it for itself')
