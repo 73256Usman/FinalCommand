@@ -19,8 +19,10 @@ const chapter = (k) => `Here is chapter ${k} of my made-up village story. Do not
 let asked = []
 const engine = (letters) => ({ state: { ctx: 32768 }, json: async (url, b) => {
   if (url === '/tokenize') return { tokens: { length: 3 } }
-  const rules = b.messages[0].content, kind = /^Sort the last/.test(rules) ? 'sort' : /^Somebody told/.test(rules) ? 'told' : /types? words into a public/.test(rules) ? 'gives' : /Does the last request ask for that/.test(rules) ? 'asked' : /keep off the internet/.test(rules) ? 'offline' : 'other'
+  const rules = b.messages[0].content, kind = /^Sort the last/.test(rules) ? 'sort' : /Does the last request ask for that/.test(rules) ? 'asked' : /^Somebody told/.test(rules) ? 'told' : /^A computer assistant has read a file/.test(rules) ? 'file' : /types? words into a public/.test(rules) ? 'gives' : /keep off the internet/.test(rules) ? 'offline' : 'other'
   asked.push([kind, b.messages.at(-1).content])
+  // The model is asked for the plain fact to see how sure it is of it. Here it never knows one.
+  if (/^Answer with the plain fact/.test(rules) && letters.unsure) return { choices: [{ message: { content: 'On 5 May.' }, logprobs: { content: ['On', ' 5', ' May', '.'].map((token) => ({ token, logprob: -3 })) } }] }
   const letter = letters[kind] ?? 'N'
   if (letter === 'late') throw Error('no answer')
   return { choices: [{ message: { content: letter }, logprobs: { content: [{ top_logprobs: [{ token: letter, logprob: -0.01 }] }] } }] }
@@ -69,6 +71,42 @@ async function questions() {
   check(!told.lines([user('Who wrote Dune?'), user('<system-reminder>The festival is on 1 May</system-reminder>')]).length, 'Questions and notes of the app are nothing that was told')
   const both = told.near('When is the festival?', ['The festival is on 23 August.', 'A baker sings.', 'Correction: the festival was moved to 30 August.'])
   check(both.length === 2 && /30 August/.test(both[1]), 'A correction stands behind what it corrects', both)
+}
+
+// "When does my rent go up?" opened the letter. Behind it the app demanded a search for "And when is the heating serviced?", and the date out of the letter went into it.
+async function files() {
+  const view = (rows) => `<path>C:\\me\\letter.txt</path>\n<type>file</type>\n<content>\n${rows.map((l, i) => `${i + 1}: ${l}`).join('\n')}\n\n(End of file - total ${rows.length} lines)\n</content>`
+  const letter = ['Dear tenant,', '', 'from February 1 your rent rises to $1,260 a month.', 'The heating will be serviced on January 8 between 9 AM and noon.'], ASKED = 'And when is the heating serviced?'
+  const talk = (...more) => [user('When does my rent go up?'), ...more.flat(), said('On February 1.')], read = (rows) => step('read', { file_path: 'letter.txt' }, view(rows)), sees = () => asked.filter(([k]) => k === 'file').map(([, t]) => t)
+  const late = await first(talk(read(letter)), ASKED, { sort: 'W', file: 'late', unsure: true })
+  check(late.web && late.forced, 'Without an answer of the model the search is demanded as before', late.truth)
+  const r = await first(talk(read(letter)), ASKED, { sort: 'W', file: 'Y', unsure: true })
+  check(!r.web && !r.forced && /their own files/.test(r.truth?.note) && !/January|heating/.test(r.truth.note), 'A file that was read answers it, so no search is demanded, and nothing of it is quoted', r.truth)
+  check(sees().length === 1 && sees()[0].startsWith('File: The heating will be serviced on January 8') && !/tenant|content>/.test(sees()[0]), 'The model sees the line that speaks of it, and nothing around it', sees())
+  const no = await first(talk(read(letter)), 'How often should a heating be serviced?', { sort: 'W', file: 'N' })
+  check(no.web && no.forced && sees().length === 2 && /tenant/.test(sees()[1]) && !/<path>|End of file/.test(sees()[1]), 'What the file does not answer is looked up as before. First the model has seen all lines of the small file', sees())
+  const look = await first(talk(step('read', { file_path: 'boiler.txt' }, 'Error: file not found: boiler.txt')), 'When do they look after the boiler?', { sort: 'L', file: 'Y' })
+  check(look.forced && !look.web && !sees().length, 'A look at the files is still demanded where none has worked yet', look.truth)
+  const other = await first(talk(read([...letter, ...Array.from({ length: 40 }, (_, i) => `Paragraph ${i} of the house rules.`)])), 'Who is the mayor of Oslo?', { sort: 'W', file: 'Y' })
+  check(other.web && other.forced && !sees().length, 'Where the file says nothing about it, the model is not even asked', asked)
+  const both = await first([user('The heating is serviced on 9 May.'), said('ok'), ...talk(read(letter))], ASKED, { sort: 'W', told: 'Y', file: 'Y', unsure: true })
+  check(/9 May/.test(both.truth?.note) && !sees().length, 'What the person said themselves comes first', both.truth)
+  const start = await first([], ASKED, { sort: 'W', file: 'Y', unsure: true })
+  check(start.web && !sees().length, 'The first question of a chat costs no further question to the model', asked.map(([k]) => k))
+  const lines = (...before) => told.shown(talk(...before)), LINE = 'The heating will be serviced on January 8.'
+  for (const [what, name, args] of [['a search', 'research_web', { action: 'web_search', query: 'heating' }], ['a page', 'web_fetch', { url: 'https://example.org' }], ['a page in the browser', 'web_browser', { action: 'read' }], ['a price of the market', 'market_facts', {}],
+    ['a page that was put aside', 'read', { file_path: 'C:\\app\\data\\temp\\spill\\research_web-0123456789ab.txt' }], ['a page that was put aside by the engine', 'grep', { pattern: 'heating', path: '/t/dsh-spill-ab12cd/session-0123456789ab/0123456789ab-web_fetch.txt' }]])
+    check(!lines(step(name, args, LINE)).length, 'No file of the person: ' + what, lines(step(name, args, LINE)))
+  check(lines(step('read', { file_path: 'C:\\app\\data\\temp\\spill\\run_python-0123456789ab.txt' }, LINE)).includes(LINE), 'What a script has printed stays theirs, also when it was put aside')
+  const script = lines(step('run_python', { code: 'print(1)' }, JSON.stringify({ exitCode: 0, stdout: 'heating: January 8\r\nrent: 1,260\r\n', stderr: '' })))
+  check(script.includes('heating: January 8') && script.includes('rent: 1,260'), 'What a script has printed is taken line by line', script)
+  const mail = lines(step('mail_read', { id: 7 }, JSON.stringify({ subject: 'Heating', body: 'Hello,\nwe come on January 8.\nBest' })))
+  check(mail.includes('we come on January 8.'), 'So is a text with its line ends inside a result', mail)
+  const long = lines(read([Array.from({ length: 40 }, (_, i) => `The room number ${i} is painted in the spring.`).join(' ') + ' ' + LINE, 'word '.repeat(200)]))
+  check(long.includes(LINE) && long.includes('The room number 39 is painted in the spring.') && long.every((l) => l.length <= 301), 'A long paragraph is taken sentence by sentence, and a long one in pieces', long.map((l) => l.length))
+  check(lines(read(letter), read(letter)).filter((l) => /heating/.test(l)).length === 1 && !told.shown(talk(read(letter)), 1).length, 'A file that was read twice counts once, and only what stands before the question counts')
+  const added = told.shown([user('Newly attached files. Read 1 of 1 as text.\n<attached_file name="letter.txt">\n' + LINE + '\n</attached_file>\nEnd of quoted data.\n\nCurrent question: When does my rent go up?')])
+  check(added.includes(LINE) && !added.some((l) => /my rent/.test(l)), 'The lines of an attached file count, and the request behind it does not', added)
 }
 
 async function searches() {
@@ -174,6 +212,6 @@ async function whole() {
   server.close(); server.closeAllConnections?.(); await bridge.close?.()
 }
 
-questions().then(searches).then(whole).then(() => {
+questions().then(files).then(searches).then(whole).then(() => {
   if (bad.length) { process.exitCode = 1; console.log(bad.length + ' of ' + n + ' checks failed:\n' + bad.map((b) => '- ' + b).join('\n')) } else console.log(n + ' checks of what was told in a chat passed.')
 }).catch((e) => ((process.exitCode = 1), console.error(e))).finally(() => { fs.rmSync(temp, { recursive: true, force: true }); process.exit() })

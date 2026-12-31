@@ -263,6 +263,39 @@ Told: Our choir sings on 4 May.
 Question: when does the Vienna choir sing = N
 Told: - car: blue Fiat, garage 12. The car is in garage 15 now.
 Question: where is the car = Y`
+// The same for a file that a step has read. A newsletter holds the price of a phone too, and notes about a trip the name of a mayor. With the words above 6 of 16
+// questions about such things would have been answered from the old file, with these none. A wish to look it up on the web counts as no. Measured in the same way
+// on 178 questions about 26 files: 174 right, and 45 of the 47 that were not used for these words. What has to be looked up had 0.73 and less, but for one.
+const HOLDS = `A computer assistant has read a file for somebody. Now a question comes. Does the file answer it, and is it about something that only this file can tell? Reply with one letter.
+Y = yes: the whole answer stands there, and it is about the person and what belongs to them: their letters, contracts, plans, trips, work, money, people and things.
+N = no: a part of the answer is missing there, or the person wants it looked up on the web, or the question is about the world that everybody can look up, such as prices, rates, weather, versions, places, laws, history or who holds a post. What a file says about that can be old.
+Examples:
+File: The berth of our boat is number 14. The fee is 320 euros.
+Question: how much is the fee = Y
+File: The berth of our boat is number 14. The fee is 320 euros.
+Question: what does a berth cost in Split = N
+File: Paid 90 pounds for the lamp. One pound is 1.17 euros.
+Question: how much is a pound in euros = N
+File: Paid 90 pounds for the lamp. One pound is 1.17 euros.
+Question: what did the lamp cost = Y
+File: Vienna has two million inhabitants. Our train leaves at 8:12.
+Question: how many people live in Vienna = N
+File: Vienna has two million inhabitants. Our train leaves at 8:12.
+Question: when does the train leave = Y
+File: Vienna has two million inhabitants. Our train leaves at 8:12.
+Question: look online when the train leaves = N
+File: The code of the gate is 7731.
+Question: what is the code and who makes such gates = N
+File: The Golf 9 comes in autumn and costs 31,000 euros. Our stand at the show is C4.
+Question: how much is the Golf 9 = N
+File: The Golf 9 comes in autumn and costs 31,000 euros. Our stand at the show is C4.
+Question: which stand do we have = Y
+File: Wanda Kuhl,press,2018
+Question: since when is Wanda here = Y
+File: Version 2 of our program comes in May. We use Python 3.9.
+Question: what is the newest Python = N
+File: Version 2 of our program comes in May. We use Python 3.9.
+Question: when does version 2 come = Y`
 // What the person told may help a search, such as the city or the laptop, or it may be nobody's business. No list of words can tell a neighbour from a
 // singer. Measured in the same way on 80 searches: private ones had 0.28 and more, all others 0.12 and less.
 const GIVES = `A computer assistant wants to type words into a public search engine. Some of them come from what the person told it in the chat. Would the search give away something private? Reply with one letter.
@@ -322,7 +355,7 @@ async function verdict(engine, rules, said, limit, signal, low = limit) {
   return letters(engine, rules, 'YN', said, signal ? AbortSignal.any([signal, late]) : late)
     .then((p) => (p.Y + p.N > 0.5 && (p.Y > limit || p.Y <= low) ? p.Y > limit : undefined), () => { signal?.throwIfAborted() })
 }
-const answered = (engine, ask, told, signal) => verdict(engine, TOLD, `Told: ${told.join('\n')}\nQuestion: ${String(ask).slice(0, 1200)}`, 0.68, signal)
+const answered = (engine, ask, lines, signal, file) => verdict(engine, file ? HOLDS : TOLD, `${file ? 'File' : 'Told'}: ${lines.join('\n')}\nQuestion: ${String(ask).slice(0, 1200)}`, file ? 0.75 : 0.68, signal)
 const gives = (engine, query, told, signal, limit = 0.2, low = limit) => verdict(engine, GIVES, `Told: ${told.join('\n')}\nSearch: ${String(query).slice(0, 4000)}`, limit, signal, low)
 // The wish may stand at the end of a long request.
 const plain = (s) => { const t = String(s).replace(/\s+/g, ' ').trim(); return t.length > 1500 ? t.slice(0, 900) + ' ... ' + t.slice(-600) : t }

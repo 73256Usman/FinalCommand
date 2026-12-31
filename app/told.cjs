@@ -32,31 +32,25 @@ function near(ask, all, most = 5) {
   const worth = want.map((_, i) => { const n = has.filter((h) => h[i]).length; return n ? Math.log(1 + all.length / n) : 0 })
   return all.map((l, i) => [has[i].reduce((s, h, j) => s + (h ? worth[j] : 0), 0), i, l]).filter(([n]) => n > 0).sort((a, b) => b[0] - a[0] || b[1] - a[1]).slice(0, most).sort((a, b) => a[1] - b[1]).map(([, , l]) => l)
 }
-// ---- A search that carries what was told ----
+// ---- A search that carries what was told, or what stands in a file ----
 const WEB = /^(?:research_web|web_fetch|web_search)$/, FAILED = /^\s*(?:<[a-z_-]+>\s*)?(?:Error\b|\{\s*"error"|the user rejected|approval for tool)/i
-const real = (m) => m.role === 'user' && !/^\s*</.test(text(m))
+const real = (m) => m.role === 'user' && !/^\s*</.test(text(m)), steps = (messages) => new Map(messages.flatMap((m) => m.tool_calls || []).map((c) => [c.id, c.function]))
 // A yes to "May I search for Runa Falkenrath?" is the wish of the person.
 const YES = /^\W*(?:yes|yeah|yep|sure|ok|okay|go ahead|do it|please do|ja|oui|s[ií])(?!\p{L})/iu
 // "1,240" and "1240" are the same amount.
 const bare = (s) => String(s).normalize('NFC').toLowerCase().replace(/(?<=\d)[.,](?=\d)/g, '')
 const tokens = (s) => new Set((bare(s).match(/[\p{L}\p{N}]+/gu) || []).filter((w) => (w.length > 2 || /\d/.test(w)) && !LITTLE.has(w)))
-// ---- A search that carries what stands in a file ----
-// What a tool of this computer has shown (a file, a table, a mail, a saved memory) and what attached files say. A page is no secret, also when its long
-// text was put aside in a file, see harmless.cjs. The name of that file tells the tool.
-const PAGE = '(?:research_web|web_\\w+|browse_page|search_sources|compare_sources|market_facts|repo_search)', PAGES = new RegExp(`^${PAGE}$`), ASIDE = new RegExp(`spill[\\\\/]+${PAGE}-[\\da-f]{12}\\.txt|[\\\\/][\\da-f]{12}-${PAGE}`)
-const cut = (s) => s.split(/\n|\\n/).map((l) => l.replace(/^\s*\d+: /, '').replace(/\s+/g, ' ').trim()).filter(Boolean).flatMap((l) => l.match(/.{1,300}(?:\s|$)|.{1,300}/gu))
-const shown = (messages, calls) => messages.flatMap((m) => (m.role === 'tool' ? (PAGES.test(calls.get(m.tool_call_id)?.name) || ASIDE.test(calls.get(m.tool_call_id)?.arguments) ? [] : cut(text(m))) : m.role === 'user' ? cut(require('./places.cjs').quoted(text(m))) : []))
 // The words of a search that only stand in what the person told earlier (chat) or in files (file), and the pieces they come from. What the message of now
 // names, what a page has shown and what was searched for before is out already.
 function carried(messages, query) {
   const own = (m) => require('./places.cjs').typed(text(m)), start = messages.findLastIndex(real), before = messages.slice(0, Math.max(start, 0)), ask = messages.slice(Math.max(start, 0)).filter((m) => m.role === 'user' && (real(m) || /^\s*<added-by-person>/.test(text(m)))).map(own).join('\n')
-  const calls = new Map(messages.flatMap((m) => m.tool_calls || []).map((c) => [c.id, c.function])), web = messages.filter((m) => m.role === 'tool' && WEB.test(calls.get(m.tool_call_id)?.name) && !FAILED.test(text(m)))
+  const calls = steps(messages), web = messages.filter((m) => m.role === 'tool' && WEB.test(calls.get(m.tool_call_id)?.name) && !FAILED.test(text(m)))
   // A yes counts for what was offered or asked, not for all that the answer said.
   const last = ask.length < 80 && YES.test(ask) ? (text(before.findLast((m) => m.role === 'assistant')).match(/[^.!?\n]*(?:\?|\bsearch[^.!?\n]*)/gi) || []).join('\n') : ''
   const known = tokens([ask, last, ...web.map((m) => text(m) + ' ' + calls.get(m.tool_call_id).arguments)].join('\n')), rest = new Set([...tokens(query)].filter((w) => !known.has(w)))
   const from = (all) => { const there = new Set(all.flatMap((l) => [...tokens(l)])), words = [...rest].filter((w) => there.has(w) && rest.delete(w)); return { words, told: words.length ? near(words.join(' '), all, 4) : [] } }
   const chat = from(lines(before, before.length, true)), asked = before.findLast(real)
-  return { chat, file: from(rest.size ? shown(messages, calls) : []), ask, before: asked ? own(asked) : '' }
+  return { chat, file: from(rest.size ? shown(messages) : []), ask, before: asked ? own(asked) : '' }
 }
 // A number, or a word that is written large somewhere in what was told.
 const marked = (words, told) => { const large = new Set(told.flatMap((l) => l.match(/\p{Lu}[\p{L}\p{N}]*/gu) || []).map(bare)); return words.filter((w) => /\d/.test(w) || large.has(w)) }
@@ -90,12 +84,25 @@ const refusal = ({ words, file }) => `Nothing was sent. This search holds ${file
 
 // ---- A question that the chat itself answers ----
 const FEW = 2500, NOTE = 'The person asks about something that was said earlier in this chat: '
-async function answers(engine, ask, messages, start, signal) {
+// What a step has read from the files of the person stands in the chat too. "When does my rent go up?" opened the letter, and behind it "And when is the heating serviced?" was taken for
+// a question about the world: the model typed the date out of that letter into a search. A file can hold anything, so nothing of it is quoted in the words of the app.
+const SHOWN = 'The person asks about something that stands in their own files, and an earlier step in this chat has read it. Give the answer from there, with the names, dates and numbers as they are written there. What a later step has changed counts. Only if that text is not above any more, read the file again. It is not about the world outside, so nothing of it is searched for on the web.'
+// The lines that the tools of this computer have shown (a file, a table, a mail) and those of attached files. A page of the web is no secret and no file of the person, also when its long
+// text was put aside in a file, see harmless.cjs. The name of that file tells the tool.
+const PAGE = '(?:research_web|web_\\w+|browse_page|search_sources|compare_sources|market_facts|repo_search)', PAGES = new RegExp(`^${PAGE}$`), ASIDE = new RegExp(`spill[\\\\/]+${PAGE}-[\\da-f]{12}\\.txt|[\\\\/][\\da-f]{12}-${PAGE}`)
+function shown(messages, start = messages.length) {
+  const calls = steps(messages), from = (m) => { const c = calls.get(m.tool_call_id); return m.role === 'user' ? require('./places.cjs').quoted(text(m)) : m.role !== 'tool' || PAGES.test(c?.name) || ASIDE.test(c?.arguments) ? '' : text(m) }
+  const rows = require('./plain-results.cjs').view(messages.slice(0, start)).flatMap((m) => from(m).split(/\n|\\n/)).map((l) => l.replace(/^\s*\d+: /, '').replace(/\s+/g, ' ').trim())
+  return [...new Set(rows)].filter(Boolean).flatMap((l) => (l.length > 300 ? parts(l).flatMap((x) => x.match(/.{1,300}(?:\s|$)|.{1,300}/gu)) : [l]))
+}
+async function answers(engine, ask, messages, start, signal, web) {
   // The lines that share a word with the question come first, because others beside them make the model unsure. "Who is in charge of the port?" shares
   // none with "the harbour master is called Ottilie", so where little was told the model then sees all of it.
-  const all = lines(messages, start), some = near(ask, all), few = all.length <= 25 && all.join('\n').length <= FEW, yes = async (l) => l.length && (await require('./need.cjs').answered(engine, ask, l, signal))
-  const told = (await yes(some)) ? some : few && all.length > some.length && (await yes(all)) ? all : []
-  if (!told.length) return ''
-  return NOTE + JSON.stringify(told) + '. The answer stands there. Give it now, with the names, dates and numbers as they are written there, and use no tool. It is not about the world outside, so nothing of it is searched for on the web. Where two lines differ, the later one counts.'
+  const yes = async (l, file) => l.length && (await require('./need.cjs').answered(engine, ask, l, signal, file))
+  const found = async (all, file) => { const some = near(ask, all), few = all.length <= 25 && all.join('\n').length <= FEW; return (await yes(some, file)) ? some : few && all.length > some.length && (await yes(all, file)) ? all : [] }
+  const told = await found(lines(messages, start))
+  if (told.length) return NOTE + JSON.stringify(told) + '. The answer stands there. Give it now, with the names, dates and numbers as they are written there, and use no tool. It is not about the world outside, so nothing of it is searched for on the web. Where two lines differ, the later one counts.'
+  // Where the app is about to demand a look at the files, no step has shown one yet.
+  return web && (await found(shown(messages, start).filter((l) => !/^(?:<\/?(?:path|type|content)>|\(End of file)/.test(l)), true)).length ? SHOWN : ''
 }
-module.exports = { lines, near, held, find, wanted, refusal, answers }
+module.exports = { lines, shown, near, held, find, wanted, refusal, answers }
