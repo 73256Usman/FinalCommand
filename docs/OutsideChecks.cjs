@@ -110,13 +110,13 @@ test('221: a line in a document that no rule knows is judged by the model, one i
 const rows = (head, list) => [head.join(' | ') + ' |', ...list.map((r) => r.join(' | ') + ' |')]
 test('Ends of a list by date, money, time and unit', () => {
   let t = ranked(rows(['Name', 'City', 'Hired'], [['Bo', 'Ulm', '3 May 2011'], ['Cy', 'Ulm', '12 Jan 2009'], ['Di', 'Bern', '1 Feb 1999'], ['Ed', 'Ulm', '30 Dec 2020']]), 'who works longest in Ulm?')
-  assert.match(t, /3 rows with "Ulm"/); assert.match(t, /Hired, earliest: 12 Jan 2009: Cy/); assert.match(t, /latest: 30 Dec 2020: Ed/)
+  assert.match(t, /^Sorted by the app over 3 rows with "Ulm", by Hired, earliest first\. Use this[^\n]*\n1\. 12 Jan 2009: Cy \| Ulm\n2\. 3 May 2011: Bo \| Ulm\n3\. 30 Dec 2020: Ed \| Ulm$/)
   t = ranked(['A car, 12.500 €', 'B car, 9.900 €', 'C car, 101.000 €', 'D car, 1.250,50 €'], 'the most expensive one')
-  assert.match(t, /price, highest: 101.000 €: C car/); assert.match(t, /lowest: 1.250,50 €: D car/)
+  assert.match(t, /by price, highest first\. Use this[^\n]*\n1\. 101\.000 €: C car\n2\. 12\.500 €: A car\n3\. 9\.900 €: B car\n4\. 1\.250,50 €: D car$/)
   t = ranked(rows(['Train', 'Departs'], [['R1', '9:05'], ['R2', '13:40'], ['R3', '10:15'], ['R4', '23:10']]), 'which is the last train?')
   assert.match(t, /latest: 23:10: R4/)
   t = ranked(rows(['City', 'People'], [['X', '900K'], ['Y', '1.2M'], ['Z', '85K'], ['Q', '2M']]), 'biggest city')
-  assert.match(t, /highest: 2M: Q/); assert.match(t, /lowest: 85K: Z/)
+  assert.match(t, /by People, highest first\. Use this[^\n]*\n1\. 2M: Q\n2\. 1\.2M: Y\n3\. 900K: X\n4\. 85K: Z$/)
 })
 test('Of several lists on a page, the one that the request is about is compared', () => {
   const heroes = ['### Most played heroes', 'All, CS 204 | 53%, 640 games', 'Yara[1], CS 241 | 47%, 71 games', 'Orin[2], CS 226 | 58%, 54 games', 'Pell[3], CS 259 | 61%, 51 games', 'Suri[4], CS 208 | 66%, 39 games']
@@ -126,11 +126,11 @@ test('Of several lists on a page, the one that the request is about is compared'
   assert.match(t, /^Compared by the app over 4 rows without "All", which stands for all of them together\. Use this/); assert.match(t, /game, highest: 71 games: Yara/); assert.match(t, /%, highest: 66 %: Suri/); assert(!/LP|640/.test(t))
   assert.match(ranked(page, 'which season has the most LP?'), /LP, highest: 1,120: S3/)
   // Nothing in the request says that it is about this table.
-  assert.match(ranked(page, 'which one is the best?'), /over 4 rows\. If the request is about one of these, use this instead of judging by eye:\n- LP/)
+  assert.match(ranked(page, 'which one is the best?'), /over 4 rows, by LP, highest first\. If the request is about these rows, use this instead of judging by eye, and look only at those that are what the request asks for:\n1\. LP 1,120: S3/)
   assert.match(within(page, 'how many were played more than 50 games?'), /the number is 3\. Of 4 rows/)
   // Two lists of the same kind, and none is named: nothing is better than the wrong one.
   assert.equal(ranked(['### Bullet', ...['Ann | 3408', 'Bo | 3307', 'Cy | 3341', 'Di | 3247'], '### Blitz', ...['Ed | 3170', 'Flo | 3125', 'Gil | 3142', 'Ina | 3169']], 'who is the best?'), '')
-  assert.match(ranked(['### Bullet', ...['Ann | 3408', 'Bo | 3307', 'Cy | 3341', 'Di | 3247'], '### Blitz', ...['Ed | 3170', 'Flo | 3125', 'Gil | 3142', 'Ina | 3169']], 'who is the best in blitz?'), /highest: 3170: Ed/)
+  assert.match(ranked(['### Bullet', ...['Ann | 3408', 'Bo | 3307', 'Cy | 3341', 'Di | 3247'], '### Blitz', ...['Ed | 3170', 'Flo | 3125', 'Gil | 3142', 'Ina | 3169']], 'who is the best in blitz?'), /over 4 rows, by column 2, highest first\. Use this[^\n]*\n1\. 3170: Ed\n2\. 3169: Ina/)
   // The brands with their numbers beside a shop are not what it sells.
   assert.match(ranked(['### Brands', 'Alder | 12', 'Birch | 7', 'Cedar | 5', 'Dune | 3', 'Elm | 2', '### Tents', 'Tent A, $90', 'Tent B, $45', 'Tent C, $120', 'Tent D, $60'], 'the cheapest tent'), /price, lowest: \$45: Tent B/)
 })
@@ -138,49 +138,49 @@ test('"Which hero this season" asks for heroes, also below a table of seasons', 
   const page = ['Ranked Solo', '339W 301L Win rate 53%', ...rows(['Season', 'Tier', 'LP'], [['S5', 'Gold', '310'], ['S4', 'Gold', '72'], ['S3', 'Iron', '1,120'], ['S2', 'Iron', '55']]), 'Roles', 'Mage | 71%', 'Tank | 15%',
     '### Season heroes', '[9] choice "Kind of game" = "Ranked" of 3: Ranked | Flex | Classic', 'All CS 204 | 2.61:1 KDA, 6.2 / 4.9 / 6.6 | 53% 640 games', 'Yara[1] CS 241 | 2.27:1 KDA, 4.1 / 4.4 / 5.9 | 47% 71 games', 'Orin[2] CS 226 | 3.34:1 KDA, 7.6 / 4.1 / 6.1 | 58% 54 games', 'Pell[3] CS 259 | 2.92:1 KDA, 6.5 / 4.8 / 7.5 | 61% 51 games', 'Suri[4] CS 208 | 4.16:1 KDA, 5.6 / 3.2 / 7.7 | 66% 39 games']
   let t = ranked(page, 'Which hero does this player play the most this season, and with what win rate?')
-  assert.match(t, /^Compared by the app over 4 rows without "All", which stands for all of them together\. Use this/); assert.match(t, /game, highest: 71 games: Yara/); assert.match(t, /kda, highest: 4\.16 KDA: Suri/); assert(!/LP|640/.test(t))
+  assert.match(t, /^Sorted by the app over 4 rows without "All", which stands for all of them together, by game, highest first\. Use this[^\n]* take the first one [^\n]*\n1\. 71 games: Yara[^\n]* 47% [^\n]*\n2\. 54 games: Orin/); assert(!/LP|640/.test(t))
   // The site writes a win rate as "66%" and nothing else.
   assert.match(ranked(page, 'what is the best win rate?'), /Use this[^]*%, highest: 66 %: Suri/)
   t = ranked(page, 'in which season did they have the most LP?'); assert.match(t, /Use this[^]*LP, highest: 1,120: S3/); assert(!/Yara/.test(t))
   // No list here is about hours, there may be a picture of them. So the app says less.
-  assert.match(ranked(page, 'at which hour are the most games played?'), /over 4 rows without "All", which stands for all of them together\. If the request is about one of these, use this/)
+  assert.match(ranked(page, 'at which hour are the most games played?'), /over 4 rows without "All"[^\n]*, by game, highest first\. If the request is about these rows, use this/)
   assert.match(ranked(rows(['Player', 'KDA'], [['Kite', '2.61:1'], ['Moss', '3.06:1'], ['Birch', '2.16:1'], ['Slate', '4.55:1']]), 'who has the best KDA?'), /KDA, lowest: 2\.16:1: Birch[^\n]*\n[^\n]*highest: 4\.55:1: Slate/)
 })
 test('The time in a question and the numbers it asks for decide between lists with the same words', () => {
   // A small table of the past week has "hero" and "win rate" over its columns, the list of the season has the games.
   const page = ['### S2031 most-played heroes', '[9] choice "S2031 most-played heroes" = "Ranked" of 3: Ranked | Flex | Classic', 'All CS 204 | 2.61:1 KDA, 6.2 / 4.9 / 6.6 | 53% 640 games', 'Yara[1], Yara[2] CS 241 | 2.27:1 KDA, 4.1 / 4.4 / 5.9 | 47% 71 games', 'Orin[3], Orin[4] CS 226 | 3.34:1 KDA, 7.6 / 4.1 / 6.1 | 58% 54 games', 'Pell[5], Pell[6] CS 259 | 2.92:1 KDA, 6.5 / 4.8 / 7.5 | 61% 51 games', 'Suri[7], Suri[8] CS 208 | 4.16:1 KDA, 5.6 / 3.2 / 7.7 | 66% 39 games',
     'Win rate', '41% -12%', 'Season 53%', 'Avg. game length', '27:05 +0:41', 'Ranked win rate in past 7 days (+ Arena)', 'Hero | Win rate |', 'Orin[10] | 3W, 1L, 75% |', 'Yara[11] | 23W, 21L, 52% |', 'Vela[12] | 2W, 0L, 100% |', 'Moss[13] | 1W, 2L, 33% |', 'Recently played with (recent 20 games)', 'Kiruna 1 #N1 Level 91[14] | 2W / 0L 2 games | 100%', 'Fjord 2 #N2 Level 88[15] | 1W / 1L 2 games | 50%', 'Cafe Tide #N3 Level 382[16] | 1W / 2L 3 games | 33%', 'Nordair #N4 Level 114[17] | 1W / 1L 2 games | 50%']
-  for (const want of ['Which hero does this player play the most this season, how many games, and what win rate?', 'Which hero does Kite play the most, how many games and what win rate?', 'which hero has the most games?', 'the most played hero of Kite']) { const t = ranked(page, want); assert.match(t, /^Compared by the app over 4 rows without "All", which stands for all of them together\. Use this[^]*game, highest: 71 games: Yara/, want); assert(!/640|23W/.test(t), want) }
+  for (const want of ['Which hero does this player play the most this season, how many games, and what win rate?', 'Which hero does Kite play the most, how many games and what win rate?', 'which hero has the most games?', 'the most played hero of Kite']) { const t = ranked(page, want); assert.match(t, /^(?:Compared by the app over 4 rows without "All"[^.]*\. Use this[^]*- game, highest: |Sorted by the app over 4 rows without "All"[^.]*, by game, highest first\. Use this[^]*\n1\. )71 games: Yara/, want); assert(!/640|23W/.test(t), want) }
   assert.match(ranked(page, 'which hero has the best win rate this season?'), /%, highest: 66 %: Suri/); assert.match(ranked(page, 'which hero has the best win rate?'), /%, highest: 66 %: Suri/)
   assert(!/66 %|71 games/.test(ranked(page, 'which hero had the best win rate in the last 7 days?')))
-  assert.match(ranked(page, 'who did this player recently play with the most?'), /over 4 rows\. Use this[^]*game, highest: 3 games: Cafe Tide/)
+  assert.match(ranked(page, 'who did this player recently play with the most?'), /over 4 rows, by game, highest first\. Use this[^\n]*\n1\. 3 games: Cafe Tide/)
   const songs = (l) => l.map(([n, p]) => `${n} | ${p} plays`), charts = ['# Charts', '### Past 24 hours', ...songs([['Low Tide', '1,204'], ['Paper Boats', '2,310'], ['Slow Rain', '880'], ['Glass Hill', '640']]), '### Past 30 days', ...songs([['Low Tide', '41,204'], ['Paper Boats', '22,310'], ['Slow Rain', '90,880'], ['Glass Hill', '30,640']])]
-  assert.match(ranked(charts, 'which song was played the most this month?'), /highest: 90,880 plays: Slow Rain/); assert.match(ranked(charts, 'which song was played the most today?'), /highest: 2,310 plays: Paper Boats/)
+  assert.match(ranked(charts, 'which song was played the most this month?'), /over 4 rows, by play, highest first[^]*\n1\. 90,880 plays: Slow Rain/); assert.match(ranked(charts, 'which song was played the most today?'), /over 4 rows, by play, highest first[^]*\n1\. 2,310 plays: Paper Boats/)
   // A line about the page or a sale is no title of the list. What the page has of another week, season or year is no answer.
   const heroes = (title, more = 0) => [...title, 'Hero | Games |', ...[['Yara', 71], ['Orin', 54], ['Pell', 51], ['Suri', 39]].map(([a, g]) => `${a} | ${g + more} |`)], year = new Date().getFullYear()
   assert.match(ranked([...heroes(['### S2031 most-played heroes', 'Updated 2 hours ago']), ...heroes(['### Heroes of friends'], 100)], 'which hero has the most games this season?'), /over 4 rows under "S2031 most-played heroes"\. Use this[^]*highest: 71: Yara/)
   assert.match(ranked(['# Tents', 'Sale ends in 5 hours', 'Fjord 2 | $199', 'Alta 2 | $149', 'Oslo 3 | $249', 'Bodo 3 | $229'], 'which tent is the cheapest?'), /over 4 rows\. Use this[^]*lowest: \$149: Alta 2/)
-  for (const [title, want] of [['### This week', 'last week'], ['### S2031 most-played heroes', 'last season'], ['### 2031', 'in 2030']]) assert.match(ranked(heroes([title]), `which hero had the most games ${want}?`), /over 4 rows\. If the request is about one of these, use this/, want)
+  for (const [title, want] of [['### This week', 'last week'], ['### S2031 most-played heroes', 'last season'], ['### 2031', 'in 2030']]) assert.match(ranked(heroes([title]), `which hero had the most games ${want}?`), /over 4 rows, by Games, highest first\. If the request is about these rows, use this[^\n]*\n1\. Games 71: Yara/, want)
   for (const [a, b, want] of [['This week', 'Last week', 'last week'], [year, year - 1, 'last year'], ['This season', 'Last season', 'last season']]) assert.match(ranked([...heroes(['### ' + a]), ...heroes(['### ' + b], 100)], `which hero had the most games ${want}?`), new RegExp(`over 4 rows under "${b}"\\. Use this[^]*highest: 171: Yara`), want)
 })
 test('Where headings part a list, only the part that the request names is compared', () => {
   const part = (h, l, top = ['Player | Points |']) => [h, ...top, ...l.map((r) => r.join(' | ') + ' |')], one = [['Yara', 31], ['Orin', 44], ['Pell', 12], ['Suri', 28]], two = [['Yara', 9], ['Orin', 7], ['Pell', 15], ['Suri', 11]]
   const years = ['# League', ...part('### 2031', one), ...part('### 2030', two)]
   assert.match(ranked(years, 'who scored the most points in 2030?'), /^Compared by the app over 4 rows under "2030"\. Use this[^]*highest: 15: Pell/); assert.match(ranked(years, 'who scored the most points in 2031?'), /under "2031"[^]*highest: 44: Orin/)
-  // Without a word about it, all of them count.
-  assert.match(ranked(years, 'who scored the most points?'), /^Compared by the app over 8 rows\. Use this[^]*highest: 44: Orin/)
+  // Without a word about it, all of them count: added up for each player, and the highest single row says where it stands.
+  assert.match(ranked(years, 'who scored the most points?'), /^Added up by the app for each Player over 8 rows, the most first\. Use this instead of adding by yourself, if this is what the request asks for:\n1\. Orin: 51 \(2 rows\)\n[^]*\n4\. Pell: 27 \(2 rows\)\nThe highest single row: Orin \| 44, under "2031"$/)
   // A heading over all the parts tells none of them apart, neither does a time that nobody asked for, and a sentence between the rows is no heading.
-  assert.match(ranked(['# Points', ...part('### This week', two), ...part('### Last month', one)], 'who has the most points?'), /^Compared by the app over 8 rows\. Use this[^]*highest: 44: Orin/)
+  assert.match(ranked(['# Points', ...part('### This week', two), ...part('### Last month', one)], 'who has the most points?'), /^Sorted by the app over 8 rows, by Points, highest first\. Use this[^]*\n1\. Points 44: Orin, under "Last month"/)
   assert.match(ranked(['# Points', ...part('You are on page 1. Results of today.', one), ...part('You are on page 2. Results of today.', two, [])], 'who has the fewest points?'), /^Compared by the app over 8 rows\. Use this[^]*lowest: 7: Orin/)
   const groups = [...part('Group A', one), ...part('Group B', two)]; assert.match(ranked(groups, 'who has the most points in group B?'), /over 4 rows under "Group B"[^]*highest: 15: Pell/)
   assert.match(totals([...part('### Last week', two), ...part('### This year', one)], 'how many points altogether this year?'), /over 4 rows under "This year"[^]*sum 115/); assert.match(within([...part('### Last week', two), ...part('### This year', one)], 'how many players had more than 10 points last week?'), /the number is 2\. Of 4 rows under "Last week"/)
   const food = (l) => l.flatMap(([n, p]) => [n, p]), menu = ['# Menu', '## Starters', ...food([['Bread and dips', '€3.50'], ['Soup', '€5.00'], ['Olives', '€4.00'], ['Salad', '€6.50']]), '## Mains', ...food([['Lentil stew', '€11.00'], ['Fish pie', '€14.50'], ['Noodles', '€10.50']]), '## Desserts', ...food([['Sorbet', '€5.50'], ['Apple cake', '€6.00'], ['Cheese plate', '€9.00']])]
-  assert.match(ranked(menu, 'which dessert is the cheapest?'), /over 3 rows under "Desserts"\. Use this[^]*lowest: €5\.50: Sorbet/); assert.match(ranked(menu, 'what is the cheapest dish?'), /over 10 rows\.[^]*lowest: €3\.50: Bread/)
+  assert.match(ranked(menu, 'which dessert is the cheapest?'), /over 3 rows under "Desserts"\. Use this[^]*lowest: €5\.50: Sorbet/); assert.match(ranked(menu, 'what is the cheapest dish?'), /over 10 rows, by price, lowest first\.[^]*\n1\. €3\.50: Bread and dips, under "Starters"\n[^]*\n4\. €5\.50: Sorbet, under "Desserts"/)
   // The heading over "3 votes", "1 answer" and "20 views" is the name of that one question.
   const forum = [['Fastest way over the bay', 3, 1, 155], ['Which votes count', 0, 2, 40], ['Paint for a hull', 7, 0, 23], ['Knots in 2030', 1, 1, 65]].flatMap(([h, a, b, c]) => [`### ${h}`, `${a} votes`, `${b} answers`, `${c} views`]); assert(!/ under "/.test(ranked(forum, 'which question has the most votes in 2030?')))
   // Two columns without a name: nobody knows which one is meant.
-  assert.match(ranked(['1 | Yara | 54.1% | 6.3% |', '2 | Orin | 51.7% | 3.2% |', '3 | Pell | 47.9% | 8.8% |', '4 | Suri | 50.6% | 1.4% |'], 'who has the best win rate?'), /If the request is about one of these, use this/)
-  assert.match(ranked(['Birch Lane 4, $1,150/mo, 2 bds | 1 ba | 760 sqft', 'Quay 9, $1,480/mo, 2 bds | 2 ba | 910 sqft', 'Mill Road 31, $990/mo, 1 bds | 1 ba | 540 sqft', 'Harbor Way 2, $2,050/mo, 4 bds | 2 ba | 1,340 sqft'], 'which apartment is the cheapest?'), /over 4 rows\. Use this[^]*price, lowest: \$990\/mo: Mill Road 31/)
+  assert.match(ranked(['1 | Yara | 54.1% | 6.3% |', '2 | Orin | 51.7% | 3.2% |', '3 | Pell | 47.9% | 8.8% |', '4 | Suri | 50.6% | 1.4% |'], 'who has the best win rate?'), /over 4 rows\. If the request is about these rows, use this[^]*\nBy column 3, highest first:\n1\. 54\.1%: [^]*\nBy column 4, highest first:\n1\. 8\.8%: /)
+  assert.match(ranked(['Birch Lane 4, $1,150/mo, 2 bds | 1 ba | 760 sqft', 'Quay 9, $1,480/mo, 2 bds | 2 ba | 910 sqft', 'Mill Road 31, $990/mo, 1 bds | 1 ba | 540 sqft', 'Harbor Way 2, $2,050/mo, 4 bds | 2 ba | 1,340 sqft'], 'which apartment is the cheapest?'), /over 4 rows, by price, lowest first\. Use this[^]*\n1\. \$990\/mo: Mill Road 31/)
 })
 test('Two percentages in one row are told apart by the words in front, and the name behind a link belongs to its row', () => {
   const live = [['Kite', 61, 52, 412, 'Yara', 49, 143], ['Moss', 23, 54, 388, 'Orin', 61, 97], ['Birch', 88, 50, 1204, 'Pell', 58, 12], ['Slate', 5, 56, 702, 'Suri', 47, 30]].flatMap(([a, lp, w, g, h, w2, g2]) => [`${a}[1] Level 7`, `Gold (${lp} LP) Season win rate ${w}% (${g} games) ${h} win rate ${w2}% (${g2} games)`])
@@ -201,33 +201,33 @@ test('The names over the columns stay with their numbers, also without a name fo
   const t = ranked(['| Hero | Win rate |', '[1] button "Hero"', '[2] button "Win rate"', '1 | Yara | 51.2% |', '2 | Orin | 53.9% |', '3 | Pell | 48.8% |', '4 | Suri | 50.1% |'], 'which hero has the best win rate?')
   assert.match(t, /Use this[^]*- Win rate, highest: 53\.9%: 2 \| Orin/); assert(!/column/.test(t))
   // The words of the line above belong to something else when it has another number of cells.
-  assert.match(ranked(['Home | Shop |', '[1] button "Search"', ...list], 'which one is the best?'), /- column 2, highest: 9: Hat/)
+  assert.match(ranked(['Home | Shop |', '[1] button "Search"', ...list], 'which one is the best?'), /If the request is about these rows, use this[^]*\nBy column 2, highest first:\n1\. 9: Hat/)
 })
 test('The first row counts, a running number does not, and a film may begin with "All"', () => {
-  const t = ranked(['1 | Ann | 9 |', '2 | Bo | 5 |', '3 | Cy | 7 |', '4 | Di | 3 |'], 'who has the most?'); assert.match(t, /highest: 9: 1 \| Ann/); assert(!/column 1/.test(t))
-  assert.match(ranked(['All About Eve[1] | 99 votes', 'Jaws[2] | 80 votes', 'Alien[3] | 70 votes', 'Up[4] | 60 votes'], 'the film with the most votes'), /highest: 99 votes: All About Eve/)
-  assert.match(ranked(['A | $48,851.89 |', 'B | $0.7499 |', 'C | $1.001 |', 'D | $59.94 |'], 'the most expensive coin'), /lowest: \$0\.7499: B[^\n]*\n[^\n]*highest: \$48,851\.89: A/)
+  const t = ranked(['1 | Ann | 9 |', '2 | Bo | 5 |', '3 | Cy | 7 |', '4 | Di | 3 |'], 'who has the most?'); assert.match(t, /by column 3, highest first\. If the request is about these rows, use this[^]*\n1\. 9: 1 \| Ann/); assert(!/column 1/.test(t))
+  assert.match(ranked(['All About Eve[1] | 99 votes', 'Jaws[2] | 80 votes', 'Alien[3] | 70 votes', 'Up[4] | 60 votes'], 'the film with the most votes'), /by vote, highest first\. Use this[^]*\n1\. 99 votes: All About Eve/)
+  assert.match(ranked(['A | $48,851.89 |', 'B | $0.7499 |', 'C | $1.001 |', 'D | $59.94 |'], 'the most expensive coin'), /highest first\. Use this[^]*\n1\. \$48,851\.89: A\n2\. \$59\.94: D\n3\. \$1\.001: C\n4\. \$0\.7499: B$/)
 })
 test('Numbers of the same kind in two columns stay apart, and a duration counts as time', () => {
   let t = ranked(['Aero 5 | 12 GB | 256 GB | $899', 'Brix 9 | 16 GB | 128 GB | $799', 'Cima 3 | 8 GB | 512 GB | $699', 'Dova 1 | 8 GB | 64 GB | $299'], 'Which phone has the most storage?')
-  assert.match(t, /gb in column 2, highest: 16 GB: Brix 9/); assert.match(t, /gb in column 3, highest: 512 GB: Cima 3/)
+  assert.match(t, /By gb in column 2, highest first:\n1\. 16 GB: Brix 9/); assert.match(t, /By gb in column 3, highest first:\n1\. 512 GB: Cima 3/)
   t = ranked(['Kiel | 1h 55m', 'Ulm | 2h 5m', 'Jena | 55 min', 'Bonn | 1h 10m'], 'the longest trip')
-  assert.match(t, /duration, lowest: 55 min: Jena/); assert.match(t, /duration, highest: 2h 5m: Ulm/)
-  assert.match(ranked(['Kiel | 1 hr 55 min | $20', 'Ulm | 2 hr 5 min | $18', 'Jena | 55 min | $31', 'Bonn | 1 hr 10 min | $12'], 'the shortest trip'), /duration, lowest: 55 min: Jena[^\n]*\n[^\n]*highest: 2 hr 5 min: Ulm/)
-  assert.match(within(['Kiel | 1h 55m', 'Ulm | 2h 5m', 'Jena | 55 min', 'Bonn | 1h 10m'], 'which trips take less than 2 hours?'), /the number is 3/)
+  assert.match(t, /by duration, longest first\.[^]*\n1\. 2h 5m: Ulm\n[^]*\n4\. 55 min: Jena$/)
+  assert.match(ranked(['Kiel | 1 hr 55 min | $20', 'Ulm | 2 hr 5 min | $18', 'Jena | 55 min | $31', 'Bonn | 1 hr 10 min | $12'], 'the shortest trip'), /by duration, shortest first\.[^]*\n1\. 55 min: Jena \| \$31\n[^]*\n4\. 2 hr 5 min: Ulm/)
+  assert.match(within(['Kiel | 1h 55m', 'Ulm | 2h 5m', 'Jena | 55 min', 'Bonn | 1h 10m'], 'which trips take less than 2 hours?'), /: 3 of 4 rows have duration under 2 hours: Kiel [^;]*; Jena [^;]*; Bonn /)
   // Alone, "m" is a metre and "B" a byte. Beside a K or an M they are millions and billions.
   assert.match(ranked(['Rope A | 5 m', 'Rope B | 12 m', 'Rope C | 20 m', 'Rope D | 8 m'], 'which rope is the longest?'), /highest: 20 m: Rope C/)
-  assert.match(ranked(['a.txt | 5 B', 'b.txt | 700 B', 'c.txt | 90 B', 'd.txt | 320 B'], 'the largest file'), /lowest: 5 B: a\.txt[^\n]*\n[^\n]*highest: 700 B: b\.txt/)
-  assert.match(ranked(['How to sail | 950K views', 'Knots | 870K views', 'Storm at sea | 1.2M views', 'Harbour tour | 640K views'], 'the video with the most views'), /view, highest: 1\.2M views: Storm at sea/)
-  assert.match(ranked(['Golf | Mileage:45,000 km', 'Polo | Mileage:15,000 km', 'Passat | Mileage:85,000 km', 'Up | Mileage:25,000 km'], 'the car with the lowest mileage'), /lowest: 15,000 km: Polo/)
+  assert.match(ranked(['a.txt | 5 B', 'b.txt | 700 B', 'c.txt | 90 B', 'd.txt | 320 B'], 'the largest file'), /highest first\.[^]*\n1\. 700 B: b\.txt\n[^]*\n4\. 5 B: a\.txt/)
+  assert.match(ranked(['How to sail | 950K views', 'Knots | 870K views', 'Storm at sea | 1.2M views', 'Harbour tour | 640K views'], 'the video with the most views'), /by view, highest first\. Use this[^]*\n1\. 1\.2M views: Storm at sea\n2\. 950K views/)
+  assert.match(ranked(['Golf | Mileage:45,000 km', 'Polo | Mileage:15,000 km', 'Passat | Mileage:85,000 km', 'Up | Mileage:25,000 km'], 'the car with the lowest mileage'), /lowest first\.[^]*\n1\. 15,000 km: Polo/)
 })
 test('A price goes with the name of its own card, and one that is crossed out no longer counts', () => {
   const names = ['Fjord 2', '$199.00', 'Oslo 3', '$249.00', 'Kiruna 1', '$99.00', 'Narvik 2', '$179.00', 'Bodo 3', '$229.00'], want = 'the cheapest tent'
-  assert.match(ranked(names, want), /lowest: \$99\.00: Kiruna 1, \$99\.00\n/)
-  assert.match(ranked(names.map((_x, i) => names[i % 2 ? i - 1 : i + 1]), want), /lowest: \$99\.00: \$99\.00, Kiruna 1\n/)
+  assert.match(ranked(names, want), /by price, lowest first\. Use this[^]*\n1\. \$99\.00: Kiruna 1\n/)
+  assert.match(ranked(names.map((_x, i) => names[i % 2 ? i - 1 : i + 1]), want), /\n1\. \$99\.00: Kiruna 1\n/)
   // A sign over some of the names breaks the rhythm of the lines.
   assert.match(ranked(['# Tents', 'Sale', ...names.slice(0, 4), 'New', ...names.slice(4), 'Shipping and returns'], want), /over 5 rows[^]*lowest: \$99\.00: Kiruna 1, \$99\.00\n/)
-  assert.match(ranked(['Fjord 2 | $199.00 (crossed out) $120.00', 'Oslo 3 | $130.00', 'Bergen 4 | $399.00 (crossed out) $85.00', 'Kiruna 1 | $119.00', 'Narvik 2 | $189.00'], want), /lowest: \$85\.00: Bergen 4[^\n]*\n[^\n]*highest: \$189\.00: Narvik 2/)
+  assert.match(ranked(['Fjord 2 | $199.00 (crossed out) $120.00', 'Oslo 3 | $130.00', 'Bergen 4 | $399.00 (crossed out) $85.00', 'Kiruna 1 | $119.00', 'Narvik 2 | $189.00'], want), /\n1\. \$85\.00: Bergen 4 [^]*\n5\. \$189\.00: Narvik 2/)
 })
 test('What the parcel costs is no price of a tent, and the sum over all heroes is no hero', () => {
   const parcel = rows(['Shipping', 'Price'], [['Germany', '$4.90'], ['Austria', '$7.90'], ['France', '$9.90'], ['Norway', '$14.90']]), tents = ['Fjord 2 | $199.00', 'Oslo 3 | $249.00', 'Bergen 4 | $399.00', 'Kiruna 1 | $99.00', 'Narvik 2 | $179.00'], page = ['# Summer sale', ...parcel, '## Tents', ...tents]
@@ -235,8 +235,8 @@ test('What the parcel costs is no price of a tent, and the sum over all heroes i
   // Nothing on the page says which of the two is about tents.
   assert.equal(ranked([...parcel, ...tents], 'the cheapest tent'), '')
   const heroes = ['Yara | 49%, 33 games', 'Orin | 59%, 26 games', 'Pell | 60%, 22 games', 'Suri | 67%, 15 games', 'Vela | 40%, 5 games']
-  assert.match(ranked(['### Played with', ...rows(['Player', 'Games', 'Won'], [['Nils', '41', '60%'], ['Mara', '12', '50%'], ['Olli', '9', '44%'], ['Tess', '7', '57%']]), '### Heroes', ...heroes], 'Which hero does this player play the most, and what is the record with it?'), /game, highest: 33 games: Yara \| 49%/)
-  assert.match(ranked(['All heroes | 51%, 101 games', ...heroes], 'Which hero is played the most?'), /over 5 rows[^]*game, highest: 33 games: Yara/)
+  assert.match(ranked(['### Played with', ...rows(['Player', 'Games', 'Won'], [['Nils', '41', '60%'], ['Mara', '12', '50%'], ['Olli', '9', '44%'], ['Tess', '7', '57%']]), '### Heroes', ...heroes], 'Which hero does this player play the most, and what is the record with it?'), /by game, highest first\. Use this[^]*\n1\. 33 games: Yara \| 49%/)
+  assert.match(ranked(['All heroes | 51%, 101 games', ...heroes], 'Which hero is played the most?'), /over 5 rows[^]*by game, highest first[^]*\n1\. 33 games: Yara/)
 })
 test('The row for all entries of a list stands behind it and says what it is', () => {
   // A small model took "All" over the list for a heading and gave the first hero the numbers of all of them.
@@ -264,7 +264,7 @@ test('The row for all entries of a list stands behind it and says what it is', (
 })
 test('A list that goes on is only compared by what it is sorted by', () => {
   const list = ['1 | Kite | 980 points |', '2 | Moss | 910 points |', '3 | Birch | 870 points |', '4 | Slate | 860 points |', '5 | Vela | 790 points |'], next = '[9] button "Next"', ends = [{ ref: 9, name: 'Next', button: true, sure: true, line: 5 }], want = 'who has the most points?'
-  const t = ranked([...list, next], want, ends); assert.match(t, /^Compared by the app over the 5 rows that are shown\. The list goes on, but it is sorted by this\. Use this[^\n]*\n- column 3, highest: 980 points: 1 \| Kite/); assert(!/lowest/.test(t))
+  const t = ranked([...list, next], want, ends); assert.match(t, /^Compared by the app over the 5 rows that are shown\. The list goes on, but it is sorted by this\. Use this[^\n]*\n- point in column 3, highest: 980 points: 1 \| Kite/); assert(!/lowest/.test(t))
   const mixed = [2, 0, 4, 1, 3].map((i) => list[i]), many = 'how many have more than 800 points?'
   for (const f of [ranked, within]) assert.equal(f([...mixed, next], f === within ? many : want, ends), '')
   assert.match(ranked(mixed, want), /highest: 980 points: 1 \| Kite/); assert.match(within(mixed, many), /the number is 4/)
@@ -276,24 +276,24 @@ test('A list that goes on is only compared by what it is sorted by', () => {
 test('Metres beside kilometres and hours beside days are compared, and what has no such number is named', () => {
   const list = (a) => a.map((r) => r.join(' | ')), cafes = list([['Cafe Nord', '1.2 km', '4.5 stars'], ['Cafe Tide', '350 m', '4.1 stars'], ['Cafe Sand', '2.4 km', '4.8 stars'], ['Cafe Moor', '0.9 km', '3.9 stars'], ['Cafe Sail', '3.1 km', '4.4 stars']])
   assert.match(ranked(cafes, 'which cafe is the closest?'), /over 5 rows\. Use this[^]*distance, lowest: 350 m: Cafe Tide[^]*highest: 3\.1 km: Cafe Sail/)
-  assert.match(within(cafes, 'how many cafes are less than 2 km away?'), /the number is 3\. Of 5 rows/); assert.match(within(cafes.filter((l) => / km/.test(l)), 'how many cafes are less than 1000 m away?'), /the number is 1\. Of 4 rows/)
+  assert.match(within(cafes, 'how many cafes are less than 2 km away?'), /: the number is 3\. Of 5 rows, 3 have distance under 2 km away: /); assert.match(within(cafes.filter((l) => / km/.test(l)), 'how many cafes are less than 1000 m away?'), /: the number is 1\. Of 4 rows, 1 has km under 1000 m away: Cafe Moor/)
   assert.match(ranked(rows(['File', 'Size'], [['notes', '4 KB'], ['trip', '1.2 GB'], ['plan', '880 KB'], ['photo', '3.4 MB']]), 'which file is the largest?'), /Size, highest: 1\.2 GB: trip/)
   let t = ranked(list([['Baker', '2 days ago'], ['Welder', '5 days ago'], ['Nurse', '3 weeks ago'], ['Teacher', '6 hours ago'], ['Driver', 'yesterday']]), 'which job ad is the oldest?')
-  assert.match(t, /lowest: 6 hours: Teacher[^\n]*not compared, no such number there: Driver \| yesterday/); assert.match(t, /highest: 3 weeks: Nurse \| 3 weeks ago$/)
-  t = ranked(list([['Nordair', '9h 35m', '$810'], ['Blueway', '1d 4h 20m', '$420'], ['Skylet', '13h 20m', '$660'], ['Fjordjet', '55 min', '$780']]), 'which flight is the longest?'); assert.match(t, /duration, highest: 1d 4h 20m: Blueway/); assert.match(t, /duration, lowest: 55 min: Fjordjet/)
+  assert.match(t, /by time, oldest first\.[^]*\n1\. 3 weeks: Nurse \| 3 weeks ago\n[^]*\n4\. 6 hours: Teacher \| 6 hours ago\n\(Not compared, no such number there: Driver \| yesterday\)$/)
+  t = ranked(list([['Nordair', '9h 35m', '$810'], ['Blueway', '1d 4h 20m', '$420'], ['Skylet', '13h 20m', '$660'], ['Fjordjet', '55 min', '$780']]), 'which flight is the longest?'); assert.match(t, /by duration, longest first\.[^]*\n1\. 1d 4h 20m: Blueway \| \$420\n[^]*\n4\. 55 min: Fjordjet/)
   // Twelve minutes beside one hour, and no time of the day.
-  t = ranked(list([['How to sail', '12:04'], ['Knots', '4:10'], ['Harbour tour', '1:02:33'], ['Storm', '0:48']]), 'which video is the longest?'); assert.match(t, /shortest: 0:48: Storm[^]*longest: 1:02:33: Harbour tour/)
+  t = ranked(list([['How to sail', '12:04'], ['Knots', '4:10'], ['Harbour tour', '1:02:33'], ['Storm', '0:48']]), 'which video is the longest?'); assert.match(t, /longest first\.[^]*\n1\. 1:02:33: Harbour tour\n2\. 12:04: How to sail\n[^]*\n4\. 0:48: Storm/)
 })
 test('A minus, an arrow down, "Free" and two prices in one place are read for what they say', () => {
   const list = (a) => a.map((r) => r.join(' | ')), stocks = [['Nordair', '▲', '1.2%'], ['Blueway', '▲', '3.4%'], ['Skylet', '▼', '6.8%'], ['Kielwerk', '▲', '0.3%']]
-  assert.match(ranked(list(stocks), 'which stock rose the most?'), /lowest: -6\.8 %: Skylet \| ▼ \| 6\.8%[^]*highest: 3\.4 %: Blueway/)
-  assert.match(ranked(list(stocks.map(([a, s, n]) => [a, (s === '▼' ? '−' : '+') + n])), 'which stock rose the most?'), /lowest: -6\.8 %: Skylet[^]*highest: 3\.4 %: Blueway/)
-  assert.match(ranked(list([['Tide', '$4.99'], ['Knots', '$2.99'], ['Harbour', 'Free'], ['Storm', '$9.99']]), 'which app is the cheapest?'), /price, lowest: Free: Harbour/); assert.match(ranked(list([['Harbour', 'Free'], ['Tide', '$4.99'], ['Knots', '$2.99'], ['Storm', '$9.99']]), 'which app is the cheapest?'), /over 4 rows[^]*price, lowest: Free: Harbour/)
-  assert.match(ranked(list([['Fjord', 'Was $120.00 Now $60.00'], ['Oslo', '$20 off, now $89'], ['Alta', '$80.00'], ['Narvik', '$110.00']]), 'which jacket is the cheapest?'), /lowest: \$60\.00: Fjord[^]*highest: \$110\.00: Narvik/)
-  assert.match(ranked(list([['Fjord', '$80 - $120'], ['Oslo', '$95'], ['Bergen', '$70'], ['Alta', '$90 - $200'], ['Narvik', '$110 - $130']]), 'which jacket is the most expensive?'), /lowest: \$70: Bergen[^]*highest: \$90 - \$200: Alta/)
+  assert.match(ranked(list(stocks), 'which stock rose the most?'), /by %, highest first\.[^]*\n1\. 3\.4 %: Blueway \| ▲\n[^]*\n4\. -6\.8 %: Skylet \| ▼ \| 6\.8%/)
+  assert.match(ranked(list(stocks.map(([a, s, n]) => [a, (s === '▼' ? '−' : '+') + n])), 'which stock rose the most?'), /by %, highest first\.[^]*\n1\. 3\.4 %: Blueway\n[^]*\n4\. -6\.8 %: Skylet/)
+  assert.match(ranked(list([['Tide', '$4.99'], ['Knots', '$2.99'], ['Harbour', 'Free'], ['Storm', '$9.99']]), 'which app is the cheapest?'), /by price, lowest first\. Use this[^]*\n1\. Free: Harbour\n2\. \$2\.99: Knots/); assert.match(ranked(list([['Harbour', 'Free'], ['Tide', '$4.99'], ['Knots', '$2.99'], ['Storm', '$9.99']]), 'which app is the cheapest?'), /over 4 rows, by price, lowest first\. Use this[^]*\n1\. Free: Harbour/)
+  assert.match(ranked(list([['Fjord', 'Was $120.00 Now $60.00'], ['Oslo', '$20 off, now $89'], ['Alta', '$80.00'], ['Narvik', '$110.00']]), 'which jacket is the cheapest?'), /\n1\. \$60\.00: Fjord[^]*\n4\. \$110\.00: Narvik/)
+  assert.match(ranked(list([['Fjord', '$80 - $120'], ['Oslo', '$95'], ['Bergen', '$70'], ['Alta', '$90 - $200'], ['Narvik', '$110 - $130']]), 'which jacket is the most expensive?'), /highest first\.[^]*\n1\. \$90 - \$200: Alta\n[^]*\n5\. \$70: Bergen/)
   // By the hour and by the year are no prices to compare.
-  assert.equal(ranked(list([['Baker', '$18 an hour'], ['Welder', '$62,000 a year'], ['Nurse', '$34 an hour'], ['Driver', '$21 an hour']]), 'which job pays the most?'), ''); assert.match(ranked(list([['Baker', '$18 an hour'], ['Welder', '$31 an hour'], ['Nurse', '$34 an hour'], ['Driver', '$21 an hour']]), 'which job pays the most?'), /highest: \$34 an hour: Nurse/)
-  assert.match(totals(list([['3 Mar 2026', 'Bakery', '-$12.40'], ['4 Mar 2026', 'Salary', '+$2,400.00'], ['6 Mar 2026', 'Rent', '-$980.00'], ['9 Mar 2026', 'Power', '-$88.20']]), 'how much did I spend in total in March?'), /3 rows with a minus, sum 1080\.6 \$; 1 with a plus, sum 2400\.0 \$/)
+  assert.equal(ranked(list([['Baker', '$18 an hour'], ['Welder', '$62,000 a year'], ['Nurse', '$34 an hour'], ['Driver', '$21 an hour']]), 'which job pays the most?'), ''); assert.match(ranked(list([['Baker', '$18 an hour'], ['Welder', '$31 an hour'], ['Nurse', '$34 an hour'], ['Driver', '$21 an hour']]), 'which job pays the most?'), /highest first\. Use this[^]*\n1\. \$34 an hour: Nurse/)
+  assert.match(totals(list([['3 Mar 2026', 'Bakery', '-$12.40'], ['4 Mar 2026', 'Salary', '+$2,400.00'], ['6 Mar 2026', 'Rent', '-$980.00'], ['9 Mar 2026', 'Power', '-$88.20']]), 'how much did I spend in total in March?'), /3 rows with a minus, sum \$1,080\.60; 1 with a plus, sum \$2,400\.00; both together \$1,319\.40$/)
 })
 test('What looks like a sum is named, a chance order proves nothing, and the asked measure has to be there', () => {
   const list = (a) => a.map((r) => r.join(' | ')), end = [{ name: 'Load more', line: 6 }]
@@ -303,7 +303,7 @@ test('What looks like a sum is named, a chance order proves nothing, and the ask
   // The last page of a list knows neither its first nor its last place.
   assert.equal(ranked([...hotels([4.9, 4.7, 4.4, 4.1, 3.9, 3.2]), 'Page 5 of 5'], want, [{ name: 'Page 5 of 5', line: 6, late: true }]), '')
   const rated = list([['Hotel Fjord', '8.4 Fabulous', '1,204 reviews'], ['Hotel Oslo', '9.1 Superb', '88 reviews'], ['Hotel Alta', '7.9 Good', '2,310 reviews'], ['Hotel Narvik', '6.4 Pleasant', '640 reviews']])
-  assert.match(ranked(rated, 'which hotel has the best rating?'), /If the request is about one of these[^]*highest: 9\.1: Hotel Oslo/); assert.match(ranked(rated, 'which hotel has the most reviews?'), /Use this[^]*review, highest: 2,310 reviews: Hotel Alta/)
+  assert.match(ranked(rated, 'which hotel has the best rating?'), /by column 2, highest first\. If the request is about these rows[^]*\n1\. 9\.1: Hotel Oslo/); assert.match(ranked(rated, 'which hotel has the most reviews?'), /Use this[^]*review, highest: 2,310 reviews: Hotel Alta/)
   assert.equal(ranked(list([['Fjord', '3 days ago'], ['Oslo', '5 days ago'], ['Alta', '2 days ago'], ['Narvik', '9 days ago']]), 'which model has the most downloads?'), '')
 })
 test('Several at once, ties, and buttons beside the row', () => {
@@ -325,28 +325,115 @@ test('Cards over several lines belong together', () => {
   const staff = [['Ann', '$210'], ['Bo', '$95'], ['Cy', '$480'], ['Di', '$120']], page = (at, l) => [`Name[${at}] | Salary[${at + 1}] |`, ...l.map((r) => r.join(' | ') + ' |')]
   assert.match(ranked([...page(1, staff.slice(0, 2)), ...page(7, staff.slice(2))], 'who has the highest salary?'), /over 4 rows\. Use this[^]*Salary, highest: \$480: Cy/)
 })
-test('The noun of a question names all the rows, unless the list itself tells the kinds apart', () => {
+test('Where the noun of a question does not say for sure which rows are meant, they are only put in order', () => {
   const banks = [['Bank of Orin', '$310'], ['Pell Holding', '$720'], ['Suri Bank', '$95'], ['Moss and Sons', '$45'], ['Yara Bank', '$410'], ['Birch Trust', '$130']], list = rows(['Name', 'Assets'], banks), want = 'Which bank has the highest assets?'
-  assert.match(ranked(list, want), /^Compared by the app over 6 rows\. Use this[^]*Assets, highest: \$720: Pell Holding[^\n]*\nIf one of these is something else than "bank", look only at the 3 rows with this word:\n[^]*Assets, highest: \$410: Yara Bank/)
-  assert.match(within(list, 'how many of these banks have assets over $100?'), /the number is 4\. Of 6 rows[^\n]*\nIf one of these is something else than "banks", look only at the 3 rows with this word: the number is 2\. Of 3 rows/)
-  assert.match(totals(list, 'what do the assets of all banks add up to?'), /over 6 rows\. Use this[^\n]*\n- Assets: sum 1710 \$[^\n]*\nIf one of these[^]*- Assets: sum 815 \$/)
-  // Under the name "Bank" every row is one.
-  const t = ranked(rows(['Bank', 'Assets'], banks), want); assert.match(t, /over 6 rows\. Use this[^]*highest: \$720: Pell Holding/); assert(!/something else/.test(t))
-  // A column of its own says what is a tent, and "red" says which ones.
+  // "Pell Holding" may be a bank as well. Whoever reads it knows that, the app does not.
+  assert.match(ranked(list, want), /^Sorted by the app over 6 rows, by Assets, highest first\. Use this instead of judging by eye, and take the first one that is what the request asks for:\n1\. \$720: Pell Holding\n2\. \$410: Yara Bank\n[^]*\n6\. \$45: Moss and Sons$/)
+  assert.match(within(list, 'how many of these banks have assets over $100?'), /^Counted by the app: 4 of 6 rows have Assets over \$100: [^\n]* Count only those that are what the request asks for\. 2 of them have "banks": Bank of Orin; Yara Bank\.$/)
+  assert.match(totals(list, 'what do the assets of all banks add up to?'), /over 6 rows\.[^\n]*, if all of them are what the request asks for:\n- Assets: sum \$1,710, [^\n]*\nThe same over the 3 rows with "banks" \(Bank of Orin; Suri Bank; Yara Bank\):\n- Assets: sum \$815, /)
+  // Under the name "Bank" every row is one, unless some of the names say so themselves.
+  assert.match(ranked(rows(['Bank', 'Assets'], banks), want), /^Sorted by the app over 6 rows \(column "Bank"\), by Assets, highest first\.[^]*\n1\. \$720: Pell Holding/)
+  assert.match(ranked(rows(['Bank', 'Assets'], banks.map(([n, a]) => [n.replace(/ ?Bank(?: of )?/, ''), a])), want), /^Compared by the app over 6 rows\. Use this[^]*Assets, highest: \$720: Pell Holding/)
+  // A column of its own says what is a tent. "Red" in some of the names has to be read.
   const goods = [['Kiruna', 'tent', '$210'], ['Pegs', 'parts', '$5'], ['Fjord', 'tent', '$159'], ['Vela', 'stove', '$39'], ['Moss', 'tent', '$99']]
   assert.match(ranked(rows(['Name', 'Kind', 'Price'], goods), 'which tent is the cheapest?'), /^Compared by the app over 3 rows with "tent"\. Use this[^]*lowest: \$99: Moss \| tent/)
-  const red = ['Red tent K, $210', 'Blue tent L, $50', 'Red tent M, $159', 'Blue tent N, $39', 'Red tent O, $89']
-  assert.match(ranked(red, 'which red tent is the cheapest?'), /^Compared by the app over 3 rows with "red"\. Use this[^]*lowest: \$89: Red tent O/)
-  // In a shop with many things, the second part has the answer.
-  const shop = ['Tent Kiruna, $210', 'Peg set, $5', 'Tent Fjord, $159', 'Stove Vela, $39', 'Tent Moss, $99']
-  assert.match(ranked(shop, 'what is the cheapest tent?'), /over 5 rows[^]*lowest: \$5: Peg set[^]*look only at the 3 rows with this word:\n- price, lowest: \$99: Tent Moss/); assert.match(ranked(shop, 'what is the cheapest stove?'), /If one of these is something else than "stove": only one row has this word: Stove Vela, \$39$/)
-  // The address says where to look, and nothing about the rows.
-  assert.match(ranked([...shop, 'Camping chair, $35'], 'what is the cheapest tent on example.com/camping?'), /over 6 rows\. Use this[^]*lowest: \$5: Peg set[^]*look only at the 3 rows with this word:/)
+  assert.match(ranked(['Red tent K, $210', 'Blue tent L, $50', 'Red tent M, $159', 'Blue tent N, $39', 'Red tent O, $89'], 'which red tent is the cheapest?'), /over 5 rows, by price, lowest first\.[^]*\n1\. \$39: Blue tent N\n2\. \$50: Blue tent L\n3\. \$89: Red tent O\n/)
+  // In a shop with many things, the cheapest one is no tent. The address says where to look, and nothing about the rows.
+  const shop = ['Tent Kiruna, $210', 'Peg set, $5', 'Tent Fjord, $159', 'Stove Vela, $39', 'Tent Moss, $99', 'Camping chair, $35']
+  for (const ask of ['what is the cheapest tent?', 'what is the cheapest stove?', 'what is the cheapest tent on example.com/camping?', 'what is the cheapest thing that is not a tent?']) assert.match(ranked(shop, ask), /^Sorted by the app over 6 rows, by price, lowest first\. Use this[^]*\n1\. \$5: Peg set\n2\. \$35: Camping chair\n3\. \$39: Stove Vela\n4\. \$99: Tent Moss\n/, ask)
   // That the word stands in a description or inside of another name says nothing about the others.
   const kits = [['tide_package', 12, 'Tables of the tide.'], ['harbour', 80, 'Another package that draws harbours and buoys.'], ['knots', 7, 'Shows how to tie them.'], ['rope', 31, 'A small package for ropes.'], ['sail', 5, 'Sews.']].flatMap(([n, l, d], i) => [`### ${n}[${i + 1}]`, `${l} LIKES`, d])
-  const k = ranked(kits, 'which package has the most likes?'); assert.match(k, /over 5 rows\. Use this[^]*highest: 80 LIKES: ### harbour/); assert(!/something else/.test(k))
+  assert.match(ranked(kits, 'which package has the most likes?'), /over 5 rows, by like, highest first\. Use this[^]*\n1\. 80 LIKES: harbour, /)
   // "The most comments" asks for a number that some rows do not have.
-  assert.match(ranked(['Rope | 14 points | 6 comments', 'Tide | 962 points | 665 comments', 'Sail | 3 points | discuss', 'Storm | 50 points | 20 comments', 'Knots | 70 points | 12 comments'], 'which post has the most comments?'), /over 4 rows with "comments"\. Use this[^]*comment, highest: 665 comments: Tide/)
+  assert.match(ranked(['Rope | 14 points | 6 comments', 'Tide | 941 points | 618 comments', 'Sail | 3 points | discuss', 'Storm | 50 points | 20 comments', 'Knots | 70 points | 12 comments'], 'which post has the most comments?'), /over 5 rows, by comment, highest first\. Use this[^]*\n1\. 618 comments: Tide [^]*\n\(Not compared, no such number there: Sail \| 3 points \| discuss\)$/)
+})
+test('What is not meant, "the second cheapest" and a title with two nouns leave the choice to whoever reads the rows', () => {
+  const list = [['Vesper', '$74'], ['Oslo', '$249'], ['Alta', '$19'], ['Fern', '$22'], ['Polar', '$89']].map((r) => r.join(' | ')), titled = (h, ask) => ranked(['# ' + h, ...list], ask)
+  assert.match(titled('Tents', 'which tent is the cheapest?'), /^Compared by the app over 5 rows\. Use this[^]*price, lowest: \$19: Alta/); assert.match(titled('Tents', 'which tent is the most expensive?'), /^Compared[^]*price, highest: \$249: Oslo/)
+  for (const h of ['Tents and stoves', 'Tents, bags', 'Results for "tent"', '5 results for tent']) assert.match(titled(h, 'which tent is the cheapest?'), /^Sorted by the app over 5 rows, by price, lowest first\.[^]*\n1\. \$19: Alta\n2\. \$22: Fern\n/, h)
+  for (const ask of ['which tent is the second cheapest?', 'the next cheapest tent', 'the cheapest tent except Alta', "the cheapest tent that isn't from Alta", 'which tent without a floor is the cheapest?']) assert.match(titled('Tents', ask), /^Sorted by the app over 5 rows, by price, lowest first\.[^]*\n1\. \$19: Alta\n2\. \$22: Fern\n/, ask)
+  // A word that is nowhere on the page.
+  assert.match(titled('Tents', 'which waterproof tent is the cheapest?'), /^Sorted by the app/)
+  // "Results for lamp" stands over lamps and over what goes with them. Where the title says it of all of them, a name with the word is no better than the others.
+  const lamps = [...Array.from({ length: 12 }, (_x, i) => [`Bulb ${'ABCDEFGHIJKL'[i]}`, 3 + i]), ['Lamp Moss', 49], ['Lamp Fern', 39], ['Lamp shade', 9]].map(([n, p]) => `${n} | $${p}`)
+  assert.match(ranked(['# Results for lamp', ...lamps], 'the cheapest lamp'), /\nThe first ones with "lamp": 8\. \$9: Lamp shade; 14\. \$39: Lamp Fern; 15\. \$49: Lamp Moss$/); assert.doesNotMatch(ranked(['# Lamps that are not in stock', ...lamps], 'the cheapest lamp that is not in stock'), /The first ones with/)
+})
+test('A column that says yes or no, and a cell that the request names, tell which rows are meant', () => {
+  const rooms = [['Harbor double', 'Yes', '$120'], ['Mill single', 'No', '$59'], ['Quay double', 'Yes', '$99'], ['Park single', 'No', '$49'], ['Elm suite', 'Yes', '$210']], list = ['# Rooms', ...rows(['Room', 'Refundable', 'Price'], rooms)]
+  assert.match(ranked(list, 'what is the cheapest refundable room?'), /^Compared by the app over 3 rows with "Refundable"\. Use this[^]*Price, lowest: \$99: Quay double/)
+  assert.match(ranked(list, 'what is the cheapest non-refundable room?'), /^Sorted by the app over 5 rows, by Price, lowest first\.[^]*\n1\. \$49: Park single \| Refundable: No\n2\. \$59: Mill single \| Refundable: No\n3\. \$99: Quay double \| Refundable: Yes\n/)
+  // One word of the row is part of a longer cell in another one: that has to be read.
+  const jobs = (other) => rows(['Job', 'Where', 'Salary'], [['Cook', 'Remote', '$41K'], ['Smith', 'On site', '$66K'], ['Nurse', 'Remote', '$58K'], ['Pilot', other, '$97K'], ['Baker', 'On site', '$39K']])
+  assert.match(ranked(jobs('Hybrid'), 'which remote job pays the most?'), /^Compared by the app over 2 rows with "remote"\. Use this[^]*Salary, highest: \$58K: Nurse/); assert.match(ranked(jobs('Remote, Oslo only'), 'which remote job pays the most?'), /^Sorted by the app over 5 rows, by Salary, highest first\.[^]*\n1\. \$97K: Pilot \| Remote, Oslo only\n2\. \$66K: Smith \| On site\n3\. \$58K: Nurse \| Remote\n/)
+  // Two of the same column are meant together, two numbers of rooms are not one of eleven.
+  assert.match(ranked(jobs('Hybrid'), 'which remote or hybrid job pays the most?'), /^Compared by the app over 2 rows with "remote"[^]*|over 3 rows with "remote" or "hybrid"/); assert.match(totals(jobs('Hybrid').map((l) => l.replace('Pilot | Hybrid', 'Pilot | Remote')), 'how much do all remote jobs pay in total?'), /over 3 rows with "remote"\. Use this[^]*sum \$196K/)
+  const flats = ['Elm Street 12 | 2 rooms | €890', 'Quay 9 | 12 rooms | €4,100', 'Mill Lane 3 | 2 rooms | €740', 'Birch Court 2 | 3 rooms | €610']
+  assert.match(ranked(flats, 'the cheapest place with 2 rooms'), /over 2 rows with "2 rooms"[^]*(?:lowest: |\n1\. )€740: Mill Lane 3/)
+})
+test('Every superlative goes by the column that it is about', () => {
+  const page = (title, head, ...l) => ['# ' + title, head + ' |', ...l.map((x) => x + ' |')]
+  const goods = page('Laptops and accessories', 'Name | Price | Rating | Reviews | Weight | Battery | Storage | Released', 'Cirrus laptop | $649 | 4.1 | 212 | 1.4 kg | 9 h | 256 GB | 12 Mar 2025', 'Nimbus laptop | $1,299 | 4.8 | 1,904 | 1.9 kg | 14 h | 1024 GB | 2 Sep 2026', 'Alto tablet | $129 | 3.9 | 88 | 0.5 kg | 11 h | 64 GB | 7 Jan 2024', 'Stratus laptop | $1,899 | 4.5 | 402 | 2.6 kg | 7 h | 2048 GB | 21 Nov 2025', 'Wireless mouse | $15 | 4.3 | 5,120 | 0.1 kg | 90 h | 0 GB | 3 Feb 2023', 'Laptop charger | $29 | 3.2 | 41 | 0.3 kg | 0 h | 0 GB | 30 Jun 2022')
+  const trips = page('Trains and buses to Porto', 'Leaves | Arrives | Line | Takes | Changes | Price', '05:45 | 11:20 | Bus 9 | 5h 35m | 0 | €24.00', '07:10 | 10:05 | Train 331 | 2h 55m | 1 | €58.00', '08:30 | 15:50 | Bus 12 | 7h 20m | 2 | €19.00', '13:15 | 15:40 | Train 337 | 2h 25m | 0 | €71.00', '18:05 | 23:55 | Bus 14 | 5h 50m | 1 | €22.00')
+  const players = page('Season 2031', 'Player | Matches | Wins | Losses | Win rate | Kills | Deaths', 'Yara | 71 | 40 | 31 | 56% | 512 | 380', 'Orin | 52 | 33 | 19 | 63% | 610 | 290', 'Pell | 88 | 41 | 47 | 47% | 402 | 455', 'Suri | 34 | 20 | 14 | 59% | 201 | 160', 'Vela | 60 | 28 | 32 | 46% | 333 | 341')
+  const cars = page('Cars', 'Model | Power | Top speed | 0 to 100 | Range | Seats', 'Alto Tre | 150 kW | 180 km/h | 7.9 s | 420 km | 5', 'Cirrus Duo | 85 kW | 150 km/h | 9.8 s | 310 km | 4', 'Nimbus Max | 390 kW | 250 km/h | 3.6 s | 560 km | 5', 'Stratus Van | 160 kW | 165 km/h | 11.2 s | 380 km | 8', 'Fern City | 50 kW | 135 km/h | 13.1 s | 240 km | 4')
+  const food = page('Dishes', 'Dish | Calories | Protein | Time | Price', 'Lentil soup | 320 kcal | 18 g | 35 min | €7.50', 'Fish pie | 710 kcal | 33 g | 60 min | €12.40', 'Green salad | 180 kcal | 5 g | 10 min | €6.20', 'Mango curry | 640 kcal | 41 g | 45 min | €11.00', 'Tomato pasta | 560 kcal | 16 g | 25 min | €8.90')
+  const films = ['# Results for harbor', 'Storm in the harbor | 12M views | 8 years ago | 0:48', 'Harbour tour | 88K views | 5 days ago | 1:02:33', 'First steps on a boat | 730 views | 1 hour ago | 9:59', 'How to tie a rope | 1.2M views | 2 years ago | 4:15', 'Night in the harbor | 410K views | 3 weeks ago | 12:04']
+  const dogs = ['# Animals looking for a home', 'Fern | Cat | 14 years', 'Oak | Dog | 9 years', 'Moss | Dog | 6 years', 'Ivy | Cat | 3 years', 'Reed | Dog | 2 years'], stocks = page('Stocks', 'Name | Price | Change', 'Nordair | $41.20 | +2.4%', 'Skylet | $210.00 | -5.1%', 'Fern Credit | $12.10 | +0.3%', 'Mill Bank | $88.00 | -0.8%', 'Reed Foods | $64.00 | +7.9%')
+  const flats = ['# Flats in Kiel', 'Harbor Road 4 | 2 rooms | 54 m² | €890 | 1.2 km to the station', 'Elm Street 12 | 3 rooms | 88 m² | €1,240 | 3.4 km to the station', 'Mill Lane 88 | 1 room | 31 m² | €520 | 0.4 km to the station', 'Birch Court 7 | 4 rooms | 112 m² | €1,690 | 5.1 km to the station', 'Quay West 30 | 2 rooms | 61 m² | €940 | 2.2 km to the station']
+  for (const [lines, asks] of [
+    [goods, { 'which laptop is the cheapest?': '$15', 'what is the least expensive laptop?': '$15', 'which laptop has the best price?': '$15', 'which laptop costs the least?': '$15', 'which is the most expensive tablet?': '$1,899', 'what is the best rated laptop?': '4.8', 'which laptop has the worst rating?': '3.2', 'which laptop has the most reviews?': '5,120', 'the most reviewed laptop': '5,120', 'which laptop is the lightest?': '0.1 kg', 'which laptop weighs the most?': '2.6 kg', 'which laptop has the longest battery life?': '90 h', 'which laptop has the most storage?': '2048 GB', 'what is the newest laptop?': '2 Sep 2026', 'what is the oldest laptop?': '30 Jun 2022' }],
+    [trips, { 'which train is the fastest?': '2h 25m', 'which bus takes the longest?': '7h 20m', 'which bus takes the least time?': '2h 25m', 'which train leaves first?': '05:45', 'which bus leaves last?': '18:05', 'which train arrives first?': '10:05', 'which bus has the fewest changes?': '0', 'the cheapest train': '€19.00' }],
+    [players, { 'which hero won the most games?': '41: Pell', 'which hero lost the most?': '47: Pell', 'which hero has the best win rate?': '63%: Orin', 'which hero has the lowest win rate?': '46%: Vela', 'which hero has the most kills?': '610: Orin', 'which hero has the fewest deaths?': '160: Suri', 'which hero played the most?': '88: Pell' }],
+    [cars, { 'which van is the fastest?': '250 km/h', 'which van has the longest range?': '560 km', 'which van has the least power?': '50 kW', 'which bus has the most seats?': '8' }],
+    [food, { 'which pizza has the fewest calories?': '180 kcal', 'which pizza has the most protein?': '41 g', 'which pizza is the quickest to make?': '10 min' }],
+    [films, { 'what is the most viewed clip?': '12M views', 'which clip is the longest?': '1:02:33', 'which clip is the newest?': '1 hour', 'which clip is the oldest?': '8 years' }],
+    [dogs, { 'which dog is the oldest?': '9 years: Oak', 'which animal is the oldest?': '14 years: Fern', 'who is the youngest dog?': '2 years: Reed' }],
+    [stocks, { 'which share rose the most?': '+7.9%: Reed Foods', 'which share fell the most today?': '-5.1%: Skylet' }],
+    [flats, { 'which house has the most rooms?': '4 rooms', 'which house is the closest to the station?': '0.4 km', 'which house has the lowest rent?': '€520', 'what is the size of the biggest house?': '112 m²', 'which house is the largest?': '112 m²' }],
+  ]) for (const [want, first] of Object.entries(asks)) {
+    // The first of the sorted rows, or the right end of a comparison. In front of a bare number stands the name of its column.
+    const t = ranked(lines, want).replace(/^(\d+\. )\p{L}[\p{L} ]* (?=[\d.,]+: )/gmu, '$1'), got = [...t.matchAll(/(?:^1\. |^- [^\n]*?, (?:highest|lowest|latest|earliest|longest|shortest|newest|oldest): )(.*)/gm)].map((m) => m[1])
+    assert(got.length && (/^Compared/.test(t) ? got : got.slice(0, 1)).some((x) => x.startsWith(first)), `${want}\n${t}`)
+  }
+  // What makes a van the best one, nobody can tell here. Then the columns that can be meant are put in order, without a verdict.
+  assert.match(ranked(cars, 'which van is the best?'), /and look only at those that are what the request asks for:\nBy Power, highest first:\n1\. 390 kW: Nimbus Max[^]*\nBy Top speed, highest first:\n1\. 250 km\/h: Nimbus Max/); assert.equal(ranked(stocks.map((l) => l.replace(/ \| [+-][^|]*\|$/, ' |')), 'which share fell the most?'), '')
+})
+test('"On which category did I spend the most" asks for the sums of its rows', () => {
+  const bank = [['2 Jan 2031', 'Harbor market', 'Food', '$41.20'], ['9 Jan 2031', 'City power', 'Home', '$88.00'], ['17 Jan 2031', 'Blueway', 'Travel', '$64.00'], ['3 Feb 2031', 'Harbor market', 'Food', '$52.10'], ['3 Feb 2031', 'Nordbrot', 'Food', '$12.40'], ['20 Feb 2031', 'Red kite', 'Fun', '$30.00'], ['4 Mar 2031', 'Harbor market', 'Food', '$47.90'], ['12 Mar 2031', 'City power', 'Home', '$79.00']], list = rows(['Date', 'Shop', 'Category', 'Amount'], bank)
+  assert.match(ranked(list, 'on which category did I spend the most money?'), /^Added up by the app for each Category over 8 rows, the most first\. Use this instead of adding by yourself:\n1\. Home: \$167\.00 \(2 rows\)\n2\. Food: \$153\.60 \(4 rows\)\n3\. Travel: \$64\.00 \(1 row\)\n4\. Fun: \$30\.00 \(1 row\)$/)
+  assert.match(ranked(list, 'in which month did I spend the most?'), /for each month over 8 rows[^]*\n1\. Jan 2031: \$193\.20 \(3 rows\)\n/); assert.match(ranked(list, 'on which day did I spend the least?'), /for each day over 8 rows, the least first\.[^]*\n1\. 20 Feb 2031: \$30\.00/); assert.match(ranked(list, 'at which shop did I pay the most in March?'), /^Sorted by the app over 2 rows|^Compared by the app over 2 rows/)
+  assert.match(ranked(rows(['Match', 'Player', 'Goals'], [['Kiel - Oslo', 'Moss', 2], ['Kiel - Oslo', 'Birch', 1], ['Kiel - Porto', 'Slate', 3], ['Kiel - Porto', 'Moss', 2], ['Kiel - Riga', 'Birch', 1]]), 'which player scored the most goals?'), /for each Player over 5 rows[^]*\n1\. Moss: 4 \(2 rows\)\n2\. Slate: 3 \(1 row\)/)
+  // The highest single amount is none of these questions, and shares do not add up.
+  assert.match(ranked(list, 'on which day was the highest amount?'), /Amount, highest(?:: | first[^]*\n1\. )\$88\.00/); assert.doesNotMatch(ranked(rows(['Team', 'Rate'], [['Kiel', '40%'], ['Oslo', '55%'], ['Kiel', '61%'], ['Oslo', '20%']]), 'which team won the most?'), /Added up/)
+  // Rows that are the sum of those above are no payments, whatever they are called.
+  const bill = (...last) => rows(['Item', 'Price'], [['Rope', '$20.00'], ['Lamp', '$35.00'], ['Stove', '$45.00'], ['Bag', '$12.00'], ...last])
+  for (const name of ['Order total', 'Total incl. tax', 'Page total', 'Amount due']) { assert.match(ranked(bill([name, '$112.00']), 'what is the most expensive thing?'), /over 4 rows[^]*(?:highest: |\n1\. )\$45\.00: Stove/, name); assert.match(totals(bill([name, '$112.00']), 'how much did I spend altogether?'), /over 4 rows[^]*sum \$112\.00/, name) }
+  // Beside another number, "Total Storm" is a name.
+  assert.match(ranked(bill(['Total Storm', '$90.00']), 'what is the most expensive thing?'), /over 5 rows[^]*(?:highest: |\n1\. )\$90\.00: Total Storm/)
+})
+test('Whose page it is and what else is asked say nothing about the rows', () => {
+  const list = ['### S2031 most-played heroes', 'Yara | 47%, 71 games', 'Orin | 58%, 54 games', 'Pell | 61%, 51 games', 'Suri | 66%, 39 games']
+  for (const ask of ['which hero does this player play the most, how many games, and what win rate?', 'Which hero does Kite play the most this season and with what record?', 'which hero did my friend play the most?', 'the most played hero of this account', 'which hero has he played the most?', 'which hero does kite 00 #4884 play the most?']) assert.match(ranked(list, ask), /^(?:Compared by the app over 4 rows\. Use this[^]*- game, highest: |Sorted by the app over 4 rows, by game, highest first\. Use this[^]*\n1\. )71 games: Yara/, ask)
+  // Here the same words ask for a kind of row that is not on the list.
+  for (const ask of ['which support hero is played the most?', 'which hero of Nordair is played the most?', 'which hero is played the most in Porto?']) assert.match(ranked(list, ask), /^Sorted by the app over 4 rows, by game, highest first\.[^]*\n1\. 71 games: Yara/, ask)
+})
+test('The other rows follow in their order, and a word that they do not have is named', () => {
+  const kinds = [['Rope', 9], ['Axe', 21], ['Soap', 3], ['Pan', 25], ['Cup', 5], ['Map', 8], ['Towel', 11], ['Knife', 14], ['Torch', 17], ['Bag', 31], ['Pot', 28], ['Oslo tent', 249], ['Alta tent', 99], ['Mat', 19]], list = kinds.map(([n, p]) => `${n} | $${p}`)
+  const t = ranked(['# Camping gear', ...list], 'what is the cheapest tent?')
+  assert.match(t, /over 14 rows, by price, lowest first\.[^\n]*\n1\. \$3: Soap\n[^]*\n8\. \$19: Mat\n9\. \$21: Axe; 10\. \$25: Pan; 11\. \$28: Pot; 12\. \$31: Bag; 13\. \$99: Alta tent; 14\. \$249: Oslo tent\nThe first ones with "tent": 13\. \$99: Alta tent; 14\. \$249: Oslo tent$/)
+  // The minutes of a recipe are not taken for its calories: a bare number stands behind the name of its column, or not there at all.
+  const dishes = [['Lentil soup', 210], ['Mango sorbet', 142], ['Beet salad', 107], ['Rye bread', 118], ['Cheesecake', 412], ['Miso soup', 58], ['Fish cakes', 287], ['Lemon tart', 367], ['Omelette', 187], ['Radish salad', 49], ['Pickled onions', 38], ['Green beans', 72], ['Carrot soup', 111], ['Fennel salad', 83], ['Tomato soup', 64]]
+  const light = ranked(rows(['Recipe', 'Calories', 'Minutes'], dishes.map(([n, c], i) => [n, c, 10 + ((i * 13) % 80)])), 'which dessert has the fewest calories?')
+  assert.match(light, /^Sorted by the app over 15 rows, by Calories, lowest first\.[^\n]*\n1\. Calories 38: Pickled onions \| Minutes 60\n[^]*\n8\. Calories 111: Carrot soup \| Minutes 86\n9\. 118: Rye bread; 10\. 142: Mango sorbet; 11\. 187: Omelette; /)
+  assert.match(ranked(list, 'what are the two cheapest tents?'), /take the first 2 that are what the request asks for:/)
+  // Only so many that they can be read at once.
+  const many = ranked(['# Camping gear', ...Array.from({ length: 90 }, (_x, i) => `Thing ${i + 1}a | $${i + 10}`)], 'what is the cheapest tent?'); assert.match(many, /; 60\. \$69: Thing 60a; and 30 more$/)
+  // Each row says under which heading it stands, "You may also like" among them.
+  const shop = ['# Tents', ...['Fern tent | $129', 'Alta tent | $149', 'Oslo tent | $249'], '## You may also like', ...['Spark stove | $25', 'Reed lamp | $31', 'Polar bag | $89']]
+  assert.match(ranked(shop, 'which one is the cheapest?'), /^Sorted by the app over 6 rows, by price in column 2, lowest first\.[^]*\n1\. \$25: Spark stove, under "You may also like"\n[^]*\n4\. \$129: Fern tent\n/)
+  assert.match(totals(rows(['Date', 'Kind', 'Amount'], [['2 Apr 2031', 'Travel', '$20'], ['9 Apr 2031', 'Food', '$31'], ['4 May 2031', 'Office', '$18'], ['7 May 2031', 'Food', '$12']]), 'how much did we spend on office things in april?'), /over 2 rows with "april"[^]*if all of them are[^]*\nNone of these rows has "office"\. Other rows of the list do\.$/)
+  // "In" behind a number is no unit.
+  assert.match(within(rows(['Date', 'Bytes'], [['2 Apr 2031', 900], ['9 Apr 2031', 120], ['4 May 2031', 700], ['7 May 2031', 40]]), 'which rows have bytes over 500 in April?'), /Of 2 rows with "April", 1 has Bytes over 500: /)
 })
 test('Limits in the request are counted by the app', () => {
   const { within } = require('../app/extremes.cjs')
@@ -366,41 +453,41 @@ test('Limits in the request are counted by the app', () => {
 test('Times, dates, months and sums are compared and added up by the app', () => {
   const { within } = require('../app/extremes.cjs')
   const bus = rows(['Time', 'Line', 'To'], [['09:10', 4, 'Airport'], ['13:55', 2, 'Airport'], ['14:20', 2, 'Harbor'], ['14:31', 7, 'Airport'], ['15:02', 7, 'Airport']])
-  assert.match(within(bus, 'next bus to the airport after 14:10?'), /the number is 2[^]*: [^;]*14:31[^;]*; [^;]*15:02/)
+  assert.match(within(bus, 'next bus to the airport after 14:10?'), /: 2 of 4 rows with "airport" have Time over 14:10: [^;]*14:31[^;]*; [^;]*15:02/)
   assert.match(within(bus, 'which leave before 2 pm'), /the number is 2/)
   const s = rows(['Date', 'Category', 'Shop', 'Amount'], [['2026-03-02', 'Travel', 'Acme', '100.10 €'], ['2026-03-20', 'Travel', 'Nord', '20.05 €'], ['2026-03-21', 'Office', 'Nord', '5.00 €'], ['2026-04-01', 'Travel', 'Vela', '900.00 €']])
   assert.match(totals(s, 'how much did we spend on travel in march'), /over 2 rows with "march" and "travel"[^]*Amount: sum 120\.15 €, average 60\.08/)
-  assert.match(totals(s, 'how much did we spend on office in april'), /no row has "april" and "office" together, so there is nothing to add up/)
-  assert.match(totals(s, 'total at Nord'), /over 2 rows with "Nord"[^]*25\.05/); assert.match(within(s, 'what was booked after 20 March 2026'), /the number is 2/)
-  assert.match(within(s, 'what was booked before april 2026'), /the number is 3/); assert.equal(totals(s, 'which shops are there'), '')
+  assert.match(totals(s, 'how much did we spend on office in april'), /over 1 row with "april"\.[^\n]*if all of them are what the request asks for:[^]*\nNone of these rows has "office"\. Other rows of the list do\.$/)
+  assert.match(totals(s, 'total at Nord'), /over 2 rows with "Nord"[^]*25\.05/); assert.match(within(s, 'what was booked after 20 March 2026'), /: 2 of 4 rows have Date over 20 March 2026: Office [^;]*; Travel [^.]*\. Count only those/)
+  assert.match(within(s, 'what was booked before april 2026'), /: 3 of 4 rows have Date under april 2026: /); assert.equal(totals(s, 'which shops are there'), '')
   assert.equal(within(s, 'may i see it'), '')
 })
 test('Two values of one column are added up together, and a limit fits its column', () => {
   const { within } = require('../app/extremes.cjs')
   const t = rows(['time', 'user', 'src', 'result', 'bytes'], [['2026-03-04 02:11', 'anna.berg', '203.0.113.45', 'failed', 120], ['2026-03-04 02:12', 'anna.berg', '203.0.113.45', 'failed', 130], ['2026-03-04 03:30', 'anna.berg', '203.0.113.45', 'success', 9000], ['2026-03-04 09:00', 'tom.lind', '10.2.0.7', 'success', 800], ['2026-03-04 09:10', 'tom.lind', '10.2.0.7', 'failed', 80], ['2026-03-04 10:10', 'eva.holm', '10.2.0.9', 'success', 700]])
-  assert.match(totals(t, 'Total failed sign-ins of tom.lind and anna.berg?'), /over 3 rows with "failed"[^]*bytes: sum 330/)
-  assert.match(totals(t, 'total bytes of tom.lind, anna.berg and eva.holm that failed'), /over 3 rows[^]*sum 330/); assert.match(totals(t, 'how many bytes in total did tom.lind and eva.holm send'), /over 3 rows with "tom\.lind" or "eva\.holm"[^]*sum 1580/)
+  assert.match(totals(t, 'Total failed sign-ins of tom.lind and anna.berg?'), /over 3 rows with "tom\.lind" or "anna\.berg" and "failed"\.[^]*bytes: sum 330/)
+  assert.match(totals(t, 'total bytes of tom.lind, anna.berg and eva.holm that failed'), /over 3 rows[^]*sum 330/); assert.match(totals(t, 'how many bytes in total did tom.lind and eva.holm send'), /over 2 rows with "tom\.lind" or "eva\.holm", without the 1 "failed"\.[^]*sum 1500, [^]*\nWith these as well:\n- bytes: sum 1580, /)
   // Two things to compare are no sum, and nobody is called Anna Holm here.
   assert.equal(totals(t, 'average time between the failed sign-ins of anna.berg and the successful sign-ins of eva.holm'), '')
   assert.match(totals(rows(['Name', 'Hours'], [['Anna Berg', 4], ['Eva Holm', 5], ['Tom Lind', 6], ['Bo Ek', 7]]), 'total hours of Anna Holm'), /no row has "Anna" and "Holm" together/)
-  // Where no single column holds the names, the app says nothing instead of "no row has both".
-  assert.equal(totals(['2026-03-04 tom.lind failed 120 bytes', '2026-03-04 tom.lind success 90 bytes', '2026-03-05 anna.berg failed 50 bytes', '2026-03-05 eva.holm success 70 bytes'], 'total bytes of tom.lind and anna.berg'), '')
-  assert.equal(totals(rows(['From', 'To', 'Bytes'], [['anna', 'bo', 10], ['bo', 'eva', 20], ['eva', 'anna', 30], ['tom', 'eva', 40]]), 'total bytes of anna and tom'), '')
-  assert.match(within(rows(['Name', 'Screen'], [['A', 6.1], ['B', 6.7], ['C', 5.9], ['D', 6.4]]), 'phones over 6 inches'), /the number is 3/)
+  // Where no single column holds the names, or two of them do ("From" and "To"), somebody has to read them.
+  assert.match(totals(['2026-03-04 tom.lind failed 120 bytes', '2026-03-04 tom.lind success 90 bytes', '2026-03-05 anna.berg failed 50 bytes', '2026-03-05 eva.holm success 70 bytes'], 'total bytes of tom.lind and anna.berg'), /over 4 rows\.[^\n]*if all of them are[^]*sum 330 bytes[^]*\nThe same over the 3 rows with "tom\.lind" or "anna\.berg" [^]*sum 260 bytes/)
+  assert.match(totals(rows(['From', 'To', 'Bytes'], [['anna', 'bo', 10], ['bo', 'eva', 20], ['eva', 'anna', 30], ['tom', 'eva', 40]]), 'total bytes of anna and tom'), /over 4 rows\.[^\n]*if all of them are[^]*sum 100, [^]*\nThe same over the 3 rows with "anna" or "tom" [^]*sum 80, /)
+  assert.match(within(rows(['Name', 'Screen'], [['A', 6.1], ['B', 6.7], ['C', 5.9], ['D', 6.4]]), 'phones over 6 inches'), /: 3 of 4 rows have Screen over 6 inches: A /)
   assert.equal(within(t, 'Did anybody sign in from more than 5 addresses since 2026-03-04?'), '')
-  assert.match(within(t, 'Which rows have more than 500 bytes?'), /the number is 3/); assert.match(within(t, 'Which rows have bytes over 500 in March?'), /the number is 3/)
+  assert.match(within(t, 'Which rows have more than 500 bytes?'), /the number is 3/); assert.match(within(t, 'Which rows have bytes over 500 in March?'), /the number is 3\. Of 6 rows, 3 have bytes over 500: /)
 })
 test('A total row is no entry, and a column of 1.250 can mean two things', () => {
   const { within } = require('../app/extremes.cjs')
   const list = [['Travel', '$120'], ['Food', '$80'], ['Rent', '$900'], ['Fun', '$60']]
   for (const last of ['Total', '**Grand total**', 'Sum:', 'Total cost']) {
     const t = rows(['Category', 'Amount'], [...list, [last, '$1,160']])
-    assert.match(totals(t, 'how much did we spend altogether?'), /over 4 rows[^]*sum 1160/); assert.match(ranked(t, 'which category is the most expensive'), /highest: \$900: Rent/)
-    assert.match(within(t, 'how many categories cost more than $100'), /the number is 2/); assert.match(totals(t, 'what was the total cost?'), /sum 1160/)
+    assert.match(totals(t, 'how much did we spend altogether?'), /over 4 rows[^]*sum \$1,160, /); assert.match(ranked(t, 'which category is the most expensive'), /highest first\.[^\n]*\n1\. \$900: Rent\n/)
+    assert.match(within(t, 'how many categories cost more than $100'), /the number is 2/); assert.match(totals(t, 'what was the total cost?'), /sum \$1,160, /)
   }
-  assert.match(totals(['Travel $120', 'Food $80', 'Rent $900', 'Fun $60', 'Total: $1,160'], 'how much did we spend altogether?'), /sum 1160/)
+  assert.match(totals(['Travel $120', 'Food $80', 'Rent $900', 'Fun $60', 'Total: $1,160'], 'how much did we spend altogether?'), /sum \$1,160, /)
   // Every order of a list has its own total.
-  assert.match(totals([['Order 11', 30], ['Order 12', 50], ['Order 13', 20], ['Order 14', 70]].flatMap(([a, n]) => [a, 'Total: $' + n]), 'how much did i spend altogether?'), /over 4 rows[^]*sum 170/)
+  assert.match(totals([['Order 11', 30], ['Order 12', 50], ['Order 13', 20], ['Order 14', 70]].flatMap(([a, n]) => [a, 'Total: $' + n]), 'how much did i spend altogether?'), /over 4 rows[^]*sum \$170, /)
   assert.match(ranked(rows(['Film', 'Score'], [['Total Recall', 7.5], ['Mean Girls', 7.1], ['Alien', 6.5], ['Jaws', 7.2]]), 'the best film'), /highest: 7.5: Total Recall/)
   const people = (...n) => rows(['Town', 'People'], n.map((x, i) => ['Town ' + 'ABCD'[i], x]))
   assert.equal(totals(people('1.250', '2.000', '3.500', '1.100'), 'the sum of the people'), '')

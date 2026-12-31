@@ -1,0 +1,94 @@
+'use strict'
+// Lists and tables of websites: what the app compares, counts and adds up by itself, and where it only puts the rows in order.
+const test = require('node:test'), assert = require('node:assert/strict')
+const { ranked, within, totals } = require('../app/extremes.cjs'), { clock } = require('../app/list-request.cjs')
+clock.now = () => new Date(2031, 2, 12, 9)
+const T = (...rows) => rows.map((r) => r + ' |'), plain = (x) => x.replace(/[$.()|]/g, '\\$&')
+// The app names the row by itself. It does so only where it understood every word of the question.
+const names = (page, ask, what, row) => assert.match(ranked(page, ask), new RegExp(`^Compared by the app [^]*\\n- ${what}: .*?: ${plain(row)}(?: \\||;|\\n|$)`), ask)
+// It sorts the rows, and whoever reads them chooses. The rows are given in their order.
+const sorts = (page, ask, ...rows) => {
+  const t = ranked(page, ask); assert.match(t, /^Sorted by the app /, ask)
+  assert.deepEqual([...t.matchAll(/^\d+\. (.*)$/gm)].slice(0, rows.length).map(([, l], i) => (l.includes(rows[i]) ? rows[i] : l)), rows, ask)
+}
+const counts = (page, ask, n) => assert.match(within(page, ask), new RegExp(`^Counted by the app: the number is ${n}\\.`), ask)
+// So many rows are inside the limit, and whether all of them are meant is left open.
+const finds = (page, ask, n) => assert.match(within(page, ask), new RegExp(`^Counted by the app: ${n} of [^]*Count only those that are what the request asks for\\.`), ask)
+const adds = (page, ask, sum) => assert.match(totals(page, ask), new RegExp(`^Added up by the app over [^]*?: sum ${plain(sum)}, `), ask)
+const silent = (page, ...asks) => { for (const ask of asks) assert.equal([within(page, ask), totals(page, ask), ranked(page, ask)].join(''), '', ask) }
+
+const stock = T('Tent | Price | Status', 'Fjord 2 | $199 | In stock', 'Oslo 3 | $149 | Sold out', 'Alta 2 | $179 | Only 2 left', 'Bodo 3 | $229 | In stock', 'Moss 1 | $99 | Out of stock')
+const hotels = T('Hotel | Stars | Rating | Reviews | Price per night', 'Fjord | 4 | 8.4 | 1,204 | $129', 'Oslo | 5 | 9.1 | 88 | $249', 'Alta | 3 | 7.9 | 2,310 | $99', 'Narvik | 4 | 8.8 | 640 | $189', 'Bodo | 3 | 6.9 | 45 | $79')
+const flights = T('Airline | Departs | Duration | Stops | Price', 'Nordair | 06:40 | 9h 35m | Nonstop | $810', 'Blueway | 13:15 | 14h 20m | 1 stop | $420', 'Skylet | 22:05 | 13h 05m | 1 stop | $465', 'Fjordjet | 09:30 | 10h 10m | Nonstop | $780', 'Kiteline | 17:45 | 19h 50m | 2 stops | $390')
+const bills = T('Invoice | Due | Amount | Status', 'Harbor power | 3 Mar 2031 | $120.50 | Paid', 'Quay water | 9 Mar 2031 | $44.00 | Open', 'Mill rent | 20 Mar 2031 | $950.00 | Open', 'Moss phone | 25 Mar 2031 | $39.90 | Paid', 'Fern gas | 1 Apr 2031 | $88.00 | Overdue')
+const orders = T('Order | Date | Total | Status', '5290 | 28 Feb 2031 | $18.00 | Delivered', '5291 | 2 Mar 2031 | $42.50 | Delivered', '5292 | 5 Mar 2031 | $9.90 | Cancelled', '5293 | 9 Mar 2031 | $77.00 | On its way', '5294 | 11 Mar 2031 | $23.10 | Preparing')
+const runs = T('Date | Route | Distance | Time', '2 Mar 2031 | Harbor loop | 5.2 km | 27:10', '4 Mar 2031 | Hill | 8.9 km | 52:41', '6 Mar 2031 | Quay | 3.4 km | 17:55', '11 Mar 2031 | Forest | 12.1 km | 1:09:20', '24 Feb 2031 | Harbor loop | 5.3 km | 28:02')
+
+test('A row is only named where every word of the question is understood', () => {
+  names(stock, 'the cheapest tent', 'Price, lowest', 'Moss 1'); names(stock, 'the cheapest tent that is in stock', 'Price, lowest', 'Alta 2')
+  names(hotels, 'the cheapest 4 star hotel', 'Price per night, lowest', 'Fjord'); names(hotels, 'which hotel with more than 100 reviews has the best rating?', 'Rating, highest', 'Narvik')
+  names(orders, 'which order was the most expensive?', 'Total, highest', '5293'); names(orders, 'my latest order', 'Date, latest', '5294')
+  // A pool, the morning and a light bag stand in no column: here the rows are put in order, and that is all.
+  sorts(hotels, 'the cheapest hotel with a pool', 'Bodo', 'Alta', 'Fjord'); sorts(flights, 'the cheapest flight that leaves in the morning', 'Kiteline', 'Blueway', 'Skylet', 'Fjordjet', 'Nordair')
+  sorts(stock, 'the cheapest tent for families', 'Moss 1', 'Oslo 3', 'Alta 2')
+  for (const ask of ['the cheapest hotel with a pool', 'the cheapest flight that leaves in the morning']) assert.match(ranked(ask.includes('hotel') ? hotels : flights, ask), /Use this instead of judging by eye, and take the first one that is what the request asks for:/)
+})
+test('Limits belong to the column that they are about', () => {
+  counts(hotels, 'which hotel costs at most $130 a night?', 3); counts(hotels, 'hotels between $90 and $200', 3); counts(runs, 'runs over 5 km', 4)
+  // "Stars" could be a rating as well, but one column is called so.
+  counts(hotels, 'which hotels have a rating of at least 8.4?', 3); names(hotels, 'the cheapest hotel with a rating over 8', 'Price per night, lowest', 'Fjord')
+  names(hotels, 'the cheapest hotel that has no more than 100 reviews', 'Price per night, lowest', 'Bodo')
+  // "At least" asks for no order.
+  assert.equal(ranked(hotels, 'which hotels have a rating of at least 8.4?'), ''); assert.equal(ranked(runs, 'how far did I run last week?'), '')
+  names(T('Plan | Price | Storage', 'Free | $0 | 5 GB', 'Plus | $9 a month | 200 GB', 'Team | $29 a month | 1 TB', 'Pro | $59 a month | 5 TB'), 'the cheapest plan with at least 500 GB', 'Price, lowest', 'Team')
+  finds(flights, 'flights that leave after 2 pm', 2); counts(bills, 'which invoices are due after March 15?', 3)
+  const land = T('Country | People', 'World | 8.1 billion', 'Norland | 340 million', 'Suriland | 1.4 billion', 'Birkland | 84 million', 'Fernland | 5.4 million'), more = 'how many countries have more than 100 million people?'
+  counts(land, more, 2); assert.match(ranked(land, 'which country has the most people?'), /over 4 rows without "World", which looks like the sum[^]*\n- People, highest: 1\.4 billion: Suriland/)
+  counts(T('Country | Population (millions)', 'Norland | 340', 'Suriland | 1,400', 'Birkland | 84', 'Fernland | 5.4'), more, 2)
+})
+test('The number in the name of a thing is no part of its price', () => {
+  sorts(['Nimbus 14 $899', 'Cirrus 13 $649', 'Stratus 9 $1,099', 'Alto 7 $329', 'Nimbus 12 $549'], 'the cheapest phone', '$329: Alto 7', '$549: Nimbus 12', '$649: Cirrus 13', '$899: Nimbus 14', '$1,099: Stratus 9')
+  const euros = ['Nimbus 14 899 €', 'Cirrus 13 649 €', 'Stratus 9 1.099 €', 'Alto 7 329 €']
+  sorts(euros, 'which phone is the most expensive?', '1.099 €: Stratus 9', '899 €: Nimbus 14', '649 €: Cirrus 13', '329 €: Alto 7'); finds(euros, 'phones under 700 euros', 2)
+  names(['Ropes 5 € 10 pieces', 'Bolts 3 € 100 pieces', 'Rings 9 € 12 pieces', 'Straps 7 € 4 pieces'], 'which one is the cheapest?', 'price, lowest', 'Bolts 3 € 100 pieces')
+})
+test('"In stock", "paid" and "still to pay" are read in the words of the page', () => {
+  counts(stock, 'how many tents under $200 are available?', 2); sorts(bills, 'the highest unpaid invoice', 'Mill rent', 'Fern gas', 'Quay water')
+  adds(bills, 'how much do I still have to pay?', '$1,082.00'); adds(bills, 'how much have I already paid?', '$160.40')
+  names(T('App | Price', 'Fern | Free', 'Moss | $4.99', 'Quay | $1.99', 'Birch | Free', 'Slate | $9.99'), 'the cheapest app that is not free', 'Price, lowest', 'Quay')
+})
+test('What the page adds up itself, what was cancelled and what cannot be added', () => {
+  const cart = T('Item | Price', 'Rope | $20.00', 'Lamp | $35.00', 'Stove | $45.00', 'Mat | $12.00', 'Shipping | $4.90', 'Total | $116.90')
+  for (const ask of ['how much is it altogether?', 'how much do the things cost without shipping?']) assert.match(totals(cart, ask), /sum \$112\.00, [^]*\nThe page itself says: Shipping \$4\.90; Total \$116\.90\. Use this instead/, ask)
+  assert.match(totals(orders, 'how much did I spend in March?'), /over 3 rows with "March", without the 1 "Cancelled"\. [^]*sum \$142\.60, [^]*\nWith these as well:\n[^\n]*sum \$152\.50/)
+  adds(runs, 'the average distance of my runs', '34.9 km'); assert.equal(totals(runs, 'average time between two runs'), '')
+})
+test('The second one, the newest one, the longest one: each goes by its own measure', () => {
+  const second = ranked(stock, 'the second cheapest tent'); assert.match(second, /take the second one that is what the request asks for:\n1\. \$99: Moss 1[^\n]*\n2\. \$149: Oslo 3/)
+  assert.match(ranked(hotels, 'the two cheapest hotels'), /Price per night, lowest: \$79: Bodo[^;]*; \$99: Alta/)
+  // A run is long by its way or by its time, and never by its day.
+  const long = ranked(runs, 'what was my longest run?'); assert.match(long, /\nBy Distance, highest first:\n1\. 12\.1 km: 11 Mar 2031[^]*\nBy Time, longest first:\n1\. 1:09:20: /); assert(!/By Date/.test(long))
+  const jobs = T('Role | Place | Pay | Posted', 'Cook | Porto | $21 an hour | 3 days ago', 'Driver | Ulm | $24 an hour | today', 'Gardener | Porto | $19 an hour | 2 weeks ago', 'Baker | Bern | $26 an hour | yesterday', 'Painter | Porto | $23 an hour | 5 days ago')
+  sorts(jobs, 'the newest job', 'Driver', 'Baker', 'Cook', 'Painter', 'Gardener'); assert.match(ranked(jobs, 'the newest job'), /by Posted, newest first\./)
+  // The best price is the lowest one, and the best pay is the highest.
+  sorts(jobs, 'the best paid job as a cook or baker', 'Baker', 'Cook'); sorts(flights, 'which flight has the best price?', 'Kiteline', 'Blueway')
+  sorts(flights, 'which flight has the fewest stops?', 'Nordair', 'Fjordjet', 'Blueway', 'Skylet', 'Kiteline')
+  const week = T('Day | High | Low | Rain', 'Mon | 8° | -2° | 10%', 'Tue | 11° | 3° | 80%', 'Wed | 6° | -5° | 0%', 'Thu | 9° | 1° | 45%', 'Fri | 13° | 4° | 20%'), cold = ranked(week, 'which day is the coldest?')
+  assert.match(cold, /\nBy High, lowest first:\n1\. 6°: Wed[^]*\nBy Low, lowest first:\n1\. -5°: Wed/); assert(!/By Rain/.test(cold))
+})
+test('An entry of two rows is one entry, and "today" is not "of all time"', () => {
+  const news = [['Birds of the harbor', 'fern', 212, 'kite', 3, 45], ['How bridges sing', 'moss', 98, 'slate', 5, 130], ['A map of old mills', 'quay', 341, 'vela', 9, 88], ['Why ropes break', 'reed', 57, 'birch', 1, 12], ['Small boats, big waves', 'alta', 130, 'moss', 2, 61]]
+    .flatMap(([title, site, points, by, hours, said], i) => [`${i + 1}. | upvote[${i * 6 + 11}] | ${title}[${i * 6 + 12}] ( ${site}.example[${i * 6 + 13}] ) |`, `| ${points} points by ${by}[${i * 6 + 14}] ${hours} hour${hours > 1 ? 's' : ''} ago[${i * 6 + 15}] | ${said} comments[${i * 6 + 16}] |`])
+  sorts(news, 'which story has the most comments?', 'How bridges sing', 'A map of old mills', 'Small boats'); sorts(news, 'which story has the most points?', 'A map of old mills', 'Birds of the harbor'); finds(news, 'which stories have more than 100 points?', 3)
+  const projects = [['kite / harbor-map', 'Python', '12,400', 310, 88], ['moss / rope-kit', 'Rust', '3,100', 45, 412], ['vela / tide-clock', 'Go', '25,900', '1,020', 131], ['slate / fern-ui', 'TypeScript', '8,700', 260, 240]].flatMap(([name, by, all, forks, now], i) => [`${name}[${i + 1}]`, `${by} | ${all} stars | ${forks} forks | ${now} stars today`])
+  sorts(projects, 'which project got the most stars today?', 'moss / rope-kit', 'slate / fern-ui', 'vela / tide-clock', 'kite / harbor-map'); sorts(projects, 'which project has the most stars?', 'vela / tide-clock', 'kite / harbor-map', 'slate / fern-ui', 'moss / rope-kit')
+})
+test('Nothing is said where the list does not answer', () => {
+  silent(orders, 'what is the status of order 5292?', 'which orders are from this week?'); silent(stock, 'which tents are not available?', 'do they sell chairs?'); silent(hotels, 'where is the hotel Oslo?', 'book the hotel Fjord')
+  // The number of an order is none of its values.
+  assert(!/Order/.test(ranked(orders, 'which order was the most expensive?')))
+})
+test('Long lists are compared at once', () => {
+  const many = T('Item | Weight | Price', ...Array.from({ length: 3000 }, (_x, i) => `Item ${i + 1}b | ${(i * 37) % 900} g | $${10 + ((i * 7919) % 4000)}`)), from = Date.now()
+  assert.match(ranked(many, 'which item is the cheapest?'), /over 3000 rows/); assert(Date.now() - from < 5000)
+})
