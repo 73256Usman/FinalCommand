@@ -251,9 +251,9 @@ function heard(sentence, said) {
 const again = (s, before) => sentences(before).some((t) => { const his = new Set(fold(t).split(' ')); return heard(s, t) >= 0.7 && !!checked(s, '', t, '').text && fold(s).split(' ').every((w) => his.has(w) || !(w === 'no' || COMMON.has(w))) })
 // Heard on a real PC: "Your rent goes up from February 1, rising from 1,200 dollars to 1,260 dollars a month", and after one more look "Your rent increases from February 1, going from 1,200
 // dollars to 1,260 dollars monthly". The same numbers in the same order are the same news, as long as only such words are new. A single number says too little: "Ben owes Ann 20 dollars"
-// and "Ann owes Ben 20 dollars".
+// and "Ann owes Ben 20 dollars". Two sentences that come again as one are no news either.
 const RISES = /^(?:go(?:es|ing)?|went|up|ris(?:es?|ing)|rose|rais(?:es?|ed|ing)|increas(?:es?|ed|ing)|will|start(?:s|ing)?|begin(?:s|ning)?|per|each|every|month(?:ly)?|year(?:ly)?|week(?:ly)?)$/
-const retold = (s, told) => { const all = [...numbers(s)].join(); return all.includes(',') && told.some((t) => { const his = new Set(fold(t).split(' ')); return [...numbers(t)].join() === all && fold(s).split(' ').every((w) => his.has(w) || EMPTY.test(w) || RISES.test(w)) }) }
+const retold = (s, told) => { const all = [...numbers(s)].join(); return all.includes(',') && [...told, told.join(' ')].some((t) => { const his = new Set(fold(t).split(' ')); return [...numbers(t)].join() === all && fold(s).split(' ').every((w) => his.has(w) || EMPTY.test(w) || RISES.test(w)) }) }
 // A step is told with all of its numbers. "Process for twenty minutes" was said, and on the screen the step went on: "or twenty-five minutes for quarts".
 const whole = (s, all) => { const from = all.map((x) => [heard(s, x), x]).sort((a, b) => b[0] - a[0])[0]; return from?.[0] >= 0.7 && [...numbers(from[1])].some((n) => !numbers(s).has(n)) ? from[1] : s }
 // Heard on a real PC: "Wait at least 10 minutes before proceeding if you smell gas." The answer said to leave at once then, and to wait ten minutes before the next try. A
@@ -352,7 +352,9 @@ function remarks(answer, said = '', far = '') {
   const text = all.join(' ').replace(/^(?:The|This|That|These|Those|Every|No|It|In|There)\b/, (w) => w.toLowerCase())
   return { rest, but: !text ? '' : count(text) > 40 ? far : `But ${text}` }
 }
-const untold = (answer, said) => { const known = fold(said); return sentences(sayable(answer)).filter((s) => !known.includes(fold(s)) && !idle(s)) }
+// "Kind regards, R. Halloran" stood below the lines of a letter.
+const CLOSES = /^[ \t]*(?:\p{L}+ )?(?:regards|wishes|sincerely|faithfully),?[ \t]*(?:\n[^\n?!:]{1,40}(?<!\.)(?=\n|$))?$/gimu
+const untold = (answer, said) => { const known = fold(said); return sentences(sayable(answer.replace(CLOSES, ''))).filter((s) => !known.includes(fold(s)) && !idle(s)) }
 // The same while the answer is still being written. Nobody has to sit in silence until all of the steps are there.
 const points = (question, text, said) => HOW.test(question) && shows(question, text, said, false, untold(text, said)) === 'steps'
 // Behind the news of a change only this is worth telling: what went wrong with it, or what is still to be done. "Restart the app for it to take effect."
