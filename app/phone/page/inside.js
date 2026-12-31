@@ -448,7 +448,7 @@ function follow() {
   const turn = turning()
   if (box?.matches('.ask textarea')) box.scrollIntoView({ block: 'nearest' })
   else if (low && !held) {
-    s.scrollTop = s.scrollHeight
+    rise()
     if (card && first.id !== shown) {
       shown = first.id
       // A card that is taller than the screen is read from its beginning. The buttons come at its end.
@@ -462,6 +462,24 @@ function follow() {
   // A long text and the keyboard may leave no room for the greeting.
   hello.classList.toggle('tight', hello.scrollHeight > hello.clientHeight)
   arrow()
+}
+/**
+ * A new line pushes the older ones up. They glide there from where they are seen, instead of jumping by a line. A whole screen or
+ * more is a chat that was just opened, and it stands there at once. A keyboard and a turned phone have a movement of their own.
+ * A button below the answer, such as Take back, is only easy to hit when it does not float.
+ */
+let rising
+function rise() {
+  const s = $('chatScroll'), n = $('flow'), then = rising?.playState === 'running' ? rising.currentTime : null
+  const left = then === null ? 0 : parseFloat(getComputedStyle(n).translate.split(' ')[1]) || 0
+  // Without the movement the place is measured as it will be in the end.
+  rising?.cancel()
+  const from = s.scrollTop
+  s.scrollTop = s.scrollHeight
+  const way = s.scrollTop - from
+  if (!n.lastElementChild?.matches('.say') || way > s.clientHeight / 2 || glide?.playState === 'running' || turning() || matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  if (way >= 1) rising = n.animate({ translate: [`0 ${left + way}px`, '0 0'] }, { duration: 260, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' })
+  else if (left) { rising.play(); rising.currentTime = then }
 }
 /**
  * Lines get longer or shorter when the phone is turned, so the same number is another place then. What stands below the head is
@@ -497,11 +515,12 @@ const arrow = () => ($('down').hidden = at === null || under() < 240)
 function touch({ target, touches: [{ clientX, clientY }] }) {
   const over = new AbortController(), when = (name, fn) => target.addEventListener(name, fn, { passive: true, signal: over.signal })
   held = true
+  if (rising?.playState === 'running') rising.pause()
   turned = -1e4
   rest(1000)
   when('touchmove', ({ touches: [t] }) => resting && Math.hypot(t.clientX - clientX, t.clientY - clientY) > 8 && rest(0))
   // The click comes right after the finger has left.
-  for (const name of ['touchend', 'touchcancel']) when(name, () => { over.abort(); held = false; rest(100) })
+  for (const name of ['touchend', 'touchcancel']) when(name, () => { over.abort(); held = false; if (rising?.playState === 'paused') rising.play(); rest(100) })
 }
 /** Draws again after this time. What the person does in the meantime is drawn at once. */
 function rest(ms) {

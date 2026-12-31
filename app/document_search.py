@@ -357,6 +357,64 @@ def hidden(path, most=100):
     return found[:most] + ([f"and {len(found) - most} more, not shown here"] if len(found) > most else []) + late
 
 
+def marked(path, most=4000):
+    """The bold, italic, underlined, struck and highlighted words of a Word file, each with the place where it stands."""
+    if not path.lower().endswith((".docx", ".docm")):
+        return []
+    from xml.etree import ElementTree
+
+    w = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    names = {"b": "bold", "i": "italic", "u": "underlined", "strike": "struck out", "highlight": "highlighted"}
+
+    def tidy(t):
+        return re.sub(r"\s+", " ", t).strip()
+
+    def own(node):
+        return {say: e.get(w + "val", "1") not in ("0", "false", "off", "none") for tag, say in names.items() if (e := node.find(f"{w}rPr/{w}{tag}")) is not None}
+
+    def runs(node):
+        # Word cuts a word into several runs. Those that look the same are joined.
+        found = []
+        for e in node.iter():
+            if e.tag == w + "p":
+                found.append(["", " "])
+            elif e.tag == w + "r":
+                text = "".join(x.text or "" if x.tag == w + "t" else " " for x in e if x.tag in (w + "t", w + "tab", w + "br"))
+                style = e.find(f"{w}rPr/{w}rStyle")
+                look = {**(styles.get(style.get(w + "val"), {}) if style is not None else {}), **own(e)}
+                look = ", ".join(k for k, v in look.items() if v)
+                if text and found and found[-1][0] == look:
+                    found[-1][1] += text
+                elif text:
+                    found.append([look, text])
+        return found
+
+    def places(node):
+        for e in node:
+            row = e.tag == w + "tr" and e.find(f".//{w}tr") is None
+            if not row and e.tag != w + "p":
+                yield from places(e)
+                continue
+            cells = [runs(c) for c in (e.iter(w + "tc") if row else [e])]
+            line = " | ".join(tidy("".join(t for _, t in c)) for c in cells)
+            for i, c in enumerate(cells, 1):
+                for look, t in c:
+                    t = tidy(t)
+                    if look and t:
+                        yield f"- {look}: {t[:300]}{'…' if len(t) > 300 else ''}" + ("" if t == line else f' ({f"column {i} of" if row else "in"} "{line[:100]}")')
+
+    with zipfile.ZipFile(path) as z:
+        styles = {}
+        if "word/styles.xml" in z.namelist():
+            styles = {s.get(w + "styleId"): own(s) for s in ElementTree.fromstring(z.read("word/styles.xml")).iter(w + "style") if s.get(w + "type") == "character"}
+        out = [x for n in z.namelist() if re.fullmatch(r"word/(?:document|footnotes|endnotes|comments)\.xml", n) for x in places(ElementTree.fromstring(z.read(n)))]
+    for i, x in enumerate(out):
+        most -= len(x)
+        if most < 0:
+            return out[:i] + [f"and {len(out) - i} more, not shown here. To see them use run_python with python-docx"]
+    return out
+
+
 def files(root, name):
     if os.path.isfile(root):
         return [root] if root.lower().endswith(KINDS) else []
@@ -462,7 +520,11 @@ if __name__ == "__main__":
                 links = hidden(sys.argv[2])
             except Exception:
                 links = []
-            print(json.dumps({"parts": parts, "left": LEFT, "links": links}))
+            try:
+                looks = marked(sys.argv[2])
+            except Exception:
+                looks = []
+            print(json.dumps({"parts": parts, "left": LEFT, "links": links, "marked": looks}))
         except Exception as e:
             print(json.dumps({"error": f"{type(e).__name__}: {e}"[:300]}))
         sys.exit()
