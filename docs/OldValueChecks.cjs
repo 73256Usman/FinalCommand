@@ -20,11 +20,28 @@ test('What is right or says that it is old is left alone', () => {
   ]) assert.equal(find(said, steps, ''), null, said + ' ' + JSON.stringify(steps.map((s) => s.name)))
   assert.equal(find('The limit is 310.', [a, b], 'Is the limit of 310 kept?'), null)
 })
+test('An attached file is not the file of the same name in the project', () => {
+  const sha = 'ab'.repeat(32), saved = py('save()', 'ok', { fileChanges: ['created Projects/Office/290-1.xlsx'] })
+  const look = (code) => py(`import openpyxl\n${code}\nprint(ws["B2"].value)`, '25213\n')
+  for (const place of [`r"C:\\FC\\data\\harness\\attachments\\v1\\files\\ab\\${sha}\\290-1.xlsx"`, `"C:\\\\FC\\\\attachments\\\\v1\\\\files\\\\ab\\\\${sha}\\\\290-1.xlsx"`, `"C:/FC/attachments/v1/files/ab/${sha}/290-1.xlsx"`]) {
+    const open = `ws = openpyxl.load_workbook(${place}).active`
+    assert.equal(find('B2 is 25213.', [look(open), saved], ''), null, place)
+    assert.equal(find('B2 is 25213.', [look('# Read 290-1.xlsx\n' + open), saved], ''), null, 'comment ' + place)
+    // A script that also opens the project's own file of that name still counts.
+    assert.equal(find('B2 is 25213.', [look(open + '\nws = openpyxl.load_workbook("290-1.xlsx").active'), saved], '').file, '290-1.xlsx')
+  }
+  const table = { name: 'inspect_table', args: JSON.stringify({ file: `C:\\FC\\attachments\\v1\\files\\ab\\${sha}\\290-1.xlsx` }), said: '25213', ok: true }
+  assert.equal(find('B2 is 25213.', [table, saved], ''), null)
+  assert.equal(find('B2 is 25213.', [{ ...table, args: '{"file":"Projects/Office/290-1.xlsx"}' }, saved], '').file, '290-1.xlsx')
+})
 test('Only a script that just looks runs again', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-old-'))
   try {
     const call = again({ file: 'hours.csv', step: sum('hours.csv', '310') }, dir).choices[0].message.tool_calls[0]
     assert.match(JSON.parse(call.function.arguments).code, /^# hours\.csv was changed after this ran.*\nimport csv\n/)
+    // The file is changed once more: the script runs again, with one such line and not two.
+    const more = find('Total: 355', [{ name: 'run_python', args: call.function.arguments, said: '355', ok: true }, edit('hours.csv', 'Kim,20')], '')
+    assert.equal(again(more, dir).choices[0].message.tool_calls[0].function.arguments, call.function.arguments)
     assert.equal(again({ file: 'a.csv', step: py('open("a.csv","w").write("x")', '1') }, dir), null)
     assert.equal(again({ file: 'a.csv', step: { name: 'pwsh', args: '{"command":"gc a.csv"}' } }, dir), null)
   } finally { fs.rmSync(dir, { recursive: true, force: true }) }
