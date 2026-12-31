@@ -47,10 +47,17 @@ const SPOKEN = /\b(?:shooting|screenplay|scenes?|voice[- ]?overs?|narrat\w+|dial
 const ASKS = /\b(?:how (?:do|can|could|would|should|to)|what (?:is|are|would)|why|explain|should i|is it possible|is there (?:a|any) way|can i (?:make|create|turn|convert|export|save))\b/i, REFUSES = /\b(?:do not|don['’]?t|dont|never|without|no need|instead of|rather than)\b/i
 const GIVES = /\b(?:do|did|would|will) you (?:need|want|like|have|expect)\b|\b(?:i|we|they|he|she|who|which|that)(?:['’](?:ll|ve|d)| will| can| must| should| have to| have| had| would| am going to| are going to)? (?:provide|submit|deliver|return|send|compile|give|get|make|create|prepare|write)\b(?! me| us)/i
 const NEXT = /(?:[,;:]|\b(?:and|but|then|instead))\s+(?:(?:please|then|just|instead|and|also|rather|only)\s+)*(?=(?:make|create|build|generate|prepare|produce|draft|write|put|turn|convert|export|save|deliver|submit|provide|return|compile)\b)/gi
+// "Turn a csv into json": what stands before "into" is there already. Only what stands behind it can be wanted.
+const SOURCE = /(?<=\b(?:turn|convert|transform)(?:s|ing)?\s+)(?:(?!(?:in|into|to|as|onto|and|or|then)\s)\S*[^\s,;:.!?]\s+){1,10}?(?=(?:in)?to\s)/gi
+const unsourced = (line) => line.replace(SOURCE, (it) => (KINDS.some((k) => k.find.test(it)) ? 'it ' : it))
+// "A small program in solution.py that should make a csv" and "finish export.py so that it saves a csv": the code is wanted, and the file is what it makes
+// later. "Use the app to make a csv", "I have a program that makes a csv" and "a workout program to take to the gym" are no such wish.
+const CODED = String.raw`[\w-]+\.(?:py|[cm]?js|tsx?|jsx|java|cs|cpp|c|go|rs|rb|php|ps1|sh|bat)`
+const CODING = new RegExp(String.raw`(?:(?<!\b(?:use|using|with|run|open|have|has|got)\s+)\ban?\s+(?:[\p{L}-]+\s+){0,3}?(?:program|tool|app|converter)(?:\s+(?:in|called|named)\s+${CODED})?,?\s+(?:that|which|so(?:\s+that)?\s+it|to)|\b(?:write|finish|complete|implement|code|build|create|make|fix|repair|extend|change|update)\s+(?:[\p{L}-]+\s+){0,5}?${CODED},?\s+(?:that|which|so(?:\s+that)?\s+it))\s+(?:(?:should|must|can|will|has to|needs to)\s+)?(?:turn|convert|transform|read|take|parse|load|save|write|make|create|export|generate|produce)s?\s+(?!(?:to|at|on|in|with|for|during)\b)[^,;:]*$`, 'iu')
 function meant(before, line) {
   const own = /^\W*(?:(?:hi|hey|ok|so|and|but|please|pls|can you|could you)\W+)*(?:how|what|why|should|explain|tell me|describe|show me)\b/i.test(line) ? 0 : lastOf(NEXT, before)
   const head = own > 0 ? before.slice(own) : before
-  return !ASKS.test(head) && !REFUSES.test(head) && !GIVES.test(head) && !CODE.test(head) && !/\b(?:not|nor|no|neither|except|besides)\s+(?:(?:to|as|in|into|with|need|want)\s+)*(?:an?\s+)?$/i.test(head) && !/\b(?:ideas?|tips|examples?|names?|titles?|topics?|advice|suggestions?|outlines?|questions?|feedback)\s+(?:for|on|about|to)\s+(?:an?\s+)?$/i.test(head)
+  return !ASKS.test(head) && !REFUSES.test(head) && !GIVES.test(head) && !CODE.test(head) && !CODING.test(head) && !/\b(?:not|nor|no|neither|except|besides)\s+(?:(?:to|as|in|into|with|need|want)\s+)*(?:an?\s+)?$/i.test(head) && !/\b(?:ideas?|tips|examples?|names?|titles?|topics?|advice|suggestions?|outlines?|questions?|feedback)\s+(?:for|on|about|to)\s+(?:an?\s+)?$/i.test(head)
 }
 // "an excel to csv script" is a program.
 const TOOL = /^(?:\s+(?!(?:with|without|that|which|explaining|including|containing|where)\b)[\p{L}\d-]+){0,4}\s+(?:script|code|function|macro|formula|component|scraper|parser|class|query|regex)\b/iu
@@ -112,7 +119,7 @@ function wanted(ask) {
   }
   for (const said of all.split(/(?<=[.!?;])\s+|\n+/)) {
     // "Explain how it works and make a short Word report": the second half is a wish of its own.
-    const line = said.replace(LEFTOUT, ' ').replace(/(?<=\s)\.(?=(?:xls[xm]|docx|pptx|pdf|csv|html)\s+\p{L})/giu, '').replace(film ? /\bscripts?\b/gi : /$^/, 'text').replace(/^\s*(?:(?:please|can you|could you|now|and|then|hi|hey|hello)[, ]+)*(?:explain|describe|tell me|show me)\b[^!?;]*?(?:,|\b(?:and|then))\s+(?:(?:also|then|please)\s+)*(?=(?:make|create|build|generate|prepare|produce|draft|write|put|turn|convert|export|save)\b)/i, '')
+    const line = unsourced(said).replace(LEFTOUT, ' ').replace(/(?<=\s)\.(?=(?:xls[xm]|docx|pptx|pdf|csv|html)\s+\p{L})/giu, '').replace(film ? /\bscripts?\b/gi : /$^/, 'text').replace(/^\s*(?:(?:please|can you|could you|now|and|then|hi|hey|hello)[, ]+)*(?:explain|describe|tell me|show me)\b[^!?;]*?(?:,|\b(?:and|then))\s+(?:(?:also|then|please)\s+)*(?=(?:make|create|build|generate|prepare|produce|draft|write|put|turn|convert|export|save)\b)/i, '')
     // A sheet with "a Revenue formula" is still a sheet.
     const plain = (/\.xls[xm]\b/i.test(line) ? line.replace(/\bformula\b/gi, '') : line).replace(PLAINLY, '')
     if (plain.length < line.length && PROGRAM.test(plain)) continue
