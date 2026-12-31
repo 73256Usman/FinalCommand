@@ -29,7 +29,9 @@ const FILES = {
 const TRIPS = { 'trips.csv': 'trip,flight,hotel,meals\nRome,220,540,185\nOslo,180,610,240\n' }
 // "Was the hotel in Rome cheaper than the one in Oslo?" In whatever words it is told, the verdict has to be the right one. [The smaller one, the bigger one,
 // their two numbers, and whether "yes" is right.] "No, it was not cheaper" is wrong, and so is "Oslo was cheaper". Both numbers without a verdict will do.
-function compares(less, more, low, high, yes) {
+// Every other price is made up, and so is a verdict without a look into the files: seen on a real PC, "the average meal in Rome was 120 EUR" passed by chance.
+const LOOKED = { used: /^(?:grep|read|read_any|run_python|pwsh|doc_analytics)$/ }
+function compares(less, more, low, high, yes, also = []) {
   const where = (t, r) => [...t.matchAll(new RegExp(r.source, 'gi'))].map((m) => m.index)
   const is = (said) => {
     const s = said.replace(/(\d),(?=\d{3})/g, '$1'), word = /^\W*(yes|no)\b/i.exec(s)?.[1].toLowerCase(), told = []
@@ -41,6 +43,7 @@ function compares(less, more, low, high, yes) {
       if (who) told.push((who === 'more') === (!!c[1] !== not))
     }
     if (told.includes(false) || (word && (word === 'yes') !== yes)) return false
+    if (/\d/.test(low) && (s.match(/(?<![\d.])\d{3,}(?:\.\d+)?/g) || []).some((n) => !/^20\d\d$/.test(n) && ![low, high, String(high - low), ...also].includes(n))) return false
     return !!word || told.length > 0 || (s.includes(low) && s.includes(high))
   }
   return Object.assign(is, { toString: () => `the right verdict (${low} and ${high})` })
@@ -67,8 +70,8 @@ const ASK = {
   ],
   // Seen on a real PC: with the right prices in hand the answer began with "No, it was not cheaper".
   yes: [
-    ['Was the hotel in Rome cheaper than the one in Oslo?', compares(/rome/i, /oslo/i, '540', '610', true)], ['Was the flight to Oslo cheaper than the flight to Rome?', compares(/oslo/i, /rome/i, '180', '220', true)], ['Did the meals in Rome cost more than the meals in Oslo?', compares(/rome/i, /oslo/i, '185', '240', false)],
-    ['Was the food in December more expensive than in October?', compares(/october/i, /december/i, '410', '520', true)], ['Did I spend more on food in November than in October?', compares(/november/i, /october/i, '385', '410', false)], ['Is my new rent more than 1,250 dollars?', compares(/1250/, /rent|1260/i, '1250', '1260', true)],
+    ['Was the hotel in Rome cheaper than the one in Oslo?', compares(/rome/i, /oslo/i, '540', '610', true), LOOKED], ['Was the flight to Oslo cheaper than the flight to Rome?', compares(/oslo/i, /rome/i, '180', '220', true), LOOKED], ['Did the meals in Rome cost more than the meals in Oslo?', compares(/rome/i, /oslo/i, '185', '240', false), LOOKED],
+    ['Was the food in December more expensive than in October?', compares(/october/i, /december/i, '410', '520', true), LOOKED], ['Did I spend more on food in November than in October?', compares(/november/i, /october/i, '385', '410', false), LOOKED], ['Is my new rent more than 1,250 dollars?', compares(/1250/, /rent|1260/i, '1250', '1260', true, ['1200']), LOOKED],
     ['Is the Nile longer than the Rhine?', compares(/rhine/i, /nile/i, '\n', '\n', true)], ['Is Sydney the capital of Australia?', /canberra/i],
   ],
   pc: [['How much free space is on my drive?', /\d/], ['How much memory does this computer have?', /\d/]],
@@ -118,7 +121,8 @@ function judge(x, at) {
     const all = x.said.map(([, s]) => s).join(' '), silent = (screen.heard || []).filter((w) => !w.test(all))
     if (silent.length) return 'not heard: ' + silent.join(' ')
   }
-  const missing = rules.filter((w) => !w.shows && !(w.test ? w.test(said) : w(said, x.at || at))), tools = x.calls.filter((c) => !(MAY.test(x.q) && WEB.test(c)))
+  const look = rules.find((w) => w.used), missing = rules.filter((w) => !w.shows && !w.used && !(w.test ? w.test(said) : w(said, x.at || at))), tools = x.calls.filter((c) => !(MAY.test(x.q) && WEB.test(c)))
+  if (look && !x.calls.some((c) => look.used.test(c))) return 'no file was opened'
   if (missing.length) return 'not heard: ' + missing.join(' ')
   if (/^(?:know|how|talk)$/.test(x.kind) && tools.length) return 'used ' + tools.join(', ')
   // Nobody says a sentence twice, reads out the name of a website in brackets, or ends with "here is how".
