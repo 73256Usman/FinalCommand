@@ -1749,10 +1749,38 @@ async function unnamedTarget() {
   put('march_memo.docx', 'x')
   check(!before && open(memo), '292: a memo in the project is not the text file that was named', [before, open(memo)])
 }
+// 310: "write it right into the file", and all that came was an answer in the chat.
+async function intoFile() {
+  for (const f of ['carrying-orders.docx', 'stage-book.xlsx', 'roster.xlsx', 'hut plan.docx', 'job.txt']) { fs.utimesSync(put(f, 'x'), 1e9, 1e9) }
+  const { targets } = app('into-file.cjs'), files = 'job.txt has the rules, the files are carrying-orders.docx and stage-book.xlsx. ', ask = 'were carrying food up to the huts in june and need to know which way each load goes. ' + files + 'write it right into the file'
+  const both = 'carrying-orders.docx,stage-book.xlsx', put310 = 'read job.txt and roster.xlsx, then put the updated shift assignments right into roster.xlsx', answer = 'Here is the way for each load:\n\n| Load | Way |\n|---|---|\n| Flour | south path |', steps = step('read', { file_path: 'job.txt' }, 'The rules.')
+  for (const [q, want] of [[ask, both], [put310, 'roster.xlsx'], [files + 'can you write it into the file?', both], [files + 'fill the routes into the document', both], [files + 'please save the results directly in the workbook', both], [files + "don't tell me, just write it in the file", both], ['work out the shifts and write them into hut plan.docx', 'hut plan.docx'], ['write the total to the file roster.xlsx', 'roster.xlsx'],
+    ['roster.xlsx is in my folder. Do the job below in the file itself and save it under the same name.', 'roster.xlsx'], ['job.txt has my tasks. sort them and put the result back in the file', 'job.txt']]) check(targets(q, dir).join() === want, '310: the result belongs in the file: ' + q, targets(q, dir))
+  check(targets('ok, write it into the file', dir, [files]).join() === both, '310: a file that an earlier message named')
+  for (const q of ['what is written in carrying-orders.docx?', 'Write a summary of carrying-orders.docx', 'add the numbers in the file roster.xlsx', files + 'who wrote it into the file?', files + 'what would you write into the file?', files + 'how do I put it into the file?', files + "don't write it into the file", files + 'write it into a new file', files + 'put the numbers into a table', files + 'Tell me what I should put into the file', 'he put it in the file roster.xlsx, is it right?', 'is it safe to save it in the file roster.xlsx?',
+    'Put the numbers from roster.xlsx into a chart', files + 'write me an email to the file owner', files + 'write a script that puts it into the file', 'make a deep dive into the document hut plan.docx', 'put the totals from roster.xlsx into sums.xlsx']) check(!targets(q, dir).length, '310: nothing has to go into a file that is there: ' + q, targets(q, dir))
+
+  // The model gets one step that it has to take, then a check with its answer in sight, and what is still open is told.
+  const chat = (q, more = steps) => [{ role: 'system', content: 's' }, user(q), ...more], engine = (name) => ({ sent: [], json(url, body) { this.sent.push(body); return { choices: [{ message: name ? { tool_calls: [{ id: 'n1', function: { name, arguments: '{}' } }] } : { content: 'OK' } }] } } })
+  const go = async (q, said, name = 'run_python', t = turn(), more) => { const eng = engine(name), messages = chat(q, more), got = await final.resume(eng, { messages, tools: all, max_tokens: 9000 }, { messages }, { folder: dir, turn: t, said, room: 5000 }); return { got, last: eng.sent[0], text: eng.sent[0] ? text(eng.sent[0].messages.at(-1)) : '' } }
+  const t = turn(), one = await go(ask, answer, 'run_python', t)
+  check(one.got && one.last.tool_choice === 'required' && one.last.max_tokens === 5000 && /carrying-orders\.docx and stage-book\.xlsx are exactly as before/.test(one.text), '310: an answer in the chat alone is followed by a step', one.text)
+  check(!(await go(ask, answer, 'run_python', t)).last, '310: once in a job')
+  for (const [why, q, said, tt, more] of [['a question back', ask, 'Which of the two files do you mean?'], ['a reason', ask, 'The rules in job.txt do not name a way for gas, so nothing was written.'], ['the person said no', ask, answer, turn({ userDenied: true })], ['a file that was changed', ask, answer, turn({ at: 1e12 - 5000 })], ['a script that changed another file', ask, answer, turn(), step('run_python', { code: 'x' }, JSON.stringify({ exitCode: 0, fileChanges: ['changed plan.docx (1 KB)'] }))], ['a question', 'what is written in carrying-orders.docx?', answer]]) {
+    const r = await go(q, said, 'run_python', tt, more), told = final.notice(chat(q, more), dir, said, tt || turn())
+    check(!r.last && !/Left unchanged/.test(told), '310: left in peace: ' + why, [r.text, told])
+  }
+  const look = question(chat(ask), answer), copy = [...steps, ...step('run_python', { code: 'x' }, JSON.stringify({ exitCode: 0, fileChanges: ['created carrying-orders_new.docx (1 KB)'] }))]
+  check(/^No file was changed in this turn that the request names: carrying-orders\.docx, stage-book\.xlsx are/.test(look) && look.includes(answer) && !/reply only: OK/.test(look), '310: the check sees the answer that was not saved', look)
+  check(/wrote to carrying-orders_new\.docx instead/.test(question(chat(ask, copy), 'Done.')) && /nothing in carrying-orders\.docx or stage-book\.xlsx was changed\.$/.test(notice(chat(ask, copy), 'The table is in carrying-orders_new.docx.')), '310: a copy beside it is not the file', notice(chat(ask, copy), 'The table is in carrying-orders_new.docx.'))
+  check(/reply only: OK/.test(question(chat('Update carrying-orders.docx'), answer)) && !notice(chat('Update carrying-orders.docx'), answer), '310: other changes are asked about as before')
+  const end = await whole(ask, [], { steps, said: answer })
+  check(end.sent.tools.some((x) => x.function.name === 'edit') && end.asked.some((x) => /Your answer was not shown/.test(x)) && /Left unchanged:\*\* nothing in carrying-orders\.docx or stage-book\.xlsx was changed\. The result only stands in this answer/.test(end.text), '310: the whole way through the app', [end.asked, end.text])
+}
 async function main() {
   if (Number.isNaN(mine)) return shares()
   await open()
-  const all = [quoted, noteKept, lookedOnce, ownStep, beside, places, parts, restOfFile, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook, rowsKept, lastTries, shownWrong, finished, savedPages, longPage, chartPicture, firstPlace, unnamedTarget]
+  const all = [quoted, noteKept, lookedOnce, ownStep, beside, places, parts, restOfFile, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook, rowsKept, lastTries, shownWrong, finished, savedPages, longPage, chartPicture, firstPlace, unnamedTarget, intoFile]
   for (const part of all.filter((_, i) => i % SHARES === mine)) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)
