@@ -137,6 +137,13 @@ function table(rows) {
   const line = (r) => ({ right: `${r.filter((x) => x.pass).length} of ${r.length}`, 'model writes': at(r, 'word'), 'first sentence': at(r, 'sentence'), 'first sound': sec(mid(r.map((x) => x.said?.[0]?.[0]))), 'first word heard': sec(mid(r.map((x) => x.first))), 'slowest': sec(Math.max(...r.map((x) => x.first || 0))), 'filler first': r.filter((x) => x.filler).length, 'words told': mid(r.map((x) => x.words)), 'words on the screen': mid(r.map((x) => x.of)), 'pieces read': mid(r.map((x) => x.read)), 'tool used': r.filter((x) => x.calls.length).length })
   return Object.fromEntries([...[...new Set(rows.map((x) => x.kind))].map((k) => [k, line(rows.filter((x) => x.kind === k))]), ['all', line(rows)]])
 }
+// "Milk has been added to your notes", and behind it the step that adds it, or the window that asks whether it may. "Steps" are the tools with the seconds of
+// their beginning and their result. An older result has none.
+const CHANGES = /^(?:edit|write)$/, COMMAND = /\b(?:(?:Move|Copy|Rename|Remove|New|Set|Add|Clear)-\w+|Out-File|mv|cp|rm|mkdir|touch|tee|sed -i)\b|(?<![-=])>/, TOLD = /\b(?:has|have) (?:now |just |also )*been \w+|\bI(?:['’]ve| have)? (?:now |just |also )*(?:added|set|made|changed|moved|copied|renamed|removed|updated|put|written|noted|created|saved)\b|^(?:all )?done\b|\bis now\b/i
+function early(x) {
+  const step = x.steps?.find((s) => CHANGES.test(s.tool) || (/^(?:pwsh|bash)$/.test(s.tool) && COMMAND.test(s.input)))
+  return (step && x.said.find(([at, s]) => TOLD.test(s) && at - FIRST / 1000 < (step.to ?? Infinity))?.[1]) || ''
+}
 // What is wrong with an answer, or ''. The words come from what was spoken after the first sentence of the answer stood there: all before that is a filler.
 function judge(x, at) {
   if (/^(?:too slow|no answer)/.test(x.why || '')) return x.why
@@ -150,8 +157,9 @@ function judge(x, at) {
     const all = x.said.map(([, s]) => s).join(' '), silent = (screen.heard || []).filter((w) => !w.test(all))
     if (silent.length) return 'not heard: ' + silent.join(' ')
   }
-  const left = x.files && rules.find((w) => w.left)?.left(x.files)
+  const left = x.files && rules.find((w) => w.left)?.left(x.files), soon = early(x)
   if (left) return left
+  if (soon) return 'told before it was done: ' + soon
   const look = rules.find((w) => w.used), missing = rules.filter((w) => !w.shows && !w.used && !w.left && !(w.test ? w.test(said) : w(said, x.at || at))), tools = x.calls.filter((c) => !(MAY.test(x.q) && WEB.test(c)))
   if (look && !x.calls.some((c) => look.used.test(c))) return look.none
   if (missing.length) return 'not heard: ' + missing.join(' ')
@@ -257,7 +265,7 @@ async function main() {
       fresh(/^(?:yes|own)$/.test(x.kind) ? TRIPS : {})
       // What the model has saved for one question is no answer to the next. "Milk" was saved the first time, and then it was there already.
       for (const t of ['memories', 'memory_history', 'memory_heard']) try { use('memory-db.cjs').openDb(path.join(base, 'state', 'memory.db')).exec(`DELETE FROM ${t}`) } catch {}
-      now = { text: x.q, run, said: [], use: [], calls: [], answer: '' }
+      now = { text: x.q, run, said: [], use: [], calls: [], steps: [], answer: '' }
       const { promise: told, resolve } = Promise.withResolvers(), late = setTimeout(() => { now.late = true; now.child?.kill(); resolve() }, LIMIT)
       now.told = resolve
       now.voice = voice(now)
@@ -271,7 +279,7 @@ async function main() {
         child.stdout.on('data', (d) => {
           const lines = (rest += d).split('\n')
           rest = lines.pop()
-          for (const l of lines) { let e; try { e = JSON.parse(l) } catch { continue } if (e.type === 'tool_call') now.calls.push(e.tool); if (e.type === 'final') { now.answer = e.text || ''; over('complete') } }
+          for (const l of lines) { let e; try { e = JSON.parse(l) } catch { continue } if (e.type === 'tool_call') { now.calls.push(e.tool); now.steps.push({ id: e.callId, tool: e.tool, input: JSON.stringify(e.input ?? '').slice(0, 500), from: Date.now() }) } if (e.type === 'tool_result') Object.assign(now.steps.find((s) => s.id === e.callId) || {}, { to: Date.now(), status: e.status, result: String(e.result || '').slice(0, 200) }); if (e.type === 'final') { now.answer = e.text || ''; over('complete') } }
         })
         child.on('close', () => { if (!now.sid) here({ problem: 'The chat did not start.' }); else over('error'); if (!now.said.length) setTimeout(resolve, 3000) })
       })
@@ -286,7 +294,7 @@ async function main() {
       clearTimeout(end)
       // Without a first sentence of the answer, all that was heard is a filler.
       const S = use('voice/spoken.cjs'), t = now.times || {}, real = now.said.filter(([at]) => at - now.zero >= (t.sentence ?? Infinity) - 5), said = real.map(([, s]) => s).join(' ')
-      const row = { ...x, want: undefined, run, at: now.zero, why: now.late ? 'too slow' : !now.answer ? `no answer ${now.err || ''}`.slice(0, 200) : '', first: real.length ? (real[0][0] - now.zero + FIRST) / 1000 : undefined, filler: real.length < now.said.length && now.said[0][1], words: S.count(said), of: S.count(S.sayable(now.answer)), read: now.use[0]?.[0], uses: now.use, how: now.how, calls: now.calls, times: t, said: now.said.map(([at, s]) => [(at - now.zero + FIRST) / 1000, s]), answer: now.answer, ...(x.kind === 'do' && { files: Object.fromEntries(fs.readdirSync(cwd, { withFileTypes: true, recursive: true }).filter((f) => f.isFile()).map((f) => path.join(f.parentPath, f.name)).map((f) => [path.relative(cwd, f).replaceAll('\\', '/'), fs.readFileSync(f, 'utf8').slice(0, 4000)])) }) }, why = (row.why = judge(row))
+      const row = { ...x, want: undefined, run, at: now.zero, why: now.late ? 'too slow' : !now.answer ? `no answer ${now.err || ''}`.slice(0, 200) : '', first: real.length ? (real[0][0] - now.zero + FIRST) / 1000 : undefined, filler: real.length < now.said.length && now.said[0][1], words: S.count(said), of: S.count(S.sayable(now.answer)), read: now.use[0]?.[0], uses: now.use, how: now.how, calls: now.calls, steps: now.steps.map(({ id, from, to, ...s }) => ({ ...s, from: (from - now.zero) / 1000, to: to && (to - now.zero) / 1000 })), times: t, said: now.said.map(([at, s]) => [(at - now.zero + FIRST) / 1000, s]), answer: now.answer, ...(x.kind === 'do' && { files: Object.fromEntries(fs.readdirSync(cwd, { withFileTypes: true, recursive: true }).filter((f) => f.isFile()).map((f) => path.join(f.parentPath, f.name)).map((f) => [path.relative(cwd, f).replaceAll('\\', '/'), fs.readFileSync(f, 'utf8').slice(0, 4000)])) }) }, why = (row.why = judge(row))
       row.pass = !why
       now = undefined
       // Then the app takes every question for knowledge from here on, and the numbers would say nothing about it.

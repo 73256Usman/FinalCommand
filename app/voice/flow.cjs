@@ -12,12 +12,15 @@ const STEPS = 200
 const ITEM = /^\s*(?:[-*\u2022]|\d{1,2}[.)])\s/, PAGE = /^[\W\d]*(?:(?:sources?|page)\s*:|(?:the|this) (?:page|source) is\b)/i, ENDS = /[.!?:\u2026]["'*_)\u201d]*\s*$|(?:\p{L}{3}|\d)["'*_)\u201d]*[.!?\u2026]["'*_)\u201d]*\s/u, WARNS = /^[\W_]*(?:never|do not|don['\u2019]t|always|important|warning|caution|call)\b/i
 const unnamed = (t) => { let list = false; return t.split('\n').filter((l) => { const item = ITEM.test(l); list ||= item; return !list || !l.trim() || (!PAGE.test(l) && (item || /^\s/.test(l) || ENDS.test(l) || WARNS.test(l))) }).join('\n') }
 class Flow {
-  constructor({ most = MOST, all = false, rest = '' } = {}) { Object.assign(this, { most, all, rest, steps: false, text: '', given: 0, words: 0, told: [], before: [], full: false, cut: false }) }
+  // "Wish": the request, when something is to be done.
+  constructor({ most = MOST, all = false, rest = '', wish = '' } = {}) { Object.assign(this, { most, all, rest, wish, steps: false, text: '', given: 0, words: 0, told: [], before: [], full: false, cut: false }) }
   // Gives the sentences that became whole with these words.
   push(more) { this.text += more; return this.take(false) }
   end() { return this.take(true) }
   // These sentences were given out, and nobody will hear them.
   unsaid(list) { this.told = this.told.filter((s) => !list.includes(s)) }
+  // And these are told after all, in the step that wrote them or in a later one.
+  late(list, now) { (now ? this.told : this.before).push(...list); return list }
   // The next step of the same answer begins. What the one before had left is not told any more.
   step() { this.before.push(...this.told); this.text = ''; this.given = this.words = 0; this.told = []; this.full = this.cut = false }
   hurry() { Object.assign(this, { all: true, steps: true, most: STEPS }) }
@@ -54,8 +57,8 @@ class Flow {
       }
       this.words += S.count(s)
       this.told.push(s)
-      // The model has answered, looks once more and writes the same answer again. That sentence was heard already.
-      if (!S.repeats(s, this.before)) out.push(s)
+      // The model has answered, looks once more and writes the same answer again. That sentence was heard already. And that it is done is told once.
+      if (!S.repeats(s, this.before) && !(this.wish && S.stale(s, [...this.before, ...this.told.slice(0, -1)], this.wish))) out.push(s)
     }
     return out
   }
