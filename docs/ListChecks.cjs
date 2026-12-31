@@ -1,7 +1,7 @@
 'use strict'
 // Lists and tables of websites: what the app compares, counts and adds up by itself, and where it only puts the rows in order.
 const test = require('node:test'), assert = require('node:assert/strict')
-const { ranked, within, totals } = require('../app/extremes.cjs'), { clock } = require('../app/list-request.cjs')
+const { ranked, within, totals, carried } = require('../app/extremes.cjs'), { clock } = require('../app/list-request.cjs')
 clock.now = () => new Date(2031, 2, 12, 9)
 const T = (...rows) => rows.map((r) => r + ' |'), plain = (x) => x.replace(/[$.()|]/g, '\\$&')
 // The app names the row by itself. It does so only where it understood every word of the question.
@@ -144,6 +144,50 @@ test('Two lists of one page stay two, the row for all together is none of either
   // Here every entry is one line, which is the row of a table for the app, and a button.
   const rows = ['### Most played heroes'], told = [all, ...season].map(([name, games, ...more]) => { const from = rows.length; rows.push(`${name}, ${more[0]} | ${more[1]} | ${more[2]}, ${games}`, `[${9 + from}] button "Follow" for "${name}"`); return [from, rows.length - 1, 0] })
   assert.match(ranked(rows, 'which hero is played the most?', [], [told]), /^Compared by the app over 4 rows without "All"[^]*\n- game, highest: 71 games: Yara/)
+})
+test('"And the most expensive one?" still means the red ones of the question before it', () => {
+  const list = T('Lamp | Colour | Price | Weight', ...[['Fjord 2', 'red', 48, 310], ['Oslo 3', 'blue', 129, 900], ['Alta 2', 'red', 75, 450], ['Bergen 4', 'green', 210, 1200], ['Kiruna 1', 'blue', 39, 220], ['Narvik 2', 'red', 64, 500], ['Bodo 3', 'green', 19, 150], ['Senja 5', 'blue', 88, 640], ['Molde 2', 'red', 22, 180], ['Hamar 2', 'green', 95, 700]].map(([n, c, p, w]) => `${n} | ${c} | $${p} | ${w} g`))
+  const red = 'What is the cheapest red lamp on halden.example/lamps?', now = (want, ...asks) => { const on = carried(list, want, asks); return on ? [within, totals, ranked].map((f) => f(list, on.want)).filter(Boolean).join('\n') + '\n| ' + on.besides : '' }
+  for (const [want, says, besides, ...asks] of [
+    ['And which one is the most expensive?', /^Compared by the app over 4 rows with "red"\. Use this[^]*\n- Price, highest: \$75: Alta 2 /, /Price, highest: \$210: Bergen 4 /, red], ['And the second cheapest?', /over 4 rows with "red", by Price, lowest first[^]*\n2\. \$48: Fjord 2 /, /\$19: Bodo 3 [^\n]*; \$22: Molde 2 /, red],
+    ['How many of them cost more than $50?', /^Counted by the app: the number is 2\./, /the number is 6\./, red], ["What's the average price?", /over 4 rows with "red"[^]*average \$52\.25/, /average \$78\.90/, red],
+    // The request in between was about a single lamp, or had no such words.
+    ['And the lightest?', /over 4 rows with "red"[^]*- Weight, lowest: 180 g: Molde 2 /, /Weight, lowest: 150 g: Bodo 3 /, 'And which one is the most expensive?', red], ['And the most expensive?', /over 4 rows with "red"[^]*- Price, highest: \$75: Alta 2 /, /\$210: Bergen 4 /, 'What does the Oslo 3 cost?', red],
+    ['And the most expensive?', /over 6 rows with "Price under \$80"[^]*- Price, highest: \$75: Alta 2 /, /not only about "under \$80", over 10 rows: Price, highest: \$210: Bergen 4 /, 'Which lamp under $80 is the heaviest?'],
+    // One of two kinds, two limits, and a new limit in the place of the one before.
+    ['And the most expensive?', /over 7 rows with "red" or "blue"[^]*- Price, highest: \$129: Oslo 3 /, /not only about "red" or "blue", over 10 rows: Price, highest: \$210: Bergen 4 /, 'What is the cheapest red or blue lamp?'],
+    ['And which one is the lightest?', /over 5 rows with "Price at most \$100" and "Price at least \$40"[^]*- Weight, lowest: 310 g: Fjord 2 /, /Weight, lowest: 150 g: Bodo 3 /, 'How many lamps cost between $40 and $100?'],
+    ['And over $60?', /^Counted by the app: the number is 2\. Of 4 rows with "red", /, /over 10 rows: the number is 6\./, 'How many red lamps are over $70?'],
+  ]) { const [one, all] = now(want, ...asks).split('\n| '); assert.match(one, says, want); assert.match(all, /^If the question is about the whole list and not only about "[^\n]+", over 10 rows: /, want); assert.match(all, besides, want) }
+  // "And the blue ones?" is the same question about others. Blue takes the place of red, which is a colour as well, and what else was asked for stays.
+  const other = (want, ...asks) => { const on = carried(list, want, asks); return on ? [within, totals, ranked].map((f) => f(list, on.want)).filter(Boolean).join('\n') : '' }
+  for (const [want, says, ...asks] of [
+    ['And the blue ones?', /^Compared by the app over 3 rows with "blue"\. Use this[^]*\n- Price, lowest: \$39: Kiruna 1 /, red], ['What about green or blue?', /over 6 rows with "green" or "blue", by Price, lowest first[^]*\n1\. \$19: Bodo 3 /, red], ['And in green?', /over 3 rows with "green"[^]*highest: 1200 g: Bergen 4 /, 'Which lamp is the heaviest?'],
+    ['And blue?', /^Counted by the app: the number is 2\. Of 3 rows with "blue", 2 have Price over \$50/, 'How many red lamps cost more than $50?'], ['And the red ones?', /over 4 rows with "red", by Price, lowest first/, 'What is the cheapest lamp that is not green?'],
+    // Two of them one after the other.
+    ['And the most expensive one?', /over 3 rows with "blue"[^]*highest: \$129: Oslo 3 /, 'And the blue ones?', red], ['And the blue ones?', /over 3 rows with "blue"[^]*highest: \$129: Oslo 3 /, 'And the most expensive one?', red],
+  ]) assert.match(other(want, ...asks), says, want)
+  for (const [want, ...asks] of [['And the blue ones?', 'Do they ship lamps to Norway?'], ['And the Oslo 3?', red], ['And the purple ones?', red], ['What about shipping?', red]]) assert.equal(other(want, ...asks), '', want)
+  // These want a list, a value of each or a step, and not the cheapest blue one.
+  for (const want of ['Which of them are blue?', 'And which ones are blue?', 'Show me the blue ones', 'And the names of the blue ones?', 'And what do the blue ones weigh?', 'Are there any blue ones?', 'And open the blue one']) assert.equal(carried(list, want, [red]), null, want)
+  // "And the tents?" may still mean the red ones. Then the same is said over all of them as well.
+  const kinds = T('Name | Kind | Colour | Price', 'Fjord 2 | lamp | red | $48', 'Oslo 3 | tent | blue | $129', 'Alta 2 | tent | red | $75', 'Kiruna 1 | lamp | blue | $39', 'Bodo 3 | tent | green | $19', 'Senja 5 | tent | red | $88', 'Molde 1 | lamp | red | $22')
+  for (const [want, says, besides, ask] of [
+    ['And the tents?', /over 2 rows with "red" and "tents"[^]*lowest: \$75: Alta 2 /, /^If the question is about all with "tents" and not only about "red", over 4 rows: Price, lowest: \$19: Bodo 3 /, 'What is the cheapest red lamp?'],
+    ['And the tents?', /^Counted by the app: the number is 1\. Of 2 rows with "red" and "tents", 1 has Price over \$80/, /^If[^\n]* over 4 rows: the number is 2\. Of 4 rows with "tents", 2 have Price over \$80$/, 'How many red lamps cost more than $80?'],
+    ['And the tents?', /over 4 rows with "tents", by Price, lowest first/, /^$/, 'What is the cheapest lamp?'],
+  ]) { const on = carried(kinds, want, [ask]); assert.match([within, totals, ranked].map((f) => f(kinds, on.want)).filter(Boolean).join('\n'), says, want); assert.match(on.besides, besides, want) }
+  // A month is one only with its "in", and "in total" is a sum, but for "how many" all of them.
+  const orders = T('Date | Thing | Colour | Price', '2026-04-03 | Lamp | red | $48', '2026-04-12 | Tent | blue | $129', '2026-04-28 | Rope | red | $75', '2026-05-02 | Lamp | blue | $39', '2026-05-09 | Bag | red | $64', '2026-05-17 | Tent | blue | $319', '2026-06-04 | Lamp | blue | $22'), may = 'What is the most expensive order in May?'
+  for (const [want, says, besides, ...asks] of [
+    ['And the cheapest one?', /over 3 rows with "May"[^]*lowest: \$39: 2026-05-02 /, /not only about "May", over 7 rows: Price, lowest: \$22: 2026-06-04 /, may], ['And how much is it in total?', /over 3 rows with "May"[^]*sum \$422/, /over 7 rows: - Price: sum \$696/, may],
+    ['And in April?', /over 3 rows with "April"[^]*highest: \$129: 2026-04-12 /, /^$/, may], ['What about June?', /over 1 row with "June"[^]*sum \$22/, /^$/, 'How much did I spend in May?'], ['And April and May?', /over 6 rows with "April and May"[^]*sum \$674/, /^$/, 'How much did I spend in June?'], ['And the red ones?', /over 1 row with "May" and "red"/, /^If the question is about all with "red" and not only about "May", over 3 rows: - Price: sum \$187/, 'How much did I spend in May?'],
+    ['And the cheapest one?', /over 4 rows with "Date at most May 10" and "Date at least April 10"[^]*lowest: \$39: 2026-05-02 /, /over 7 rows: Price, lowest: \$22: /, 'What is the most expensive order between April 10 and May 10?'],
+  ]) { const on = carried(orders, want, asks); assert.match([within, totals, ranked].map((f) => f(orders, on?.want || want)).filter(Boolean).join('\n'), says, want); assert.match(on.besides, besides, want) }
+  assert.equal(carried(orders, 'How many are there in total?', [may]), null)
+  // Its own words, all of them, and requests that leave nothing out.
+  for (const [want, ...asks] of [['And the cheapest blue one?', red], ['And the most expensive of all?', red], ['Which is the heaviest of the whole list?', red], ['And the most expensive?', 'What is the cheapest lamp there?'], ['And the most expensive?', 'What does the Oslo 3 cost?'], ['And the most expensive?'], ['And how many are over $50?', 'How many lamps are under $50?']]) assert.equal(now(want, ...asks), '', want)
+  assert.match(now('And the most expensive?', 'What is the cheapest lamp that is not green?'), /^Sorted by the app over 10 rows[^\n]* take the first one that is what the request asks for:\n1\. \$210: Bergen 4 /)
 })
 test('A list that goes on tells the first one only in the order that it has', () => {
   const list = T('# | Firm | Worth | Today', '1 | Kiruna | $512 M | 1.2 %', '2 | Fjord | $431 M | -0.4 %', '3 | Nordair | $388 M | 3.1 %', '4 | Skylet | $275 M | -2.2 %', '5 | Bergen | $260 M | 0.8 %', '6 | Vesper | $214 M | -0.1 %'), end = [{ name: 'Next', line: list.length, ref: 1 }]
