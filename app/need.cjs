@@ -283,6 +283,6 @@ async function verdict(engine, rules, said, limit, signal) {
     .then((p) => (p.Y + p.N > 0.5 ? p.Y > limit : undefined), () => { signal?.throwIfAborted() })
 }
 const answered = (engine, ask, told, signal) => verdict(engine, TOLD, `Told: ${told.join('\n')}\nQuestion: ${String(ask).slice(0, 1200)}`, 0.6, signal)
-const gives = (engine, query, told, signal) => verdict(engine, GIVES, `Told: ${told.join('\n')}\nSearch: ${String(query).slice(0, 400)}`, 0.2, signal)
+const gives = (engine, query, told, signal) => verdict(engine, GIVES, `Told: ${told.join('\n')}\nSearch: ${String(query).slice(0, 4000)}`, 0.2, signal)
 const single = async (engine, ask, { words, to, rows }, signal) => (await letters(engine, LEFT, 'YN', `Request: ${String(ask).slice(0, 4000)}\nChanged: "${words}" to "${to}"\nStill there: ${rows.slice(0, 5).map((r) => r.trim().slice(0, 160)).join(' / ')}`, signal)).N > 0.5
 module.exports = { kind, sort, soon, early, drop, works, question, acts, alone, leaves, topic, bare, danger, elsewhere, offline, answered, gives, single, greeting, ALARM }

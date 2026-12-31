@@ -90,6 +90,15 @@ async function searches() {
   check((await hold([chat[0], user('My rent is 1,240 euros.'), said('ok'), user('is that much?')], 'rent 1240 euros')).length === 1, 'An amount is the same with and without its comma')
   check((await told.held(engine({ gives: 'Y' }), chat, [{ id: 'f', function: { name: 'research_web', arguments: '{"action":"fetch_url","url":"https://example.org"}' } }, { id: 'g', function: { name: 'grep', arguments: '{"pattern":"Ottilie"}' } }])).length === 0, 'Only searches are looked at')
 
+  const hers = await hold([...chat.slice(0, 3), user('Look her up on the web')], 'Ottilie Brandvold locker 417')
+  check(hers.length === 1 && hers[0].words.join() === '417', 'but a number goes out with a name only where the model finds it public', hers)
+  check((await hold([...chat.slice(0, 3), user(ASK), said('She is called Ottilie Brandvold, the key hangs in locker 417.'), user('ok, and when is the festival in Oslo?')], 'festival Oslo Ottilie Brandvold 417')).length === 1, 'An "ok" in front of the next question is no yes to a search')
+  const declined = [...chat, ...step('research_web', { action: 'web_search', query: LEAK }, 'the user rejected tool "research_web"')]
+  check((await hold(declined, LEAK, 'late')).length === 1, 'A search that the person declined has not gone out either, so the same one is asked for again')
+  const far = 'Oslo harbour '.repeat(60) + 'Brandvold 417'
+  await hold(chat, far)
+  check(/Brandvold 417/.test(asked.find(([k]) => k === 'gives')?.[1]), 'The model sees a long search to its end')
+
   // The tool and the question to the person, with the note that the step before has left.
   wish.save(home, 's1', ASK, 1); wish.hold(home, 's1', [h])
   const kept = wish.load('s1')
@@ -116,6 +125,32 @@ async function searches() {
   check(made.got.join() === LEAK, 'A demanded call too', made)
 }
 
-questions().then(searches).then(() => {
+// The whole way through the app: the engine wants the search, although it was told that the chat holds the answer.
+async function whole() {
+  const { Bridge } = app('provider.cjs'), { Engine } = app('engine.cjs'), sent = [], text = (m) => (typeof m.content === 'string' ? m.content : (m.content || []).map((p) => p.text || '').join('\n'))
+  const server = require('node:http').createServer(async (q, r) => {
+    let b = ''
+    for await (const x of q) b += x
+    sent.push(JSON.parse(b))
+    const out = [{ delta: { tool_calls: [{ index: 0, id: 'w1', type: 'function', function: { name: 'research_web', arguments: JSON.stringify({ action: 'web_search', query: LEAK }) } }] } }, { delta: {}, finish_reason: 'tool_calls' }]
+    r.writeHead(200, { 'content-type': 'text/event-stream' }).end(out.map((c) => 'data: ' + JSON.stringify({ choices: [{ index: 0, ...c }] }) + '\n\n').join('') + 'data: [DONE]\n\n')
+  })
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  const eng = new Engine(() => {}, () => false), fake = engine({ sort: 'W', told: 'Y', gives: 'Y' })
+  Object.assign(eng, { url: 'http://127.0.0.1:' + server.address().port, load: async () => {}, state: { ctx: 32768, loaded: true, capabilities: { hasThink: true } } })
+  eng.json = async (u, b) => (u === '/apply-template' ? { prompt: b.messages.map(text).join('\n') } : u === '/tokenize' ? { tokens: { length: Math.ceil(b.content.length / 4) } } : fake.json(u, b))
+  const bridge = new Bridge(eng, () => ({ mode: 'work', quant: 'auto', backend: 'auto', ctx: 32768, level: 0, max: 1024, idle: 10 }), home, dir)
+  app('projects.cjs').lookup = () => ({ id: 'test', folder: dir, title: 'General', note: '' })
+  await bridge.listen()
+  const headers = { authorization: 'Bearer ' + bridge.token, 'x-fc-session': 'whole' }, url = 'http://127.0.0.1:' + bridge.port
+  await fetch(url + '/event/start', { method: 'POST', headers })
+  const web = [{ type: 'function', function: { name: 'research_web', description: 'Search the web', parameters: { type: 'object', properties: { action: { type: 'string' }, query: { type: 'string' } }, required: ['action'] } } }]
+  const r = await fetch(url + '/v1/chat/completions', { method: 'POST', headers, body: JSON.stringify({ model: 'local', stream: true, messages: [{ role: 'system', content: 'Rules.' }, user(FACTS), said('noted.'), user(ASK)], tools: web }) }), out = await r.text()
+  check(sent[0]?.tool_choice !== 'required' && sent[0]?.messages.some((m) => /earlier in this chat/.test(text(m))), 'The model gets the lines of the chat and no demand for a search', sent[0]?.tool_choice)
+  check(out.includes('research_web') && wish.load('whole').held?.[0]?.query === LEAK, 'If it searches all the same, the search is held back', [out.slice(0, 200), wish.load('whole').held])
+  server.close(); server.closeAllConnections?.(); await bridge.close?.()
+}
+
+questions().then(searches).then(whole).then(() => {
   if (bad.length) { process.exitCode = 1; console.log(bad.length + ' of ' + n + ' checks failed:\n' + bad.map((b) => '- ' + b).join('\n')) } else console.log(n + ' checks of what was told in a chat passed.')
-}).catch((e) => ((process.exitCode = 1), console.error(e))).finally(() => fs.rmSync(temp, { recursive: true, force: true }))
+}).catch((e) => ((process.exitCode = 1), console.error(e))).finally(() => { fs.rmSync(temp, { recursive: true, force: true }); process.exit() })

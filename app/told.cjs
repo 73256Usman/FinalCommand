@@ -33,9 +33,9 @@ function near(ask, all, most = 5) {
   return all.map((l, i) => [has[i].reduce((s, h, j) => s + (h ? worth[j] : 0), 0), i, l]).filter(([n]) => n > 0).sort((a, b) => b[0] - a[0] || b[1] - a[1]).slice(0, most).sort((a, b) => a[1] - b[1]).map(([, , l]) => l)
 }
 // ---- A search that carries what was told ----
-const WEB = /^(?:research_web|web_fetch|web_search)$/, FAILED = /^\s*(?:<[a-z_-]+>\s*)?(?:Error\b|\{\s*"error")/i
+const WEB = /^(?:research_web|web_fetch|web_search)$/, FAILED = /^\s*(?:<[a-z_-]+>\s*)?(?:Error\b|\{\s*"error"|the user rejected|approval for tool)/i
 const real = (m) => m.role === 'user' && !/^\s*</.test(text(m))
-// "Look her up" and a yes to "May I search for Runa Falkenrath?" are the wish of the person.
+// "Look her up" (a number still counts as private there) and a yes to "May I search for Runa Falkenrath?" are the wish of the person.
 const HER = /\b(?:google|look up|look|search(?: for)?|find)\s+(?:for\s+)?(?:him|her|them)\b/i, YES = /^\W*(?:yes|yeah|yep|sure|ok|okay|go ahead|do it|please do|ja|oui|s[ií])(?!\p{L})/iu
 // "1,240" and "1240" are the same amount.
 const bare = (s) => String(s).normalize('NFC').toLowerCase().replace(/(?<=\d)[.,](?=\d)/g, '')
@@ -44,12 +44,13 @@ const tokens = (s) => new Set((bare(s).match(/[\p{L}\p{N}]+/gu) || []).filter((w
 // and what was searched for before is out already.
 function carried(messages, query) {
   const start = messages.findLastIndex(real), now = messages.slice(Math.max(start, 0)).filter((m) => m.role === 'user' && (real(m) || /^\s*<added-by-person>/.test(text(m)))).map(text).join('\n')
-  if (start < 1 || HER.test(now)) return { words: [], told: [] }
+  if (start < 1) return { words: [], told: [] }
   const all = lines(messages, start, true), told = new Set(all.flatMap((l) => [...tokens(l)])), sent = [...tokens(query)].filter((w) => told.has(w))
   if (!sent.length) return { words: [], told: [] }
   const calls = new Map(messages.flatMap((m) => m.tool_calls || []).map((c) => [c.id, c.function])), web = messages.filter((m) => m.role === 'tool' && WEB.test(calls.get(m.tool_call_id)?.name) && !FAILED.test(text(m)))
-  const last = now.length < 80 && YES.test(now) ? text(messages.slice(0, start).findLast((m) => m.role === 'assistant')) : ''
-  const known = tokens([now, last, ...web.map((m) => text(m) + ' ' + calls.get(m.tool_call_id).arguments)].join('\n')), words = sent.filter((w) => !known.has(w))
+  // A yes counts for what was offered or asked, not for all that the answer said.
+  const last = now.length < 80 && YES.test(now) ? (text(messages.slice(0, start).findLast((m) => m.role === 'assistant')).match(/[^.!?\n]*(?:\?|\bsearch[^.!?\n]*)/gi) || []).join('\n') : ''
+  const known = tokens([now, last, ...web.map((m) => text(m) + ' ' + calls.get(m.tool_call_id).arguments)].join('\n')), words = sent.filter((w) => !known.has(w) && (/\d/.test(w) || !HER.test(now)))
   return { words, told: words.length ? near(words.join(' '), all, 4) : [] }
 }
 // A number, or a word that is written large somewhere in what was told.
@@ -83,4 +84,4 @@ async function answers(engine, ask, messages, start, signal) {
   if (!told.length || !(await require('./need.cjs').answered(engine, ask, told, signal))) return ''
   return NOTE + JSON.stringify(told) + '. The answer stands there. Give it now, with the names, dates and numbers as they are written there, and use no tool. It is not about the world outside, so nothing of it is searched for on the web. Where two lines differ, the later one counts.'
 }
-module.exports = { lines, near, words, like, pieces, carried, held, find, wanted, refusal, answers }
+module.exports = { lines, near, held, find, wanted, refusal, answers }
