@@ -52,6 +52,10 @@ for (const inner of ['Let me call run_python with the code.', 'The user said no.
 assert.deepEqual(fcSaid('The plan is ready. Now I write the first pa', false), ['The plan is ready.'], 'half a sentence was shown')
 const did = (name, args, content = '', more = {}) => ({ kind: 'tool-result', call: { name, argsRaw: JSON.stringify(args) }, content: [{ type: 'text', text: content }], ...more })
 const does = (name, args) => ({ name, phase: 'running', args: { has: (k) => k in args, complete: () => true, textPrefix: (k) => args[k] } })
+// While it thinks, the line follows the newest whole sentence, also in a thought that is long or has code in it.
+assert.deepEqual(fcSaid('The plan is ready. The test comes next. Now I write the first pa', false, true), ['The test comes next.'])
+assert.deepEqual(fcSaid('The plan is ready. '.repeat(400) + 'The test comes next. And th', false, true), ['The test comes next.'])
+assert.deepEqual(fcSaid('The plan is ready.\n```\n' + 'The code runs here.\n'.repeat(90), false, true), [], 'code was shown as a thought')
 const row = (tools, said = [], more = {}) => fcRow({ tools, said, thinks: [], closed: false, lead: false, ...more })
 const work = [did('read', { file_path: 'C:\\a\\plan.md' }), did('write', { file_path: 'a/x.py' }), did('write', { file_path: 'a/y.py' }), did('edit', { file_path: 'a/x.py' }), did('run_python', { code: '1' }, '{"exitCode": 1}'), did('pwsh', { command: 'dir' })]
 let shown = row(work, ['The plan is clear.'])

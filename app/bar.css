@@ -1644,6 +1644,9 @@ dialog {
 }
 #dialog.set[open] {
   display: grid;
+}
+/* Not only while it is open, or the window shrinks in the first picture of closing. */
+#dialog.set {
   grid-template: auto minmax(0, 1fr) auto / 228px minmax(0, 1fr);
   width: min(880px, calc(100vw - 40px));
   height: min(792px, calc(100vh - 60px));

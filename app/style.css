@@ -658,10 +658,10 @@ dialog {
   width: min(520px, 90vw);
   max-height: 87vh;
   box-shadow: 0 18px 90px var(--c-black-a85);
+  flex-direction: column;
 }
 dialog[open] {
   display: flex;
-  flex-direction: column;
 }
 dialog::backdrop {
   background: var(--c-black-a136);
