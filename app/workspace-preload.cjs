@@ -341,7 +341,6 @@ const leaving = (changes) => {
   for (const { target, removedNodes, nextSibling } of changes)
     for (const n of removedNodes) {
       if (n.nodeType !== 1 || n.isConnected || !n.matches(LEAVES) || n.classList.contains('fc-gone')) continue
-      if (getComputedStyle(document.documentElement).getPropertyValue('--fc-still').trim()) return // Movement is off.
       n.classList.add('fc-gone')
       n.inert = true
       n.ariaHidden = 'true'

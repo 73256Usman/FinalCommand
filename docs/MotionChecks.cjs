@@ -24,6 +24,7 @@ const beside = read('side-panel.cjs'), sideCss = read('side.css'), num = (name) 
 const [, comes] = /#side\.open \{[^}]*transform var\(--(fc-\w+)\) var\(--fc-in\)/.exec(sideCss), [, goes] = /#side \{[^}]*transform var\(--(fc-\w+)\) var\(--fc-out\)/.exec(sideCss)
 assert.deepEqual([+/\bIN = (\d+)/.exec(beside)[1], +/\bOUT = (\d+)/.exec(beside)[1]], [num(comes), num(goes)])
 assert.ok(beside.includes(`COMES = curve(${num('fc-in')}), GOES = curve(${num('fc-out')})`))
+assert.ok(read('host.cjs').includes(`'calm' ? ${num('fc-quick') * 1.4} : ${num('fc-quick')}`), 'the chat comes back before the dialog has faded, or long after')
 pass('the chat makes room exactly as the browser panel comes and goes')
 const { Side } = require(path.join(app, 'side-panel.cjs'))
 const slides = async () => {

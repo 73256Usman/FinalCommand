@@ -2159,7 +2159,7 @@ Two goals`)
       await js("window.menu = () => { const e = document.createElement('div'); e.className = 'fc-pop'; e.setAttribute('role', 'menu'); e.innerHTML = '<button role=\"menuitem\">One</button>'; document.body.append(e); return e }, window.shut = (e) => { e.remove(); return new Promise((r) => setTimeout(() => r([e.isConnected, e.inert, !!document.querySelector('[role=menu], [role=menuitem]')]), 20)) }, 0")
       assert.deepEqual(await js('shut(menu())'), [true, true, false]); await rest(600)
       assert.equal(await js("document.querySelectorAll('.fc-pop').length"), 0)
-      await page.webContents.insertCSS(require(path.join(CODE, 'themes.cjs')).css({ motion: 'off' }, 'chat')); await rest(50)
+      page.webContents.send('fc-still', true); await rest(50)
       assert.equal((await js('shut(menu())'))[0], false, 'with movement off it is gone at once')
     } finally { page.destroy() }
   })
