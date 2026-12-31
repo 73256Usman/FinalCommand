@@ -91,10 +91,24 @@ function waits(calls, said, folder) {
   if (at < 0 || !MAY.test(all.slice(0, at)) || !LOSES.test(all.slice(from)) || /\b(?:anything|to know)\b/i.test(asks)) return false
   // "Should I replace it? Yes, the request says so." is no question to the person. Behind one there is nothing, "(yes/no)" or a list of choices.
   if (!all.slice(at + 1).replace(/^\s*\([^()\n]{1,30}\)/, '').split('\n').every((l) => !/[^\s"'*_)\u201d]/.test(l) || /^\s*(?:[-*\u2022]|\(?(?:\d+|[a-d])[.)])\s/i.test(l))) return false
-  const calm = require('./harmless.cjs')
-  return calls.some((c) => {
-    const name = c.function?.name, a = (() => { try { return JSON.parse(c.function.arguments) } catch { return {} } })()
-    return /^(?:edit|write)$/.test(name) || (/^(?:pwsh|bash)$/.test(name) && !calm.quiet(name, a, folder)) || (name === 'run_python' && (!!a.change || calm.kind(a, folder) !== 'harmless'))
-  })
+  return calls.some((c) => /^(?:edit|write|pwsh|bash|run_python)$/.test(c.function?.name) && alters(c, folder))
 }
-module.exports = { stop, onlyWords, settled, whole, unseen, inWords, waits }
+// Does this step change something? A look at a file, a command that only lists and a script that only prints do not.
+function alters(call, folder) {
+  const name = call.function?.name, calm = require('./harmless.cjs'), a = (() => { try { return JSON.parse(call.function.arguments) || {} } catch { return {} } })()
+  if (/^(?:pwsh|bash)$/.test(name)) return !calm.quiet(name, a, folder)
+  if (name === 'run_python') return !!a.change || calm.kind(a, folder) !== 'harmless'
+  return !require('./tool-gate.cjs').lookupOnly(call)
+}
+// The model has just called some tools. Did they change something, and did every one of them work that was to? Undefined: no tool was called yet.
+const NAY = /^\s*(?:Error: )?(?:the user rejected tool|approval for tool)|^\s*\{"error"/i
+function did(messages, folder) {
+  const list = require('./claims.cjs').steps(messages)?.list
+  if (!list?.length) return
+  const acts = list.slice(-messages.findLast((m) => m.tool_calls?.length).tool_calls.length).filter((s) => tries(s, folder))
+  return !!acts.length && acts.every(fine)
+}
+const tries = (s, folder) => alters({ function: { name: s.name, arguments: s.args } }, folder), fine = (s) => s.ok && !NAY.test(s.said)
+// One step, as app/claims.cjs lists them: it was to change something, and it has.
+const worked = (s, folder) => fine(s) && tries(s, folder)
+module.exports = { stop, onlyWords, settled, whole, unseen, inWords, waits, alters, did, worked }

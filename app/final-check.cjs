@@ -229,6 +229,8 @@ function notice(messages, folder, said = '', turn = null) {
     (blind.length ? `\n\n> **Not confirmed:** ${blind.join(', ')} could not be read, so nothing in this answer about ${blind.length > 1 ? 'them' : 'it'} is proven.` : '') +
     (never.length ? `\n\n> **Not confirmed:** ${never.slice(0, 4).join(', ')} ${never.length > 1 ? 'were' : 'was'} never opened, so nothing in this answer about ${never.length > 1 ? 'them' : 'it'} is proven.` : '') +
     (onlyTried(done, messages, folder) && String(said || '').replace(/```[\s\S]*?```/g, ' ').split(/(?<=[.!?])\s+|\n+/).some((s) => REPAIRED.test(s) && !/\b(?:not|never|no|nothing|without)\b|n['’]t\b|\?\s*$/i.test(s)) ? '\n\n> **Left unchanged:** no file was changed. The repair only stands in this answer.' : '')
+  // Where the answer claims it, the app has put its own sentence in that place already, see app/claims.cjs.
+  const idle = left(said, done.ask, messages, folder, turn), same = idle && !idle.claimed ? `\n\n> **Left unchanged:** nothing in ${idle.file} was changed.` : ''
   const seen = new Set()
   for (const [file, pairs] of done.changed) {
     const now = pairs.length ? load(file) : undefined
@@ -242,7 +244,7 @@ function notice(messages, folder, said = '', turn = null) {
     (merges.length ? `\n\n> **This did not happen:** the merge in ${merges.map((f) => (f === '.' ? 'this project' : f)).join(' and ')} is still open. Git waits for the commit that finishes it.` : '')
   const spans = (cut) => [...cut].sort((a, b) => a - b).reduce((r, n) => (r.at(-1)?.[1] === n - 1 ? (r.at(-1)[1] = n) : r.push([n, n]), r), []).map(([a, b]) => (a < b ? `${a} to ${b}` : a)).join(', ').replace(/^((?:[^,]+, ){4}[^,]+),.+/, '$1 and more')
   const partly = [...(turn?.partly?.values() || [])].filter((p) => p.cut.size).slice(0, 3).map(({ file: f, cut }) => `line${cut.size > 1 ? 's' : ''} ${spans(cut)} of ${/^\.\.|:/.test(path.relative(folder, f)) ? f : path.relative(folder, f)}`.replaceAll('\\', '/')).join(', ')
-  return (turn?.concludes || '') + (partly ? `\n\n> **Not confirmed:** ${partly} did not fit into this chat and were not read, so something may be missing here.` : '') + figures(done, folder, said, turn) + doubled(done, folder, turn) + require('./file-totals.cjs').warn(turn, said, folder) + (seen.size ? '\n\n> **Left unchanged:** ' + [...seen].slice(0, 3).join('. ') : '') + open + git + still(done.ask, folder, turn, !turn?.userDenied && (done.changed.size || done.tried || ((!ADVICE.test(done.ask) || intel.delivered(done.ask).length > 0) && !/\?\s*$/.test(String(said || '').trim()))) ? said : null)
+  return (turn?.concludes || '') + same + (partly ? `\n\n> **Not confirmed:** ${partly} did not fit into this chat and were not read, so something may be missing here.` : '') + figures(done, folder, said, turn) + doubled(done, folder, turn) + require('./file-totals.cjs').warn(turn, said, folder) + (seen.size ? '\n\n> **Left unchanged:** ' + [...seen].slice(0, 3).join('. ') : '') + open + git + still(done.ask, folder, turn, !turn?.userDenied && (done.changed.size || done.tried || ((!ADVICE.test(done.ask) || intel.delivered(done.ask).length > 0) && !/\?\s*$/.test(String(said || '').trim()))) ? said : null)
 }
 // "Write a summary of report.txt", and report.txt is attached: it lies in no folder, and nobody wants it made.
 const absent = (whole, folder, turn, list = [...intel.requestedFiles(whole), ...intel.requestedFolders(whole)]) => list.filter((f) => !require('./file-place.cjs').there(folder, f, turn.at) && !turn.attached?.includes(path.basename(f).toLowerCase()))
@@ -599,6 +601,16 @@ const fits = (reply, ask, folder, look = true) => {
 // "There is no clear mention of another gadget", said after a look at a few lines of a long file.
 const LACKING = /\bno (?:[\w-]+ ){0,3}(?:mentions?|records?|information|info|details?|evidence|references?|entr(?:y|ies)|indications?|traces?)\b|(?:\b(?:not|never|cannot)|n['’]t) (?:[\w-]+ ){0,3}(?:mention(?:ed|s)?|found|find|listed|stated|specif(?:y|ied)|recorded|shown?|say|appears?|contain(?:ed)?|included?|see|identif(?:y|ied)|determined?|provided?|given)\b|\bnothing (?:about|in the)\b|\bnowhere\b|(?<!\p{L})(?:nicht|kein\p{L}*|nirgends)(?!\p{L})[^.!?\n]{0,60}(?<!\p{L})(?:erwähn\p{L}*|gefunden|finden|genannt|angegeben|enthalten|hinweise?)(?!\p{L})/iu
 const SEARCHES = /^(?:read|grep|run_python|doc_analytics|pwsh|bash)$/
+// "There is no such line", "Which of the two?" and "Milk is on it already" say why a file was left as it is.
+const WHY = /\?["'*_)\u201d]*\s*$|\b(?:not|never|no(?! longer\b)|none|nothing|already|unable|cannot|let me know|tell me|please (?:say|tell|confirm|specify|choose))\b|n['\u2019]t\b/i
+const PROMISES = /\b(?:(?:i|we)(?:['\u2019]ll| will| shall|(?: am|['\u2019]m| are|['\u2019]re) going to)|let me)\b(?! (?:leave|keep)\b)/i
+// The file in which something was to be changed (app/file-job.cjs), while nothing in it has, and the answer claims that it was done or says nothing about it. "Open": it says
+// that it was done, or will be. A mere text can also be all that was wanted, and a model that has to change something then writes it into the file.
+function left(said, ask, messages, folder, turn) {
+  const file = folder && !turn?.userDenied && require('./file-job.cjs').kept(turn?.truth, messages, folder), all = String(said || '').trim()
+  const claimed = file && require('./voice/spoken.cjs').sentences(all).some((s) => require('./claims.cjs').changed(s, ask))
+  return file && (claimed || !WHY.test(all)) ? { file, claimed, open: claimed || !all || PROMISES.test(all) } : null
+}
 async function resume(engine, body, sent, { folder, turn, signal, said, measure, capacity, room }) {
   const facts = require('./live-facts.cjs')
   const from = body.messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
@@ -625,6 +637,21 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
     if ((measure ? capacity - (await measure(request.messages)) - 128 : room) < 500) return null
     const reply = await engine.json('/v1/chat/completions', request, signal)
     return fits(reply, ask, folder, false) ? reply : null
+  }
+  // "The heater note has been removed from your notes", and they were only read. The model gets one more try, and then the step follows the sentence.
+  const idle = !turn.toldLeft && body.tools?.some((t) => t.function?.name === 'edit') && left(said, typed(ask), body.messages, folder, turn), still = idle?.open && require('./file-job.cjs').again(turn.truth, body.messages)
+  if (still) {
+    turn.toldLeft = true
+    const request = {
+      ...body, stream: false, tool_choice: 'required', max_tokens: Math.min(body.max_tokens || 2048, 2048), chat_template_kwargs: { enable_thinking: false }, reasoning_budget_tokens: 0,
+      messages: [...sent.messages, { role: 'user', content: `<system-reminder>${still}</system-reminder>` }],
+    }
+    delete request.stream_options
+    if ((measure ? capacity - (await measure(request.messages)) - 128 : room) >= 500) {
+      const reply = await engine.json('/v1/chat/completions', request, signal)
+      trace('left as it was', idle.file, reply)
+      if (/^(?:edit|write|read|grep|run_python|pwsh|bash|doc_analytics|ask_user_question)$/.test(reply?.choices?.[0]?.message?.tool_calls?.[0]?.function?.name)) return reply
+    }
   }
   // The answer names results that the run did not show. They are put next to the real ones before anybody reads them.
   const claimed = !turn.toldRun && body.tools?.length ? require('./expected.cjs').claims(said, body.messages.slice(start)) : []

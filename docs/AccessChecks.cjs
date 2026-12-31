@@ -250,7 +250,8 @@ async function askMode({ world, call }) {
   check(copy("Copy-Item offer.docx offer_copy.docx").kind === 'allow', 'A file that the request names may be written over')
   // The app has asked whether plan.csv may be replaced, and "Yes, please." is the answer to that and to nothing else.
   for (const [f, text] of [['rents.csv', 'May,1200\n'], ['plan.csv', 'old\n'], ['notes.txt', 'Dentist\n']]) fs.writeFileSync(path.join(temp, f), text)
-  await new Promise((r) => setTimeout(r, 30))
+  // The app keeps its list of the files for 400 ms (names in app/file-place.cjs), and a person takes longer than that for a yes.
+  await new Promise((r) => setTimeout(r, 450))
   for (const [ask, kind] of [['Make a copy of my rents and call it plan.', 'deny'], ['Yes, please.', 'allow'], ['Which file is the biggest?', 'deny'], ['Yes, please.', 'deny']]) {
     await new Promise((r) => setTimeout(r, 5)); wish.save(process.env.DSH_HOME, 'access-checks', ask); const now = copy("Copy-Item -LiteralPath 'rents.csv' 'plan.csv' -Force")
     check(now.kind === kind, `A yes counts for the file that was asked about: ${ask} ${JSON.stringify(now)}`)
@@ -260,6 +261,13 @@ async function askMode({ world, call }) {
   const script = (code) => access.gate({ get: () => ({ current: () => 'full-files' }) }, { name: 'run_python', arguments: { code }, agent: { session: { id: 'access-checks', header: { cwd: temp } } } }, { kind: 'allow' })
   for (const now of [copy('Remove-Item notes.txt'), copy('New-Item diary.txt; del notes.txt'), script('import os\nos.remove("notes.txt")\nopen("diary.txt", "w").write("")')]) check(now.kind === 'deny' && /another name for notes\.txt, and this would delete it.*Rename-Item -LiteralPath 'notes\.txt'/.test(now.reason), 'A file that gets another name is not deleted: ' + JSON.stringify(now))
   check(copy("Rename-Item -LiteralPath 'notes.txt' -NewName 'diary.txt'").kind === 'allow', 'Its new name is the way')
+  // Seen there as well: the notes held "Add milk to my notes." just as it was said, and a new number in a table was saved as a memory too.
+  const step = (name, args) => access.gate({ get: () => ({ current: () => 'full-files' }) }, { name, arguments: args, agent: { session: { id: 'access-checks', header: { cwd: temp } } } }, { kind: 'allow' }), line = (text) => step('edit', { file_path: 'notes.txt', old_string: 'Dentist', new_string: 'Dentist\n' + text })
+  wish.save(process.env.DSH_HOME, 'access-checks', 'Add milk to my notes.')
+  check(line('Milk').kind === 'allow' && line('Add milk to my notes.').kind === 'deny' && /repeats the words of the request/.test(line('Add milk to my notes.').reason), 'The request itself is no entry: ' + JSON.stringify(line('Add milk to my notes.')))
+  check(step('memory_save', { content: 'Milk is in the notes.' }).kind === 'deny' && /The request is about notes\.txt.*Nobody asked for a memory/.test(step('memory_save', { content: 'x' }).reason), 'A job on a file leaves no memory')
+  wish.save(process.env.DSH_HOME, 'access-checks', 'Remember that I need milk.')
+  check(step('memory_save', { content: 'Milk is needed.' }).kind === 'allow', 'A memory that was asked for is saved')
   wish.save(process.env.DSH_HOME, 'access-checks', '')
   const over = await call('write', { file_path: 'plan.xlsx.txt', content: 'x' })
   fs.writeFileSync(path.join(temp, 'there.txt'), 'x')

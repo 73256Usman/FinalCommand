@@ -973,6 +973,11 @@ class Bridge {
           engine: eng, body, turn: liveTurn, ask: require('./places.cjs').typed(stepQuestion), folder: activeFolder, mode, signal, used: o.needs, level: o.level, selected,
           attached: selected ? (frame.files || []).map((f) => f?.name) : [], partial: evidence?.rows.some((r) => r.full === false), tables: evidence?.tables,
         }))
+      // Whoever listens hears that something is done when the step for it has worked, and not before that.
+      if (follow) {
+        const worked = await settle('done', () => require('./asked-enough.cjs').did(body.messages, activeFolder))
+        if (worked !== undefined) follow({ did: worked })
+      }
       // Somebody may be in danger: they hear whom to call before the look at the web begins, and later every step.
       if (follow && liveTurn?.careful === 'alarm' && !liveTurn.alarmed) (liveTurn.alarmed = true), follow({ alarm: liveTurn.truth?.alarm || false })
       // A look comes first, and it takes a few seconds. Whoever listens hears that at once, and not after a silence.
@@ -1156,7 +1161,9 @@ class Bridge {
         return res.end(require('./structured-write.cjs').call(tool, input, { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }))
       }
       if (liveTurn?.truth?.open && mode === 'work' && body.stream && body.tool_choice === 'required' && this.turns.get(session) === liveTurn && this.opts(session).mode === 'work') {
-        const chunks = require('./structured-write.cjs').readBack(liveTurn.truth.open, { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 })
+        const { open, tell } = liveTurn.truth, chunks = require('./structured-write.cjs').readBack(open, { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }, tell)
+        // The first half of the request is done, and the app says so while it goes on. Whoever listens hears it at once.
+        if (tell && follow) follow({ sure: true })
         liveTurn.truth.open = undefined
         this.stats = { ...this.stats, status: 200 }
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' })
@@ -1557,7 +1564,7 @@ class Bridge {
         const claims = require('./claims.cjs')
         const name = mode === 'work' && liveTurn?.unknownName
         upstream = claims.guard(upstream, await settle('claims', () => claims.watch({
-          ask: stepQuestion, messages: body.messages, folder: mode === 'work' ? activeFolder : '',
+          ask: stepQuestion, messages: body.messages, folder: mode === 'work' ? activeFolder : '', kept: mode === 'work' ? require('./file-job.cjs').kept(liveTurn?.truth, body.messages, activeFolder) : '',
           unknown: name ? `I found nothing under the name "${name}". This is only the closest match, and it may be about something else:` : '',
         })), (k) => (this.problems = [...(this.problems || []).slice(-49), 'false ' + k]))
         // People do not write with long dashes everywhere. What stands in a file or was asked for stays as it is.

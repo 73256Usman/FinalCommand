@@ -242,6 +242,10 @@ function spares(exec) {
   const a = exec.arguments || {}, script = exec.name === 'run_python'
   return exec.host === undefined && (script || commands.has(exec.name)) ? require('./file-job.cjs').spare(require('./wish.cjs').load(exec.agent.session?.id).ask || '', folderOf(exec), String((script ? a.code || a.script || a.source : a.command) ?? ''), script) : ''
 }
+// "Add milk to my notes" is no entry for the notes, and no memory either.
+function strayed(exec) {
+  return exec.host === undefined && ['edit', 'memory_save'].includes(exec.name) ? require('./file-job.cjs').strays(require('./wish.cjs').load(exec.agent.session?.id).ask || '', folderOf(exec), exec.name, exec.arguments) : ''
+}
 function tramples(exec, full) {
   const text = ['write', 'edit'].includes(exec.name), pairs = []
   if (!(text || (full && commands.has(exec.name))) || exec.host !== undefined) return ''
@@ -304,7 +308,7 @@ function gate(ctx, exec, base) {
   if (packed) return { kind: 'deny', reason: `${exec.name} works on plain text, not on .${packed[1].toLowerCase()} files. Nothing was changed. ${PACKED[packed[1].toLowerCase().replace('xlsm', 'xlsx')]}` }
   const vain = ['edit', 'write'].includes(exec.name) && exec.host === undefined && futile(exec.name, target(exec), exec.arguments || {}, office, String(require('./wish.cjs').load(exec.agent.session?.id).ask || ''))
   if (vain) return { kind: 'deny', reason: (exec.name === 'edit' && renames(exec)) || vain }
-  const bad = unfit(exec) || mild(original, exec) || mild(spares, exec) || tramples(exec, level(ctx, exec.agent.session) === 'full')
+  const bad = unfit(exec) || mild(original, exec) || mild(spares, exec) || mild(strayed, exec) || tramples(exec, level(ctx, exec.agent.session) === 'full')
   if (bad) return { kind: 'deny', reason: bad }
   const access = level(ctx, exec.agent.session), full = access === 'full'
   // In Ask the app asks before every change. The same question from the model would mean two answers for one step.
