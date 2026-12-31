@@ -91,21 +91,20 @@ const FEW = 2500, NOTE = 'The person asks about something that was said earlier 
 // a question about the world: the model typed the date out of that letter into a search. A file can hold anything, so nothing of it is quoted in the words of the app.
 const SHOWN = 'The person asks about something that stands in their own files, and an earlier step in this chat has read it. Give the answer from there, with the names, dates and numbers as they are written there. What a later step has changed counts. Only if that text is not above any more, read the file again. It is not about the world outside, so nothing of it is searched for on the web.'
 // The lines that the tools of this computer have shown (a file, a table, a mail) and those of attached files. A page of the web is no secret and no file of the person, also when its long
-// text was put aside in a file, see harmless.cjs. The name of that file tells the tool.
-const PAGE = '(?:research_web|web_\\w+|browse_page|search_sources|compare_sources|market_facts|repo_search)', PAGES = new RegExp(`^${PAGE}$`), ASIDE = new RegExp(`spill[\\\\/]+${PAGE}-[\\da-f]{12}\\.txt|[\\\\/][\\da-f]{12}-${PAGE}`)
+// text was put aside in a file, see harmless.cjs. The name of that file tells the tool. compare_sources is not among the pages, because it can quote a file of the project.
+const PAGE = '(?:research_web|web_\\w+|browse_page|search_sources|market_facts|repo_search)', PAGES = new RegExp(`^${PAGE}$`), ASIDE = new RegExp(`spill[\\\\/]+${PAGE}-[\\da-f]{12}\\.txt|[\\\\/][\\da-f]{12}-${PAGE}`)
 function shown(messages, start = messages.length) {
   const calls = steps(messages), from = (m) => { const c = calls.get(m.tool_call_id); return m.role === 'user' ? require('./places.cjs').quoted(text(m)) : m.role !== 'tool' || PAGES.test(c?.name) || ASIDE.test(c?.arguments) ? '' : text(m) }
   const rows = require('./plain-results.cjs').view(messages.slice(0, start)).flatMap((m) => from(m).split(/\n|\\n/)).map((l) => l.replace(/^\s*\d+: /, '').replace(/\s+/g, ' ').trim())
   return [...new Set(rows)].filter(Boolean).flatMap((l) => (l.length > 300 ? parts(l).flatMap((x) => x.match(/.{1,300}(?:\s|$)|.{1,300}/gu)) : [l]))
 }
-async function answers(engine, ask, messages, start, signal, web) {
+async function answers(engine, ask, messages, start, signal) {
   // The lines that share a word with the question come first, because others beside them make the model unsure. "Who is in charge of the port?" shares
   // none with "the harbour master is called Ottilie", so where little was told the model then sees all of it.
   const yes = async (l, file) => l.length && (await require('./need.cjs').answered(engine, ask, l, signal, file))
   const found = async (all, file) => { const some = near(ask, all), few = all.length <= 25 && all.join('\n').length <= FEW; return (await yes(some, file)) ? some : few && all.length > some.length && (await yes(all, file)) ? all : [] }
   const told = await found(lines(messages, start))
   if (told.length) return NOTE + JSON.stringify(told) + '. The answer stands there. Give it now, with the names, dates and numbers as they are written there, and use no tool. It is not about the world outside, so nothing of it is searched for on the web. Where two lines differ, the later one counts.'
-  // Where the app is about to demand a look at the files, no step has shown one yet.
-  return web && (await found(shown(messages, start).filter((l) => !/^(?:<\/?(?:path|type|content)>|\(End of file)/.test(l)), true)).length ? SHOWN : ''
+  return (await found(shown(messages, start).filter((l) => !/^(?:<\/?(?:path|type|content)>|\(End of file)/.test(l)), true)).length ? SHOWN : ''
 }
 module.exports = { lines, shown, near, held, find, wanted, refusal, answers }
