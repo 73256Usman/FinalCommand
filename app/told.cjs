@@ -34,7 +34,7 @@ function near(ask, all, most = 5) {
 }
 // ---- A search that carries what was told ----
 const WEB = /^(?:research_web|web_fetch|web_search)$/, FAILED = /^\s*(?:<[a-z_-]+>\s*)?(?:Error\b|\{\s*"error"|the user rejected|approval for tool)/i
-const real = (m) => m.role === 'user' && !/^\s*</.test(text(m))
+const real = (m) => m.role === 'user' && !/^\s*</.test(text(m)), steps = (messages) => new Map(messages.flatMap((m) => m.tool_calls || []).map((c) => [c.id, c.function]))
 // "Look her up" (a number still counts as private there) and a yes to "May I search for Runa Falkenrath?" are the wish of the person.
 const HER = /\b(?:google|look up|look|search(?: for)?|find)\s+(?:for\s+)?(?:him|her|them)\b/i, YES = /^\W*(?:yes|yeah|yep|sure|ok|okay|go ahead|do it|please do|ja|oui|s[ií])(?!\p{L})/iu
 // "1,240" and "1240" are the same amount.
@@ -47,7 +47,7 @@ function carried(messages, query) {
   if (start < 1) return { words: [], told: [] }
   const all = lines(messages, start, true), told = new Set(all.flatMap((l) => [...tokens(l)])), sent = [...tokens(query)].filter((w) => told.has(w))
   if (!sent.length) return { words: [], told: [] }
-  const calls = new Map(messages.flatMap((m) => m.tool_calls || []).map((c) => [c.id, c.function])), web = messages.filter((m) => m.role === 'tool' && WEB.test(calls.get(m.tool_call_id)?.name) && !FAILED.test(text(m)))
+  const calls = steps(messages), web = messages.filter((m) => m.role === 'tool' && WEB.test(calls.get(m.tool_call_id)?.name) && !FAILED.test(text(m)))
   // A yes counts for what was offered or asked, not for all that the answer said.
   const last = now.length < 80 && YES.test(now) ? (text(messages.slice(0, start).findLast((m) => m.role === 'assistant')).match(/[^.!?\n]*(?:\?|\bsearch[^.!?\n]*)/gi) || []).join('\n') : ''
   const known = tokens([now, last, ...web.map((m) => text(m) + ' ' + calls.get(m.tool_call_id).arguments)].join('\n')), words = sent.filter((w) => !known.has(w) && (/\d/.test(w) || !HER.test(now)))
@@ -78,12 +78,24 @@ const refusal = ({ words }) => `Nothing was sent. This search holds what the per
 
 // ---- A question that the chat itself answers ----
 const FEW = 2500, NOTE = 'The person asks about something that was said earlier in this chat: '
+// What a step has read from the files of the person stands in the chat too. "When does my rent go up?" opened the letter, and behind it "And when is the heating serviced?" was taken for
+// a question about the world: the model typed the date out of that letter into a search. A file can hold anything, so nothing of it is quoted in the words of the app.
+const SHOWN = 'The person asks about something that stands in their own files, and an earlier step in this chat has read it. Give the answer from there, with the names, dates and numbers as they are written there. What a later step has changed counts. Only if that text is not above any more, read the file again. It is not about the world outside, so nothing of it is searched for on the web.'
+// The lines that the tools of this computer have shown (a file, a table, a mail) and those of attached files. A page of the web is no secret and no file of the person, also when its long
+// text was put aside in a file, see harmless.cjs. The name of that file tells the tool. compare_sources is not among the pages, because it can quote a file of the project.
+const PAGE = '(?:research_web|web_\\w+|browse_page|search_sources|market_facts|repo_search)', PAGES = new RegExp(`^${PAGE}$`), ASIDE = new RegExp(`spill[\\\\/]+${PAGE}-[\\da-f]{12}\\.txt|[\\\\/][\\da-f]{12}-${PAGE}`)
+function shown(messages, start = messages.length) {
+  const calls = steps(messages), from = (m) => { const c = calls.get(m.tool_call_id); return m.role === 'user' ? require('./places.cjs').quoted(text(m)) : m.role !== 'tool' || PAGES.test(c?.name) || ASIDE.test(c?.arguments) ? '' : text(m) }
+  const rows = require('./plain-results.cjs').view(messages.slice(0, start)).flatMap((m) => from(m).split(/\n|\\n/)).map((l) => l.replace(/^\s*\d+: /, '').replace(/\s+/g, ' ').trim())
+  return [...new Set(rows)].filter(Boolean).flatMap((l) => (l.length > 300 ? parts(l).flatMap((x) => x.match(/.{1,300}(?:\s|$)|.{1,300}/gu)) : [l]))
+}
 async function answers(engine, ask, messages, start, signal) {
   // The lines that share a word with the question come first, because others beside them make the model unsure. "Who is in charge of the port?" shares
   // none with "the harbour master is called Ottilie", so where little was told the model then sees all of it.
-  const all = lines(messages, start), some = near(ask, all), few = all.length <= 25 && all.join('\n').length <= FEW, yes = async (l) => l.length && (await require('./need.cjs').answered(engine, ask, l, signal))
-  const told = (await yes(some)) ? some : few && all.length > some.length && (await yes(all)) ? all : []
-  if (!told.length) return ''
-  return NOTE + JSON.stringify(told) + '. The answer stands there. Give it now, with the names, dates and numbers as they are written there, and use no tool. It is not about the world outside, so nothing of it is searched for on the web. Where two lines differ, the later one counts.'
+  const yes = async (l, file) => l.length && (await require('./need.cjs').answered(engine, ask, l, signal, file))
+  const found = async (all, file) => { const some = near(ask, all), few = all.length <= 25 && all.join('\n').length <= FEW; return (await yes(some, file)) ? some : few && all.length > some.length && (await yes(all, file)) ? all : [] }
+  const told = await found(lines(messages, start))
+  if (told.length) return NOTE + JSON.stringify(told) + '. The answer stands there. Give it now, with the names, dates and numbers as they are written there, and use no tool. It is not about the world outside, so nothing of it is searched for on the web. Where two lines differ, the later one counts.'
+  return (await found(shown(messages, start).filter((l) => !/^(?:<\/?(?:path|type|content)>|\(End of file)/.test(l)), true)).length ? SHOWN : ''
 }
-module.exports = { lines, near, held, find, wanted, refusal, answers }
+module.exports = { lines, shown, near, held, find, wanted, refusal, answers }
