@@ -578,6 +578,8 @@ class Engine {
         throw Error(NO_ROOM)
       const before = this.ver, pack = await this.keep.pack()
       if (before !== this.ver) return this.load(o)
+      // Nobody waits for an early start. Whoever has asked something meanwhile comes first.
+      if (o.early && (this.busy || turn !== this.turn)) return this.keep.discard(pack)
       o = { ...o, pack }
       this.stop('Getting ready for pictures')
     }

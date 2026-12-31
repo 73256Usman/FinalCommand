@@ -68,8 +68,8 @@ function inspect(messages) {
 }
 const PICTURE = /^data:image\/(png|jpe?g|webp|gif|bmp);base64,/i
 // Why the pictures in this request cannot be looked at now, or an empty string.
-function blind(messages, engine) {
-  if (!messages.some((m) => Array.isArray(m.content) && m.content.some((p) => p.type === 'image_url' && PICTURE.test(p.image_url?.url || '')))) return ''
+const blind = (messages, engine) => (messages.some((m) => Array.isArray(m.content) && m.content.some(isPicture)) ? cannot(engine) : '')
+function cannot(engine) {
   if (!exists()) return 'the part of the app that looks at pictures is not installed'
   const model = engine?.state?.loaded && require('./engine.cjs').models.find((m) => m.id === engine.state.quant)
   if (model && !eyesOf(model)) return 'the model in use cannot look at pictures'
@@ -177,4 +177,4 @@ async function inWords(messages, reason, signal) {
     m.content = parts
   }
 }
-module.exports = { projector, location, exists, eyesOf, pair, pairs, inspect, blind, inWords, label, settle, beside }
+module.exports = { projector, location, exists, eyesOf, pair, pairs, inspect, blind, cannot, inWords, label, settle, beside }
