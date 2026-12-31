@@ -292,8 +292,10 @@ function cards(lines, ruled, free, asks = '') {
   let tail = Math.min(below, step - 1 - above)
   // Where a line would fit to both, the words that it shares with the others decide: "7 reviews" is part of a card, and "21 items" above the first one is not.
   const bone = (l) => clean(l || '').replace(/\d[\d.,]*/g, '#').replace(/(?<=\p{L}{2})s(?!\p{L})/gu, '').toLowerCase()
-  while (tail < below) {
-    const o = tail + 1, all = at.slice(0, -1).filter((x, i) => at[i + 1] - x === step).map((x) => bone(lines[x + o])), same = most(all)
+  for (let o = tail + 1; o <= below; o++) {
+    const all = at.slice(0, -1).filter((x, i) => at[i + 1] - x === step).map((x) => bone(lines[x + o])), same = most(all)
+    // A fetched page has an empty line between any two others.
+    if (!same && all.every((x) => !x)) continue
     if (all.filter((x) => x === same).length < all.length * 0.6 || bone(lines[end + o]) !== same || bone(lines[at[0] - step + o]) === same) break
     tail = o
   }
@@ -302,7 +304,7 @@ function cards(lines, ruled, free, asks = '') {
   for (let o = tail + 1; o <= Math.min(below + 1, step - 1); o++) if (/^(?:heading|link)$/.test(kind[o]) && differ(o)) { tail = o - 1; break }
   return apart(lines, at.map((x) => {
     const from = Math.max(0, x - (step - 1 - tail)), to = Math.min(x + tail, lines.length - 1), all = lines.slice(from, to + 1).map((l, i) => [l, from + i]).filter(([l]) => !usable(l))
-    return { text: all.map(([l]) => l).join(', '), i: from, to, v: values(all.filter(([, i]) => !extra.has(i)).map(([l]) => l).join(', ')) }
+    return { text: all.map(([l]) => l).filter((l) => l.trim()).join(', '), i: from, to, v: values(all.filter(([, i]) => !extra.has(i)).map(([l]) => l).join(', ')) }
   }))
 }
 // Where some cards have a line more, such as "Sale", there is no such rhythm. A price alone on its line still belongs to the name right above it, or below it.
@@ -340,7 +342,9 @@ function more(lines, rows) {
   return /^(?:more|further|older|weitere|mehr) (?!about|info|from|like|on|in|details?|options?|help|stories|news|ways|to|than|über|von)\p{L}+(?: \p{L}+)?\s?\[\d+\]$/iu.test(lines[end] || '')
 }
 // Whether a list goes on behind a button of the page. "Show more" stands below its list, the arrow to the next page also above it. A heading between them says that it belongs to something else.
+// all: the page itself says that it is only one of several.
 const open = (lines, rows, ends) => rows.length > 0 && (ends.some((e) => {
+  if (e.all) return true
   const from = rows[0].i, to = Math.max(rows.at(-1).to, rows.at(-1).i), at = e.line
   if (at < from && /\bmore\b/i.test(e.name)) return false
   return !(at < from ? lines.slice(at + 1, from) : lines.slice(to + 1, at)).some((l) => /^#+ /.test(l))

@@ -768,6 +768,12 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     turn.truth = require('./file-job.cjs').goesOn(turn.truth, calls.length === 1)
     if (turn.truth.open) body.tool_choice = 'required'
   }
+  // "The cheapest of the whole list", and page 1 of 20 was fetched: the browser reads them all.
+  const rest = !first && mode === 'work' && require('./web-way.cjs').onwards(ask, body.messages.slice(start + 1), tools)
+  if (rest) {
+    turn.truth = { ...(turn.truth || {}), page: rest }
+    body.tool_choice = 'required'
+  }
   // The search has opened a page of somebody who answers for the steps, and it is about just this. Then the answer comes now: a thought before it was a second
   // of silence, and one more look went to the same page.
   turn.handed = !!turn.careful && calls.length === 1 && require('./need.cjs').alone(ask) && handed(body.messages.findLast((m) => m.role !== 'user' || !/^\s*</.test(text(m))), ask, turn.careful)

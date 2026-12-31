@@ -683,7 +683,7 @@ class Bridge {
                   projects.lookup(this.home, session)?.folder,
                 ))
       if (mode === 'work') {
-        require('./outside.cjs').sift(body.messages)
+        require('./outside.cjs').sift(body.messages, new Set((body.tools || []).map((t) => t.function?.name)))
         await require('./planted.cjs').results(this.engine, body.messages, signal).catch(() => signal?.throwIfAborted())
       }
       const publicPage =
