@@ -66,7 +66,7 @@ const PAGES = {
   // A shop with adverts beside its goods, a counter, a frame of an advert, and rows that only sound like adverts.
   '/ads/shop': `<title>Lamps</title><h1>Lamps</h1><div class="ad-wrapper"><p>Buy our watches</p></div><ul><li>Oak lamp 49.00, 4.5 stars</li><li>Elm lamp 39.00, 4.1 stars</li></ul><p class=address>Added to the shop today</p><script>
     const at = (h, p) => 'http://' + h + '.example:' + location.port + p
-    document.write('<script src="' + at('static', '/ads/footer.js') + '"><\\/script><script src="' + at('static', '/goods.js') + '"><\\/script><iframe width=300 height=60 src="' + at('static', '/ads/300.html') + '"></iframe>')
+    document.write('<script src="' + at('static', '/ads/footer.js') + '"><\\/script><script src="' + at('static', '/goods.js') + '"><\\/script><iframe width=300 height=60 src="' + at('static', '/ads/300.html') + '"></iframe><iframe src="/ads/300.html"></iframe>')
     setTimeout(() => document.body.insertAdjacentHTML('beforeend', '<div id="ad-slot" class="late"><p>Late watches</p></div>'), 150)</script>`,
   '/goods.js': `document.write('<p>Fir lamp 29.00</p>')`,
   '/ads/footer.js': `document.write('<p>Watches from the script</p>')`,
@@ -2285,6 +2285,7 @@ Two goals`)
   await check('Adverts are blocked and their places hidden, and the goods beside them stay', async () => {
     hits.length = 0; await act({ action: 'open', url: shop('lamps') }); await until(async () => b.state().tabs.find((t) => t.id === b.active).ads.count > 1 && !/watches/i.test(await js('document.body.innerText')))
     const said = await act({ action: 'read' }); assert.match(said, /Oak lamp 49\.00, 4\.5 stars[^]*Elm lamp 39\.00[^]*Added to the shop today[^]*Fir lamp 29\.00/); assert.doesNotMatch(said, /watches|ERR_BLOCKED/i)
+    assert.deepEqual(await js("[...document.querySelectorAll('iframe')].map((f) => f.offsetWidth)"), [0, 0])
     const { ads } = b.state().tabs.find((t) => t.id === b.active); assert.equal(ads.site, 'lamps.example'); assert(ads.on); assert(hits.includes('/goods.js')); assert(!hits.some((h) => /footer|300/.test(h)), hits.join())
   })
   await check('Where the person has switched the ad blocker off, everything of the site is there, and other sites keep it', async () => {

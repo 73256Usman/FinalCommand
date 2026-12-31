@@ -345,7 +345,7 @@ class Browser {
       if (!(await this.ads?.blocks(d).catch(() => false))) return through(d, done)
       const t = from(d)
       // A frame without its advert is an empty box.
-      if (t && d.resourceType === 'subFrame') void t.view.webContents.insertCSS(`iframe[src$=${JSON.stringify(d.url.replace(/^\w+:/, ''))}]{display:none!important}`, { cssOrigin: 'user' }).catch(() => {})
+      if (t && d.resourceType === 'subFrame') void t.view.webContents.insertCSS(`iframe:is([src$=${JSON.stringify(d.url.replace(/^\w+:/, ''))}],[src=${JSON.stringify(d.url.replace(/^\w+:\/\/[^/]+/, ''))}]){display:none!important}`, { cssOrigin: 'user' }).catch(() => {})
       if (t) { t.ads++; this.counted ??= setTimeout(() => { this.counted = null; this.changed() }, 250) }
       done({ cancel: true })
     })
