@@ -375,7 +375,7 @@ function gate(ctx, exec, base) {
     if (commands.has(exec.name)) decisions.set(exec, { full, accepted: false })
     return base
   }
-  const [title, what] = describe(exec, ctx), detail = what + (!office && there(output(exec))?.isFile?.() ? '\n' + REPLACES : '')
+  const [title, what] = describe(exec, ctx), detail = what + (!office && there(output(exec))?.isFile?.() ? '\n' + REPLACES : '') + (told?.ask ? `\nThese words come from ${told.file ? 'a file that was read' : 'what you said'} in this chat: ${told.words.slice(0, 6).join(', ')}.` : '')
   // A yes counts for the whole command, so only for one that was shown whole.
   if (commands.has(exec.name) && String(a.command ?? '').length <= 4000) decisions.set(exec, { full, accepted: false })
   if (access === 'auto') asking(exec)

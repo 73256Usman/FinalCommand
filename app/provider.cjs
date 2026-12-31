@@ -1528,7 +1528,7 @@ class Bridge {
           replay: (call) => require('./tool-safety.cjs').replay(liveTurn, call),
           stalled: (call) => require('./turn-journal.cjs').stalled(liveTurn, call) || (mode === 'work' && feedback.stuck(body.messages, call) ? 'again' : false),
           once: (call) => feedback.once(liveTurn, call),
-          // What the person told in this chat does not go to a search engine. The tool sees only its own call, so the finding is noted for it.
+          // What the person told in this chat and what stands in their files does not go to a search engine. The tool sees only its own call, so the finding is noted for it.
           before: mode === 'work' && session ? async (calls) => {
             const held = await require('./told.cjs').held(eng, body.messages, calls, signal).catch(() => { signal.throwIfAborted(); return [] })
             if (held.length) require('./wish.cjs').hold(this.home, session, held)
