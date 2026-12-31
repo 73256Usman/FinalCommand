@@ -216,6 +216,25 @@ t.close()`, tarball])
     await w.talk(); await say('sofar', 'la la', 1); await say('sofar', 'la la', 3); assert.ok(!last(w, 'ear')[2].finish); await say('sofar', 'la la', 6); assert.deepEqual(last(w, 'ear')[2], { finish: true }); w.close() }
   assert.equal(words.joined('I would like to write a letter to my friend', 'uld a letter to my friend Anna.'), 'I would like to write a letter to my friend Anna.'); assert.equal(words.joined('One two', 'Something else here'), '')
   pass('the words are shown while they are said, a long request loses nothing, and music does not keep the microphone')
+  // Other programs need the memory. What only waits for a call goes, and it comes back with the next call, or by itself when there is room again (#319).
+  { const kids = [], { freemem, totalmem } = os; let free = 8e9, total = 16e9, tone = false
+    Object.assign(os, { freemem: () => free, totalmem: () => total })
+    const open = (options) => { const w = make({ rest: 100, options }); delete w.writer; w.parts.ready = () => true; w.toner = { ask: () => { tone = true }, end: () => { tone = false } }
+      w.helper = () => { const kid = Object.assign(new (require('node:events'))(), { send() {}, kill() { kids.splice(kids.indexOf(kid), 1); kid.emit('exit') } }); kids.push(kid); setImmediate(() => kid.emit('message', { ready: true })); return kid }
+      return w }
+    const there = () => kids.length === 1 && tone, gone = () => !kids.length && !tone, call = async (w) => { await w.heard({ what: 'open', why: 'name' }); w.phase = 'idle' }
+    try {
+      let w = open(); await w.sync(); assert.ok(there()); await wait(250); assert.ok(there(), 'with memory to spare it all stays')
+      w.phase = 'thinking'; free = 2e9; await wait(40); assert.ok(there(), 'a job is at work'); w.phase = 'idle'; w.pen.open.set(1, { no() {} }); await wait(40); assert.ok(there(), 'something is being written down'); w.pen.open.clear()
+      await until(gone); assert.ok(w.ear && !w.sharp(), 'only the small detector is left'); w.text = 'Hey Alfred, open Chrome.'; await w.heard({ what: 'maybe', sound: Buffer.alloc(9), from: 7 }); assert.ok(w.phase === 'idle' && gone(), 'somebody who talks nearby loads nothing')
+      await call(w); assert.ok(there(), 'a call brings it back'); await wait(40); assert.ok(there()); await until(gone)
+      free = 4.5e9; await wait(40); assert.ok(gone(), 'what it takes itself has to fit in as well'); free = 6e9; await until(there); assert.ok(w.sharp()); await call(w); free = 2e9; await wait(50); assert.ok(there(), 'somebody has called a moment ago'); await until(gone)
+      w.close(); await wait(40); free = 8e9; await wait(40); assert.ok(gone(), 'a voice that was turned off stays off')
+      free = 2e9; w = open({ voiceKind: 'natural' }); let learned = false; w.learn = async () => { learned = w.sharp() }; await w.sync(); assert.ok(gone() && !w.read && !learned, 'nothing is loaded at the start when there is no room'); free = 6e9; await until(there); assert.ok(w.read && learned, 'what the start left out is done then'); w.close(); tone = false
+      w = open(); const slow = w.sync(); w.options.voice = false; await w.sync(); await slow; assert.ok(gone(), 'turned off while it was still being opened')
+      for (const [all, wake, why] of [[16e9, false, 'without the name nothing waits for a call'], [8e9, true, 'a PC with little memory never loads it ahead']]) { total = all; free = 2e9; w = open({ voiceWake: wake }); await w.sync(); await wait(40); free = 7e9; await wait(40); assert.ok(gone(), why); w.close() }
+    } finally { Object.assign(os, { freemem, totalmem }) } }
+  pass('what only waits for a call leaves the memory when it runs low')
   // A new name: the light voices say it, and what is written then counts as the name. The person can teach it as well.
   { let saved = 0; const w = make({ options: { voiceName: 'Siobhan' }, save: () => saved++ }); w.sharp = () => true; w.text = 'Hey Shivan.'; await w.sync(); await until(() => saved); assert.equal(w.options.voiceSounds, 'Siobhan:shivan'); assert.deepEqual(w.also, ['shivan'])
     await w.teach(); assert.equal(w.state().teaching, 3); w.text = 'Hey Shovon.'; for (let i = 3; i; i--) { assert.equal(w.state().teaching, i); await w.heard({ what: 'said', sound: Buffer.alloc(9), part: i, why: 'button' }) }
