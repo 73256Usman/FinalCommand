@@ -152,7 +152,7 @@ function several(calls, fit) {
 }
 async function* gate(
   incoming,
-  { tools = [], enough, again, insist, current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', onlyCode = () => false, required = false, replay = () => false, stalled = () => false, expand, undoes = () => false, instead, permits: inScope = () => true, forbids = () => '', once = () => true, why = () => '', paused = () => '', unread, locate, onUsage, onSkipped, stuck },
+  { tools = [], enough, again, insist, current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', onlyCode = () => false, required = false, replay = () => false, stalled = () => false, expand, undoes = () => false, instead, permits: inScope = () => true, forbids = () => '', once = () => true, why = () => '', paused = () => '', unread, locate, onUsage, onSkipped, stuck, inWords },
 ) {
   const output = require('./answer-boundary.cjs')
   const permits = (call) => !forbids(call) && !paused(call) && inScope(call)
@@ -360,6 +360,10 @@ async function* gate(
     encode({ ...first, choices: [{ index: 0, delta, finish_reason }] })
   const emit = async function* (delta, finish, u) {
     if (u) onUsage?.(u)
+    // Every call leaves through here. For somebody who listens, a question of the model becomes the end of the reply.
+    const other = delta.tool_calls && inWords?.(delta.tool_calls, proseText)
+    if (typeof other === 'string') [delta, finish] = [{ content: other }, 'stop']
+    else if (other) delta = { tool_calls: other }
     yield reply(delta)
     yield reply({}, finish)
     if (u) yield encode({ ...first, choices: [], usage: output.inChat(u) })

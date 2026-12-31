@@ -1386,6 +1386,7 @@ class Bridge {
         upstream = boundary.gate(incoming, {
           stuck: require('./replies.cjs').enabled(body.messages, true) && require('./replies.cjs').stuck,
           enough: mode === 'work' && !lookup ? (calls, said) => require('./enough.cjs').enough(body.messages, calls, said) : undefined,
+          inWords: spoken && mode === 'work' ? (calls, said) => require('./asked-enough.cjs').inWords(calls, said, require('./wish.cjs').load(session, this.home)) : undefined,
           expand: mode === 'work' ? (call) => require('./script-change.cjs').expand(call, body.messages, (this.small ||= new Map())) : undefined,
           // A tool that exists but is not on the short list may still be called by name.
           tools: mode === 'work' && body.tools?.length ? [...body.tools, ...(liveTurn?.hiddenTools || [])] : [],
