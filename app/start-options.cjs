@@ -31,6 +31,7 @@ module.exports = () => ({
   typing: false,
   volume: 28,
   sideWidth: 0,
+  adsOff: [],
   theme: 'today',
   glow: 'always',
   motion: 'normal',

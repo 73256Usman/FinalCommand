@@ -7,6 +7,7 @@
     globe: draw('M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18M3.5 9h17m-17 6h17M12 3q-4 4-4 9t4 9q4-4 4-9t-4-9'),
     back: draw('M15 5l-7 7 7 7'), forward: draw('M9 5l7 7-7 7'), reload: draw('M20 11a8 8 0 1 0-1 5m1-11v6h-6'), stop: draw('M6 6l12 12M18 6L6 18'),
     plus: draw('M12 5v14M5 12h14'), close: draw('M7 7l10 10M17 7L7 17'), hide: draw('M4 4h16v16H4zM15 4v16M8 9l3 3-3 3'), out: draw('M14 4h6v6m0-6l-9 9M10 5H4v15h15v-6'), save: draw('M12 4v11m-4-4l4 4 4-4M5 20h14'),
+    shield: draw('M12 3l7 2.6v5.6c0 4.4-2.8 7.8-7 9.8-4.2-2-7-5.4-7-9.8V5.6z').replace('</svg>', '<path class="sd-yes" pathLength="1" d="M9 11.8l2.2 2.2 4-4.4"/><path class="sd-no" pathLength="1" d="M4 4l16 16"/></svg>'),
   }
   const side = document.createElement('aside')
   side.id = 'side'
@@ -14,7 +15,7 @@
   side.inert = true
   side.innerHTML = `<div class="sd-grip" title="Drag to resize"></div>
     <div class="sd-tabs"><div class="sd-list" role="tablist"></div><button class="sd-new" title="New tab">${I.plus}</button><span class="grow"></span><button class="sd-hide" title="Hide the browser">${I.hide}</button></div>
-    <div class="sd-bar"><button data-do="back" title="Back">${I.back}</button><button data-do="forward" title="Forward">${I.forward}</button><button data-do="reload" title="Reload">${I.reload}</button><form><input aria-label="Address" placeholder="Search or type an address" spellcheck="false" autocomplete="off" /></form><button data-do="save" title="Save a copy in Downloads" hidden>${I.save}</button><button data-do="outside"></button><i class="sd-line"></i></div>
+    <div class="sd-bar"><button data-do="back" title="Back">${I.back}</button><button data-do="forward" title="Forward">${I.forward}</button><button data-do="reload" title="Reload">${I.reload}</button><form><input aria-label="Address" placeholder="Search or type an address" spellcheck="false" autocomplete="off" /></form><button class="sd-ads" role="switch" aria-label="Ad blocker" hidden>${I.shield}<b></b></button><button data-do="save" title="Save a copy in Downloads" hidden>${I.save}</button><button data-do="outside"></button><i class="sd-line"></i></div>
     <div class="sd-code" hidden></div>
     <div class="sd-empty"><h2>Where to?</h2><p>Type an address or a search above. FinalCommand works in these same tabs, and you can take over at any time.</p></div>
     <div class="sd-files" aria-live="polite"></div>`
@@ -29,6 +30,7 @@
   at('.sd-hide').onclick = () => run('hide')
   at('.sd-new').onclick = () => run('new').then(() => input.focus())
   for (const b of side.querySelectorAll('[data-do]')) b.onclick = () => run('press', b.dataset.do === 'reload' && b.classList.contains('busy') ? 'stop' : b.dataset.do)
+  at('.sd-ads').onclick = () => run('ads')
   at('form').onsubmit = (e) => {
     e.preventDefault()
     if (input.value.trim()) run('go', input.value)
@@ -93,6 +95,13 @@
     out.title = !s.paper ? 'Open in your own browser' : s.paper.app ? where : 'Open in its own program'
     if (out.lastText !== where) out.innerHTML = ((out.lastText = where) ? `<span>${where}</span>` : '') + I.out
     at('[data-do=save]').hidden = !s.paper
+    const guard = at('.sd-ads'), ads = t?.ads
+    guard.hidden = !ads
+    if (ads) {
+      guard.setAttribute('aria-checked', String(ads.on))
+      guard.title = ads.on ? `Ad blocker is on for ${ads.site}${ads.count ? `, ${ads.count} blocked on this page` : ''}. Click to turn it off here.` : `Ad blocker is off for ${ads.site}. Click to turn it on.`
+      guard.querySelector('b').textContent = ads.on ? ads.count || '' : 'Off'
+    }
     const r = at('[data-do=reload]')
     r.disabled = !t?.url
     if (r.classList.contains('busy') !== !!t?.loading) { r.classList.toggle('busy', !!t?.loading); r.innerHTML = t?.loading ? I.stop : I.reload; r.title = t?.loading ? 'Stop' : 'Reload' }

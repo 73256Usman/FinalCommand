@@ -188,6 +188,7 @@ if (!app.requestSingleInstanceLock()) {
     'typing',
     'volume',
     'sideWidth',
+    'adsOff',
     'theme',
     'glow',
     'motion',
@@ -225,6 +226,7 @@ if (!app.requestSingleInstanceLock()) {
     for (const k of persistent) {
       const v = p[k]
       if (typeof v !== typeof options[k]) continue
+      if (k === 'adsOff' && !(Array.isArray(v) && v.every((s) => typeof s === 'string'))) continue
       if (allowed[k] && !allowed[k].includes(v)) continue
       if (typeof v === 'string' && v.length > 200) continue
       if (ranges[k] && (!Number.isFinite(v) || v < ranges[k][0] || v > ranges[k][1])) continue
@@ -796,6 +798,7 @@ if (!app.requestSingleInstanceLock()) {
         serve: (file, folder, rest) => apps.page(file, folder, rest),
         paper: (url) => apps.paper(url),
         start: (file) => shell.openPath(file),
+        ads: new (require('./ads.cjs').Ads)({ folder: data, off: () => options.adsOff, fresh: () => options.updates }),
       })
       // What the person has built stays live beside the chat. A changed file is on the page at once.
       apps = new (require('./live-app.cjs').Apps)({
