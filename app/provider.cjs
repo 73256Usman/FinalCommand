@@ -1113,7 +1113,7 @@ class Bridge {
       // that step would count as one from before the request, and the next script would get another name beside it.
       const noted = () => {
         if (mode !== 'work' || lookup || compress || !session || !activeFolder) return
-        require('./wish.cjs').save(this.home, session, stepQuestion, frame?.seq, liveTurn?.careful)
+        require('./wish.cjs').save(this.home, session, stepQuestion, frame?.seq, liveTurn?.careful, liveTurn?.truth?.on)
         const guard = require('./protected.cjs')
         guard.save(this.home, session, guard.guarded(body.messages, activeFolder, liveTurn))
       }

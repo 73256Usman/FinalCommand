@@ -106,6 +106,19 @@ test('A row with a number in its name', () => {
   assert.match(edit('The orders in week 12 were 40.', '12,12,3', '12,12,40', sold), /changes returns from 3 to 40, and the request speaks of orders, which is 12 there\. .* new_string "12,40,3"/)
   assert.match(edit('Set the returns in week 12 to 40.', '12,12,3', '12,40,3', sold), /changes orders from 12 to 40, and the request speaks of returns, which is 3 there\. .* new_string "12,12,40"/)
 })
+test('In a talk the request before it names the column', () => {
+  const slip = (ask, on, to = '45,60,32', from = '45,60,34') => strayed(ask, 'costs.csv', YEAR.replace('60,32', '60,34'), YEAR.replace('60,32', '60,34').replace(from, to), on), was = 'How much was the car in February, according to my costs?'
+  assert.match(slip('Set it to 50.', was, '45,50,34'), /^In the row February of costs\.csv this edit changes travel from 60 to 50, and the request speaks of car, which is 45 there\. .* new_string "February,1200,417,45,30,73,30,30,88,50,60,34"/)
+  assert.equal(slip('Set it to 50.', '', '45,50,34'), '')
+  assert.equal(slip('Set it to 50.', was, '50,60,34'), '')
+  // A number of the last request is an old one, and a column that is named now goes first.
+  assert.match(slip('No, make it 50.', 'Set the car in February to 40 in my costs.', '45,50,34'), /changes travel from 60 to 50, and the request speaks of car, which is 45 there/)
+  assert.equal(slip('No, make it 50.', 'Set the car in February to 40 in my costs.', '50,60,34'), '')
+  assert.match(slip('Now set the gym to 50.', was, '45,50,34'), /changes travel from 60 to 50, and the request speaks of gym, which is 30 there/)
+  for (const before of ['What about the car in February?', 'Tell me what I paid for the car in February.', 'Show me the car in February, please.', 'Which number did the car have in February?']) assert.match(slip('Set it to 50.', before, '45,50,34'), /the request speaks of car, which is 45 there/, before)
+  // "The dog food" may be the column pets, also when only the question before it said so.
+  assert.equal(slip('Set it to 50.', 'How much was the dog car in February?', '45,50,34'), '')
+})
 test('Other marks between the cells, units and several rows', () => {
   const euro = 'Month;Rent;Power (EUR);Water\nMay;900;61;30\nJune;900;58;30\n', tabs = 'name\tbase_usd\tbonus_usd\nPriya\t5200\t300\nOmar\t4800\t250\n'
   assert.match(edit('Set the power in May to 65.', 'May;900;61;30', 'May;900;61;65', euro), /changes Water from 30 to 65, and the request speaks of Power \(EUR\), which is 61 there\. .* new_string "May;900;65;30"/)
