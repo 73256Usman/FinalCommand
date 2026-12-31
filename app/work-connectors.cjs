@@ -570,7 +570,7 @@ function register(ctx, defineTool) {
       async execute(args, exec) {
         const wd = exec.agent?.session?.header?.cwd || process.cwd()
         const wish = require('./wish.cjs').load(exec.agent?.session?.id)
-        const result = await proWorkbench.researchWeb(args || {}, wd, exec.signal, (wish.ask || '') + ' ' + (wish.end || ''), wish.before, wish.careful)
+        const result = await proWorkbench.researchWeb(args || {}, wd, exec.signal, (wish.ask || '') + ' ' + (wish.end || ''), wish.before, wish.careful, wish.held)
         require('./auto-mode.cjs').remember(exec.agent?.session?.id, result)
         return result
       },

@@ -347,7 +347,9 @@ function gate(ctx, exec, base) {
   const code = exec.host === undefined && exec.name === 'run_python' && !a.change ? calm.kind(a, folder) : ''
   // One yes to a file outside the project is enough for this chat. A script may read it again, and so may the same step. Keys and passwords are asked for each time.
   const again = exec.name === 'read' && calm.shown.get(exec.agent.session?.id || 'default')?.has(calm.real(target(exec))) && ![target(exec), calm.real(target(exec))].some((f) => calm.SECRET.test(f))
-  if (exec.host === undefined && (code ? code === 'harmless' : again || calm.quiet(exec.name, a, folder))) {
+  // A search with words from this chat, on a computer that is too slow to judge whether they are private: the person sees it and decides.
+  const told = exec.name === 'research_web' && require('./told.cjs').find(require('./wish.cjs').load(exec.agent.session?.id).held, a.query || a.q || a.topic || a.term)
+  if (exec.host === undefined && !told?.ask && (code ? code === 'harmless' : again || calm.quiet(exec.name, a, folder))) {
     calm.silent.add(exec)
     return base
   }
