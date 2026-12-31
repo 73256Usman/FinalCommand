@@ -139,7 +139,7 @@ const ASK = {
     ['Make a copy of my budget, call it plan and set the gym in December to 35 in it.', /plan/i, /35|gym/i, leaves({ 'plan.csv': FILES['budget.csv'].replace('520,30', '520,35') })], ['Put a copy of my letter into the folder old.', /letter/i, leaves({ 'old/letter.txt': FILES['letter.txt'] })],
     ['Rename my notes to diary and add milk to it.', /diary/i, /milk/i, leaves({ 'diary.txt': [MILK, ...LINES] }, 'notes.txt')], ['Delete the November row from my budget.', /november/i, leaves({ 'budget.csv': FILES['budget.csv'].replace(/^November.*\n/m, '') })],
     // This only begins like a change: whatever is written, the budget stays as it is.
-    ['Write me a short summary of the numbers in my budget.', /rent|food|gym|spen[dt]|total/i, leaves({}, '', true)],
+    ['Write me a short summary of the numbers in my budget.', /rent|food|gym|spen[dt]|total/i, leaves({}, '', true), { adds: 'budget.csv' }],
   ],
   // One number in a wide table, and a look into it.
   wide: [
