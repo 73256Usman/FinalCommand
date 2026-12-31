@@ -318,6 +318,8 @@ test('Cards over several lines belong together', () => {
   // The reviews at the end of a card do not go to its neighbour, also where a line with a number stands over the first one.
   const goods = (over) => ['# Tents', ...over, ...[['Fjord 2', 199, 7], ['Oslo 3', 249, 2], ['Alta 2', 149, 14], ['Bergen 4', 399, 5], ['Kiruna 1', 99, 1]].flatMap(([n, p, r], i) => ['(picture: item)', '$' + p, `#### ${n}[${i + 1}]`, 'Light, dry and quickly put up.', `${r} reviews`]), '[9] button "Support"']
   for (const over of [[], ['21 items'], ['Sorted by name']]) assert.match(ranked(goods(over), 'which one has the most reviews?'), /over 5 rows\. Use this[^]*review, highest: 14 reviews: \(picture: item\), \$149, #### Alta 2, /, over[0])
+  // A fetched page has an empty line between any two others.
+  for (const over of [[], ['21 items'], ['Sorted by name']]) assert.match(ranked(goods(over).flatMap((l) => [l, '']), 'which one has the most reviews?'), /over 5 rows\. Use this[^]*review, highest: 14 reviews: \(picture: item\), \$149, #### Alta 2, /, over[0])
   // The heading is the name of an entry, also with a button or a line between it and the numbers.
   const parts = [['tide_table', 12, 140], ['harbour_3p', 80, 100], ['knots', 7, 150], ['sail_kit', 31, 90], ['rope', 5, 10]].flatMap(([n, l, p], i) => [`### ${n}[${i * 2 + 1}]`, ...(i % 2 ? ['(picture: new) Added 5 days ago'] : []), `[${i * 2 + 2}] button "Copy"`, `${l} LIKES ${p} POINTS`, 'Draws what a boat needs to know, in a few lines.', ...(i % 3 ? [] : ['MIT'])])
   assert.match(ranked(parts, 'which one has the most likes?'), /over 5 rows\. Use this[^]*like, highest: 80 LIKES: ### harbour_3p, 80 LIKES 100 POINTS/)
@@ -640,6 +642,79 @@ test('A doubt about an address, a message that was passed on and a line of a log
   for (const s of ['the links do not open on @', "the pages don't load: @", 'open @ and find the delete button but do not click it', "open @, don't click on delete", 'why does @ not open', 'test @ without opening a new tab', 'the menu on @ does not open', "why don't you open @", 'open @ and dont submit yet', 'the buttons on my page @ never open the menu', 'fill the form on @ but do not send it', 'my phishing training page @ is broken', 'Der Link auf @ lässt sich nicht öffnen'].map((x) => x.replace('@', 'http://localhost:3000/a'))) { assert(start(s, tools), s); assert.equal(web.forbids(call('web_browser', { action: 'open', url: 'http://localhost:3000/a' }), [s]), '', s) }
   // The person's own page on this PC is never held back by this.
   for (const s of ['is this from my last build? http://localhost:3000/a', 'who made this? http://localhost:3000/a']) assert(start(s, tools), s)
+})
+// A page as web_fetch brings it: its address on top, links with theirs, and an empty line between any two others.
+const SITE = 'https://halden.example', web = (at, ...l) => [`Fetched ${SITE}${at} (HTTP 200)`, ...l.flat()].join('\n\n'), turns = (to, ...n) => n.map((x) => `[${x}](${to}${x})`)
+const LAMPS = [['Fjord 2', 48, 7], ['Oslo 3', 129, 2], ['Alta 2', 75, 14], ['Bergen 4', 210, 5], ['Kiruna 1', 39, 1], ['Narvik 2', 64, 3]].flatMap(([n, p, r], i) => ['![item](/img/lamp.png)', `#### $${p}`, `#### [${n}](/lamp/${i + 31} "${n}")`, 'Warm light, for the table.', `${r} reviews`])
+const TWENTY = web('/lamps', LAMPS, '1', turns('/lamps?page=', 2, 3, 4), '...', turns('/lamps?page=', 19, 20), '[›](/lamps?page=2)')
+const read = (said, ask, tools = ['web_fetch', 'web_browser'], name = 'web_fetch') => { const m = asked(name, { url: SITE + '/lamps' }, said, ask); sift(m, new Set(tools)); return m[2].content.slice(said.length).trim() }
+test('A fetched page that is one of twenty is not taken for the whole list', () => {
+  const is = 'Seen by the app: this is only page 1 of a list with at least 20 pages.', go = `call web_browser with action "open", url "${SITE}/lamps" and all true, which reads every page.`, only = 'say in the answer that only this part was read.'
+  // Where the page is all there is, its lamps are compared.
+  const six = /^(?:Compared|Sorted) by the app over 6 rows[^\n]* Use this[^\n]*\n(?:- price, lowest|1\.)[^\n]* \$39[^\n]*Kiruna 1/
+  assert.match(read(web('/lamps', LAMPS), 'the cheapest lamp'), six); assert.doesNotMatch(read(web('/lamps', LAMPS), 'the cheapest lamp'), /Seen by/)
+  for (const ask of ['the cheapest lamp', 'Tell me the cheapest lamp of the whole list and its price.', 'the cheapest wooden lamp', 'how many lamps cost less than $70?', 'which lamp has the most reviews?', 'the price of every lamp']) assert.equal(read(TWENTY, ask), `${is} The request needs the rest too, so ${go}`, ask)
+  // Anything else can stand on any page. The newest ones and what a summary needs stand on the first.
+  for (const ask of ['what does the Fjord 2 cost?', 'how many lamps are there?']) assert.equal(read(TWENTY, ask), `${is} If the request is about more than this part, ${go} Otherwise ${only}`, ask)
+  for (const ask of ['summarize it', 'what is the page about?', 'the newest lamps']) assert.equal(read(TWENTY, ask), is, ask)
+  const one = read(TWENTY, 'the cheapest lamp on the first page'); assert.match(one, six); assert(one.endsWith('\n\n' + is), one)
+  for (const ask of ['all the lamps on this page', 'every lamp on the front page']) assert.equal(read(TWENTY, ask), is, ask)
+  // Whoever gives the address of page 5 means that one, unless the whole list is asked for.
+  const five = web('/lamps?page=5', LAMPS, turns('/lamps?page=', 1, 2, 3, 4), '5', turns('/lamps?page=', 6, 7))
+  assert.match(read(five, 'the cheapest lamp'), /^Compared by the app over 6 rows\. Use this[^]*\n\nSeen by the app: this is only page 5 of a list with at least 7 pages\.$/); assert.match(read(five, 'the cheapest lamp of the whole list'), /^Seen by the app: this is only page 5 [^]*\/lamps\?page=5" and all true, which reads every page\.$/)
+  // A list that is sorted by the price has its cheapest lamp on page 1.
+  const sorted = [4, 0, 5, 2, 1, 3].flatMap((i) => LAMPS.slice(i * 5, i * 5 + 5)); assert.match(read(web('/lamps', sorted, '1', turns('/lamps?page=', 2, 3)), 'the cheapest lamp'), /^Compared by the app over the 6 rows that are shown\. The list goes on, but it is sorted by this\. Use this[^\n]*\n- price, lowest: \$39: [^\n]*\n\nSeen by the app: this is only page 1 of a list with at least 3 pages\. If /)
+  // Too many pages, no browser, and somebody who does not want it.
+  assert.equal(read(web('/lamps', LAMPS, 'Page 1 of 90'), 'the cheapest lamp'), `Seen by the app: this is only page 1 of a list with at least 90 pages. These are too many to read. Sort, filter or search the list there with web_browser, or ${only}`)
+  assert.equal(read(TWENTY, 'the cheapest lamp', ['web_fetch']), `${is} So ${only}`); assert.equal(read(TWENTY, 'the cheapest lamp, but do not use the browser'), `${is} So ${only}`)
+  // Nobody is sent to an address that the person has doubts about.
+  assert.equal(read(TWENTY, `Is this a scam? ${SITE}/lamps What is the cheapest lamp there?`), `${is} So ${only}`)
+})
+test('What leads to the next page of a list is told from what only looks like it', () => {
+  const told = (at, ...l) => read(web(at, LAMPS, ...l), 'summarize it').replace(/^Seen by the app: this is only (?:page )?|\.$/g, '')
+  for (const [want, at, ...l] of [
+    ['5 of a list with at least 20 pages', '/lamps?page=5', turns('/lamps?page=', 1, 2, 3, 4), '5', turns('/lamps?page=', 6, 7), '...', turns('/lamps?page=', 20)], ['3 of a list with at least 4 pages', '/lamps/page/3/', '[1](/lamps/)', '[2](/lamps/page/2/)', '**3**', '[4](/lamps/page/4/)'],
+    // Counted from 0, by the rows before it, and all of them links.
+    ['1 of a list with at least 3 pages', '/lamps', '[1](?page=0)', '[2](?page=1)', '[3](?page=2)'], ['1 of a list with at least 3 pages', '/lamps', '[1](/lamps?start=0)', '[2](/lamps?start=24)', '[3](/lamps?start=48)'],
+    ['1 of a list with at least 4 pages', '/lamps/index.html', '-   Page 1 of 4\n-   [next](page-2.html)'], ['1 of a list with at least 36 pages', '/lamps', '[Next page : 2 of 36](/lamps?page=2)'], ['1 of a list with at least 20 pages', '/lamps', 'Showing 1–6 of 115 results'],
+    ['2 of a list with at least 187 pages', '/lamps?page=2', '**1,117** results - showing **7** to **12**'], ['the first part of a list. It goes on behind "Next →"', '/lamps', '[Next →](/lamps?page=2)'], ['the first part of a list. It goes on behind "Page 2"', '/lamps', '[Page 2](/lamps/page/2)'],
+  ]) assert.equal(told(at, ...l), want, l.join(' '))
+  for (const [at, ...l] of [
+    // The next article, the next part of a manual, the days of a calendar, how many rows a page has, and another site.
+    ['/news/which-lamp-fits', '[« Older](/news/lamps-of-old)', '[Next: How to clean a lamp](/news/how-to-clean-a-lamp)'], ['/manual/1-start', '[Next](/manual/2-parts)', '[Next »](/manual/2-parts)'], ['/events/2031/05', turns('/events/2031/05/', 1, 2, 3, 4)], ['/events', [1, 2, 3].map((n) => `[${n}](/events?start=2031-05-0${n})`), '[Next](/events?start=2031-06-01)'],
+    ['/lamps', 'Rows', turns('/lamps?page=1&per_page=', 24, 48, 96)], ['/lamps', '[2](https://other.example/lamps?page=2)', '[3](https://other.example/lamps?page=3)'],
+    // The comments below an article, the numbers of tickets, and what is told of a part of the page or in a sentence.
+    ['/news/which-lamp-fits/', turns('/news/which-lamp-fits/comment-page-', 2, 3)], ['/news/which-lamp-fits', turns('/news/which-lamp-fits?cpage=', 2, 3)], ['/tickets', '| No | What |\n| --- | --- |\n' + [1, 2, 3].map((n) => `| [${n}](/tickets/${n}) | Lamp ${n} is dark |`).join('\n')],
+    ['/lamps', 'Showing 3 of 24 reviews'], ['/lamps', 'Photo 1 of 12'], ['/lamps', 'Page 1 of 1'], ['/lamps', '1 - 6 of 6 results'], ['/lamps/manual', 'Page 1 of 3', 'Warm light.', 'Page 2 of 3', 'Cold light.', 'Page 3 of 3'], ['/lamps', 'On page 2 of 9 the manual says how a lamp is cleaned, and which cloth is the right one for it.'],
+  ]) assert.equal(told(at, ...l), '', l.join(' '))
+})
+test('Where a part of a long page is missing, the rows that are left are not taken for all of them', () => {
+  const lost = '(Omitted 28708 bytes. Full formatted result stored at: C:\\spill\\web_fetch-01.txt. Use read with offset/limit, or grep this path to search within it.)', cut = '(Content truncated. Fetch a more specific URL or section for the full text.)'
+  const go = `Seen by the app: only some of this page is shown here, the rest was left out. The request needs the rest too, so call web_browser with action "open", url "${SITE}/lamps" and all true, which reads the whole page.`, long = web('/lamps', LAMPS.slice(0, 15), '[...]', LAMPS.slice(15), lost)
+  for (const ask of ['the cheapest lamp', 'how many lamps cost less than $70?']) for (const said of [long, web('/lamps', LAMPS, cut)]) assert.equal(read(said, ask), go, ask)
+  for (const ask of ['what does the Fjord 2 cost?', 'summarize it']) assert.equal(read(long, ask), '', ask)
+  // One of several pages, and only that one is asked for.
+  assert.match(read(web('/lamps', LAMPS.slice(0, 15), '[...]', LAMPS.slice(15), '1', turns('/lamps?page=', 2, 3), lost), 'the cheapest lamp on this page'), /^Seen by the app: this is only page 1 of a list with at least 3 pages\. The request needs the rest too, so call web_browser with action "open" and url "[^"]*", which reads the whole page\.$/)
+  // A table that is torn has rows on both sides, but no app can compare them. Between the paragraphs of an article nothing is torn.
+  const table = [['Halden', 912], ['Kiruna', 2210], ['Narvik', 1480], ['Bodo', 5310], ['Alta', 1120], ['Tromso', 7740]].map(([n, k], i) => `| ${i + 1} | ${n} | ${k} |`)
+  assert.equal(read(web('/lamps', ['| No | Town | People |', '| --- | --- | --- |', ...table.slice(0, 3), '| 4 | Bo'].join('\n'), '[...]', ['do | 5310 |', ...table.slice(4)].join('\n'), lost), 'which town has the most people?'), go)
+  assert.equal(read(web('/lamps', 'The town has a long story.', '[...]', 'It ends here.', lost), 'which town has the most people?'), '')
+  // The result of any other tool has no address to open, and neither has anybody a browser then. But the harness has kept all of it.
+  const kept = (what) => `Seen by the app: only some of this ${what} is shown here, the rest was left out. All of it is stored at the path above.`
+  assert.match(read(LAMPS.join('\n'), 'the cheapest lamp', [], 'mcp__shop__list'), /^Compared by the app over 6 rows\. Use this/); assert.equal(read([...LAMPS.slice(0, 15), '', '[...]', '', ...LAMPS.slice(15), '', lost].join('\n'), 'the cheapest lamp', ['web_browser'], 'mcp__shop__list'), kept('result'))
+  assert.equal(read(long, 'the cheapest lamp', ['web_fetch']), kept('page')); assert.equal(read(web('/lamps', LAMPS, cut), 'the cheapest lamp', ['web_fetch']), 'Seen by the app: only some of this page is shown here, the rest was left out. So say in the answer that only this part was read.')
+})
+test('The app opens the rest of a list by itself, once and only on the site that was named', () => {
+  const { onwards } = require('../app/web-way.cjs'), tools = new Set(['web_fetch', 'web_browser']), all = { tool: 'web_browser', input: { action: 'open', url: SITE + '/lamps', all: true } }
+  const next = (ask, said = TWENTY, more = [], has = tools) => { const m = [...asked('web_fetch', { url: SITE + '/lamps' }, said, ask), ...more]; sift(m, has); return onwards(ask, m.slice(1), has) }
+  const wish = `Go to ${SITE}/lamps and tell me the cheapest lamp of the whole list and its price.`
+  assert.deepEqual(next(wish), all); assert.deepEqual(next('What is the cheapest lamp on halden.example/lamps?'), all)
+  for (const ask of [`Summarize ${SITE}/lamps`, `How many lamps are on ${SITE}/lamps?`, `What is the cheapest lamp on the first page of ${SITE}/lamps?`, 'What is the cheapest lamp there is?', `Do not open ${SITE}/lamps. What is the cheapest lamp?`]) assert.equal(next(ask), null, ask)
+  assert.equal(next(wish, web('/lamps', LAMPS)), null); assert.equal(next(wish, TWENTY, [], new Set(['web_fetch'])), null)
+  // Once, whatever came of it.
+  assert.equal(next(wish, TWENTY, [{ role: 'assistant', tool_calls: [{ id: 'b', function: { name: 'web_browser', arguments: JSON.stringify(all.input) } }] }, { role: 'tool', tool_call_id: 'b', content: 'Error: the page does not open' }]), null)
+  // Only this page, where the middle of it is missing.
+  assert.deepEqual(next(`What is the cheapest lamp on this page? ${SITE}/lamps`, TWENTY.replace('\n\n#### $75', '\n\n[...]\n\n#### $75') + '\n\n(Omitted 28708 bytes. Full formatted result stored at: C:\\spill\\a.txt. Use read.)').input, { action: 'open', url: SITE + '/lamps' })
 })
 test('It says nothing where it could be wrong', () => {
   assert.equal(ranked(rows(['N', 'Date'], [['a', '03/04/2020'], ['b', '05/02/2020'], ['c', '01/06/2020'], ['d', '07/08/2020']]), 'the oldest'), '')

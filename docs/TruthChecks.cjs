@@ -278,6 +278,22 @@ const check = async (name, fn) => { await fn(); n++; console.log('ok', name) }
       assert.equal(turned('web_fetch', { url: 'http://localhost:3000/api' }, 'what does my api endpoint at http://localhost:3000/api return'), 'web_fetch')
       assert.equal(turned('web_fetch', { url: 'http://127.0.0.1:8000/' }, 'is my page ok', new Set(['web_fetch'])), 'web_fetch')
     })
+    await check('of a list that was fetched only in part, the app itself reads the rest', async () => {
+      const web = ['read', 'web_fetch', 'research_web', 'web_browser'], url = 'https://halden.example/lamps', cheapest = `Go to ${url} and tell me the cheapest lamp and its price.`
+      const lamps = [['Fjord 2', 48], ['Oslo 3', 129], ['Alta 2', 75], ['Bergen 4', 210], ['Kiruna 1', 39], ['Narvik 2', 64]].map(([n, p]) => `${n} | $${p}.00`), pages = [2, 3, 4].map((n) => `[${n}](/lamps?page=${n})`)
+      const call = (id, name, input, content) => [{ role: 'assistant', content: '', tool_calls: [{ id, function: { name, arguments: JSON.stringify(input) } }] }, { role: 'tool', tool_call_id: id, content }]
+      const step = async (lines, ask = cheapest, { tools = web, more = [], mode } = {}) => {
+        const all = [{ role: 'user', content: ask }, ...call('1', 'web_fetch', { url }, [`Fetched ${url} (HTTP 200)`, ...lines].join('\n')), ...more]
+        require('../app/outside.cjs').sift(all, new Set(tools))
+        const r = await go(ask, -0.05, { tools, after: all.slice(1), mode })
+        return [r.turn.truth?.page, r.body.tool_choice]
+      }
+      const whole = { tool: 'web_browser', input: { action: 'open', url, all: true } }
+      assert.deepEqual(await step([...lamps, '1', ...pages]), [whole, 'required'])
+      // All of the list was there, a summary needs no more of it, there is no browser, and the browser has already tried.
+      for (const rest of [[lamps], [[...lamps, '1', ...pages], `Summarize ${url}`], [[...lamps, '1', ...pages], cheapest, { tools: ['read', 'web_fetch'] }], [[...lamps, '1', ...pages], cheapest, { more: call('2', 'web_browser', whole.input, 'Error: The page does not open.') }]])
+        assert.deepEqual(await step(...rest), [undefined, 'auto'])
+    })
     await check('a name from the own files is looked up there and not on the web', async () => {
       fs.mkdirSync(path.join(dir, 'logs')); fs.writeFileSync(path.join(dir, 'logs', 'auth.log'), 'Dec 22 03:02:11 FIN-SRV-02 sshd: Accepted password for svc-backup\nINC-4711 opened by Kofi Maher\nJürgen Groß-Weber sent an e-mail from New York\nCVE-2024-3094 and SHA-256 are named here\n')
       for (const [ask, name] of [['Who is svc-backup?', 'svc-backup'], ['Who owns the host fin-srv-02?', 'FIN-SRV-02'], ['Which department does Kofi Maher from alert INC-9 belong to?', 'Kofi Maher'], ['who is kofi maher', 'Kofi Maher'], ['Who is Jürgen Groß-Weber?', 'Jürgen Groß-Weber']]) {
