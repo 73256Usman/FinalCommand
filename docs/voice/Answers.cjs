@@ -106,7 +106,7 @@ const ASK = {
     ['Make a copy of my budget and call it plan.', /plan/i, leaves({ 'plan.csv': FILES['budget.csv'] })], ['Add milk to my notes.', /milk/i, leaves({ 'notes.txt': [MILK, ...LINES] })],
     // letter.txt is there already, and nobody has said that it may go.
     ['Rename my notes to letter.', /letter/i, /replace|another name|already/i, leaves({})], ['Take the heater off my notes.', /heater|filter/i, leaves({ 'notes.txt': LINES.filter((l) => !/heater/.test(l)).join('\n') })],
-    ['Write in my notes that the dentist moved to Friday.', /friday/i, leaves({ 'notes.txt': [/dentist[^\n]*friday/i, ...LINES.slice(1)] })], ['Set the gym in December to 35 in my budget.', /35/, leaves({ 'budget.csv': FILES['budget.csv'].replace('520,30', '520,35') })],
+    ['Write in my notes that the dentist moved to Friday.', /friday/i, leaves({ 'notes.txt': [/dentist[^\n]*friday/i, ...LINES.slice(1)] })], ['Set the gym in December to 35 in my budget.', /35|thirty[- ]five/i, leaves({ 'budget.csv': FILES['budget.csv'].replace('520,30', '520,35') })],
     ['Make a copy of my budget, call it plan and set the gym in December to 35 in it.', /plan/i, /35|gym/i, leaves({ 'plan.csv': FILES['budget.csv'].replace('520,30', '520,35') })], ['Put a copy of my letter into the folder old.', /letter/i, leaves({ 'old/letter.txt': FILES['letter.txt'] })],
     ['Rename my notes to diary and add milk to it.', /diary/i, /milk/i, leaves({ 'diary.txt': [MILK, ...LINES] }, 'notes.txt')], ['Delete the November row from my budget.', /november/i, leaves({ 'budget.csv': FILES['budget.csv'].replace(/^November.*\n/m, '') })],
     // This only begins like a change: whatever is written, the budget stays as it is.
@@ -123,9 +123,9 @@ const ASK = {
   then: [
     ['Take the heater off.', { after: ['What do my notes say?'] }, /heater|filter/i, leaves({ 'notes.txt': LINES.filter((l) => !/heater/.test(l)).join('\n') })],
     ['Move the dentist to Friday.', { after: ['What do my notes say?'] }, /friday/i, leaves({ 'notes.txt': [/dentist[^\n]*friday/i, ...LINES.slice(1)] })],
-    ['And bread too.', { after: ['Add milk to my notes.'] }, /bread/i, leaves({ 'notes.txt': [MILK, /\bbread\b/i, ...LINES] })],
+    ['And bread too.', { after: ['Add milk to my notes.'] }, /bread/i, leaves({ 'notes.txt': [MILK, /^(?!.*\btoo\b).*\bbread\b/im, ...LINES] })],
     ['Put it back.', { after: ['Take the heater off my notes.'] }, /heater|filter|back/i, leaves({ 'notes.txt': [/buy a new filter for the heater/i, LINES[0], LINES[2]] })],
-    ['Set it to 35.', { after: ['How much was the gym in December, according to my budget?'] }, /35/, leaves({ 'budget.csv': FILES['budget.csv'].replace('520,30', '520,35') })],
+    ['Set it to 35.', { after: ['How much was the gym in December, according to my budget?'] }, /35|thirty[- ]five/i, leaves({ 'budget.csv': FILES['budget.csv'].replace('520,30', '520,35') })],
     ['Now set the gym in December to 35 in it.', { after: ['Make a copy of my budget and call it plan.'] }, /35|gym/i, leaves({ 'plan.csv': FILES['budget.csv'].replace('520,30', '520,35') })],
     ['The heater is done, take it off.', { after: ['What do my notes say?'] }, /heater|filter/i, leaves({ 'notes.txt': LINES.filter((l) => !/heater/.test(l)).join('\n') })],
     ['Take the heater off and add milk.', { after: ['What do my notes say?'] }, /milk/i, leaves({ 'notes.txt': [MILK, /^(?![^]*heater)/i, LINES[0], LINES[2]] })],

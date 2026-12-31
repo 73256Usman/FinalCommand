@@ -70,8 +70,16 @@ const bare = (said) => { let ask = undotted(String(said || '')).trim(), was; whi
 // "Take the heater off and add milk": two things.
 const parts = (say) => say.split(NEXT).map(reasoned)
 const wished = (m) => undotted(require('./places.cjs').typed(text(m))).trim()
-/** What the last request that led to steps was, and the one file that those steps were about: { file, wish, wrote, small }. "Wrote": its text was changed, and not only its
- * name. "Small": one thing in it was, so "remove that" is about this thing and not about the file. Null where there is none, or more than one. */
+// "And bread too": without the words around it. "Another one" and "the same for November" only point to something.
+const rid = (ask) => ask.replace(/^(?:(?:and|also|plus|now)\s+)+|(?:,?\s+(?:too|as well))*[\s.!]*$/gi, ''), POINTS = /\b(?:same|more|another|others?|ones?|rest)\b/i
+// What the edits before it did with the lines, one more or one less, is what is wanted for the bread as well.
+function deed(list) {
+  const lines = (t) => String(t).split('\n').filter(Boolean), within = (a, b) => a.length < b.length && a.every((l) => b.includes(l))
+  const kinds = new Set(list.filter((s) => s.name === 'edit').map((s) => { try { const a = JSON.parse(s.args), old = lines(a.old_string), now = lines(a.new_string); return within(old, now) ? 'add' : within(now, old) ? 'remove' : '' } catch { return '' } }))
+  return kinds.size === 1 ? [...kinds][0] : ''
+}
+/** What the last request that led to steps was, and the one file that those steps were about: { file, wish, wrote, small, did }. "Wrote": its text was changed, and not only its
+ * name. "Small": one thing in it was, so "remove that" is about this thing and not about the file. "Did": see deed(). Null where there is none, or more than one. */
 function about(before, folder) {
   const { steps } = require('./claims.cjs'), { job, WORDS } = require('./file-job.cjs')
   let past = before, last = steps(past)
@@ -96,7 +104,7 @@ function about(before, folder) {
   const stat = /\.(?:txt|md|csv|tsv)$/i.test(file) ? fs.statSync(path.join(folder, file), { throwIfNoEntry: false }) : null
   const wrote = first?.kind === 'change' || list.some((s) => /^(?:edit|write)$/.test(s.name))
   const small = first?.kind === 'change' || (list.some((s) => s.name === 'edit') && (require('./voice/spoken.cjs').another(wish) || STARTS.test(bare(wish).replace(WORDS.POLITE, ''))))
-  return stat?.isFile() && stat.size <= 24000 && !WORDS.TOOLING.test(path.basename(file)) && (first || wrote || !WRITES.test(wish)) ? { file, wish, wrote, small, copy: !!copy } : null
+  return stat?.isFile() && stat.size <= 24000 && !WORDS.TOOLING.test(path.basename(file)) && (first || wrote || !WRITES.test(wish)) ? { file, wish, wrote, small, did: deed(list), copy: !!copy } : null
 }
 // The text of a file line by line, and what is found in it.
 function sheet(file, folder) {
@@ -148,9 +156,10 @@ function elsewhere(say, file, folder) {
   return at ? at.file !== file : [...say.matchAll(/\s(?:in|into|on|onto|to|from|off|out of)\s+(?=(?:the|my|our|this|that)\s)/gi)].some((m) => { const to = meant(say.slice(m.index + m[0].length), folder); return to && to.file !== file })
 }
 /** The change in a file that a request without the name of one is about: { kind: 'change', file, on }, "on" being the request before it, with what told() gives, "out" where
- * something is to be taken out and nothing else, "later" what else is wanted, and "apart" where that is in another file. Null where it is none. */
+ * something is to be taken out and nothing else, "later" what else is wanted, and "apart" where that is in another file. "Full": what "and bread too" stands for, "add bread".
+ * Null where it is none. */
 function onward(said, before, folder) {
-  const { meant, WORDS: { POLITE, SEEMS, OTHER, NEW, HERE } } = require('./file-job.cjs'), { another, orders } = require('./voice/spoken.cjs')
+  const { meant, job, WORDS: { POLITE, SEEMS, OTHER, NEW, HERE } } = require('./file-job.cjs'), { another, orders } = require('./voice/spoken.cjs')
   // "Can you take the heater off?" is no question, and in "The heater is done, take it off." the reason says what is meant.
   const whole = bare(said).replace(/^((?:can|could|would|will) you\b[^?]*)\?$/i, '$1').replace(/^((?:can|could|would|will) you\b[^?]*)\?(?=\s)/i, '$1.'), two = /^(.{3,90})[,.!;]\s+(\S[^,.!;?]{3,90})[.!]*$/.exec(whole)
   const why = two && !/^(?:in|on|at|from|to)\b/i.test(two[1]) && !orders(two[1]) && STARTS.test(bare(two[2]).replace(POLITE, '')) ? two[1] : '', ask = why ? bare(two[2]) : whole, plain = reasoned(ask.replace(POLITE, ''))
@@ -165,7 +174,12 @@ function onward(said, before, folder) {
   const notes = NOTES.test(path.parse(last.file).name), listed = last.small || notes
   const paper = sheet(last.file, folder), { rows, table, in_, names, here } = paper
   const far = (s, by = AWAY, any) => [...s.matchAll(by)].some((m) => any || m[1] || !here(s.slice(m.index + m[0].length).split(/\b(?:to|from|by|with|for|at|on|in|into|and|as|before|after)\b/i)[0]))
-  if (more) return last.wrote && listed && !(/^(?:\W|\b(?:and|also|plus|now|do|the)\b)*same\b/i.test(ask) && far(ask)) ? it : null
+  if (more) {
+    if (!last.wrote || !listed || (/^(?:\W|\b(?:and|also|plus|now|do|the)\b)*same\b/i.test(ask) && far(ask))) return null
+    // "Add bread", as if it had been said in full. Seen on a real PC: told only that something is to change, the model wrote "Bread too." into the notes. And "bread to my list" is about that list.
+    const full = last.did && !POINTS.test(ask) && `${last.did} ${rid(ask)}`, at = full && (job(full, folder) || onward(full, before, folder))
+    return at ? { ...at, full } : elsewhere(ask, last.file, folder) ? null : it
+  }
   if (MEANT.test(plain)) return last.small ? it : null
   const say = plain.replace(/[\s.!]+$/, '').replace(last.copy ? HERE : LEAD, '').replace(/^[\s,]+/, '').replace(/\s+for (?:me|us|now)$/i, '').replace(/\s+/g, ' ').trim()
   // "Take the heater off and tell me what is left."
@@ -226,4 +240,4 @@ function plainly({ file, does }, folder) {
   const n = more.findIndex((p) => strange(p) || elsewhere(p, file, folder)), mine = [first, ...(n < 0 ? more : more.slice(0, n))], it = told(mine, mine.map((p) => !!thing(p) && !paper.boxed(p, thing(p))), paper, why)
   return { ...it, ...(it.tells && (n >= 0 || cut) && { later: [...(n < 0 ? [] : more.slice(n)), ...(cut ? [end.slice(cut.index + cut[0].length)] : [])].join(' and ') }) }
 }
-module.exports = { onward, plainly, about, bare, parts, STARTS }
+module.exports = { onward, plainly, about, bare, rid, parts, STARTS }
