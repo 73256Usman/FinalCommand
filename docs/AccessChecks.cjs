@@ -250,7 +250,8 @@ async function askMode({ world, call }) {
   check(copy("Copy-Item offer.docx offer_copy.docx").kind === 'allow', 'A file that the request names may be written over')
   // The app has asked whether plan.csv may be replaced, and "Yes, please." is the answer to that and to nothing else.
   for (const [f, text] of [['rents.csv', 'May,1200\n'], ['plan.csv', 'old\n'], ['notes.txt', 'Dentist\n']]) fs.writeFileSync(path.join(temp, f), text)
-  await new Promise((r) => setTimeout(r, 30))
+  // The app keeps its list of the files for 400 ms (names in app/file-place.cjs), and a person takes longer than that for a yes.
+  await new Promise((r) => setTimeout(r, 450))
   for (const [ask, kind] of [['Make a copy of my rents and call it plan.', 'deny'], ['Yes, please.', 'allow'], ['Which file is the biggest?', 'deny'], ['Yes, please.', 'deny']]) {
     await new Promise((r) => setTimeout(r, 5)); wish.save(process.env.DSH_HOME, 'access-checks', ask); const now = copy("Copy-Item -LiteralPath 'rents.csv' 'plan.csv' -Force")
     check(now.kind === kind, `A yes counts for the file that was asked about: ${ask} ${JSON.stringify(now)}`)

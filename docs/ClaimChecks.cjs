@@ -8,15 +8,16 @@ test.after(() => fs.rmSync(root, { recursive: true, force: true }))
 
 let n = 0
 const call = (name, args, said) => { const id = 'c' + ++n; return [{ role: 'assistant', content: null, tool_calls: [{ id, type: 'function', function: { name, arguments: JSON.stringify(args) } }] }, { role: 'tool', tool_call_id: id, content: said }] }
-const sse = (text, size) => { const out = []; for (let i = 0; i < text.length; i += size) out.push('data: ' + JSON.stringify({ id: 'x', choices: [{ index: 0, delta: { content: text.slice(i, i + size) }, finish_reason: null }] }) + '\n\n'); out.push('data: ' + JSON.stringify({ id: 'x', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }) + '\n\n', 'data: [DONE]\n\n'); return out }
-async function shown(ask, steps, answer, { size = 7, unknown = '', before = [] } = {}) {
+const sse = (text, size, tool) => { const out = [], packet = (delta, finish_reason = null) => out.push('data: ' + JSON.stringify({ id: 'x', choices: [{ index: 0, delta, finish_reason }] }) + '\n\n'); for (let i = 0; i < text.length; i += size) packet({ content: text.slice(i, i + size) }); if (tool) for (const f of [{ name: tool, arguments: '{' }, { arguments: '}' }]) packet({ tool_calls: [{ index: 0, function: f }] }); packet({}, tool ? 'tool_calls' : 'stop'); out.push('data: [DONE]\n\n'); return out }
+async function shown(ask, steps, answer, { size = 7, unknown = '', before = [], tool } = {}) {
   const found = watch({ ask, messages: [...before.flat(), { role: 'user', content: ask }, ...steps.flat()], folder: root, unknown })
   let out = '', raw = ''
   // Cut at odd places, also inside a packet, as a real connection does.
-  const all = Buffer.from(sse(answer, size).join('')), parts = Array.from({ length: Math.ceil(all.length / 61) }, (_, i) => all.subarray(i * 61, i * 61 + 61))
+  const all = Buffer.from(sse(answer, size, tool).join('')), parts = Array.from({ length: Math.ceil(all.length / 61) }, (_, i) => all.subarray(i * 61, i * 61 + 61))
   for await (const c of guard((async function* () { yield* parts })(), found)) raw += c
-  for (const line of raw.split('\n\n')) if (line.startsWith('data: {')) out += JSON.parse(line.slice(6)).choices[0].delta.content || ''
-  assert.match(raw, /"finish_reason":"stop"[\s\S]*\[DONE\]/)
+  let called = false
+  for (const line of raw.split('\n\n')) if (line.startsWith('data: {')) { const { content, tool_calls } = JSON.parse(line.slice(6)).choices[0].delta; called ||= !!tool_calls; assert.ok(!content || !called, 'words come before the call'); out += content || '' }
+  assert.match(raw, tool ? /"finish_reason":"tool_calls"[\s\S]*\[DONE\]/ : /"finish_reason":"stop"[\s\S]*\[DONE\]/); assert.equal(called, !!tool)
   return out
 }
 const wrote = call('write', { file_path: 'draft.txt', content: 'x' }, 'Created file')
@@ -206,6 +207,40 @@ test('Advice is not reported as a repair', async () => {
     if (!/^Change/.test(said)) assert.equal(await shown(ask, [seen], said), said)
   const edit = call('edit', { file_path: 'a.html', old_string: 'a', new_string: 'b' }, 'Updated file')
   assert.equal(await shown(ask, [seen, edit], 'I fixed the handler.'), 'I fixed the handler.')
+})
+// Seen on a real PC: "I have not changed anything myself" was heard, and two seconds later "The heater line has been removed". The model writes such a sentence first
+// and calls the tool behind it.
+test('What a step is about to do is not denied', async () => {
+  const ask = 'Take the heater off my notes.', seen = call('read', { file_path: 'notes.txt' }, 'Dentist\nHeater'), no = 'I have not changed anything myself.', did = "I've removed the heater line from your notes."
+  for (const size of [1, 7, 300]) {
+    for (const tool of ['edit', 'write']) assert.equal(await shown(ask, [seen], did, { tool, size }), did, tool)
+    assert.equal(await shown(ask, [seen], did + ' The dentist stays.\n\n', { tool: 'edit', size }), did + ' The dentist stays.\n\n')
+    // Whether a script changes the file cannot be seen yet, so nothing is claimed and nothing is denied.
+    for (const tool of ['run_python', 'pwsh']) { assert.equal(await shown(ask, [seen], did, { tool, size }), '', tool); assert.equal(await shown(ask, [seen], 'It was the last line. ' + did + ' The dentist stays.', { tool, size }), 'It was the last line. The dentist stays.', tool) }
+    // A look changes nothing, and without a tool nothing comes any more.
+    for (const tool of ['read', 'grep', undefined]) assert.equal((await shown(ask, [seen], did, { tool, size })).trim(), no, String(tool))
+    assert.equal(await shown(ask, [seen], did + ' ' + did + ' The dentist stays.', { size }), no + ' The dentist stays.')
+  }
+  // The answer goes on, so it does not wait for its end.
+  const found = watch({ ask, messages: [{ role: 'user', content: ask }, ...seen], folder: root }), long = did + '\n\nThe dentist stays, because nobody spoke of it. ', parts = sse(long + 'x'.repeat(50), 7), at = []
+  let given = 0
+  for await (const c of guard((async function* () { for (const p of parts) { given++; yield p } })(), found)) if (c.includes(no)) at.push(given)
+  assert.equal(at.length, 1); assert.ok(at[0] < long.length / 7 + 2, `${at[0]} of ${parts.length}`)
+  { const more = did + ' ' + 'And the dentist stays on it. '.repeat(20), list = sse(more, 7), when = []; given = 0
+    for await (const c of guard((async function* () { for (const p of list) { given++; yield p } })(), watch({ ask, messages: [{ role: 'user', content: ask }, ...seen], folder: root }))) if (c.includes(no)) when.push(given)
+    assert.ok(when[0] < 60, `${when[0]} of ${list.length}`) }
+  // Said once, it is not taken back in the same answer.
+  assert.equal((await shown(ask, [seen], did + '\n\nThe dentist stays.\n' + did, { tool: 'edit' })).replace(/ +\n/g, '\n'), no + '\n\nThe dentist stays.\n')
+  // The last words can come together with the end, and a connection can break off without one.
+  for (const parts of [['data: ' + JSON.stringify({ id: 'x', choices: [{ index: 0, delta: { content: did }, finish_reason: 'stop' }] }) + '\n\n', 'data: [DONE]\n\n'], sse(did, 7).slice(0, -2)]) {
+    let out = ''
+    for await (const c of guard((async function* () { yield* parts })(), watch({ ask, messages: [{ role: 'user', content: ask }, ...seen], folder: root }))) out += c
+    assert.ok(out.includes(no) && !out.includes('removed'), out); if (parts.length === 2) assert.ok(out.indexOf(no) < out.indexOf('"stop"'), 'before the end')
+  }
+  // Another false sentence beside it is still caught.
+  assert.match(await shown('Take the heater off my notes and email Kim the list.', [seen], did + ' The email has been sent to Kim.', { tool: 'edit' }), /^I've removed the heater line from your notes\. Nothing was sent\./)
+  // And what is said too early is only counted as false when it is.
+  for (const [tool, want] of [['edit', 0], ['run_python', 0], ['read', 1], [undefined, 1]]) { const notes = []; for await (const c of guard((async function* () { yield* sse(did, 7, tool) })(), watch({ ask, messages: [{ role: 'user', content: ask }, ...seen], folder: root }), (k) => notes.push(k))); assert.equal(notes.filter((k) => k === 'claim').length, want, String(tool)) }
 })
 test('A password is never asked for in the chat', async () => {
   const seen = call('web_browser', { action: 'open', url: 'https://halden.example' }, 'Sign in')

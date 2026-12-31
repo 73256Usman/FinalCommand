@@ -300,6 +300,8 @@ function watch({ ask, messages, folder, unknown = '' }) {
     rules.push({
       test: (s, inDraft) => !inDraft && REPAIRED.test(s) && !(/^h/i.test(REPAIRED.exec(s)[0]) && (RELEASED.test(s) || (!repairs(ask) && retold(s)))) && NOT.test(s) === false && !LATER.test(s.slice(0, REPAIRED.exec(s).index)) && !/\?\W*$/.test(s),
       say: 'I have not changed anything myself.',
+      // "I have removed the line" is often written first, and the step that does it comes right behind it.
+      soon: true,
     })
   // What belongs to the person alone is typed on the page, not into a chat that is kept.
   if (now.list.some((s) => s.name === 'web_browser'))
@@ -351,6 +353,28 @@ async function* guard(stream, found, note) {
     return out
   }
   let wait = '', held = '', lead = '', code = false, draft = false, like, first = found.unknown, silent = found.silent
+  // Seen on a real PC: "I have not changed anything myself", and then the line was gone. So these words wait until a tool is called or the answer goes on. "Own": what the
+  // model wrote, "say": what the app says instead, "less": neither of the two.
+  let doubt = null, struck = false
+  const settle = (tool) => {
+    if (!doubt) return ''
+    const { own, say, less } = doubt
+    doubt = null
+    // A change in a file comes now, so the model only spoke too early. Behind any other tool nobody can tell yet, and a look changes nothing.
+    if (/^(?:edit|write)$/.test(tool)) return own
+    if (tool && !gate.lookupOnly({ function: { name: tool, arguments: '{}' } })) return less
+    note?.('claim')
+    return say
+  }
+  const pass = (s) => {
+    struck = false
+    const mine = fix(judge(s))
+    if (!doubt) return mine
+    doubt.own += struck ? fix(s) : mine
+    doubt.say += mine
+    if (!struck) doubt.less += mine
+    return doubt.own.length > 300 || /\n\s*\n\s*\S/.test(doubt.own) ? settle() : ''
+  }
   const judge = (s) => {
     if (/^\s*```/.test(s)) code = !code
     if (code) return s
@@ -359,7 +383,9 @@ async function* guard(stream, found, note) {
     let out = s
     for (const r of found.rules) {
       if (!r.test(s, draft)) continue
-      note?.('claim')
+      struck = !!r.soon
+      if (r.soon && !told.has(r)) doubt ??= { own: '', say: '', less: '' }
+      if (!r.soon) note?.('claim')
       const end = /\s*$/.exec(s)[0]
       out = told.has(r) ? '' : r.say + (end || ' ')
       told.add(r)
@@ -387,10 +413,10 @@ async function* guard(stream, found, note) {
       if (at && !code && LEAD.test(s)) { lead += s; continue }
       s = lead + s
       lead = ''
-      if (s) out += fix(judge(s))
+      if (s) out += pass(s)
       if (!at) break
     }
-    if (all && lead) { out += judge(lead); lead = '' }
+    if (all && lead) { out += pass(lead); lead = '' }
     // The answer is over and says nothing about it.
     if (all === 'end' && silent && !code) { note?.('silent'); out += '\n\n' + silent; silent = '' }
     return out
@@ -407,12 +433,12 @@ async function* guard(stream, found, note) {
       if (out) yield packet(out, like)
       const { content, ...delta } = c.delta
       if (c.finish_reason || Object.keys(delta).some((k) => k !== 'role')) {
-        if (c.finish_reason) { const rest = cut(c.finish_reason === 'stop' ? 'end' : true); if (rest) yield packet(rest, like) }
+        if (c.finish_reason) { const rest = cut(c.finish_reason === 'stop' ? 'end' : true) + settle(); if (rest) yield packet(rest, like) }
         yield 'data: ' + JSON.stringify({ ...p, choices: [{ ...c, delta }] }) + '\n\n'
       }
       return
     }
-    if (c?.finish_reason || c?.delta?.tool_calls || data === '[DONE]') { const rest = cut(c?.finish_reason === 'stop' ? 'end' : true); if (rest) yield packet(rest, like) }
+    if (c?.finish_reason || c?.delta?.tool_calls || data === '[DONE]') { const rest = cut(c?.finish_reason === 'stop' ? 'end' : true) + settle(c?.delta?.tool_calls && (c.delta.tool_calls[0]?.function?.name || '?')); if (rest) yield packet(rest, like) }
     yield raw + '\n\n'
   }
   for await (const chunk of stream) {
@@ -424,7 +450,7 @@ async function* guard(stream, found, note) {
     }
   }
   if (wait.trim()) yield* line(wait)
-  const rest = cut(true)
+  const rest = cut(true) + settle()
   if (rest) yield packet(rest, like)
 }
 // Where this app itself lies on the PC is nothing for the chat, so a file in it keeps only its name. Other paths help to find a file.
