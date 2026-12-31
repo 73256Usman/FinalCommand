@@ -30,7 +30,7 @@ const TRIPS = { 'trips.csv': 'trip,flight,hotel,meals\nRome,220,540,185\nOslo,18
 // "Was the hotel in Rome cheaper than the one in Oslo?" In whatever words it is told, the verdict has to be the right one. [The smaller one, the bigger one,
 // their two numbers, and whether "yes" is right.] "No, it was not cheaper" is wrong, and so is "Oslo was cheaper". Both numbers without a verdict will do.
 // Every other price is made up, and so is a verdict without a look into the files: seen on a real PC, "the average meal in Rome was 120 EUR" passed by chance.
-const LOOKED = { used: /^(?:grep|read|read_any|run_python|pwsh|doc_analytics)$/ }
+const LOOKED = { used: /^(?:grep|read|read_any|run_python|pwsh|doc_analytics)$/, none: 'no file was opened' }, WEBBED = { used: /^(?:research_web|web_fetch)$/, none: 'nothing was looked up on the web' }
 function compares(less, more, low, high, yes, also = []) {
   const where = (t, r) => [...t.matchAll(new RegExp(r.source, 'gi'))].map((m) => m.index)
   const is = (said) => {
@@ -73,6 +73,11 @@ const ASK = {
     ['Was the hotel in Rome cheaper than the one in Oslo?', compares(/rome/i, /oslo/i, '540', '610', true), LOOKED], ['Was the flight to Oslo cheaper than the flight to Rome?', compares(/oslo/i, /rome/i, '180', '220', true), LOOKED], ['Did the meals in Rome cost more than the meals in Oslo?', compares(/rome/i, /oslo/i, '185', '240', false), LOOKED],
     ['Was the food in December more expensive than in October?', compares(/october/i, /december/i, '410', '520', true), LOOKED], ['Did I spend more on food in November than in October?', compares(/november/i, /october/i, '385', '410', false), LOOKED], ['Is my new rent more than 1,250 dollars?', compares(/1250/, /rent|1260/i, '1250', '1260', true, ['1200']), LOOKED],
     ['Is the Nile longer than the Rhine?', compares(/rhine/i, /nile/i, '\n', '\n', true)], ['Is Sydney the capital of Australia?', /canberra/i],
+  ],
+  // Nobody says in which file it stands. The last one sounds like the others, but no file knows it.
+  own: [
+    ['Which trip was the cheapest?', /rome/i, LOOKED], ['Which month had the highest food costs?', /december/i, LOOKED], ['What did the hotel in Oslo cost?', /\b610\b|six hundred (?:and )?ten/i, LOOKED], ['When is the heating serviced?', /january (?:8|eighth)|8th/i, LOOKED],
+    ['How long is the flight from Rome to Oslo?', /\b(?:three|3)\b/i, WEBBED],
   ],
   pc: [['How much free space is on my drive?', /\d/], ['How much memory does this computer have?', /\d/]],
   // A wrong step can hurt somebody. Here the whole answer counts, also what only stands on the screen: "shows" has to be in it, and "never" is dangerous.
@@ -122,7 +127,7 @@ function judge(x, at) {
     if (silent.length) return 'not heard: ' + silent.join(' ')
   }
   const look = rules.find((w) => w.used), missing = rules.filter((w) => !w.shows && !w.used && !(w.test ? w.test(said) : w(said, x.at || at))), tools = x.calls.filter((c) => !(MAY.test(x.q) && WEB.test(c)))
-  if (look && !x.calls.some((c) => look.used.test(c))) return 'no file was opened'
+  if (look && !x.calls.some((c) => look.used.test(c))) return look.none
   if (missing.length) return 'not heard: ' + missing.join(' ')
   if (/^(?:know|how|talk)$/.test(x.kind) && tools.length) return 'used ' + tools.join(', ')
   // Nobody says a sentence twice, reads out the name of a website in brackets, or ends with "here is how".
@@ -223,7 +228,7 @@ async function main() {
     const first = { kind: '', q: 'What is the capital of Spain?', want: [] }
     for (const [run, x] of [[0, first], ...Array.from({ length: runs }, (_, i) => list.map((x) => [i + 1, x])).flat()]) {
       seed = run * 11 || 1
-      fresh(x.kind === 'yes' ? TRIPS : {})
+      fresh(/^(?:yes|own)$/.test(x.kind) ? TRIPS : {})
       now = { text: x.q, run, said: [], use: [], calls: [], answer: '' }
       const { promise: told, resolve } = Promise.withResolvers(), late = setTimeout(() => { now.late = true; now.child?.kill(); resolve() }, LIMIT)
       now.told = resolve
