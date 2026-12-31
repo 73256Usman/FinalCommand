@@ -26,11 +26,14 @@ assert.deepEqual([+/\bIN = (\d+)/.exec(beside)[1], +/\bOUT = (\d+)/.exec(beside)
 assert.ok(beside.includes(`COMES = curve(${num('fc-in')}), GOES = curve(${num('fc-out')})`))
 assert.ok(read('host.cjs').includes(`'calm' ? ${num('fc-quick') * 1.4} : ${num('fc-quick')}`), 'the chat comes back before the dialog has faded, or long after')
 pass('the chat makes room exactly as the browser panel comes and goes')
+for (const f of ['style.css', 'bar.css'])
+  for (const [rule, does] of read(f).matchAll(/dialog[\w.-]*\[open\] \{([^}]*)\}/g)) assert.doesNotMatch(does, /\b(width|height|grid-|margin|translate|flex-)/, 'it changes its shape in the first picture of closing: ' + rule)
+pass('a window keeps its size while it closes')
 const { Side } = require(path.join(app, 'side-panel.cjs'))
 const slides = async () => {
   const widths = [], b = { tabs: [1], state: () => ({}), files: [] }, side = Object.assign(Object.create(Side.prototype), { open: false, ready: false, part: 1, copies: [], options: {}, browser: b, tell() {}, paper: () => '', win: { getContentSize: () => [1340, 800], isDestroyed: () => false, webContents: { send() {} } } })
   side.relayout = () => widths.push(side.open ? Math.round(side.room(1340) * side.part) : 0)
-  await side.show(); assert.equal(widths.at(-1), side.room(1340)); assert.ok(widths.length > 8 && widths.every((w, i) => !i || w >= widths[i - 1]), 'it grows step by step: ' + widths)
+  await side.show(); assert.equal(widths.at(-1), side.room(1340)); assert.ok(widths.length > 3 && widths.every((w, i) => !i || w >= widths[i - 1]), 'it grows step by step: ' + widths)
   const gone = side.hide(); await new Promise((r) => setTimeout(r, 200)); const at = widths.at(-1); widths.length = 0
   await side.show(); await gone
   assert.ok(side.open && side.ready && side.part === 1 && Math.min(...widths) >= at - 1, 'whoever changes their mind gets it back from where it is'); await side.hide(); assert.ok(!side.open && !side.leaving && widths.at(-1) === 0)

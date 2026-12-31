@@ -58,12 +58,12 @@ class Screen {
   async touch(what) {
     const all = /^[#.[]/.test(what) ? `[...document.querySelectorAll(${JSON.stringify(what)})]` : `[...document.querySelectorAll('button, a, summary')].filter((n) => (n.innerText || n.ariaLabel || '').includes(${JSON.stringify(what)}))`
     for (let go = 1; ; go++) {
-      // A button that is still on its way is not pressed. A person waits for it as well.
+      // A button that is still on its way is not pressed. A person waits for it as well. An answer glides all the time while it grows.
       const [x, y] = await this.until(`
         const n = ${all}.filter((n) => n.checkVisibility({ opacityProperty: true, visibilityProperty: true })).at(-1); if (!n || n.disabled) return
         n.scrollIntoView({ block: 'nearest' }); const spot = () => { const r = n.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] }, frame = () => new Promise(requestAnimationFrame), at = spot()
         await frame(); await frame()
-        const [x, y] = spot(); if (x !== at[0] || y !== at[1] || !n.contains(document.elementFromPoint(x, y))) return
+        const [x, y] = spot(); if ((!n.matches('.say') && (x !== at[0] || y !== at[1])) || !n.contains(document.elementFromPoint(x, y))) return
         document.addEventListener('touchstart', (e) => (window.testTouched = e.target), { capture: true, once: true, passive: true })
         return [x, y]`, 'to tap: ' + what)
       await this.finger('touchStart', { x, y })
