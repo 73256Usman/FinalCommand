@@ -76,9 +76,10 @@ const find = (list, query) => (list || []).find((h) => same(h.query, query))
 const refusal = ({ words }) => `Nothing was sent. This search holds what the person told you in this chat (${words.slice(0, 6).join(', ')}), and that is private. If the answer stands in this chat, give it now and do not search. If a part of the question is about the world outside, search for that part alone, without these words. Only the person can decide to send them: then ask first and name them.`
 
 // ---- A question that the chat itself answers ----
-const NOTE = 'The person asks about something that was said earlier in this chat: '
+const FEW = 2500, NOTE = 'The person asks about something that was said earlier in this chat: '
 async function answers(engine, ask, messages, start, signal) {
-  const told = near(ask, lines(messages, start))
+  // "Who is in charge of the port?" shares no word with "the harbour master is called Ottilie". Where little was told, the model sees all of it.
+  const all = lines(messages, start), told = all.length <= 25 && all.join('\n').length <= FEW ? all : near(ask, all)
   if (!told.length || !(await require('./need.cjs').answered(engine, ask, told, signal))) return ''
   return NOTE + JSON.stringify(told) + '. The answer stands there. Give it now, with the names, dates and numbers as they are written there, and use no tool. It is not about the world outside, so nothing of it is searched for on the web. Where two lines differ, the later one counts.'
 }

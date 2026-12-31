@@ -42,8 +42,12 @@ async function questions() {
   }
   const no = await first([user(FACTS), said('noted.')], 'When is the Edinburgh festival next year?', { sort: 'W', told: 'N' })
   check(no.web && no.forced, 'A question about something else with the same word is looked up as before', no.truth)
-  const none = await first([user(FACTS), said('noted.')], 'Who is the mayor of Oslo?', { sort: 'W', told: 'Y' })
-  check(none.web && none.forced && !asked.some(([k]) => k === 'told'), 'Where nothing was told about it, the model is not even asked', asked.map(([k]) => k))
+  const none = await first(long, 'Who is the mayor of Oslo?', { sort: 'W', told: 'Y' })
+  check(none.web && none.forced && !asked.some(([k]) => k === 'told'), 'Where much was told and nothing about it, the model is not even asked', asked.map(([k]) => k))
+  for (const ask of ['Who is in charge of the port, and on which day do the people celebrate?', 'Wie heißt der Hafenmeister, und wann ist das Fest?']) {
+    const other = await first([user(FACTS), said('noted.')], ask, { sort: 'W', told: 'Y' })
+    check(!other.web && /Ottilie Brandvold/.test(other.truth?.note), 'Other words and another language are found too: ' + ask, other.truth)
+  }
   const start = await first([], 'Who is the mayor of Oslo?', { sort: 'W', told: 'Y' })
   check(start.web && start.forced, 'The first question of a chat is looked up as before', start.truth)
   const late = await first([user(FACTS), said('noted.')], ASK, { sort: 'W', told: 'late' })
