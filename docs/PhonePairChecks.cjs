@@ -261,15 +261,21 @@ async function tailscale() {
 async function settings(scale) {
   process.env.ProgramFiles = scale.place
   delete process.env.ProgramW6432
-  const options = Object.fromEntries(CHOICES.map((k) => [k, { phone: false, phoneHost: '', phoneGuard: false }[k]])), went = [], asked = [], problems = [], stays = []
-  let saved = 0, yes = true, reached = true
+  const options = Object.fromEntries(CHOICES.map((k) => [k, { phone: false, phoneHost: '', phoneGuard: false }[k]])), went = [], asked = [], problems = [], stays = [], opened = [], ends = []
+  let saved = 0, yes = true, reached = true, busy = false
+  // Every way that the app opens, and what the settings say in the moment in which one ends.
+  class Way extends net.Way {
+    open(port) { opened.push(Date.now()); super.open(port) }
+    over(...x) { super.over(...x); if (x[0] === 'ended') ends.push(it.calls.phonePairStop().cert) }
+  }
+  const served = async () => { if (!busy) return net.served(); busy = false; throw Error('Tailscale gave no answer.') }
   const own = () => desk({
     options, pace: 100, home: path.join(place, 'home2'), work: place, areas: { area: 'chat', of: () => 'chat', set() {} }, save: () => saved++, models: () => [], state: () => ({}), change: async () => {}, level() {}, removed: () => [],
-    outside: (url) => went.push(url), problem: (e) => problems.push(e), confirm: async (...x) => { asked.push(x); return yes }, net: { ...net, reach: async () => reached },
+    outside: (url) => went.push(url), problem: (e) => problems.push(e), confirm: async (...x) => { asked.push(x); return yes }, net: { ...net, reach: async () => reached, served, Way },
     stay: { state: () => ({ open: true }), set: (p) => { if (p.stayStart) throw Error('Windows did not take this.'); stays.push(...Object.keys(p).filter((k) => /^stay/.test(k))) } }, Book: class extends Book { constructor(x) { super({ ...x, accounts }) } },
   })
   let it = own()
-  const { calls } = it, to = async (test, what) => { for (let i = 0; i < 100; i++) { const s = await calls.phone(); if (test(s)) return s; await wait(40) } throw Error('Waited in vain: ' + what + ' ' + JSON.stringify(await calls.phone())) }
+  const { calls } = it, to = async (test, what) => { for (const end = Date.now() + 30000; Date.now() < end; await wait(40)) { const s = await calls.phone(); if (test(s)) return s } throw Error('Waited in vain: ' + what + ' ' + JSON.stringify(await calls.phone())) }
   const ways = () => scale.asked().length, start = ways()
   /** Something changed at Tailscale. Nobody has to wait for the next look at it here. */
   const change = async (more) => { scale.set(more); await calls.phoneSet({}) }
@@ -296,14 +302,19 @@ async function settings(scale) {
   const { rows, pair } = calls.phonePair()
   assert.deepEqual([rows.length, pair.step, Object.keys(pair).includes('code')], [37, 'code', false])
   assert.equal(calls.phonePairStop().pair, null)
-  // Tailscale goes away and comes back, and so does the page. A way that Tailscale does not know any more is opened anew.
-  scale.set({ forgets: true })
+  // Tailscale goes away and comes back, and so does the page. A way that Tailscale does not know any more is opened anew,
+  // here three times. The pause before each try is twice as long as the one before.
+  scale.set({ forgets: ways() + 3 })
   Tailscale.end()
-  await to(() => ways() - start === 2, 'the second way')
-  await to((x) => x.way === 'ended' && !x.cert, 'the way that is not known')
-  scale.set({ forgets: false })
-  await to((x) => x.cert === 'ready', 'the page after a break')
-  assert.equal(ways() - start, 3)
+  await to((x) => opened.length > 4 && x.cert === 'ready', 'the page after a break')
+  assert.deepEqual([opened.length, ways() - start], [5, 5], 'One new way for each that ended')
+  assert.deepEqual(ends, ['', '', '', ''], 'Nothing is ready while there is no way')
+  assert(opened[4] - opened[3] > 300, 'The app does not rush: ' + opened.map((t) => t - opened[0]))
+  // Once Tailscale is too busy to say whether the way stands. The next look asks again, and the way stays.
+  busy = true
+  Tailscale.end()
+  await to((x) => opened.length > 5 && x.cert === 'ready', 'the page after an answer that did not come')
+  assert.deepEqual([opened.length, problems.splice(0).map((e) => e.message)], [6, ['Tailscale gave no answer.']])
   // Another account, or another name: the page closes until the person agrees again.
   await change({ status: status({ DNSName: 'laptop.example-net.ts.net.' }) })
   s = await to((x) => x.name.startsWith('laptop'), 'the new name')

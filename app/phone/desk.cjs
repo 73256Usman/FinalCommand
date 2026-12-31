@@ -60,7 +60,7 @@ function desk(host) {
   }
   // The way changed: it stands, it needs a yes on the website of Tailscale, or it is gone.
   function moved(state) {
-    if (state === 'open') { tries = 0; void prove().catch(problem) }
+    if (state === 'open') void prove().catch(problem)
     else if (state === 'public') { trouble = 'Tailscale would show this page to the whole internet, so it stays closed. Switch that off in Tailscale, then switch the phone page off and on.'; cert = '' }
     else if (state === 'ended' || state === 'taken') { cert = ''; if (!closed) soon(pace) }
   }
@@ -71,13 +71,16 @@ function desk(host) {
     if (way.child !== mine) return false
     if (open) way.over('public')
     else if (!here) way.over('ended')
+    // Only a way that Tailscale knows starts the pauses between the tries from the beginning. That it opened says too little.
+    else tries = 0
     return here && !open
   }
   // Does the page really open? Only then the code is shown.
   async function prove() {
     const mine = way.child, me = owner
     cert = 'waiting'
-    if (!(await stands())) return
+    // Tailscale may be too busy to answer. The next look asks again then.
+    try { if (!(await stands())) return } catch (e) { if (way.child === mine) cert = ''; return problem(e) }
     for (let go = 0; go < 4 && way.child === mine && me; go++) {
       if (await net.reach(me, me.addresses[0], files.get('/').body)) { if (way.child === mine) cert = 'ready'; return }
       await pause(3000)
@@ -99,7 +102,8 @@ function desk(host) {
     await make()
     if (closed || !owner) return
     await door.open()
-    if (way.state === 'open' && Date.now() - proved > 30000) await stands()
+    if (way.state === 'open' && !cert) void prove().catch(problem)
+    else if (way.state === 'open' && Date.now() - proved > 30000) await stands()
     if (!way.child && way.state !== 'public' && Date.now() >= next) {
       next = Date.now() + pace * Math.min(30, 2 ** tries++)
       way.open(door.port)

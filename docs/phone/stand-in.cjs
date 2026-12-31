@@ -4,7 +4,8 @@
 const crypto = require('node:crypto'), fs = require('node:fs'), http = require('node:http'), path = require('node:path')
 const { b64 } = require('../../app/phone/passkey.cjs')
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
-const until = async (test, what) => { for (let i = 0; i < 300; i++) { if (await test()) return; await wait(10) } throw Error('Waited in vain: ' + what) }
+// A computer with a lot to do needs its time. So the limit is a long one, and nothing here is about speed.
+const until = async (test, what) => { for (const end = Date.now() + 30000; Date.now() < end; await wait(10)) if (await test()) return; throw Error('Waited in vain: ' + what) }
 const OWNER = { name: 'pc.example-net.ts.net', port: 7443, login: 'me@example.com', addresses: ['100.64.0.1'] }, HOST = OWNER.name + ':7443', ORIGIN = 'https://' + HOST, SITE = OWNER.name
 const PHONE = '100.101.102.103', PHONE6 = 'fd7a:115c:a1e0::6601:1'
 
@@ -77,19 +78,21 @@ const visitor = (door) => {
 }
 
 // Tailscale as the app meets it: a program that is asked with words. Node itself plays it under that name, because the
-// first word is then the name of a script beside it. The scripts read what they should say from world.json.
+// first word is then the name of a script beside it. The scripts read what they should say from world.json. The ways are
+// numbered, and `forgets` is the last one that Tailscale does not know a moment later. So nobody has to catch that moment.
 const SCRIPTS = {
   status: `say(world.status)`,
   whois: `const d = world.devices[process.argv.at(-1)]; if (!d) { console.error('peer not found'); process.exit(1) } say(d)`,
   lock: `say({ Enabled: !!world.lock })`,
   serve: `
     const runs = () => { try { const r = JSON.parse(fs.readFileSync('serving.json', 'utf8')); process.kill(r.pid, 0); return r } catch {} }
-    if (process.argv[2] === 'status') { const r = runs(); say(r && !world.forgets ? { Foreground: { x: { TCP: { 7443: { HTTPS: true } }, ...(world.funnel && { AllowFunnel: { 'pc.example-net.ts.net:7443': true } }) } } } : {}) }
+    if (process.argv[2] === 'status') { const r = runs(); say(r && !(r.number <= world.forgets) ? { Foreground: { x: { TCP: { 7443: { HTTPS: true } }, ...(world.funnel && { AllowFunnel: { 'pc.example-net.ts.net:7443': true } }) } } } : {}) }
     else {
       fs.appendFileSync('asked.txt', process.argv.slice(2).join(' ') + '\\n')
+      const number = fs.readFileSync('asked.txt', 'utf8').trim().split('\\n').length
       const go = () => {
         if (world.taken) { console.error('error: listener already exists for port 7443'); process.exit(1) }
-        fs.writeFileSync('serving.json', JSON.stringify({ pid: process.pid }))
+        fs.writeFileSync('serving.json', JSON.stringify({ pid: process.pid, number }))
         console.log((world.funnel === 'now' ? 'Available on the internet:' : 'Available within your tailnet:') + '\\n\\nhttps://pc.example-net.ts.net:7443/\\n|-- proxy ' + process.argv.at(-1) + '\\n\\nPress Ctrl+C to exit.')
       }
       if (world.https) {

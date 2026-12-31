@@ -124,6 +124,8 @@ of the model or a file cannot bring in a script or a picture. Links lead out onl
   A job is always finished first.
 - **The chats stopped.** Nobody is there to press "Try again", so the app does it: at once, and then with longer and longer
   pauses.
+- **The way through Tailscale is gone,** because Tailscale stopped or does not know it any more. The app opens it again after
+  two seconds, and as long as that does not help, with longer and longer pauses of up to a minute.
 - **Together with Windows,** only when the person switches it on. Windows starts `FinalCommand.exe --with-windows` after the
   sign-in. No window opens and no model is loaded until somebody needs it. Windows keeps this choice, under
   `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. The app takes it back when no phone is left, and the uninstaller does
