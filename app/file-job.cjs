@@ -317,30 +317,37 @@ function strays(ask, folder, tool, { old_string: old, new_string: now } = {}, on
   // Seen with the model of the setup: told only that these words are no entry, it sent the same edit again.
   return copied ? `Nothing was changed. "${copied.trim()}" is what the person has said to you, and no text for the file. ${on?.lines ? `${on.whole ? 'Delete' : 'What is to go stands in'} ${on.lines[1] ? 'these lines' : 'this line'}: ${on.lines.map((l) => `"${l}"`).join(' and ')}.` : 'What is to go is deleted.'} ${on?.adds ? `What is to be added is only this: ${on.adds.join(', and ')}. Write it` : 'Of what is new only the entry itself is written,'} like the others in this file.` : ''
 }
-// Seen on a real PC: to take "Buy a new filter for the heater." off the notes, the model names the text of that line and not its end, so an empty line stayed there, 4 times in 31.
-// In a table that is a broken row. Where an edit takes out whole lines of a list or a table, their line break goes with them, and the sign of the list in front of them.
-// Around a paragraph there are two empty lines, and one of them is enough. Not where the request speaks of an empty line.
+// Seen on a real PC: to take "Buy a new filter for the heater." off the notes, the model empties that line, alone or in the middle of an edit over all three lines, and an
+// empty line stayed there, 11 times in 155. In a table that is a broken row. Where an edit takes out whole lines of a list or a table, their line break goes with them, and
+// the sign of the list in front of them. Around a paragraph there are two empty lines, and one of them is enough. Not where the request speaks of an empty line.
 const SIGN = /^[ \t]*(?:(?:[-*+•]|\d+[.)])[ \t]+)?(?:\[[ xX]?\][ \t]*)?$/
 function wholeLines(call, folder, ask) {
-  if (call?.function?.name !== 'edit' || /\b(?:empty|blank)\b/i.test(ask || '')) return
+  if (call?.function?.name !== 'edit' || /\b(?:empty|blank|gap|space)\b/i.test(ask || '')) return
   let a
   try { a = JSON.parse(call.function.arguments) } catch { return }
-  if (typeof a?.file_path !== 'string' || typeof a.old_string !== 'string' || a.new_string !== '' || a.replace_all || !/\.(?:txt|md|csv|tsv)$/i.test(a.file_path)) return
+  if (typeof a?.file_path !== 'string' || typeof a.old_string !== 'string' || typeof a.new_string !== 'string' || a.replace_all || !/\.(?:txt|md|csv|tsv)$/i.test(a.file_path)) return
   const at = path.resolve(folder || '.', a.file_path), size = fs.statSync(at, { throwIfNoEntry: false })?.size
   if (!(size <= 2e6)) return
   // The tool reads it without the mark of the file and without the line ends of Windows.
-  const all = fs.readFileSync(at, 'utf8').replace(/^\ufeff/, '').replace(/\r\n/g, '\n'), old = a.old_string.replace(/\r\n/g, '\n'), ended = old.endsWith('\n')
-  let from = all.indexOf(old), to = from + old.length
-  if (!old.trim() || from < 0 || all.indexOf(old, from + 1) >= 0) return
+  const lf = (s) => s.replace(/\r\n/g, '\n'), all = lf(fs.readFileSync(at, 'utf8').replace(/^\ufeff/, '')), old = lf(a.old_string), spot = all.indexOf(old), end = spot + old.length
+  if (spot < 0 || all.indexOf(old, spot + 1) >= 0) return
+  // The lines that the edit leaves as they are, in front and at the end. In the place of the others it has nothing, or only empty lines.
+  const was = old.split('\n'), now = lf(a.new_string).split('\n'), most = Math.min(was.length, now.length)
+  let i = 0, j = 0
+  while (i < most && was[i] === now[i]) i++
+  while (j < most - i && was.at(-1 - j) === now.at(-1 - j)) j++
+  const gone = was.slice(i, was.length - j).join('\n')
+  if (!gone.trim() || !now.slice(i, now.length - j).every((l) => SIGN.test(l))) return
+  let from = spot + was.slice(0, i).join('\n').length + (i ? 1 : 0), to = from + gone.length
   const head = all.lastIndexOf('\n', from - 1) + 1
   if (from && SIGN.test(all.slice(head, from))) from = head
-  while (!ended && /[ \t]/.test(all[to] || '')) to++
-  if ((from && all[from - 1] !== '\n') || !(ended || to === all.length || all[to] === '\n')) return
-  if (!ended) all[to] === '\n' ? to++ : from && from--
+  while (/[ \t]/.test(all[to] || '')) to++
+  if ((from && all[from - 1] !== '\n') || !(to === all.length || all[to] === '\n')) return
+  all[to] === '\n' ? to++ : from && from--
   const before = all.slice(0, from), alone = !before || /\n[ \t]*\n$/.test(before)
   if (alone && all[to] === '\n') to++
   else if (to === all.length && /\n\n$/.test(before)) from--
-  const whole = all.slice(from, to)
-  if (whole !== old) call.function.arguments = JSON.stringify({ ...a, old_string: whole })
+  const first = Math.min(from, spot), last = Math.max(to, end), left = all.slice(first, from) + all.slice(to, last)
+  if (all.slice(first, spot) + a.new_string + all.slice(end, last) !== left) call.function.arguments = JSON.stringify({ ...a, old_string: all.slice(first, last), new_string: left })
 }
 module.exports = { WORDS: { POLITE, SEEMS, OTHER, NEW, HERE, TOOLING }, meant, job, start, goesOn, kept, again, alters, spare, strays, wholeLines, agreed }
