@@ -160,6 +160,10 @@ async function searches() {
   const aside = String.raw`C:\FC\temp\spill\research_web-0123456789ab.txt`
   check(!(await hold([chat[0], user('Who is it?'), ...step('read', { file_path: aside }, 'Osric Tannhagen, painter')], 'Osric Tannhagen painter')).length && !asked.length, 'nor is a long page that the app has put aside')
 
+  const year = new Date().getFullYear(), dated = [chat[0], user('What is in plan.md?'), ...step('read', { file_path: 'plan.md' }, `1: Plan for ${year}, code 1984`), said('A plan.'), user('Which laptop is the best?')]
+  check(!(await hold(dated, 'best laptop ' + year, 'late')).length && !asked.length, 'The year of now is no secret, though it stands in a file')
+  check((await hold(dated, 'best laptop 1984', 'late')).length === 1, 'but another number is')
+
   // The tool and the question to the person, with the note that the step before has left.
   wish.save(home, 's1', ASK, 1); wish.hold(home, 's1', [h])
   const kept = wish.load('s1')

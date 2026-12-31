@@ -47,7 +47,9 @@ function carried(messages, query) {
   const calls = steps(messages), web = messages.filter((m) => m.role === 'tool' && WEB.test(calls.get(m.tool_call_id)?.name) && !FAILED.test(text(m)))
   // A yes counts for what was offered or asked, not for all that the answer said.
   const last = ask.length < 80 && YES.test(ask) ? (text(before.findLast((m) => m.role === 'assistant')).match(/[^.!?\n]*(?:\?|\bsearch[^.!?\n]*)/gi) || []).join('\n') : ''
-  const known = tokens([ask, last, ...web.map((m) => text(m) + ' ' + calls.get(m.tool_call_id).arguments)].join('\n')), rest = new Set([...tokens(query)].filter((w) => !known.has(w)))
+  const known = tokens([ask, last, ...web.map((m) => text(m) + ' ' + calls.get(m.tool_call_id).arguments)].join('\n')), year = new Date().getFullYear()
+  // The model likes to put the year of now behind a search, and it stands in many files.
+  const rest = new Set([...tokens(query)].filter((w) => !known.has(w) && !(/^\d{4}$/.test(w) && Math.abs(w - year) < 2)))
   const from = (all) => { const there = new Set(all.flatMap((l) => [...tokens(l)])), words = [...rest].filter((w) => there.has(w) && rest.delete(w)); return { words, told: words.length ? near(words.join(' '), all, 4) : [] } }
   const chat = from(lines(before, before.length, true)), asked = before.findLast(real)
   return { chat, file: from(rest.size ? shown(messages) : []), ask, before: asked ? own(asked) : '' }
@@ -60,7 +62,8 @@ const wanted = (call) => {
     return f.name === 'research_web' && !/^(?:fetch|read|get|browse|open|page|github|gh|repo)/i.test(String(a?.action || '').trim()) ? String(a?.query || a?.q || a?.topic || a?.term || '').trim() : ''
   } catch { return '' }
 }
-// Which of these searches must not go out, with the words that are private. "ask": this computer is too slow to judge it, so the person decides.
+// Which of these searches must not go out, with the words that are private. "ask": the model is not sure, or this computer is too slow
+// for the question, so the person decides.
 async function held(engine, messages, calls, signal) {
   const out = []
   for (const query of new Set((calls || []).map(wanted).filter(Boolean))) {
