@@ -4,7 +4,8 @@
 const os = require('node:os'), path = require('node:path'), fs = require('node:fs'), { fork } = require('node:child_process')
 const { Parts, list: PARTS } = require('./parts.cjs'), words = require('./words.cjs'), speech = require('./spoken.cjs'), manner = require('./manner.cjs'), { Pace } = require('./pace.cjs')
 const { CardVoice } = require('./card.cjs'), { LightVoice, NAMES } = require('./light.cjs'), { Tone } = require('./turn.cjs'), { Flow } = require('./flow.cjs'), { Diary } = require('./diary.cjs'), { Lines } = require('./lines.cjs')
-const MAIN = 'natural', LIGHT = 'Hugh', REST = 600000
+// With less than LOW of the memory free, the parts that only wait for a call are let go. They take up to 2 GB themselves, so they come back when BACK is free. BIG: see sharp.
+const MAIN = 'natural', LIGHT = 'Hugh', REST = 600000, BIG = 11e9, LOW = 3e9, BACK = LOW + 2e9
 // After this long without a word of the answer one sentence says that the work goes on, and after STILL one more. While the model is still on its way it
 // comes after QUICK. The voice of the graphics card gets SOON to be there, and LATER once somebody has heard it in this answer.
 // HOLD and SPARE: see gather. NEAR: so long before the end of what is being said comes the hint at a window. LEFT: so long the last words of the voice can still be on their way from the speaker to the microphone.
@@ -76,7 +77,9 @@ class Voice {
     try {
       await this.listen()
       await this.mics()
-      if (this.options.voiceWake && this.sharp()) { void this.writer().catch(() => {}); if (this.parts.ready?.('turn')) void this.tone(Buffer.alloc(3200)) }
+      if (this.same !== same) return
+      this.room()
+      if (this.options.voiceWake && this.sharp()) this.ahead()
       this.warm()
       void this.learn().catch(() => {})
       if (!this.getting && this.parts.size(this.main) && !this.extra) this.extra = this.parts.fetch(this.main).catch(() => {}).finally(() => { setTimeout(() => { this.extra = undefined }, 3600000).unref?.() })
@@ -85,7 +88,7 @@ class Voice {
   }
   // Reads the big file of the natural voice once, so that Windows has it at hand when the first answer comes. That takes no graphics memory.
   warm() {
-    if (!this.main || this.read) return
+    if (!this.main || this.read || this.tight) return
     this.read = true
     const files = ['talker.gguf', 'sounds.gguf'].map((f) => path.join(this.parts.at('main'), f))
     const next = () => { const f = files.shift(); if (f && this.on) fs.createReadStream(f, { highWaterMark: 4194304 }).on('data', () => {}).on('close', next).on('error', () => {}) }
@@ -136,7 +139,7 @@ class Voice {
     }
     this.hears = false
     const up = new Promise((r) => { this.waiting = r })
-    this.tellEar({ name: this.name, wake: !!this.options.voiceWake, also: this.also, hints: this.sharp() }, true)
+    this.tellEar({ name: this.name, wake: !!this.options.voiceWake, also: this.also, hints: os.totalmem() > BIG }, true)
     return up
   }
   // What comes in before the ear is there waits for it, so the first word is not lost.
@@ -170,8 +173,20 @@ class Voice {
     pen.up.catch(() => {})
     return pen.up
   }
-  // Hearing the name with it takes 0.7 GB of memory all the time. A PC with little memory uses the small detector alone.
-  sharp() { return os.totalmem() > 11e9 }
+  // Hearing the name with it takes 0.7 GB of memory all the time. A PC with little memory uses the small detector alone, and so does every other one while its memory is short.
+  sharp() { return os.totalmem() > BIG && !this.tight }
+  // Loads what turns sound into words and what hears the end of a request.
+  ahead() { void this.writer().catch(() => {}); if (this.parts.ready?.('turn')) void this.tone(Buffer.alloc(3200)) }
+  // Other programs can need the memory at any time, so it is looked at every minute. What only waits for a call goes when little is left and nobody has called for a while.
+  room() {
+    clearTimeout(this.roomNext)
+    if (!this.ear || !this.options.voiceWake || os.totalmem() <= BIG) return
+    const free = os.freemem()
+    if (this.tight && free > BACK) { this.tight = false; this.ahead(); this.warm(); void this.learn().catch(() => {}) }
+    else if (!this.tight && free < LOW && this.phase === 'idle' && !this.pen?.open.size && Date.now() - (this.calledAt || 0) > this.rest) { this.tight = true; this.pen?.child.kill(); this.pen = undefined; this.toner?.end() }
+    this.roomNext = setTimeout(() => this.room(), this.rest / 10)
+    this.roomNext.unref?.()
+  }
   async write(sound, who) {
     const pen = await this.writer()
     return new Promise((ok, no) => { pen.open.set(++pen.n, { ok, no }); pen.child.send({ id: pen.n, sound: sound.toString('base64'), ...(who && { who }) }) })
@@ -379,8 +394,8 @@ class Voice {
   }
   // What will be needed loads while the person still talks.
   early() {
-    this.writer().catch(() => {})
-    if (this.parts.ready?.('turn')) void this.tone(Buffer.alloc(3200))
+    this.calledAt = Date.now()
+    this.ahead()
     const big = () => { if (this.main && this.card()) this.big.load().catch(() => {}) }
     big()
     // After ten quiet minutes the model has left the card, and it takes seconds to come back. The natural voice goes there behind it.
@@ -1010,7 +1025,7 @@ class Voice {
     this.ear = this.pen = this.small = this.sheet = this.toner = this.teaching = this.learning = this.same = this.using = this.look = this.meter = this.now = this.carried = undefined
     this.telling = this.talking = this.sending = this.person = false
     this.over = ''
-    this.hears = this.read = false
+    this.hears = this.read = this.tight = false
     this.waits = []
     this.crashes = 0
     this.waiting?.()
