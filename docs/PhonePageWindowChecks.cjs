@@ -58,12 +58,12 @@ class Screen {
   async touch(what) {
     const all = /^[#.[]/.test(what) ? `[...document.querySelectorAll(${JSON.stringify(what)})]` : `[...document.querySelectorAll('button, a, summary')].filter((n) => (n.innerText || n.ariaLabel || '').includes(${JSON.stringify(what)}))`
     for (let go = 1; ; go++) {
-      // A button that is still on its way is not pressed. A person waits for it as well.
+      // A button that is still on its way is not pressed. A person waits for it as well. An answer glides all the time while it grows.
       const [x, y] = await this.until(`
         const n = ${all}.filter((n) => n.checkVisibility({ opacityProperty: true, visibilityProperty: true })).at(-1); if (!n || n.disabled) return
         n.scrollIntoView({ block: 'nearest' }); const spot = () => { const r = n.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] }, frame = () => new Promise(requestAnimationFrame), at = spot()
         await frame(); await frame()
-        const [x, y] = spot(); if (x !== at[0] || y !== at[1] || !n.contains(document.elementFromPoint(x, y))) return
+        const [x, y] = spot(); if ((!n.matches('.say') && (x !== at[0] || y !== at[1])) || !n.contains(document.elementFromPoint(x, y))) return
         document.addEventListener('touchstart', (e) => (window.testTouched = e.target), { capture: true, once: true, passive: true })
         return [x, y]`, 'to tap: ' + what)
       await this.finger('touchStart', { x, y })
@@ -220,6 +220,22 @@ const CHECKS = {
     assert.equal(await s.text('#flow .say:last-child > div'), WORDS + '\n\n' + WORDS)
     assert.equal(await s.js(`said.textContent`), 'Done')
     assert(!/SECRET/.test(await s.all()), 'raw results stay on the PC')
+  },
+  async 'A growing answer pushes the lines up softly, and at once where the iPhone asks for less movement'() {
+    const { pc, s } = await world({ chats: few })
+    const most = async (ask) => {
+      pc.chats.pace = 30
+      pc.chats.reply = () => [[WORDS + '\n\n' + WORDS]]
+      await s.send(ask)
+      await s.until(`document.querySelector('#flow .say:last-child')?.innerText.includes('word30')`, 'the first words')
+      return s.js(`return new Promise((ok) => { const n = document.querySelector('#flow .say:last-child'), until = performance.now() + 2000, look = (was, most) => { const y = n.getBoundingClientRect().top; most = Math.max(most, was - y); performance.now() < until ? requestAnimationFrame(() => look(y, most)) : ok(most) }; look(n.getBoundingClientRect().top, 0) })`)
+    }
+    await s.chat('Plan for the week', 'Can you plan')
+    const soft = await most('Go on')
+    assert(soft > 0 && soft < 20, 'the lines jump by ' + soft)
+    await s.until(`document.querySelector('#flow .say:last-child .copy')`, 'the end of the answer')
+    await s.cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+    assert(await most('And on') > 20, 'the lines still glide')
   },
   async 'Nothing moves away under a finger, and what came in meanwhile is there afterwards'() {
     const { pc, s } = await world({ chats: few })

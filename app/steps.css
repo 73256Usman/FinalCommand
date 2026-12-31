@@ -68,6 +68,17 @@ body:not([data-ds-dark-theme]) [data-variant][data-state='error'] .fc-step-icon 
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* The name of the step stays while only what it is about changes. */
+.O_Ebla_title .O_Ebla_label.O_Ebla_label {
+  display: flex;
+}
+.O_Ebla_label > .fc-swap {
+  flex: none;
+}
+.O_Ebla_label > .fc-about {
+  flex: 0 1 auto;
+  white-space: pre;
+}
 .fc-swap > :has(> .fc-step-icon) {
   display: inline-flex;
   overflow: visible;

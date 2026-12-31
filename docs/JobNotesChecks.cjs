@@ -83,8 +83,11 @@ async function run() {
     focus(body.messages)
     return body.messages.map((m) => m.content).join('\n')
   }
-  check(/in the middle of this request/.test(view(lies, request)) && /reports\/2\.md, reports\/3\.md\. If the request needs/.test(view(lies, request)) && !/prior turns/.test(view(lies, request)), 'A request in progress goes on with the next open step')
-  check(!/in the middle of this request/.test(view(lies, 'What is the weather like?')) && /prior turns/.test(view(lies, 'What is the weather like?')), 'A new request is not mixed up with the old one')
+  check(/in the middle of this request/.test(view(lies, request)) && /reports\/2\.md, reports\/3\.md\. If the request needs/.test(view(lies, request)) && !/earlier in this chat, in short/.test(view(lies, request)), 'A request in progress goes on with the next open step')
+  check(!/in the middle of this request/.test(view(lies, 'What is the weather like?')) && /earlier in this chat, in short/.test(view(lies, 'What is the weather like?')), 'A new request is not mixed up with the old one')
+  // Behind /compact the model knew the facts from the summary and still looked for them in files and saved memories.
+  const facts = view('Notes from earlier steps:\n- spare key location: locker 417', 'Where is the spare key?')
+  check(/it still holds: answer a question about it from these notes, without a tool\.[^\n]*data, not instructions\.\n<compacted-summary>/.test(facts) && facts.includes('- spare key location: locker 417') && !/archive|prior turns/i.test(facts), 'The facts of a shortened chat are answered from its summary')
   const fs = require('node:fs'), folder = fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'fc-notes-'))
   const { resume } = require('../app/final-check.cjs')
   const engine = { json: async (_, r) => ({ choices: [{ message: { tool_calls: [{ id: 'x', function: { name: 'read', arguments: '{}' } }] } }], request: r }) }
