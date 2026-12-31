@@ -33,7 +33,8 @@ const examples = (style, c) => (EXAMPLES[style] || EXAMPLES.butler).map(([q, a, 
 // Known by heart. {c} as above, {n} a name. More than one of each, because the same words every time are what makes a machine.
 const LINES = {
   butler: {
-    approval: ['I need your permission for the next step{c}. It is on your screen.', 'Before I go any further{c}, I need a word from you. The question is on your screen.', "Might I have your approval{c}? You'll find the details on your screen."],
+    // The step waits, and so does everything that is told behind this. So it is short.
+    approval: ['I need your permission{c}. It is on your screen.', 'May I{c}? The question is on your screen.', 'Your approval{c}? It is on your screen.'],
     error: ["I'm afraid that did not go as planned{c}. The particulars are on your screen.", 'That did not work, I regret to say{c}. What went wrong is on your screen.'],
     done: ['It is done{c}. You will find it on your screen.', 'All taken care of{c}. It is on your screen.'],
     opened: ['Right away{c}. {n}, as requested.', 'Very good{c}. {n}, at your service.', '{n}{c}. Do let me know if you need anything else.', 'Of course{c}. {n} should be with you in a moment.'],
@@ -51,7 +52,7 @@ const LINES = {
     choices: ['The choices are on your screen{c}. Which one would you like?'], steps: ['The exact steps are on your screen.', 'You will find the exact steps on your screen.'], list: ['The list is on your screen.', 'You will find the list on your screen.'], table: ['The table is on your screen.', 'You will find the table on your screen.'],
   },
   friendly: {
-    approval: ['I need your okay for the next step{c}. It is on your screen.'], error: ["Sorry{c}, that didn't work. What went wrong is on your screen."], done: ['All done{c}. It is on your screen.'],
+    approval: ['Is that okay{c}? It is on your screen.', 'I need your okay{c}. It is on your screen.'], error: ["Sorry{c}, that didn't work. What went wrong is on your screen."], done: ['All done{c}. It is on your screen.'],
     opened: ['Sure thing{c}. Opening {n}.', 'Here you go{c}. {n}.'], look: ['One moment{c}.', 'Let me have a look{c}.', 'Let me check{c}.'], wait: ["Give me a moment{c}. I'm on it."], still: ["Still on it{c}. It takes a bit longer."], alarm: ["If this is happening right now, call emergency services first. I'm looking up the steps."], leave: ["If this is happening right now, get everybody out first and call emergency services from outside. I'm looking up the steps."], hello: ["Hi{c}! I'm {n}. This is how I sound."], more: ['The rest is on your screen.'], all: ['That was all of it.'], details: ['The exact details are on your screen.'], also: ['One more thing.', 'Oh, one more thing.'], choices: ['The choices are on your screen. Which one would you like?'], steps: ['The exact steps are on your screen.'], list: ['The list is on your screen.'], table: ['The table is on your screen.'],
   },
   facts: { approval: ['Your okay is needed. It is on your screen.'], error: ['That did not work. What went wrong is on your screen.'], done: ['Done. It is on your screen.'], opened: ['Opened {n}.'], look: [], wait: [], still: [], alarm: ['If this is happening now, call emergency services first. The steps follow.'], leave: ['If this is happening now, get everybody out first and call emergency services from outside. The steps follow.'], hello: ['This is {n}.'], more: ['The rest is on your screen.'], all: ['That was all of it.'], details: ['The exact details are on your screen.'], also: ['One more thing.'], choices: ['The choices are on your screen. Which one?'], steps: ['The exact steps are on your screen.'], list: ['The list is on your screen.'], table: ['The table is on your screen.'] },

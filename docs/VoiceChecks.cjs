@@ -263,6 +263,20 @@ t.close()`, tarball])
     { const give = await begin(); give({ tool: 'read' }); give({ end: true }); v.follow('s1')({ text: 'It is in the old folder. And' }); await until(() => fillers().length > 1); await wait(250); assert.deepEqual(fillers().slice(1), ['It is in the old folder.']) } v.stop()
     await ask1(); v.event('start', 's1'); await until(() => fillers().length > 1); await wait(250); assert.doesNotMatch(fillers()[0], later); assert.match(fillers().slice(1).join(' '), later, 'the same without a look'); v.stop(); v.event('stop', 's1')
     await begin(); v.event('approval', 's1'); await until(() => fillers().length > 1); await wait(250); assert.match(fillers().join(' '), /screen/); assert.doesNotMatch(fillers().join(' '), /longer/, 'they have to answer first'); v.stop()
+    // Seen on a real PC: the window was answered, and two seconds later came the hint at it, behind the sentence before it. A hint that has not begun is dropped.
+    { const hint = /on your screen/; v.patience = 5000; v.log.length = 0
+      for (const [plays, answered, want] of [[600, true, 0], [400, false, 1], [0, true, 1]]) {
+        const give = await begin(); v.log.length = 0; v.till = Date.now() + plays; v.event('approval', 's1'); await wait(plays ? 60 : 100); assert.equal(fillers().filter((x) => hint.test(x)).length, plays ? 0 : 1, 'it waits for its turn: ' + plays)
+        if (answered) { v.answered('s1'); v.answered('s1') }
+        await wait(plays + 60); assert.equal(fillers().filter((x) => hint.test(x)).length, want, `${plays} ${answered}`)
+        give({ tool: 'edit' }); give({ end: true }); v.follow('s1')({ text: 'Milk is in your notes. And' }); await until(() => fillers().some((x) => /Milk/.test(x))); assert.equal(fillers().at(-1), 'Milk is in your notes.'); v.stop()
+      }
+      // Without the hint it is as if there had been no window: when it takes long, one sentence says so.
+      v.patience = 20; await begin(); v.till = Date.now() + 600; v.event('approval', 's1'); await wait(20); v.answered('s1'); await until(() => fillers().length > 1); await wait(60); assert.match(fillers().slice(1).join(' '), later); v.stop(); v.patience = 5000
+      // Answered in the moment in which the voice looks whether it knows the hint by heart.
+      { const give = await begin(), { owns } = v; v.log.length = 0; v.owns = async (t) => { await wait(80); return owns.call(v, t) }; v.till = 0; v.event('approval', 's1'); await wait(30); v.answered('s1'); await wait(150); assert.equal(fillers().length, 0); assert.doesNotMatch(v.now.told, /undefined/); v.owns = owns; give({ tool: 'edit' }); give({ end: true }); v.follow('s1')({ text: 'Milk is in your notes. And' }); await until(() => fillers().length); assert.equal(fillers()[0], 'Milk is in your notes.'); v.stop(); delete v.owns }
+      // The same for a window of another chat, which would have been told of behind this answer.
+      await begin(); v.next.push(['approval', 's2', 'x'], ['complete', 's2', 'x'], ['approval', 's3', 'x']); v.answered('s2'); assert.deepEqual(v.next.map((x) => x.slice(0, 2)), [['complete', 's2'], ['approval', 's3']]); v.next.length = 0; v.stop() }
     // Behind the short word the ear is open again, so what comes to mind now still belongs to the request. The voice itself in the room does not.
     const halts = []; v.halt = (sid) => halts.push(sid); v.patience = 5000; await begin(); const asked = v.now.question; v.from('playing', v.turn); assert.ok(!v.carried); v.log.length = 0; v.from('dry', v.turn); assert.deepEqual(last(v, 'ear')[2], { open: 'on' }); assert.ok(v.carried)
     const add = async (t) => { v.text = t; v.breath = 0; await v.heard({ what: 'begin', why: 'on' }); await v.heard({ what: 'pause', sound: Buffer.alloc(9), part: 3, why: 'on' }) }
@@ -674,6 +688,10 @@ t.close()`, tarball])
     const bridge = new Bridge(e, () => ({ mode: 'work', quant: 'auto', backend: 'auto', ctx: 32768, level: 1, max: 4096, idle: 10 }), home, work); await bridge.listen(); let aloud = true; bridge.aloud = () => aloud
     const tools = ['read', 'glob', 'run_python'].map((name) => ({ type: 'function', function: { name, description: name, parameters: { type: 'object', properties: { file_path: { type: 'string' } } } } })), post = (route, sid, body = '') => fetch(`http://127.0.0.1:${bridge.port}${route}`, { method: 'POST', headers: { authorization: 'Bearer ' + bridge.token, 'x-fc-session': sid }, body }).then((r) => r.text()); let n = 0
     const goes = async (question, ...steps) => { const sid = 'k' + ++n, from = sent.length; await post('/event/start', sid); await post('/v1/chat/completions', sid, JSON.stringify({ model: 'local', stream: true, tools, messages: [{ role: 'system', content: 'You help.' }, { role: 'user', content: question }, ...steps], fc_session: { turn: 1, step: steps.length ? 2 : 1, question, access: 'ask' } })); const b = sent[from]; assert.equal(b.chat_template_kwargs.enable_thinking, b.reasoning_budget_tokens > 0); return b }
+    // A window for a permission that is answered is no end of the request. The side that asks says so behind each answer, also behind a no.
+    { const heard = []; bridge.onEvent = (kind, sid) => heard.push([kind, sid]); bridge.onAnswered = (sid) => heard.push(['window', sid]); await post('/event/start', 'w1'); await post('/event/approval', 'w1'); await post('/event/answered', 'w1'); assert.ok(bridge.turns.has('w1')); await post('/event/complete', 'w1'); assert.ok(!bridge.turns.has('w1')); bridge.onEvent = bridge.onAnswered = undefined
+      assert.deepEqual(heard, [['start', 'w1'], ['approval', 'w1'], ['window', 'w1'], ['complete', 'w1']])
+      assert.match(fs.readFileSync(path.join(__dirname, '../runtime/harness/node_modules/@deepseek-ai/dsh-user-approval/lib/index.js'), 'utf8'), /await this\.decide\(req, session\);\s*finalCommandEvent\("answered",session\.id\);/); assert.match(fs.readFileSync(path.join(__dirname, '../app/host.cjs'), 'utf8'), /bridge\.onAnswered = \(sid\) => voice\?\.answered\(sid\)/) }
     const thinks = async (...a) => (await goes(...a)).chat_template_kwargs.enable_thinking
     assert.equal(await thinks('Explain how a mortgage works.'), false, 'known, and asked aloud'); assert.ok(asked > 0)
     aloud = false; assert.equal(await thinks('Explain how a mortgage works.'), true, 'typed: as before'); aloud = true
