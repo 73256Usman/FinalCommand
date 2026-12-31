@@ -257,13 +257,20 @@ function narrow(rows, want, whole = rows, kind) {
 // The last row of a table adds up the others and is none of them. "Total Recall" is a film.
 const TOTAL = /^\W*(?:(?:grand|sub|overall)[ -]?)?(?:totals?|sum|average|avg|mean|gesamt|insgesamt|summe)(?: (?:costs?|amount|price|spent|spending|expenses?|sales|revenue))?\W*$/i
 // "All" over the entries of a list adds them up as well.
-const WHOLE = /^(?:all|overall|total|alle|alles|gesamt|insgesamt|tous|todos|tutti)$/i
+const WHOLE = /^(?:all|overall|total|alle|alles|gesamt|insgesamt|tous|todos|tutti)$/i, ALL = new RegExp(`(?<!\\p{L})${WHOLE.source.slice(1, -1)}(?!\\p{L})`, 'iu')
 // "All champions" does too, when one of its numbers is as large as those of all the others together.
 const EVERY = /^(?:all|overall|total|alle|gesamt|insgesamt|tous|todos|tutti)(?: [\p{L}'’-]+){1,2}$/iu
-const adds = (r, others) => EVERY.test(label(r)) && r.v.some(([k, v]) => {
+const adds = (r, others) => (EVERY.test(label(r)) || EVERY.test(owned([r, ...others].map((x) => x.text))(0))) && r.v.some(([k, v]) => {
   const n = plain(k) !== '%' && numbers([v, ...others.map((o) => o.v.find(([x]) => x === k)?.[1]).filter(Boolean)])
   return n && n.is === 'number' && n.n.length > 3 && n.n[0] > 0 && n.n[0] >= n.n.slice(1).reduce((a, b) => a + b, 0)
 })
+// The words that every row has, such as the units, do not name one of them.
+const owned = (texts) => { const say = texts.map((x) => clean(x).match(/\p{L}+/gu) || []); return (i) => say[i].filter((w) => !say.every((y) => y.includes(w))).join(' ') }
+// The first or the last row, where it is the only one that is called "All". name: the word, at: the row.
+const whole = (texts) => {
+  const own = owned(texts), at = texts.length < 2 ? undefined : [0, texts.length - 1].find((i) => WHOLE.test(own(i)) && /\d/.test(texts[i])), name = at === undefined ? '' : own(at)
+  return name && texts.filter((x) => new RegExp(`(?<!\\p{L})${name}(?!\\p{L})`, 'u').test(x)).length < 2 ? { name, at } : null
+}
 // What the request is about, without the site, the small words and "the most" itself. "This season" and "this player" only say where the question plays.
 const topics = (want) => [...new Set((want.replace(/https?:\/\/\S+|(?<![\p{L}\d])[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}(?![\p{L}\d])\S*|(?<!\p{L})(?:this|that|these|those) \p{L}+/giu, ' ').match(/\p{L}{3,}|(?<!\p{L})\p{Lu}{2}(?!\p{L})/gu) || []).filter((w) => w.length < 60 && !STOP.test(w) && !MOST.test(w) && !/^(?:how|many|much|more|less|few|fewer|than|over|under|above|below|between|some|any|they|them|its|his|her|she|him|now|also|just|only|into|been|being|will|would|could|should)$/i.test(w)).map((w) => w.toLowerCase().replace(/(?<=\p{L}{3})s$/u, '')))]
 const MONEY = /\b(?:cheap\w*|expensive|pric\w+|costs?|afford\w*|pays?|paid|spen[dt]|earn\w*|salar\w+|budget|teuer\w*|billig\w*|günstig\w*)\b|[$€£]\s?\d|\d\s?(?:[$€£]|dollars?|euros?)/iu
@@ -357,7 +364,8 @@ function gatherRows(lines, want = '') {
   const says = own.map((said) => said.reduce((n, l) => n + (l.length > 4 && new RegExp(`(?<![\\p{L}\\p{N}])${escape(l).replace(/s$/i, 's?')}s?(?![\\p{L}\\p{N}])`, 'iu').test(want) ? 3 : 0) + words.filter((w) => new RegExp(`(?<!\\p{L})${escape(w)}(?:e?s)?(?!\\p{L})`, 'iu').test(l)).length, 0) + (when.size ? 3 * timed(new Set(said.flatMap((l) => [...spans(l)])), when) : 0)), top = Math.max(...says), only = divided.filter((_x, i) => says[i] === top)
   const rows = top > 0 && only.length < divided.length ? Object.assign(only.flatMap((x) => x.rows), { under: [...new Set(only.map((x) => own[divided.indexOf(x)].at(-1)))] }) : best.rows
   // "At which hour" may well be about something on the page that is no list for the app.
-  return Object.assign(rows, { named: `${best.head} ${rows.under ? only.map((x) => x.said.join(' ')).join(' ') : over(best.from ?? best.rows[0].i).join(' ')}`, fits: (best.said > 0 || top > 0) && (best.it || all.length < 2) && !same.some((x) => x.free) })
+  const sums = (best.rows.sums || []).filter((x) => !rows.under || (x.line >= rows[0].i - 3 && x.line <= rows.at(-1).i + 3)), sum = sums.length ? { ...sums[0], one: sums.length < 2 } : null
+  return Object.assign(rows, { sum, named: `${best.head} ${rows.under ? only.map((x) => x.said.join(' ')).join(' ') : over(best.from ?? best.rows[0].i).join(' ')}`, fits: (best.said > 0 || top > 0) && (best.it || all.length < 2) && !same.some((x) => x.free) })
 }
 // The rows of a list with the headings that stand over them, from the highest one to the words right above.
 function parts(lines, rows, ruled) {
@@ -378,9 +386,11 @@ function parts(lines, rows, ruled) {
   const alike = (x) => x.rows.length > 1 && x.rows[0].v.some(([k]) => x.rows.every((r) => r.v.some(([y]) => y === k)))
   return out.length * 2 > rows.length || out.filter(alike).length < out.length / 2 ? [{ said: [], rows }] : out
 }
+// A button, a field: what can be used in the row above it.
+const usable = (l) => /^\[\d+\] (?!link)/.test(l || '')
 // The lists of a page with one line for each row, the longest first. ruled: tables. free: entries whose parts stand side by side.
 function tables(lines) {
-  const runs = [], ruled = [], free = [], used = new Set()
+  const runs = [], ruled = [], free = [], sums = [], used = new Set()
   const width = (c) => { let n = c.length; while (n && !c[n - 1]) n--; return n }, digit = (x) => x.c.some((c) => /\d/.test(c) || INSTEAD.test(c))
   // A row of a table ends with a stroke, an entry of a list does not. Only one with nothing behind its name does ("Tent A |").
   const shut = (x) => /\|\s*$/.test(x.l), bare = (x) => width(x.c) < 2
@@ -409,31 +419,61 @@ function tables(lines) {
     if (loose.has(main)) for (let i = runs.indexOf(main) + 1; i < runs.length && loose.has(runs[i]) && !used.has(runs[i]) && next(table.at(-1), runs[i]); i++) table.push(runs[i])
     // Together with the parts of it that came from further pages.
     else table = runs.filter((r) => r === main || (!used.has(r) && !loose.has(r) && wide.get(r) === wide.get(main) && (r[0].l === main[0].l || digit(r[0]))))
-    if (table.reduce((n, r) => n + r.length, 0) < 4) continue
+    const n = table.reduce((n, r) => n + r.length, 0), few = n < 4
+    if (n < 2) continue
     // Buttons that sort the table stand between the names of its columns and the first row.
     const top = !loose.has(main) && digit(table[0][0]) && runs[runs.indexOf(table[0]) - 1]
     // Empty cells at the end of a line are not there. So the words of such a button count for more than the number of cells.
     const sorts = (a, b) => lines.slice(a.i + 1, b.i).some((l) => a.c.includes(clean(/^\[\d+\] button "([^"]*)"/.exec(l)?.[1] || '|')))
-    if (top && !used.has(top) && top.length === 1 && !digit(top[0]) && next(top, table[0]) && (sorts(top[0], table[0][0]) || names(top[0], table[0][0]).length === table[0][0].c.length)) table.unshift(top)
-    table.forEach((r) => used.add(r))
+    if (!few && top && !used.has(top) && top.length === 1 && !digit(top[0]) && next(top, table[0]) && (sorts(top[0], table[0][0]) || names(top[0], table[0][0]).length === table[0][0].c.length)) table.unshift(top)
+    if (!few) table.forEach((r) => used.add(r))
     const all = table.flat(), h = names(all[0], all[1]), open = loose.has(main), isHead = !open && !digit(all[0]) && all.slice(1).some(digit)
     const body = all.slice(isHead ? 1 : 0).filter((x) => !/^[\s|:-]+$/.test(x.l) && (!isHead || clean(x.l) !== clean(all[0].l)) && width(x.c) >= 2 && !TOTAL.test(x.c.find((c) => /\p{L}/u.test(c)) || ''))
-    // The words that every row has, such as the units, do not name one of them.
-    const say = body.map((x) => clean(x.l).match(/\p{L}+/gu) || []), own = (i) => say[i].filter((w) => !say.every((y) => y.includes(w))).join(' ')
+    // Two lists that look the same have a row "All" each. In front of the next one stands more than a button.
+    const blocks = body.reduce((l, x) => { if (l.length && lines.slice(l.at(-1).at(-1).i + 1, x.i).every(usable)) l.at(-1).push(x); else l.push([x]); return l }, [])
+    const every = [body, ...blocks].map((b) => [b, whole(b.map((x) => x.l))]).filter(([, w]) => w).map(([b, { name, at }]) => ({ name, line: b[at].i, text: b[at].l, rows: at ? [] : b.map((x) => x.i), sure: true })).filter((x, i, l) => l.findIndex((y) => y.line === x.line) === i)
+    sums.push(...every)
+    if (few) continue
     // Where one stock has an arrow up and the other one down in front of its number, the arrow is its sign.
     const falls = /[▼▾↓⬇🔻🔽]\uFE0F?\s*(\|\s*)?(?=[$€£¥₹]?\s?\d)/gu, rises = /[▲▴↑⬆🔺🔼]\uFE0F?\s*(?:\|\s*)?(?=[$€£¥₹]?\s?\d)/u
     const both = body.some((x) => x.l.search(falls) >= 0) && body.some((x) => rises.test(x.l)) && !body.some((x) => rises.test(x.l) && x.l.search(falls) >= 0)
-    const rows = even(body.filter((_x, i) => body.length < 4 || (i && i < body.length - 1) || !WHOLE.test(own(i))).map((x) => ({ text: x.l, i: x.i, to: x.i, v: values(both ? x.l.replace(falls, (_m, bar) => (bar ? ' ' + bar : '') + '-') : x.l, isHead ? h : null, open) })))
+    const rows = even(body.filter((x) => body.length < 4 || !every.some((s) => s.line === x.i)).map((x) => ({ text: x.l, i: x.i, to: x.i, v: values(both ? x.l.replace(falls, (_m, bar) => (bar ? ' ' + bar : '') + '-') : x.l, isHead ? h : null, open) })))
     if (!isHead) split(rows)
     // Whoever reads the comparison has to know of a row that is not in it.
-    if (rows.length > 3 && adds(rows[0], rows.slice(1))) { const x = rows.shift(); rows.sum = label(x) }
-    else if (rows.length > 3 && adds(rows.at(-1), rows.slice(0, -1))) { const x = rows.pop(); rows.sum = label(x) }
+    if (rows.length < body.length) rows.sums = every
+    else if (rows.length > 3 && adds(rows[0], rows.slice(1))) rows.sums = [{ name: label(rows.shift()) }]
+    else if (rows.length > 3 && adds(rows.at(-1), rows.slice(0, -1))) rows.sums = [{ name: label(rows.pop()) }]
     // 1, 2, 3 in front of the rows only counts them.
     const first = isHead && h[0] ? [] : rows.map((r) => +(/^#?(\d+)(?:\.|st|nd|rd|th)?$/i.exec(r.v.find(([k]) => k === 'column 1')?.[1])?.[1] ?? NaN)), counted = first.filter((n, i) => i && n === first[i - 1] + 1).length >= Math.max(3, (first.length - 1) * 0.8)
     if (counted) for (const r of rows) r.v = r.v.filter(([k]) => k !== 'column 1')
     if (rows.length) (open ? free : ruled).push({ rows, head: isHead ? h.join(' ') : '', free: open, from: all[0].i, part: open && counted && first.find(Number.isFinite) > 1 })
   }
-  return { ruled, free }
+  return { ruled, free, sums }
+}
+// "All" stands over a list of champions, and a small model takes it for a heading: then the first champion gets the numbers of all. So the line goes behind the list, where other tables have their sum, and says there what it is.
+const summed = (lines) => lines.length < 6000 && lines.some((l) => ALL.test(l))
+function below(lines) {
+  if (!summed(lines)) return lines
+  const out = [...lines]
+  for (const { rows } of tables(lines).sums) {
+    // Only as far as nothing but buttons stands between the rows.
+    let n = 1
+    while (n < rows.length && lines.slice(rows[n - 1] + 1, rows[n]).every(usable)) n++
+    if (n < 3) continue
+    // The last row has as many buttons as those before it. What else follows belongs to the page.
+    const own = Math.min(...rows.slice(1, n - 1).map((x, i) => rows[i + 2] - x - 1))
+    let end = rows[n - 1] + 1
+    while (end <= rows[n - 1] + own && usable(lines[end])) end++
+    out.splice(rows[0], end - rows[0], ...lines.slice(rows[1], end), ...lines.slice(rows[0], rows[1]))
+  }
+  return out
+}
+// Each such line, and how it reads then. A tab with the same word elsewhere on the page is none.
+function together(lines) {
+  if (!summed(lines)) return new Map()
+  const { ruled, free, sums } = tables(lines)
+  sums.push(...(cards(lines, ruled, free).sums || []))
+  return new Map(sums.filter(({ line }) => lines.indexOf(lines[line]) === lines.lastIndexOf(lines[line])).map(({ name, line }) => [lines[line], lines[line].replace(new RegExp(`(?<!\\p{L})${name}(?!\\p{L})`, 'u'), `${name} (all entries of this list together, not one of them)`)]))
 }
 // What a line of a page is: a heading, a button, a link, words or only a number.
 const sort = (l = '') => (/^#/.test(l) ? 'heading' : /^\[\d+\] (?!link)(\w+)/.exec(l)?.[1] || (/\[\d+\]\s*$|^[^[\]]{2,60}\[\d+\]/.test(l) ? 'link' : /\p{L}/u.test(l) ? 'words' : l && 'number'))
@@ -445,7 +485,13 @@ function cards(lines, ruled, free) {
   const rows = one.filter((r) => r.v.length), key = ['price', 'date', ...new Set(rows.flatMap((r) => r.v.map(([k]) => k)))].map((k) => [k, rows.filter((r) => r.v.some(([x]) => x === k))]).sort((a, b) => b[1].length - a[1].length)[0]
   if (!key || key[1].length < 4) return ruled.length || free.length ? [] : even(rows)
   const at = key[1].map((r) => r.i), end = at.at(-1), step = at[1] - at[0], most = (l) => { const n = new Map(); for (const x of l) n.set(x, (n.get(x) || 0) + 1); return [...n].sort((a, b) => b[1] - a[1])[0]?.[0] }
-  if (step < 2 || step > 11 || at.slice(1).filter((x, i) => x - at[i] === step).length < (at.length - 1) * 0.8) return even(named(lines, rows, key[1], most))
+  // The entry "All" among them is none.
+  const apart = (rows) => {
+    const x = rows.length > 3 && whole(rows.map((r) => r.text)), [r] = x ? rows.splice(x.at, 1) : []
+    if (r) { let line = r.i; while (line < r.to && !lines[line].includes(x.name)) line++; rows.sums = [{ name: x.name, line, text: r.text, sure: true }] }
+    return even(rows)
+  }
+  if (step < 2 || step > 11 || at.slice(1).filter((x, i) => x - at[i] === step).length < (at.length - 1) * 0.8) return apart(named(lines, rows, key[1], most))
   // What stands between two values belongs partly to the one above and partly to the one below. In front of the first value and behind the last one it shows which part is which.
   const kind = Array.from({ length: step }, (_x, o) => most(at.slice(0, -1).filter((x, i) => at[i + 1] - x === step).map((x) => sort(lines[x + o]))))
   let below = 0, above = 0
@@ -462,7 +508,7 @@ function cards(lines, ruled, free) {
   // Where both would fit, a card begins with its heading or with the link that is its name.
   const differ = (o) => new Set(at.map((x) => clean(lines[x + o] || ''))).size > at.length * 0.6
   for (let o = tail + 1; o <= Math.min(below + 1, step - 1); o++) if (/^(?:heading|link)$/.test(kind[o]) && differ(o)) { tail = o - 1; break }
-  return even(at.map((x) => {
+  return apart(at.map((x) => {
     const from = Math.max(0, x - (step - 1 - tail)), to = Math.min(x + tail, lines.length - 1), all = lines.slice(from, to + 1).filter((l) => !/^\[\d+\] (?!link)/.test(l)), words = all.join(', ')
     return { text: words, brief: brief(all), i: from, to, v: values(words) }
   }))
@@ -571,7 +617,10 @@ const SUM = /\b(?:total|sum|altogether|combined|in all|adds? up|add(?:ed|ing)? u
 function added(lines, want, ends, see) {
   if (!SUM.test(want) || lines.length < 4 || lines.length > 6000) return ''
   const s = select(lines, want, ends, see)
-  if (!s || !s.sure || s.part) return ''
+  if (!s || !s.sure) return ''
+  // The row "All" of the page also counts what the list does not show, and its shares are weighed.
+  if (s.all.sum?.sure && s.all.sum.one && !s.used.length && !s.none.length && !s.checks.length) return `The page has a row for all of them together: ${clean(s.all.sum.text).replace(/[\s|]+$/, '').slice(0, 300)}. Use this instead of adding by yourself.`
+  if (s.part) return ''
   if (s.none.length || !s.rows.length) return `Checked by the app: no row has ${[...s.used, ...s.none].map((u) => `"${u}"`).join(' and ')} together${s.checks.length ? ' within the limits' : ''}, so there is nothing to add up.`
   const out = []
   for (const k of new Set(s.rows.flatMap((r) => r.v.map(([x]) => x)))) {
@@ -669,7 +718,8 @@ function compared(lines, want, ends, see) {
   // Without it, only a column that has no name can be the one that is meant. Of two such columns, nobody knows which one, unless one with a name is what is asked for.
   if (!meant && !bare.length) return ''
   const clear = new Set(bare.map((k) => k.split(' ')[1])).size < 2 || (MONEY.test(want) && priced) || (!!of && said.some((k) => !bare.includes(k) && goes(k)))
-  return `Compared by the app over ${s.part ? 'the ' : ''}${rows.length} rows${under(s)}${s.all.sum ? ` without "${s.all.sum}", which looks like the sum of the others (if it is none, it is the highest)` : ''}${used.length ? ' with ' + used.map((u) => `"${u}"`).join(' and ') : ''}${s.part ? ' that are shown. The list goes on, but it is sorted by this' : ''}. ${s.fits && meant && clear ? 'Use' : 'If the request is about one of these, use'} this instead of judging by eye:\n${out.join('\n')}`
+  const sum = s.all.sum ? `${s.part ? ',' : ''} without "${s.all.sum.name}", which ${s.all.sum.sure ? 'stands for all of them together' : 'looks like the sum of the others (if it is none, it is the highest)'}` : ''
+  return `Compared by the app over ${s.part ? 'the ' : ''}${rows.length} rows${under(s)}${used.length ? ' with ' + used.map((u) => `"${u}"`).join(' and ') : ''}${s.part ? ' that are shown' : ''}${sum}${s.part ? '. The list goes on, but it is sorted by this' : ''}. ${s.fits && meant && clear ? 'Use' : 'If the request is about one of these, use'} this instead of judging by eye:\n${out.join('\n')}`
 }
 // "Which bank", and only some of the names have the word: then all rows are looked at, and those with the word once more by themselves. If the first one of all is a bank, it is also the first one of the banks.
 const both = (f) => (lines, want = '', ends) => {
@@ -681,4 +731,4 @@ const both = (f) => (lines, want = '', ends) => {
   return !some || /^Checked/.test(some) || all.endsWith(rest) ? all : `${all}\nIf one of these is something else than "${see.either}", look only at the ${only.rows.length} rows with this word:${rest.startsWith('- ') ? '\n' : ' '}${rest}`
 }
 const totals = both(added), within = both(counted), ranked = both(compared)
-module.exports = { SUM, totals, within, limits, ranked, MOST, day, numbers, gatherRows }
+module.exports = { SUM, totals, within, limits, ranked, below, together, MOST, day, numbers, gatherRows }

@@ -805,7 +805,6 @@ app.whenReady().then(async () => {
   })
   await check('An entry of a list whose parts stand side by side is one line', async () => {
     const t = (await go('/heroes')).replace(/\[\d+\]/g, '#'); assert.equal(t.slice(t.indexOf('### Most')), `### Most played heroes
-All, Damage 204 | 2.61 KDA, 6 / 5 / 7 | 53%, 640 games
 Yara#, Damage 241 | 2.27 KDA, 4 / 4 / 6 | 47%, 71 games
 # button "Follow" for "Yara Damage 241 2.27 KDA 4 / 4 / 6 47% 71 games"
 Orin#, Damage 226 | 3.34 KDA, 8 / 4 / 6 | 58%, 54 games
@@ -814,6 +813,7 @@ Pell#, Damage 259 | 2.92 KDA, 6 / 5 / 8 | 61%, 51 games
 # button "Follow" for "Pell Damage 259 2.92 KDA 6 / 5 / 8 61% 51 games"
 Suri#, Damage 208 | 4.16 KDA, 6 / 3 / 7 | 66%, 39 games
 # button "Follow" for "Suri Damage 208 4.16 KDA 6 / 3 / 7 66% 39 games"
+All (all entries of this list together, not one of them), Damage 204 | 2.61 KDA, 6 / 5 / 7 | 53%, 640 games
 ### Roles
 Mage | 71%
 Tank | 15%
@@ -859,12 +859,12 @@ Step 2
 Choose
 Step 3
 Play`)
-    // The total over the list is no hero, and the comparison takes the list that the question is about.
-    assert.match(await go('/heroes', { want: 'Which hero is played the most?' }), /Compared by the app over 4 rows\. Use this[^]*game, highest: 71 games: Yara/)
+    // The total over the list is no hero: a small model took it for a heading, and the first hero got its numbers. The comparison takes the list that the question is about.
+    assert.match(await go('/heroes', { want: 'Which hero is played the most?' }), /Compared by the app over 4 rows without "All", which stands for all of them together\. Use this[^]*game, highest: 71 games: Yara/)
   })
   await check('Of several lists on a page of a player, the season, the past week and the recent friends are told apart', async () => {
     for (const want of ['Which hero does this player play the most this season, how many games, and what win rate?', 'which hero does Kite play the most?']) {
-      const t = await go('/season', { want }); assert.match(t, /Hero \| Win rate \|/); assert.match(t, /Compared by the app over 4 rows\. Use this[^]*game, highest: 71 games: Yara/, want); assert.doesNotMatch(t.slice(0, t.indexOf('# Kite')), /640|23W/)
+      const t = await go('/season', { want }); assert.match(t, /Hero \| Win rate \|/); assert.match(t, /Compared by the app over 4 rows without "All", which stands for all of them together\. Use this[^]*game, highest: 71 games: Yara/, want); assert.doesNotMatch(t.slice(0, t.indexOf('# Kite')), /640|23W/); assert.match(t, /### S2031 most-played heroes\nYara[^]*\nSuri[^\n]*\nAll \(all entries of this list together, not one of them\), CS 204/)
     }
     const top = async (want) => { const t = await go('/season', { want }); return t.slice(0, t.indexOf('# Kite')) }
     assert.doesNotMatch(await top('which hero had the best win rate in the past 7 days?'), /71 games|66 ?%/); assert.match(await top('who did this player recently play with the most?'), /game, highest: 3 games: Cafe Tide/)
