@@ -254,7 +254,7 @@ window.addEventListener('animationend', (e) => {
 })
 // The box is one and the same everywhere. The first message and an old chat send it from the middle of the page to the
 // lower end, and a new chat brings it back up. It glides there from where it was seen last. Each chat has a box of its
-// own, which refresh() finds.
+// own, and one without a light is new.
 let boxY = null
 const boxSeen = () => {
   const r = $('.uV2eYG_card')?.getBoundingClientRect()
@@ -846,8 +846,7 @@ function refresh() {
     const seat = card.closest('.wSkVaW_composerSeat')
     if (seat) seats.observe(seat)
   }
-  if (boxes.length) boxGlides()
-  else if (!$('.uV2eYG_card')) boxY = null // Another page is open. The box does not come from the start screen then.
+  if (!$('.uV2eYG_card')) boxY = null // Another page is open. The box does not come from the chat before then.
   edgeLine()
   resumeTurn()
   tellArea()
@@ -1297,6 +1296,8 @@ window.addEventListener('DOMContentLoaded', () => {
     permission()
     asks()
     leaving(changes)
+    // Here and not in the next frame, or the box shows for a moment at its new place.
+    if (boxY !== null && $('.uV2eYG_card:not(:has(> .fc-halo))')) boxGlides()
   }).observe(document.body, { childList: true, subtree: true })
   new MutationObserver(boxMoved).observe(document.body, { subtree: true, attributeFilter: ['data-phase'], attributeOldValue: true })
   const watcher = new MutationObserver(enqueue)
