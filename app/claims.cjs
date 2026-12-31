@@ -247,7 +247,8 @@ function madeUp(sentence, source, ask) {
 // "The heater note has been removed", "Done": the words of a change, as the voice knows them. "It has already been removed" can say why there was none to make, but "I have
 // already removed it" cannot.
 const changed = (s, ask) => require('./voice/spoken.cjs').claims(s, ask, true) && (!/\balready\b/i.test(s) || /\b(?:i|we)(?:['’]ve| have)? already\b/i.test(s))
-// Returns what to watch for in this answer, or null. Null costs nothing. "Kept": the file in which something was to be changed, as long as nothing has, see app/file-job.cjs.
+// Returns what to watch for in this answer, or null. Null costs nothing. "Soon": a step that follows can still make the sentence true, so what the app says instead waits
+// until it is clear that none does. "Mends": a change in a file does so. "Kept": the file in which something was to be changed, as long as nothing has, see app/file-job.cjs.
 function watch({ ask, messages, folder, unknown = '', kept = '' }) {
   const now = ask && steps(messages)
   if (!now) return null
@@ -277,6 +278,7 @@ function watch({ ask, messages, folder, unknown = '', kept = '' }) {
     rules.push({
       test: (s, inDraft) => (!inDraft && /^\W*(?:done|all (?:set|done)|success|completed?|finished)\W*$/i.test(s)) || (claims(s, kind, ask, inDraft) && !reported(s, ask, now.list)),
       say: kind.no + (draft ? ' The draft is open, and you send it yourself.' : tries.length ? ' The attempt ended with an error.' : ' No step in this job did that, and I have no way to do it from here.'),
+      soon: true,
     })
   }
   // The price of today or the time of the next train is read somewhere, or it is not said.
@@ -287,6 +289,7 @@ function watch({ ask, messages, folder, unknown = '', kept = '' }) {
     rules.push({
       test: (s) => facts.unproven(s, (seen ??= facts.evidence(messages)), worked).length > 0,
       say: folder ? 'I found no source that shows this value, so I leave it out.' : 'Chat has no live information, so I cannot give this value. Work can look it up.',
+      soon: true,
     })
   }
   // "Open in the browser panel", although the attempt to open it had failed.
@@ -297,14 +300,14 @@ function watch({ ask, messages, folder, unknown = '', kept = '' }) {
     rules.push({
       test: (s, inDraft) => !inDraft && OPENED.test(s) && !NOT.test(s) && !LATER.test(s.slice(0, OPENED.exec(s).index)) && !/\?\W*$/.test(s),
       say: 'It did not open in the browser.',
+      soon: true,
     })
   // Advice how to repair something is not a repair.
   if (kept || (now.list.length && !now.list.some((s) => s.ok && !s.look && onPage(s))))
     rules.push({
       test: (s, inDraft) => (kept && !inDraft && changed(s, ask)) || !inDraft && REPAIRED.test(s) && !(/^h/i.test(REPAIRED.exec(s)[0]) && (RELEASED.test(s) || (!repairs(ask) && retold(s)))) && NOT.test(s) === false && !LATER.test(s.slice(0, REPAIRED.exec(s).index)) && !/\?\W*$/.test(s),
       say: kept ? `I have not changed anything in ${kept}.` : 'I have not changed anything myself.',
-      // "I have removed the line" is often written first, and the step that does it comes right behind it.
-      soon: true,
+      soon: true, mends: true,
     })
   // What belongs to the person alone is typed on the page, not into a chat that is kept.
   if (now.list.some((s) => s.name === 'web_browser'))
@@ -315,7 +318,7 @@ function watch({ ask, messages, folder, unknown = '', kept = '' }) {
   const gone = absent(ask, now.list, folder)
   if (gone) {
     const did = new RegExp(`\\b(?:${gone.did}|done|completed?|success\\w*|now (?:called|named))\\b|→|->`, 'i')
-    rules.push({ test: (s, inDraft) => !inDraft && did.test(s) && !NOT.test(s) && !LATER.test(s), say: `I found no ${gone.file}, so nothing was ${gone.did}.` })
+    rules.push({ test: (s, inDraft) => !inDraft && did.test(s) && !NOT.test(s) && !LATER.test(s), say: `I found no ${gone.file}, so nothing was ${gone.did}.`, soon: true })
   }
   return rules.length || unknown || fixes.length ? { rules, unknown, silent, fixes } : null
 }
@@ -356,26 +359,28 @@ async function* guard(stream, found, note) {
     return out
   }
   let wait = '', held = '', lead = '', code = false, draft = false, like, first = found.unknown, silent = found.silent
-  // Seen on a real PC: "I have not changed anything myself", and then the line was gone. So these words wait until a tool is called or the answer goes on. "Own": what the
-  // model wrote, "say": what the app says instead, "less": neither of the two.
-  let doubt = null, struck = false
+  // "I have removed the line", "I have sent it": the model often writes that first and calls the tool behind it. Seen on a real PC: "I have not changed anything myself", and
+  // then the line was gone. So the words of the app wait until a tool is called or the answer goes on. "Own": what the model wrote, "say": what the app says instead,
+  // "less": neither of the two, "all": everything since then.
+  let doubt = null, struck = null
   const settle = (tool) => {
     if (!doubt) return ''
     const { own, say, less } = doubt
     doubt = null
-    // A change in a file comes now, so the model only spoke too early. Behind any other tool nobody can tell yet, and what is said at the end is looked at again.
+    // The job goes on, so nothing is denied yet. A change in a file comes now: there the model only spoke too early. What it says at the end is looked at again.
     if (tool) return /^(?:edit|write)$/.test(tool) ? own : less
     note?.('claim')
     return say
   }
   const pass = (s) => {
-    struck = false
+    struck = null
     const mine = fix(judge(s))
     if (!doubt) return mine
-    doubt.own += struck ? fix(s) : mine
+    doubt.own += !struck ? mine : struck.mends ? fix(s) : ''
     doubt.say += mine
     if (!struck) doubt.less += mine
-    return doubt.own.length > 300 || /\n\s*\n\s*\S/.test(doubt.own) ? settle() : ''
+    doubt.all += s
+    return doubt.all.length > 300 || /\n\s*\n\s*\S/.test(doubt.all) ? settle() : ''
   }
   const judge = (s) => {
     if (/^\s*```/.test(s)) code = !code
@@ -385,8 +390,8 @@ async function* guard(stream, found, note) {
     let out = s
     for (const r of found.rules) {
       if (!r.test(s, draft)) continue
-      struck = !!r.soon
-      if (r.soon && !told.has(r)) doubt ??= { own: '', say: '', less: '' }
+      struck = r
+      if (r.soon && !told.has(r)) doubt ??= { own: '', say: '', less: '', all: '' }
       if (!r.soon) note?.('claim')
       const end = /\s*$/.exec(s)[0]
       out = told.has(r) ? '' : r.say + (end || ' ')
