@@ -970,6 +970,8 @@ class Bridge {
         }))
       // Somebody may be in danger: they hear whom to call before the look at the web begins, and later every step.
       if (follow && liveTurn?.careful === 'alarm' && !liveTurn.alarmed) (liveTurn.alarmed = true), follow({ alarm: liveTurn.truth?.alarm || false })
+      // A look comes first, and it takes a few seconds. Whoever listens hears that at once, and not after a silence.
+      else if (follow && body.tool_choice === 'required') follow({ look: true })
       // What was asked in the pause before this request has been used by now, or nobody needs it.
       if (body.stream && liveTurn) require('./need.cjs').drop()
       if (!compress && !lookup) {
@@ -1384,6 +1386,7 @@ class Bridge {
         upstream = boundary.gate(incoming, {
           stuck: require('./replies.cjs').enabled(body.messages, true) && require('./replies.cjs').stuck,
           enough: mode === 'work' && !lookup ? (calls, said) => require('./enough.cjs').enough(body.messages, calls, said) : undefined,
+          inWords: spoken && mode === 'work' ? (calls, said) => require('./asked-enough.cjs').inWords(calls, said, require('./wish.cjs').load(session, this.home)) : undefined,
           expand: mode === 'work' ? (call) => require('./script-change.cjs').expand(call, body.messages, (this.small ||= new Map())) : undefined,
           // A tool that exists but is not on the short list may still be called by name.
           tools: mode === 'work' && body.tools?.length ? [...body.tools, ...(liveTurn?.hiddenTools || [])] : [],
@@ -1599,6 +1602,7 @@ class Bridge {
     this.server?.close()
     this.server?.closeAllConnections()
     this.engine.stop()
+    this.engine.forget?.()
   }
 }
 module.exports = { Bridge, environment, patch }

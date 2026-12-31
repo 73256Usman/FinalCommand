@@ -37,7 +37,10 @@ const LINES = {
     error: ["I'm afraid that did not go as planned{c}. The particulars are on your screen.", 'That did not work, I regret to say{c}. What went wrong is on your screen.'],
     done: ['It is done{c}. You will find it on your screen.', 'All taken care of{c}. It is on your screen.'],
     opened: ['Right away{c}. {n}, as requested.', 'Very good{c}. {n}, at your service.', '{n}{c}. Do let me know if you need anything else.', 'Of course{c}. {n} should be with you in a moment.'],
-    wait: ['One moment{c}. I am looking into it.', 'Allow me a moment{c}.', "I'm on it{c}. This may take a little while."],
+    // "Look" bridges a few seconds and comes at once. "Wait" comes after a silence, and "still" when it takes long.
+    look: ['One moment{c}.', 'Allow me a moment{c}.', 'Let me see{c}.'],
+    wait: ["I'm on it{c}. This may take a little while.", 'I am working on it{c}. One moment, please.'],
+    still: ['This takes a little longer{c}. I am still on it.', 'I am still on it{c}. It takes a little longer.'],
     alarm: ['If this is happening now{c}, call emergency services first. I am looking up the exact steps.'],
     leave: ['If this is happening now{c}, get everybody out first, and call emergency services from outside. I am looking up the exact steps.'],
     hello: ['Good {t}{c}. {n}, at your service. I trust this voice will do.'],
@@ -49,9 +52,9 @@ const LINES = {
   },
   friendly: {
     approval: ['I need your okay for the next step{c}. It is on your screen.'], error: ["Sorry{c}, that didn't work. What went wrong is on your screen."], done: ['All done{c}. It is on your screen.'],
-    opened: ['Sure thing{c}. Opening {n}.', 'Here you go{c}. {n}.'], wait: ["Give me a moment{c}. I'm on it.", 'Let me have a look{c}.'], alarm: ["If this is happening right now, call emergency services first. I'm looking up the steps."], leave: ["If this is happening right now, get everybody out first and call emergency services from outside. I'm looking up the steps."], hello: ["Hi{c}! I'm {n}. This is how I sound."], more: ['The rest is on your screen.'], all: ['That was all of it.'], details: ['The exact details are on your screen.'], also: ['One more thing.', 'Oh, one more thing.'], steps: ['The exact steps are on your screen.'], list: ['The list is on your screen.'], table: ['The table is on your screen.'],
+    opened: ['Sure thing{c}. Opening {n}.', 'Here you go{c}. {n}.'], look: ['One moment{c}.', 'Let me have a look{c}.', 'Let me check{c}.'], wait: ["Give me a moment{c}. I'm on it."], still: ["Still on it{c}. It takes a bit longer."], alarm: ["If this is happening right now, call emergency services first. I'm looking up the steps."], leave: ["If this is happening right now, get everybody out first and call emergency services from outside. I'm looking up the steps."], hello: ["Hi{c}! I'm {n}. This is how I sound."], more: ['The rest is on your screen.'], all: ['That was all of it.'], details: ['The exact details are on your screen.'], also: ['One more thing.', 'Oh, one more thing.'], steps: ['The exact steps are on your screen.'], list: ['The list is on your screen.'], table: ['The table is on your screen.'],
   },
-  facts: { approval: ['Your okay is needed. It is on your screen.'], error: ['That did not work. What went wrong is on your screen.'], done: ['Done. It is on your screen.'], opened: ['Opened {n}.'], wait: [], alarm: ['If this is happening now, call emergency services first. The steps follow.'], leave: ['If this is happening now, get everybody out first and call emergency services from outside. The steps follow.'], hello: ['This is {n}.'], more: ['The rest is on your screen.'], all: ['That was all of it.'], details: ['The exact details are on your screen.'], also: ['One more thing.'], steps: ['The exact steps are on your screen.'], list: ['The list is on your screen.'], table: ['The table is on your screen.'] },
+  facts: { approval: ['Your okay is needed. It is on your screen.'], error: ['That did not work. What went wrong is on your screen.'], done: ['Done. It is on your screen.'], opened: ['Opened {n}.'], look: [], wait: [], still: [], alarm: ['If this is happening now, call emergency services first. The steps follow.'], leave: ['If this is happening now, get everybody out first and call emergency services from outside. The steps follow.'], hello: ['This is {n}.'], more: ['The rest is on your screen.'], all: ['That was all of it.'], details: ['The exact details are on your screen.'], also: ['One more thing.'], steps: ['The exact steps are on your screen.'], list: ['The list is on your screen.'], table: ['The table is on your screen.'] },
 }
 const last = {}
 // "at": the hour, for "Good evening".
@@ -62,9 +65,12 @@ function line(kind, { style, call: c = '', n = '', at = new Date().getHours() } 
   // Never the same one twice in a row.
   if (all.length > 1 && i === last[kind]) i = (i + 1) % all.length
   last[kind] = i
-  const t = all[i].replace('{t}', at < 5 || at >= 18 ? 'evening' : at < 12 ? 'morning' : 'afternoon').replace('{c}', c && style !== 'facts' ? ', ' + c : '').replace('{n}', () => n)
-  return t.charAt(0).toUpperCase() + t.slice(1)
+  return full(all[i], style, c).replace('{t}', at < 5 || at >= 18 ? 'evening' : at < 12 ? 'morning' : 'afternoon').replace('{n}', () => n).replace(/^./u, (x) => x.toUpperCase())
 }
+const full = (t, style, c) => t.replace('{c}', c && style !== 'facts' ? ', ' + c : '')
+// The sentences that always sound the same and are said on their own. The natural voice keeps them as sound (lines.cjs). What bridges a silence comes first.
+const FIXED = ['look', 'alarm', 'leave', 'wait', 'still', 'steps', 'approval', 'error', 'list', 'table', 'done']
+const fixed = ({ style, call: c = '' } = {}, kinds = FIXED) => kinds.flatMap((k) => (LINES[style] || LINES.butler)[k]).map((t) => full(t, style, c))
 const quote = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 // A butler says it once, or twice in a longer answer. A small model forgets it, or puts it into every sentence.
 function address(text, style, c, sentences) {
@@ -85,4 +91,4 @@ const SHORT = { butler: 'composed, courteous and dry, like an English butler', f
 const aloud = (style, c = '', whole = false) => `\n\n<system-reminder>The person said this aloud. ${whole
   ? 'Your whole reply is read to them while you write it, so write what they want to hear in full, in plain sentences that sound natural when spoken. Begin with it at once.'
   : 'A voice reads them only the first paragraph of your reply, while you write it. The whole reply stands on their screen. So the first paragraph is a short summary that is enough on its own: two short sentences, at most twenty-five words together, in everyday words, the way one person tells another. It begins with what matters most to them: the answer itself, to each part of the question, with its most important numbers and names, and any warning or anything that did not work. Of several things it names the most important ones. Every other detail goes below it. Ask a question only when you cannot go on without the answer.'} Tone: ${SHORT[style] || SHORT.butler}${c && style !== 'facts' ? `, and you may call them "${c}" once` : ''}. No heading, list, table, link or code ${whole ? 'in it' : 'in these sentences'}, and no comment on the request.${whole ? '' : ' What else is worth reading stands below, after an empty line, and there nothing is left out: every item, step and detail, a table or code.'} Use tools as usual when the request needs them. Never mention this note.</system-reminder>`
-module.exports = { STYLE, fits, call, examples, line, address, aloud, SHORT, LINES }
+module.exports = { STYLE, fits, call, examples, line, fixed, address, aloud, SHORT, LINES }

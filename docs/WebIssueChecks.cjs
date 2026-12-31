@@ -61,10 +61,12 @@ function standIn(limit) {
       if (q.url === '/health') return say({ status: 'ok' })
       if (!q.headers.authorization) return r.writeHead(401).end()
       if (!body) return say({ data: [{ meta: { n_ctx_train: 262144 } }] })
-      const d = JSON.parse(body), move = /action=(save|restore)/.exec(q.url)?.[1]
+      const d = JSON.parse(body), move = /action=(save|restore|erase)/.exec(q.url)?.[1]
       if (move) {
-        const file = path.join(of('--slot-save-path'), d.filename)
         seen.moved.push(move)
+        seen.during?.(move)
+        if (move === 'erase') { places[0].has = []; return say({ n_erased: 1 }) }
+        const file = path.join(of('--slot-save-path'), d.filename)
         if (move === 'save') { if (seen.slow) return; fs.writeFileSync(file, JSON.stringify(places[0].has)); return say({ n_saved: size(places[0].has), n_written: 1 }) }
         if (seen.broken) return r.writeHead(400, { 'content-type': 'application/json' }).end('{"error":{"message":"No room"}}')
         places[0].has = JSON.parse(fs.readFileSync(file, 'utf8'))
@@ -157,7 +159,7 @@ async function pictures() {
       const ask = async () => { const body = { messages: [...messages], tools, max_tokens: 100 }; await e.json('/v1/chat/completions', body); e.keep.hold(body, Math.ceil(JSON.stringify(body).length / 4), 's'); e.keep.grown(e.keep.main.tokens); return seen.asked.at(-1).known }
       await e.load({ ...o, ...first }); await ask()
       const starts = seen.args.length
-      await between?.(e)
+      await between?.(e, ask)
       messages.push(...step('read_image', { file_path: 'p.png' }, 'p.png'), user([{ type: 'text', text: 'The picture' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }]))
       await then(e)
       const known = await ask(), left = fs.readdirSync(folder())
@@ -188,6 +190,39 @@ async function pictures() {
     r = await run('Slow drive', { then: see })
     check(r.vision && r.known === 0 && String(seen.moved) === 'save' && Date.now() - began < 12000, '289: a slow drive holds nobody up', [seen.moved, Date.now() - began])
     seen.slow = false
+    // Ten quiet minutes and the engine ends. The chat waits in a file and goes on from there, also when the PC slept in between.
+    const now = { then: (e) => e.load(o) }, seenAt = [], rest = async (e) => { await e.rest(); seenAt.push(e.state.phase, !!e.state.loaded, fs.readdirSync(folder()).length) }
+    r = await run('After a break', { ...now, between: rest })
+    check(String(seenAt) === 'Idle,false,1' && r.starts === 1 && r.known > 0.5 && String(seen.moved) === 'save,restore' && !r.left.length, '289: after a break the chat is still known', [seenAt, r, seen.moved])
+    r = await run('Slept as well', { ...now, between: async (e) => { await rest(e); e.stop('Sleeping') } })
+    check(r.starts === 1 && r.known > 0.5, '289: also when the PC slept in between', r)
+    r = await run('Back in time', { ...now, between: async (e) => { const done = e.rest(); await e.load(o); await done } })
+    check(!r.starts && r.known > 0.5 && String(seen.moved) === 'save' && !r.left.length, '289: whoever comes back just then finds the engine as it was', [r, seen.moved])
+    r = await run('Deleted in the break', { ...now, between: async (e) => { await rest(e); e.forget(['s']); seenAt.push(fs.readdirSync(folder()).length) } })
+    check(seenAt.at(-1) === 0 && r.starts === 1 && r.known === 0 && String(seen.moved) === 'save', '289: a chat that was deleted in the break is gone from the drive at once', [seenAt, r, seen.moved])
+    r = await run('Deleted before it', { ...now, between: async (e) => { e.forget(['s']); await rest(e) } })
+    check(r.known === 0 && !seen.moved.length, '289: one that was deleted before it never gets there', seen.moved)
+    r = await run('Deleted just then', { ...now, between: async (e) => { const done = e.rest(); e.forget(['s']); await done; seenAt.push(!!e.state.loaded, fs.readdirSync(folder()).length); await rest(e) } })
+    check(String(seenAt.slice(-5)) === 'true,0,Idle,false,0' && String(seen.moved) === 'save', '289: one that is deleted at that very moment does not stay behind', [seenAt, seen.moved])
+    // Its question was still open. Closing it let the job go on for a moment, and that woke the engine.
+    r = await run('Deleted while the engine starts', { ...now, between: async (e) => { await rest(e); const up = e.load(o); e.forget(['s']); await up } })
+    check(r.starts === 1 && r.known === 0 && String(seen.moved) === 'save' && !r.left.length, '318: a chat that is deleted while the engine starts with it is left behind', [r, seen.moved])
+    r = await run('Deleted on its way back', { ...now, between: async (e) => { await rest(e); seen.during = (move) => move === 'restore' && e.forget(['s']); await e.load(o); seen.during = undefined } })
+    check(r.starts === 1 && r.known === 0 && String(seen.moved) === 'save,restore,erase' && !r.left.length, '318: also when it is being read back at that moment', [r, seen.moved])
+    r = await run('Another one deleted while the engine starts', { ...now, between: async (e) => { await rest(e); const up = e.load(o); e.forget(['other']); await up } })
+    check(r.starts === 1 && r.known > 0.5, '318: another chat that is deleted then takes nothing from it', r)
+    r = await run('Another one deleted', { ...now, between: async (e) => { await rest(e); e.forget(['other']) } })
+    check(r.starts === 1 && r.known > 0.5, '289: another chat that is deleted takes nothing from it', r)
+    const { sha256 } = models[0]
+    r = await run('Other file', { ...now, between: async (e) => { await rest(e); models[0].sha256 = 'f'.repeat(64) } })
+    models[0].sha256 = sha256
+    check(r.starts === 1 && r.known === 0 && String(seen.moved) === 'save' && !r.left.length, '289: a model file that was replaced in the break never gets the thoughts of the old one', [r, seen.moved])
+    // The rules and tools for the next new chat are read ahead at a start, but not over a chat that has just come back.
+    const { Ahead } = app('read-ahead.cjs'), looked = []
+    let ahead
+    const look = async (e) => { const n = seen.asked.length; await ahead.look(); looked.push(seen.asked.length - n) }
+    r = await run('Read ahead', { between: async (e, ask) => { ahead = new Ahead({ engine: e, home: empty, abort: new AbortController(), listens: () => true }); await look(e); await ask(); await rest(e) }, then: async (e) => { await e.load(o); await look(e) } })
+    check(looked[0] > 0 && looked[1] === 0 && r.known > 0.5, '289: reading ahead does not push out the chat that came back', [looked, r])
     // Two chats that want to see a picture at the same moment start it once.
     r = await run('Two at once', { then: (e) => Promise.all([see(e), see(e)]) })
     check(r.starts === 1 && r.known > 0.5, '289: two pictures at once start it once', r)

@@ -9,8 +9,8 @@ const MOST = 100
 // In an emergency nobody has a hand free to read, so the steps below the first paragraph are told as well. That is a little more than a minute.
 const STEPS = 200
 // Behind the steps stands the name of their page, for whoever wants to see it later. Read aloud it only holds up somebody who helps: "PSE and G Gas Leak Safety Page".
-const ITEM = /^\s*(?:[-*\u2022]|\d{1,2}[.)])\s/, PAGE = /^[\W\d]*(?:(?:sources?|page)\s*:|(?:the|this) (?:page|source) is\b)/i, ENDS = /[.!?:\u2026]["'*_)\u201d]*(?:\s|$)/
-const unnamed = (t) => { let list = false; return t.split('\n').filter((l) => { const item = ITEM.test(l); list ||= item; return !list || !l.trim() || (!PAGE.test(l) && (item || /^\s/.test(l) || ENDS.test(l))) }).join('\n') }
+const ITEM = /^\s*(?:[-*\u2022]|\d{1,2}[.)])\s/, PAGE = /^[\W\d]*(?:(?:sources?|page)\s*:|(?:the|this) (?:page|source) is\b)/i, ENDS = /[.!?:\u2026]["'*_)\u201d]*\s*$|(?:\p{L}{3}|\d)["'*_)\u201d]*[.!?\u2026]["'*_)\u201d]*\s/u, WARNS = /^[\W_]*(?:never|do not|don['\u2019]t|always|important|warning|caution|call)\b/i
+const unnamed = (t) => { let list = false; return t.split('\n').filter((l) => { const item = ITEM.test(l); list ||= item; return !list || !l.trim() || (!PAGE.test(l) && (item || /^\s/.test(l) || ENDS.test(l) || WARNS.test(l))) }).join('\n') }
 class Flow {
   constructor({ most = MOST, all = false, rest = '' } = {}) { Object.assign(this, { most, all, rest, steps: false, text: '', given: 0, words: 0, told: [], before: [], full: false, cut: false }) }
   // Gives the sentences that became whole with these words.

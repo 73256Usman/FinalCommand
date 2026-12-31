@@ -178,6 +178,8 @@ function heard(sentence, said) {
   const list = (t) => fold(t).split(' ').filter((w) => w.length > 3 || /\d/.test(w)), stem = (w) => w.slice(0, 5), his = new Set(list(said).map(stem)), all = list(sentence)
   return all.length ? all.filter((w) => his.has(stem(w))).length / all.length : 1
 }
+// A step is told with all of its numbers. "Process for twenty minutes" was said, and on the screen the step went on: "or twenty-five minutes for quarts".
+const whole = (s, all) => { const from = all.map((x) => [heard(s, x), x]).sort((a, b) => b[0] - a[0])[0]; return from?.[0] >= 0.7 && [...numbers(from[1])].some((n) => !numbers(s).has(n)) ? from[1] : s }
 // What somebody has to be warned of, or has to do in time.
 const CARE = /\b(?:never|not|cannot|avoid|careful|caution|warning|danger\w*|risk\w*|harm\w*|injur\w*|poison\w*|toxic|burns?|fire|shock|unplug|turn off|switch off|safe\w*|secure|doctor|medical|emergency|illegal|penalt\w*|unless|make sure)\b|n['\u2019]t\b/i
 // "You can prepay without penalty" is good news, and "If the car won't start, the battery may be too old" is a tip.
@@ -212,11 +214,11 @@ const points = (question, text, said) => HOW.test(question) && shows(question, t
 // Gives '' when nothing is missing.
 async function missing({ question, answer, said, looked = true, cut = false, name, style, call = '', ask }) {
   if (cut) looked = false
-  const first = lead(answer), shown = plain(answer), whole = sentences(sayable(answer)), left = untold(answer, said)
+  const first = lead(answer), shown = plain(answer), all = sentences(sayable(answer)), left = untold(answer, said)
   // Where nothing has to be added, a list that the person asked for is at least mentioned.
   const kind = shows(question, answer, said, looked, left), hint = kind ? manner.line(kind, { style }) : ''
   if (!left.length) return hint
-  const last = /\?["'*_)\u201d]*$/.test(whole.at(-1)) && left.includes(whole.at(-1)) && !idle(whole.at(-1)) ? whole.at(-1) : '', none = `${hint} ${last}`.trim()
+  const last = /\?["'*_)\u201d]*$/.test(all.at(-1)) && left.includes(all.at(-1)) && !idle(all.at(-1)) ? all.at(-1) : '', none = `${hint} ${last}`.trim()
   const tidy = (t) => `${kind === 'steps' ? hint : ''} ${t} ${last && !t.includes('?') ? last : ''}`.replace(/ +/g, ' ').trim()
   // Only prose is read as it is. A list below its own summary says the same again.
   const prose = !/^\s*(?:[-*\u2022+]|\d+[.)])\s|^\s*\||```|^\s*#|\d = \d/m.test(answer)
@@ -230,7 +232,7 @@ async function missing({ question, answer, said, looked = true, cut = false, nam
     const got = sayable(await ask([{ role: 'system', content: LATER(name, style, call) }, ...MISSED.flatMap(([q, s, a, m]) => [{ role: 'user', content: pair(q, s, a) }, { role: 'assistant', content: m }]), { role: 'user', content: pair(String(question).slice(0, 1200), said || first, text) }], 110)).replace(/^["\u201c]([\s\S]*)["\u201d]$/, '$1').replace(/\n/g, ' ')
     if (/^\W*nothing\b/i.test(got)) return plainly ? tidy(plainly) : none
     // It may use other words than the answer, but not words about something else. What the model knows by itself has to stand there nearly as it is said.
-    more = sentences(checked(got, question, answer, `${name} ${call}`).text).filter((s) => heard(s, said) < 0.7 && !idle(s) && meant(s, answer) && !/^\p{Ll}+ /u.test(s) && heard(s, answer) >= (looked ? 0.2 : 0.6) && (looked || warns(s))).join(' ')
+    more = sentences(checked(got, question, answer, `${name} ${call}`).text).filter((s) => heard(s, said) < 0.7 && !idle(s) && meant(s, answer) && !/^\p{Ll}+ /u.test(s) && heard(s, answer) >= (looked ? 0.2 : 0.6) && (looked || warns(s))).map((s) => (kind === 'steps' ? whole(s, all) : s)).join(' ')
     if (count(more) > 30) more = ''
   } catch (e) { if (e.name === 'AbortError') throw e; return kind === 'steps' ? none : tidy(manner.line('more', { style })) }
   return more || plainly ? tidy(more || plainly) : none

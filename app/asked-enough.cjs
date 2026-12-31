@@ -1,7 +1,7 @@
 'use strict'
 // A small model writes "I go on without asking" and then calls the same question again, because that call is the
 // likeliest thing to come next. Once a question of this turn is settled, the engine may not begin that call any more.
-const { ANSWERED, OWN_QUESTION, NEEDLESS } = require('./file-access.cjs')
+const { ANSWERED, OWN_QUESTION, NEEDLESS, confirms } = require('./file-access.cjs')
 const NAME = 'ask_user_question', text = (m) => (typeof m.content === 'string' ? m.content : (m.content || []).map((x) => x.text || '').join(''))
 function settled(messages) {
   // The app adds reminders of its own as messages of the user, so a turn is found by the last answer in words.
@@ -62,4 +62,24 @@ async function onlyWords(engine, body, signal) {
   forbid(body, known.get(key))
   return known.get(key).length > 0
 }
-module.exports = { stop, onlyWords, settled, whole, unseen }
+// Somebody who talks with the app may not look at its window, and there a question of the model would wait. Seen on a real PC: the voice stood on "Thinking"
+// for minutes. So the question ends the reply, the voice asks it, and what the person says next is the answer. A question that would not be shown anyway goes
+// the usual way, where it is turned down, and a step beside the question comes first. Gives back the words, the steps that are left, or nothing.
+function inWords(calls, said, wish) {
+  const steps = calls.filter((c) => c.function?.name !== NAME)
+  if (steps.length === calls.length) return
+  if (steps.length) return steps.map((c, index) => ({ ...c, index }))
+  const list = calls.flatMap((c) => { try { const { questions: q } = JSON.parse(c.function.arguments); return typeof q === 'string' ? JSON.parse(q) : q } catch { return [] } }).filter((q) => String(q?.question ?? '').trim())
+  if (!list.length || require('./wish.cjs').answered(list, wish) || require('./wish.cjs').needless(list, wish) || confirms(list)) return
+  const words = list.map(({ question, options }) => {
+    const ask = String(question).replace(/\s+/g, ' ').trim(), names = (Array.isArray(options) ? options : []).map((o) => String(o?.label ?? o ?? '').replace(/\s*\((?:recommended|default)\)\s*$/i, '').trim()).filter(Boolean)
+    // "Red or blue?" holds its choices already, and nobody has to hear "yes or no".
+    if (names.length < 2 || names.every((n) => /^(?:yes|no|other)\b/i.test(n) || ask.toLowerCase().includes(n.toLowerCase()))) return ask
+    if (names.length < 5 && names.join('').length <= 90) return `${ask.replace(/[\s?.:]+$/, '')}: ${names.slice(0, -1).join(', ')} or ${names.at(-1)}?`
+    // Below an answer the voice looks at the last sentence, so there the question comes last.
+    const all = '- ' + names.join('\n- ')
+    return said?.trim() ? `${all}\n\n${ask}` : `${ask}\n\n${all}`
+  })
+  return (said?.trim() ? '\n\n' : '') + words.join(words.some((w) => w.includes('\n')) ? '\n\n' : ' ')
+}
+module.exports = { stop, onlyWords, settled, whole, unseen, inWords }

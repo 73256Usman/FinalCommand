@@ -5,7 +5,7 @@ const { app, BrowserWindow, ipcMain, globalShortcut, session } = require('electr
 const fs = require('node:fs'), path = require('node:path')
 const KEYS = { 'Alt+Shift+V': 'Alt + Shift + V', 'Control+Alt+V': 'Ctrl + Alt + V', 'Control+Shift+Space': 'Ctrl + Shift + Space', F9: 'F9' }
 const CHOICES = ['voice', 'voiceName', 'voiceKind', 'voiceMic', 'voiceSpeaker', 'voiceSpeed', 'voiceVolume', 'voiceWake', 'voiceKey', 'voiceStyle', 'voiceCall', 'voiceSounds', 'voiceFlow']
-// host: at, options, view(), win, engine(), bridge(), mode(), home, online(), models(), save, apply, problems
+// host: at, options, view(), win, engine(), bridge(), mode(), home, online(), models(), wake(), save, apply, problems
 function desk(host) {
   const { at, options } = host
   let voice, key = '', puts = 0, metering = 0
@@ -18,7 +18,7 @@ function desk(host) {
       node: at('runtime', 'harness', 'node.exe'), python: require('../platform-env.cjs').pythonBin(at('.')),
       page, put, halt, tell, card, record: (x) => require('../logger.cjs').logTalk(x), save: () => host.save(),
       answer: (sid) => answer(sid),
-      ask, soon,
+      ask, soon, rouse, calm: () => !host.bridge()?.active, store: at('data', 'cache', 'voice'),
       note: (text) => chat()?.send('fc-note', text),
       slip: (e) => host.problems.slip(e) && host.problems.note('voice', e),
     }))
@@ -100,6 +100,12 @@ function desk(host) {
     bridge.learning?.abort()
     bridge.ahead.pause(3000)
     require('../truth.cjs').soon(engine, text)
+  }
+  // A model that has left the memory comes back while the person still talks. The rules and tools that every chat begins with are read at once.
+  function rouse() {
+    if (!host.engine()) return
+    const here = host.engine().state.loaded, up = host.wake()
+    if (!here) return Promise.resolve(up || host.engine().loading).then(() => void host.bridge()?.ahead.look().catch(() => {}))
   }
   // The natural voice needs a graphics card of its own with room beside a model.
   const can = () => { const g = host.engine()?.state.hardware?.gpu; return !!g && !g.shared && (g.total || 0) >= 5500 }

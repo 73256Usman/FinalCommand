@@ -351,7 +351,7 @@ class Engine {
         this.idle &&
         Date.now() - this.last > this.idle * 60000
       )
-        this.stop('Idle')
+        void this.rest()
     }, 5000)
     this.timer.unref()
   }
@@ -507,8 +507,27 @@ class Engine {
     this.loading = null
     this.status(phase, { error: null, loaded: false, layers: null, quant: null, reason: null, ctx: null })
   }
+  // Nobody has asked for anything in a while, so the graphics card is free for something else. The chat waits in a file: the next question goes on
+  // from there, and the chat is not read from its first word again. Whoever comes back meanwhile finds the engine as it was. The same goes for a
+  // chat that was deleted meanwhile: a few seconds later the engine goes to rest without it.
+  rest() {
+    return (this.resting ||= (async () => {
+      const { ver, last } = this, { main } = this.keep, pack = await this.keep.pack().catch(() => null)
+      if (ver !== this.ver || last !== this.last || this.busy || main !== this.keep.main) return this.keep.discard(pack)
+      this.stop('Idle')
+      this.slept = pack
+    })().finally(() => (this.resting = null)))
+  }
+  // A chat was deleted, or the app closes: nothing of it stays on the drive. One whose question was still open went on for a moment when it was closed
+  // and woke the engine, so it is on its way back right now. Then the engine starts without it.
+  forget(ids) {
+    for (const m of [this.keep.main, this.slept?.main, this.moving?.main]) if (m && (!ids || ids.includes(m.session))) m.deleted = true
+    if (this.keep.main?.deleted) this.keep.clear()
+    if (!ids || this.slept?.main.deleted) { this.slept = null; this.keep.sweep() }
+  }
   async load(o) {
     const turn = (this.turn = {})
+    this.last = Date.now()
     if (Number.isInteger(o.idle)) this.idle = o.idle
     if (this.loading) {
       await this.loading
@@ -561,6 +580,9 @@ class Engine {
       o = { ...o, pack }
       this.stop('Getting ready for pictures')
     }
+    if (this.slept) o = { pack: this.slept, ...o }
+    this.slept = null
+    this.moving = o.pack
     const v = ++this.ver
     this.loading = this.start(v, o)
       .catch((err) => {
@@ -572,7 +594,7 @@ class Engine {
       })
       .finally(() => {
         if (v !== this.ver) return
-        this.loading = null
+        this.loading = this.moving = null
         this.keep.sweep()
       })
     return this.loading
