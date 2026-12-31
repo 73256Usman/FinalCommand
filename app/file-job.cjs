@@ -285,7 +285,9 @@ function again(truth, messages) {
   const list = (s) => String(s).toLowerCase().match(/[\p{L}\p{N}]+/gu) || [], stem = (w) => w.replace(/(?<=...)s$/, '').slice(0, 5), own = new Set(list(path.parse(truth.file).name).map(stem))
   const seen = (require('./claims.cjs').steps(messages)?.list || []).filter((s) => s.look && s.ok).map((s) => s.said).join('\n'), there = new Set(list(seen).map(stem)), said = truth.wish.replace(POLITE, '')
   const named = list(said).filter((w) => (w.length > 2 || /\d/.test(w)) && !PLAIN.test(w) && !own.has(stem(w))), found = named.filter((w) => there.has(stem(w)))
-  if (seen && named.length && (ADDS.test(said) ? found.length === named.length : !found.length)) return ''
+  // "Set it to 35": what "it" is stood in the talk before, and the new value cannot be in the file yet. Seen on a real PC: then nobody asked for the step once more.
+  const talked = /^\w+ (?:it|that|this|them)(?: \w+)? (?:to|by)\b/i.test(said)
+  if (seen && named.length && !talked && (ADDS.test(said) ? found.length === named.length : !found.length)) return ''
   return `Your answer was not shown, because the request is not done yet: no step has written to ${truth.file}. Make that change now with ${MANY.test(truth.wish) ? 'a tool call' : 'edit'}, and leave everything else in it as it is.`
 }
 // Seen on a real PC: to give notes.txt another name, the model deleted it in a script before it had read it, and diary.txt stayed empty. Nobody who wants a file
