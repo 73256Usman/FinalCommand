@@ -1122,8 +1122,8 @@ if (!app.requestSingleInstanceLock()) {
           bridge.pending = null
           view.webContents.send('project')
         },
-        preferences: () => {
-          if (online && view) view.webContents.send('fc-settings')
+        preferences: (swap) => {
+          if (online && view) view.webContents.send('fc-settings', !!swap)
         },
         init: publish,
         retry: () => {
@@ -1162,19 +1162,23 @@ if (!app.requestSingleInstanceLock()) {
             view.webContents.send('fc-card', card)
           }
         },
-        overlay: async (v) => {
+        // swap: another part of the settings takes over at the same place, so nothing fades in between.
+        overlay: async (v, swap) => {
           const turn = (overlayTurn = {})
           if (v && show && view?.getVisible?.()) {
             await behind(view.webContents, () => turn === overlayTurn)
             if (turn !== overlayTurn) return
           }
-          if (!v) setTimeout(() => turn === overlayTurn && !closed && !win.isDestroyed() && win.webContents.send('fc-behind', null), 120)
           overlay = v
           if (view && !view.webContents.isDestroyed())
             view.webContents.setBackgroundThrottling(!!v || win.isMinimized())
           if (!v) {
             hub.login.cancel()
             if (online && view) view.webContents.send('fc-hub-refresh')
+            // The dialog fades first. The chat lies over it and would cut it off.
+            if (!swap && options.motion !== 'off') await new Promise((r) => setTimeout(r, options.motion === 'calm' ? 224 : 160))
+            if (turn !== overlayTurn || closed || win.isDestroyed()) return
+            setTimeout(() => turn === overlayTurn && !closed && !win.isDestroyed() && win.webContents.send('fc-behind', null), 120)
           }
           size()
           if (!v && online && view) {

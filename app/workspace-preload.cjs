@@ -308,6 +308,34 @@ ipcRenderer.on('fc-voice-put', async (_, id, text, work, over) => {
   }
   done({ problem: 'Your words are in the message box. Send them when you are ready.' })
 })
+// The page takes a closed menu or window away at once. It is put back for the moment in which it fades, as a picture that nobody can touch.
+const LEAVES = '.fc-pop, .VOzbGW_overlay, ._7dXmda_root, ._3e4SsG_menu', scrolled = new WeakMap()
+const lessMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
+window.addEventListener('scroll', (e) => e.target.nodeType === 1 && scrolled.set(e.target, e.target.scrollTop), true)
+// The settings go over into the main window or come from there, at the same place. Nothing fades in between.
+const swapping = () => {
+  document.documentElement.classList.add('fc-swap')
+  setTimeout(() => document.documentElement.classList.remove('fc-swap'), 600)
+}
+const leaving = (changes) => {
+  if (lessMotion.matches || document.documentElement.classList.contains('fc-swap')) return
+  for (const { target, removedNodes, nextSibling } of changes)
+    for (const n of removedNodes) {
+      if (n.nodeType !== 1 || n.isConnected || !n.matches(LEAVES) || n.classList.contains('fc-gone')) continue
+      if (getComputedStyle(document.documentElement).getPropertyValue('--fc-still').trim()) return // Movement is off.
+      n.classList.add('fc-gone')
+      n.inert = true
+      n.ariaHidden = 'true'
+      // Whoever looks for an open window must not find this one.
+      for (const e of [n, ...n.querySelectorAll('[role]')]) e.removeAttribute('role')
+      // The settings go together with the element that held them.
+      const place = target.isConnected ? target : document.body
+      place.insertBefore(n, nextSibling?.parentNode === place ? nextSibling : null)
+      for (const e of n.querySelectorAll('*')) if (scrolled.has(e)) e.scrollTop = scrolled.get(e)
+      n.addEventListener('animationend', () => n.remove())
+      setTimeout(() => n.remove(), 400)
+    }
+}
 function closePop() {
   if (pop) {
     const p = pop
@@ -553,7 +581,10 @@ async function page(dest) {
   closePop()
   // These open in the main window, at the same place and with the same list. The settings of the page close unseen below.
   // Only Personalize shows the chat clearly behind it, so there they close at once.
-  if (dest === 'look') $('.VOzbGW_close')?.click()
+  if (dest === 'look') {
+    swapping()
+    $('.VOzbGW_close')?.click()
+  }
   else if (['device', 'voice', 'phone', 'memory', 'notifications', 'stats', 'storage'].includes(dest)) setTimeout(() => $('.VOzbGW_close')?.click(), 300)
   if (dest === 'memory') {
     ipcRenderer.send('fc-panel', 'memory', $('[data-fc-session]')?.dataset.fcSession)
@@ -1202,9 +1233,10 @@ window.addEventListener('blur', () => {
     closePop()
   }
 })
-ipcRenderer.on('fc-settings', () => {
+ipcRenderer.on('fc-settings', (_, swap) => {
   closePop()
-  if (!$('.VOzbGW_close')) $('.VOzbGW_trigger')?.click()
+  if (swap) swapping()
+  if (!$('.VOzbGW_overlay:not(.fc-gone) .VOzbGW_close')) $('.VOzbGW_trigger')?.click()
 })
 ipcRenderer.on('fc-status', (_, v) => {
   const lockChange = !current || current.area !== v.area || current.busy !== v.busy || current.work.join(',') !== v.work.join(',')
@@ -1235,6 +1267,7 @@ window.addEventListener('DOMContentLoaded', () => {
     }
   }
   new MutationObserver(permission).observe(document.body, { childList: true, subtree: true })
+  new MutationObserver(leaving).observe(document.body, { childList: true, subtree: true })
   new MutationObserver(boxMoved).observe(document.body, { subtree: true, attributeFilter: ['data-phase'], attributeOldValue: true })
   const watcher = new MutationObserver(enqueue)
   watcher.observe(document.body, {

@@ -17,14 +17,75 @@
   .chooser:not([hidden]) {
     animation: fcMenuIn var(--fc-quick) var(--fc-in);
   }
+  ._3e4SsG_menu > * {
+    animation: fcMenuIn var(--fc-quick) var(--fc-in);
+  }
   /* Dialogs rise over the living page, the page behind them dims. */
   ._7dXmda_dialog,
+  .VOzbGW_panel,
   dialog[open] {
     animation: fcDialogIn var(--fc-smooth) var(--fc-in);
   }
   ._7dXmda_mask::after,
+  .VOzbGW_mask,
   dialog[open]::backdrop {
     animation: fcFadeIn var(--fc-smooth) var(--fc-in);
+  }
+  /* The chat still lies over the main window. The dialog begins to rise when it has gone. */
+  .covered dialog[open],
+  .covered dialog[open]::backdrop {
+    animation-play-state: paused;
+  }
+  /* What closes goes the same way back, a little quicker. */
+  dialog,
+  dialog::backdrop {
+    transition:
+      opacity var(--fc-quick) linear,
+      scale var(--fc-quick) var(--fc-out),
+      display var(--fc-quick) allow-discrete,
+      overlay var(--fc-quick) allow-discrete;
+  }
+  dialog:not([open]),
+  dialog:not([open])::backdrop {
+    opacity: 0;
+  }
+  dialog:not([open]) {
+    scale: 0.985;
+  }
+  /* The settings go on in the other window, at the same place. */
+  dialog.swap,
+  dialog.swap::backdrop {
+    transition: none;
+  }
+  .fc-swap :is(.VOzbGW_panel, .VOzbGW_mask) {
+    animation: none;
+  }
+  /* The page removes a closed menu or window at once. workspace-preload.cjs keeps it for this moment. */
+  .fc-gone,
+  .fc-gone * {
+    animation: none !important;
+    transition: none !important;
+    pointer-events: none !important;
+  }
+  .fc-gone.fc-gone:not(.VOzbGW_overlay, ._7dXmda_root) {
+    animation: fcMenuOut var(--fc-quick) var(--fc-out) forwards !important;
+  }
+  .fc-gone.fc-gone > :is(.VOzbGW_mask, ._7dXmda_mask) {
+    animation: fcFadeOut var(--fc-quick) linear forwards !important;
+  }
+  .fc-gone.fc-gone > :is(.VOzbGW_panel, ._7dXmda_dialog) {
+    animation: fcDialogOut var(--fc-quick) var(--fc-out) forwards !important;
+  }
+  /* Another page or another chat comes up softly in the place of the one before. */
+  .X_2TxG_page {
+    animation: fcPageIn var(--fc-smooth) var(--fc-in);
+  }
+  .EvIC1a_column:not(:has(> .EvIC1a_hint)) {
+    animation: fcFadeIn var(--fc-smooth) var(--fc-in);
+  }
+  /* "Loading history" is for a chat that takes long. Most are there before anybody could read it. */
+  .EvIC1a_hint {
+    animation: fcFadeIn var(--fc-smooth) var(--fc-slow) backwards;
   }
   /* Everything that can be pressed gives a little, at once. */
   :where(button:not(:disabled)) {
@@ -53,6 +114,29 @@
     opacity: 0;
     scale: 0.985;
     translate: 0 10px;
+  }
+}
+@keyframes fcMenuOut {
+  to {
+    opacity: 0;
+    scale: 0.98;
+  }
+}
+@keyframes fcDialogOut {
+  to {
+    opacity: 0;
+    scale: 0.985;
+  }
+}
+@keyframes fcFadeOut {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes fcPageIn {
+  from {
+    opacity: 0;
+    translate: 0 8px;
   }
 }
 @keyframes fcFadeIn {
