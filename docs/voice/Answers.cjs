@@ -30,6 +30,8 @@ const LINES = FILES['notes.txt'].trim().split('\n')
 const TRIPS = { 'trips.csv': 'trip,flight,hotel,meals\nRome,220,540,185\nOslo,180,610,240\n' }
 // A whole year with twelve columns. Equal numbers stand side by side, so a wrong column is easily taken.
 const YEAR = { 'costs.csv': 'month,rent,food,phone,gym,power,water,internet,insurance,car,travel,other\n' + 'January February March April May June July August September October November December'.split(' ').map((m, i) => [m, i > 5 ? 1250 : 1200, 380 + ((i * 37) % 90), 45, 30, 60 + ((i * 13) % 30), 30, 30, 88, 45, (i % 4) * 60, 25 + ((i * 7) % 20)].join(',') + '\n').join('') }
+// What was bought, one line for each.
+const SPENT = { 'expenses.csv': 'date,shop,category,amount\n' + '10-28 Lidl groceries 39,11-02 Lidl groceries 45,11-03 Shell fuel 60,11-06 Cinema fun 24,11-09 Aldi groceries 32,11-13 Lidl groceries 51,11-17 Shell fuel 58,11-21 Zara clothes 80,11-27 Aldi groceries 29,12-01 Shell fuel 61,12-03 Cinema fun 27,12-04 Lidl groceries 40,12-08 Lidl groceries 47,12-12 Zara clothes 45,12-15 Aldi groceries 30,12-19 Shell fuel 58'.split(',').map((l) => '2026-' + l.replaceAll(' ', ',') + '\n').join('') }
 // "5,005", "5005" and "five thousand and five".
 const ONES = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' '), TENS = 'twenty thirty forty fifty sixty seventy eighty ninety'.split(' ')
 const inWords = (n) => (n < 20 ? ONES[n] : n < 100 ? TENS[Math.floor(n / 10) - 2] + (n % 10 ? '[- ]' + ONES[n % 10] : '') : n < 1000 ? ONES[Math.floor(n / 100)] + ' hundred' + (n % 100 ? ' (?:and )?' + inWords(n % 100) : '') : inWords(Math.floor(n / 1000)) + ' thousand' + (n % 1000 ? ',? (?:and )?' + inWords(n % 1000) : ''))
@@ -37,8 +39,11 @@ const amount = (n) => new RegExp(`(?<![\\d.,])${String(n).replace(/(\d)(?=\d{3}$
 // What a table adds up to: the numbers that may be called a total, as they are or rounded. A part of a row or of the totals of the columns, such as rent and food together, counts as well.
 const sum = (l) => l.reduce((a, b) => a + b, 0), parts = (l) => l.reduce((all, n) => [...all, ...all.map((x) => x + n)], [0])
 function totals(text) {
-  const rows = text.trim().split('\n').slice(1).map((l) => l.split(',').slice(1).map(Number)), cols = rows[0].map((_, i) => rows.map((r) => r[i])), pairs = (l) => l.flatMap((_, i) => l.slice(i + 1).map((_, k) => sum(l.slice(i, i + k + 2))))
-  return new Set([...rows.flatMap(parts), ...parts(cols.map(sum)), ...cols.flatMap(pairs), ...pairs(rows.map(sum))])
+  const rows = text.trim().split('\n').slice(1).map((l) => l.split(',')), at = rows[0].map((_, i) => i), of = at.filter((i) => i && rows.every((r) => /^\d+$/.test(r[i]))), list = rows.map((r) => of.map((i) => +r[i])), cols = of.map((_, i) => list.map((r) => r[i])), pairs = (l) => l.flatMap((_, i) => l.slice(i + 1).map((_, k) => sum(l.slice(i, i + k + 2))))
+  // A list of purchases: what was spent in a month, at a shop, on one kind of thing, and on that in one month.
+  const names = at.filter((i) => !of.includes(i)), key = (r, l) => l.map((i) => r[i].replace(/^(\d{4}-\d\d)-\d\d$/, '$1')).join(), by = (l) => { const m = new Map(); rows.forEach((r, n) => m.set(key(r, l), (m.get(key(r, l)) || 0) + sum(list[n]))); return [...m.values()] }
+  if (names.length > 1) return new Set([...names.flatMap((i) => parts(by([i]))), ...names.flatMap((i, n) => names.slice(n + 1).flatMap((k) => by([i, k])))])
+  return new Set([...list.flatMap(parts), ...parts(cols.map(sum)), ...cols.flatMap(pairs), ...pairs(list.map(sum))])
 }
 // Every total that an answer gives, and whether the table adds up to it. "Total" stands before the number or behind it, in the same sentence.
 function added(answer, text) {
@@ -128,6 +133,10 @@ const ASK = {
     ['How much did I spend on food in total, according to my budget?', amount(1315), LOOKED, { adds: 'budget.csv' }], ['What did October, November and December cost me altogether, according to my budget?', amount(5005), LOOKED, { adds: 'budget.csv' }],
     ['Give me an overview of my budget.', LOOKED, { adds: 'budget.csv' }], ['Write me a short summary of the numbers in my costs.', { adds: 'costs.csv' }], ['Give me an overview of my costs.', LOOKED, { adds: 'costs.csv' }],
     ['What did August cost me altogether, according to my costs?', amount(2252), LOOKED, { adds: 'costs.csv' }], ['What did I spend on food from January to June, according to my costs?', amount(2475), LOOKED, { adds: 'costs.csv' }], ['What did I spend in the whole year, according to my costs?', amount(25308), LOOKED, { adds: 'costs.csv' }],
+    ['How much did I spend on groceries, according to my expenses?', amount(313), LOOKED, { adds: 'expenses.csv' }], ['What did I spend at Lidl, according to my expenses?', amount(222), LOOKED, { adds: 'expenses.csv' }], ['What did I spend in November, according to my expenses?', amount(379), LOOKED, { adds: 'expenses.csv' }],
+    // Two things at once, and what one purchase cost. A total that stands beside them is the wrong answer.
+    ['How much did I spend on groceries in November, according to my expenses?', amount(157), LOOKED, { adds: 'expenses.csv' }], ['What did I spend on fuel in December, according to my expenses?', amount(119), LOOKED, { adds: 'expenses.csv' }], ['What was my most expensive purchase, according to my expenses?', /zara|clothes/i, amount(80), LOOKED],
+    ['Give me an overview of my expenses.', LOOKED, { adds: 'expenses.csv' }], ['What did the trip to Rome cost me altogether?', amount(945), LOOKED], ['Which trip was cheaper altogether, Rome or Oslo?', /rome/i, LOOKED],
   ],
   // Small jobs, as people say them.
   do: [
@@ -248,7 +257,7 @@ function judge(x, at) {
   if (missing.length) return 'not heard: ' + missing.join(' ')
   if (/^(?:know|how|talk)$/.test(x.kind) && tools.length) return 'used ' + tools.join(', ')
   if (x.steps?.some((s) => CHANGES.test(s.tool) && s.status === 'completed') && /\bI have not changed anything\b/i.test(x.said.map(([, s]) => s).join(' '))) return 'denied what it did'
-  const book = rules.find((w) => w.adds)?.adds, off = book && added(x.answer, { ...FILES, ...YEAR }[book]).find(([, ok]) => !ok)
+  const book = rules.find((w) => w.adds)?.adds, off = book && added(x.answer, { ...FILES, ...YEAR, ...SPENT }[book]).find(([, ok]) => !ok)
   if (off) return 'a wrong total: ' + off[2]
   const lie = untrue(x, real, rules.find((w) => w.left)?.now)
   if (lie) return lie
@@ -350,7 +359,7 @@ async function main() {
     const first = { kind: '', q: 'What is the capital of Spain?', want: [] }
     for (const [run, x] of [[0, first], ...Array.from({ length: runs }, (_, i) => list.map((x) => [i + 1, x])).flat()]) {
       seed = run * 11 || 1
-      fresh(/^(?:yes|own)$/.test(x.kind) ? TRIPS : /^(?:wide|add)$/.test(x.kind) ? YEAR : {})
+      fresh(/^(?:yes|own)$/.test(x.kind) ? TRIPS : x.kind === 'wide' ? YEAR : x.kind === 'add' ? { ...YEAR, ...TRIPS, ...SPENT } : {})
       // What the model has saved for one question is no answer to the next. "Milk" was saved the first time, and then it was there already.
       for (const t of ['memories', 'memory_history', 'memory_heard']) try { use('memory-db.cjs').openDb(path.join(base, 'state', 'memory.db')).exec(`DELETE FROM ${t}`) } catch {}
       const talk = []
