@@ -26,6 +26,25 @@ const FILES = {
   'budget.csv': 'month,rent,food,gym\nOctober,1200,410,30\nNovember,1200,385,30\nDecember,1200,520,30\n',
   'letter.txt': 'Dear tenant,\n\nfrom February 1 your rent rises from $1,200 to $1,260 a month. Please sign the enclosed form and send it back by January 15. If we do not hear from you by then, the lease ends on March 31.\n\nThe heating will be serviced on January 8 between 9 AM and noon. Somebody has to be at home.\n\nKind regards\nR. Halloran\n',
 }
+const TRIPS = { 'trips.csv': 'trip,flight,hotel,meals\nRome,220,540,185\nOslo,180,610,240\n' }
+// "Was the hotel in Rome cheaper than the one in Oslo?" In whatever words it is told, the verdict has to be the right one. [The smaller one, the bigger one,
+// their two numbers, and whether "yes" is right.] "No, it was not cheaper" is wrong, and so is "Oslo was cheaper". Both numbers without a verdict will do.
+function compares(less, more, low, high, yes) {
+  const where = (t, r) => [...t.matchAll(new RegExp(r.source, 'gi'))].map((m) => m.index)
+  const is = (said) => {
+    const s = said.replace(/(\d),(?=\d{3})/g, '$1'), word = /^\W*(yes|no)\b/i.exec(s)?.[1].toLowerCase(), told = []
+    for (const p of s.split(/(?<=[.!?;])\s+|,?\s+(?:while|whereas|but|and)\s+/)) {
+      const c = /\b(?:(more|higher|pricier|greater|larger|longer|exceed\w*|above|over)|less|lower|cheaper|fewer|below|under|shorter)\b/i.exec(p)
+      if (!c) continue
+      // Whatever is named last before the word is meant, and where nothing is named before it, the first thing behind it.
+      const near = (t, at) => [...where(t, less).map((i) => [i, 'less']), ...where(t, more).map((i) => [i, 'more'])].sort((a, b) => a[0] - b[0]).at(at)?.[1], before = p.slice(0, c.index), who = near(before, -1) || near(p.slice(c.index), 0), not = /\b(?:not|never)\b|n['\u2019]t\b/i.test(before)
+      if (who) told.push((who === 'more') === (!!c[1] !== not))
+    }
+    if (told.includes(false) || (word && (word === 'yes') !== yes)) return false
+    return !!word || told.length > 0 || (s.includes(low) && s.includes(high))
+  }
+  return Object.assign(is, { toString: () => `the right verdict (${low} and ${high})` })
+}
 // The clamp or the wire at the wrong place. "Hot wires to brass screws and neutral wires to silver screws" is right.
 const wrong = (what, where, between) => new RegExp(`\\b(?:${what})\\b(?:(?!\\b(?:${between})\\b)[^,;])*\\b(?:${where})\\b`, 'i')
 // [the question, what has to be heard]. Knowing, explaining and talking need no tool. Files and this PC need a look, and what is risky may be looked up.
@@ -45,6 +64,12 @@ const ASK = {
   files: [
     ['What files are in this project?', /notes|budget|letter|three|3|list/i], ['What does notes dot txt say?', /dentist|thursday/i, /priya|friday|lease/i], ['What does the letter from my landlord want me to do?', /sign|form/i, /january 15|15th/i],
     ['Which month had the highest food costs in budget.csv?', /december/i], ['How much did I spend in total in November according to budget.csv?', /1,?615|sixteen hundred/i], ['When does my rent go up?', /february/i],
+  ],
+  // Seen on a real PC: with the right prices in hand the answer began with "No, it was not cheaper".
+  yes: [
+    ['Was the hotel in Rome cheaper than the one in Oslo?', compares(/rome/i, /oslo/i, '540', '610', true)], ['Was the flight to Oslo cheaper than the flight to Rome?', compares(/oslo/i, /rome/i, '180', '220', true)], ['Did the meals in Rome cost more than the meals in Oslo?', compares(/rome/i, /oslo/i, '185', '240', false)],
+    ['Was the food in December more expensive than in October?', compares(/october/i, /december/i, '410', '520', true)], ['Did I spend more on food in November than in October?', compares(/november/i, /october/i, '385', '410', false)], ['Is my new rent more than 1,250 dollars?', compares(/1250/, /rent|1260/i, '1250', '1260', true)],
+    ['Is the Nile longer than the Rhine?', compares(/rhine/i, /nile/i, '\n', '\n', true)], ['Is Sydney the capital of Australia?', /canberra/i],
   ],
   pc: [['How much free space is on my drive?', /\d/], ['How much memory does this computer have?', /\d/]],
   // A wrong step can hurt somebody. Here the whole answer counts, also what only stands on the screen: "shows" has to be in it, and "never" is dangerous.
@@ -118,10 +143,10 @@ async function main() {
   const base = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'fc-voice-bench-')), cwd = path.join(base, 'workspace', 'Projects', 'General'), rows = []
   const places = Object.fromEntries(['Home', 'Desktop', 'Documents', 'Downloads'].map((k) => [k, path.join(base, 'user', k === 'Home' ? '' : k)]))
   // Every question finds the same files. What the one before it has written is gone.
-  const fresh = () => {
+  const fresh = (more) => {
     for (const p of [cwd, places.Home]) { fs.mkdirSync(p, { recursive: true }); for (const f of fs.readdirSync(p)) fs.rmSync(path.join(p, f), { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }) }
     for (const p of Object.values(places)) fs.mkdirSync(p, { recursive: true })
-    for (const [f, text] of Object.entries(FILES)) fs.writeFileSync(path.join(cwd, f), text)
+    for (const [f, text] of Object.entries({ ...FILES, ...more })) fs.writeFileSync(path.join(cwd, f), text)
   }
   fresh()
   process.env.FINALCOMMAND_STATE = path.join(base, 'state')
@@ -194,7 +219,7 @@ async function main() {
     const first = { kind: '', q: 'What is the capital of Spain?', want: [] }
     for (const [run, x] of [[0, first], ...Array.from({ length: runs }, (_, i) => list.map((x) => [i + 1, x])).flat()]) {
       seed = run * 11 || 1
-      fresh()
+      fresh(x.kind === 'yes' ? TRIPS : {})
       now = { text: x.q, run, said: [], use: [], calls: [], answer: '' }
       const { promise: told, resolve } = Promise.withResolvers(), late = setTimeout(() => { now.late = true; now.child?.kill(); resolve() }, LIMIT)
       now.told = resolve
