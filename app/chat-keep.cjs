@@ -68,12 +68,19 @@ class Keep {
   // for anything in a while. The chat goes into a file and into the new engine, instead of being read once more. The engine's own store
   // on the drive cannot do that: it keeps chats with and without the part for pictures apart, and Windows ends the engine before it
   // writes. Null means: read it again.
-  async pack() {
+  async pack(calm) {
     const m = this.main, e = this.engine, s = e.state
-    // After a question that went to the first place, the chat is not there.
-    if (!m || m.tokens < 2000 || this.gone || this.sides) return null
+    // After a question that went to the first place, the chat is not there. It waits in the memory of the engine. Where nobody waits, it is called back:
+    // behind the first chat after a start the app reads the rules for the next new one, and at the next rest that first chat was lost.
+    if (!m || m.tokens < 2000 || this.gone || (this.sides && !calm)) return null
     const speed = require('./device-tuning.cjs').recall(s.backend === 'cpu' ? { ...s.hardware, gpu: null } : s.hardware, s.model).read, again = speed ? m.tokens / speed : 20
     if (again < 2 || require('./platform-env.cjs').freeDiskMiB(path.dirname(__dirname)) < this.size(m.tokens) * 1.5 + 2048) return null
+    if (this.sides) {
+      const { stream, stream_options, tool_choice, ...rest } = m.body
+      const back = await e.json('/v1/chat/completions', { ...rest, stream: false, max_tokens: 1, cache_prompt: true }, AbortSignal.timeout(15000)).catch(() => null)
+      if (!back || this.main !== m) return null
+      this.sides = 0
+    }
     const name = crypto.randomUUID() + '.chat', began = Date.now()
     try {
       // On a slow drive reading the chat again is faster. Then this gives up in time.
