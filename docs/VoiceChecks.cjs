@@ -483,6 +483,12 @@ t.close()`, tarball])
       assert.deepEqual(await job(add, ['', { text: 'Milk has been added to your notes. Your list has been saved in the project.' }, edit], ['', { did: true }, { text: 'Done.' }]), [['Milk has been added to your notes.'], [0, 1]], 'one sentence stands for a step')
       assert.deepEqual(await job(add, ['', { text: 'I shall add it, sir.' }, edit], ['', { did: true }, { text: 'Done.' }]), [['I shall add it.', 'Done.'], [1, 2]], 'what is about to come is told at once')
       assert.deepEqual(await job(add, ['', { text: 'Your notes have been opened. They hold three lines.' }, { tool: 'read' }], ['', { did: false }, claim, edit], ['', { did: true }, { text: 'It is the last line.' }]), [['Milk has been added to your notes.', 'It is the last line.'], [0, 0, 2]], 'a look has done nothing')
+      // What the app says beside a step is so, and it is told at once. "Done" behind the next step is about that one, and behind a mere look it is no news.
+      const made = 'I made a copy of my budget, and it is called plan.', two = 'Make a copy of my budget, call it plan and set the gym to 35 in it.', first = ['', { tool: 'pwsh' }], second = ['', { did: true }, { sure: true }, { text: made }, { tool: 'read' }]
+      assert.deepEqual(await job(two, first, second, ['', { did: false }, edit], ['', { did: true }, { text: 'Done, sir.' }]), [[made, 'Done.'], [0, 1, 1, 2]])
+      assert.deepEqual(await job(two, first, second, ['', { did: false }, { text: 'The gym in December has been set to 35.' }, edit], ['', { did: true }, { text: 'Done, sir. The file has been updated.' }]), [[made, 'The gym in December has been set to 35.'], [0, 1, 1, 2]])
+      assert.deepEqual(await job(two, first, second, ['', { did: false }, { text: 'Done, sir. It holds 35 for the gym.' }]), [[made, 'It holds 35 for the gym.'], [0, 1, 2]])
+      assert.deepEqual(await job(two, first, ['', { did: true }, { text: 'Done.' }, { tool: 'read' }], ['', { did: false }, edit], ['', { did: true }, { text: 'Done.' }]), [['Done.'], [0, 0, 0, 1]], 'the model itself is not believed before a look')
       // Of several steps at once every one has to work.
       { const { did } = require('../app/asked-enough.cjs'), c = (id, name, args) => ({ id, type: 'function', function: { name, arguments: JSON.stringify(args) } }), t = (id, content) => ({ role: 'tool', tool_call_id: id, content }), go = (calls, ...results) => did([{ role: 'user', content: add }, { role: 'assistant', content: '', tool_calls: calls }, ...results], ''), change = (id) => c(id, 'edit', { file_path: 'notes.txt', old_string: 'a', new_string: id })
         assert.equal(did([{ role: 'user', content: add }], ''), undefined); assert.equal(go([change('1'), change('2')], t('1', 'Updated.'), t('2', 'Updated.')), true); assert.equal(go([change('1'), change('2')], t('1', 'Updated.'), t('2', 'Error: not found')), false)
@@ -735,6 +741,18 @@ t.close()`, tarball])
           const dids = (l) => l.filter((x) => 'did' in x).map((x) => x.did); assert.deepEqual([first, second, got].map(dids), loud ? [[], [false], [want]] : [[], [], []], result)
           if (loud) assert.ok(second.findIndex((x) => 'did' in x) < second.findIndex((x) => x.text), 'and before its first word')
         }
+        // Two things in one request: the app makes the copy, says so once the folder shows it, and opens it for the change in the same step. The model takes only the change.
+        for (const works of [true, false]) {
+          fresh(); const two = 'Make a copy of my budget, call it plan and set the rent in May to 1300 in it.', got = []; bridge.follow = () => (aloud ? (x) => got.push(x) : undefined)
+          const f = await begin(two); assert.deepEqual([f.model.length, f.said, f.name, f.args.command], [0, '', 'pwsh', "Copy-Item -LiteralPath 'budget.csv' 'plan.csv'"]); got.length = 0
+          if (works) fs.copyFileSync(at('budget.csv'), at('plan.csv')); const past = done(works ? '(no output)' : 'Error: access denied', f.args), g = await step(f.sid, 2, [], two, ...past), given = got.splice(0)
+          if (!works) { assert.ok(g.model.length > 0); assert.equal(g.said, 'The model.'); assert.match(g.model.at(-1).messages.map(text).join('\n'), /Do it with pwsh: Copy-Item -LiteralPath 'budget\.csv' 'plan\.csv'\. Then do the rest of the request/); assert.ok(!given.some((x) => x.sure)); continue }
+          const made = 'I made a copy of budget.csv, and it is called plan.csv.'; assert.deepEqual([g.model.length, g.said, g.name, path.basename(g.args.file_path), g.end], [0, made, 'read', 'plan.csv', 'tool_calls'])
+          assert.deepEqual(given, loud ? [{ did: true }, { look: true }, { sure: true }, { text: made }, { tool: 'read' }, { end: true }] : [])
+          const h = await step(f.sid, 3, [], two, ...past, { role: 'assistant', content: made, tool_calls: [{ id: 'r3', type: 'function', function: { name: 'read', arguments: JSON.stringify(g.args) } }] }, { role: 'tool', tool_call_id: 'r3', content: '1: month,rent\n2: May,1200' })
+          assert.ok(h.model.length > 0); assert.equal(h.said, 'The model.'); assert.match(h.model.at(-1).messages.map(text).join('\n'), /The first part of the request is done already: plan\.csv is there now, a copy of budget\.csv\. The rest of it wants something in plan\.csv changed/); assert.ok(!got.some((x) => x.sure))
+        }
+        bridge.follow = undefined; fresh()
         // Seen on a real PC: the model asked whether it may replace the file, and replaced it in the same step.
         const edit = { index: 0, id: 'e1', type: 'function', function: { name: 'edit', arguments: JSON.stringify({ file_path: 'costs.csv', old_string: 'old', new_string: 'new' }) } }, look = [{ role: 'assistant', content: '', tool_calls: [{ id: 'r2', type: 'function', function: { name: 'read', arguments: '{"file_path":"costs.csv"}' } }] }, { role: 'tool', tool_call_id: 'r2', content: '1: old' }], tidy = 'Tidy up costs.csv.'
         for (const [said, held] of [['Shall I replace what is in costs.csv, or keep both files?', true], ['I replace the old line now.', false]]) { reply = [said, edit]; const f = await begin(tidy), g = await step(f.sid, 2, [], tidy, ...look); assert.deepEqual([g.said, g.name, g.end], held ? [said, undefined, 'stop'] : [said, 'edit', 'tool_calls'], said); reply = 'The model.' }

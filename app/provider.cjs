@@ -1159,7 +1159,9 @@ class Bridge {
         return res.end(require('./structured-write.cjs').call(tool, input, { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }))
       }
       if (liveTurn?.truth?.open && mode === 'work' && body.stream && body.tool_choice === 'required' && this.turns.get(session) === liveTurn && this.opts(session).mode === 'work') {
-        const chunks = require('./structured-write.cjs').readBack(liveTurn.truth.open, { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 })
+        const { open, tell } = liveTurn.truth, chunks = require('./structured-write.cjs').readBack(open, { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }, tell)
+        // The first half of the request is done, and the app says so while it goes on. Whoever listens hears it at once.
+        if (tell && follow) follow({ sure: true })
         liveTurn.truth.open = undefined
         this.stats = { ...this.stats, status: 200 }
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' })

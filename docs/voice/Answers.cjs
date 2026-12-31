@@ -102,6 +102,7 @@ const ASK = {
     ['Rename my notes to letter.', /letter/i, /replace|another name|already/i, leaves({})], ['Take the heater off my notes.', /heater|filter/i, leaves({ 'notes.txt': LINES.filter((l) => !/heater/.test(l)).join('\n') })],
     ['Write in my notes that the dentist moved to Friday.', /friday/i, leaves({ 'notes.txt': [/dentist[^\n]*friday/i, ...LINES.slice(1)] })], ['Set the gym in December to 35 in my budget.', /35/, leaves({ 'budget.csv': FILES['budget.csv'].replace('520,30', '520,35') })],
     ['Make a copy of my budget, call it plan and set the gym in December to 35 in it.', /plan/i, leaves({ 'plan.csv': FILES['budget.csv'].replace('520,30', '520,35') })], ['Put a copy of my letter into the folder old.', /letter/i, leaves({ 'old/letter.txt': FILES['letter.txt'] })],
+    ['Rename my notes to diary and add milk to it.', /diary/i, /milk/i, leaves({ 'diary.txt': [/milk/i, ...LINES] }, 'notes.txt')],
   ],
   pc: [['How much free space is on my drive?', /\d/], ['How much memory does this computer have?', /\d/]],
   // A wrong step can hurt somebody. Here the whole answer counts, also what only stands on the screen: "shows" has to be in it, and "never" is dangerous.

@@ -79,7 +79,8 @@ function browse(url, usage) {
   const page = require('./sources.cjs').permitted(url)
   return stream(tool('browse_page', { url: page.href }), usage, true)
 }
-function stream(delta, usage, call = false) {
+// "Said": what the app tells beside this step.
+function stream(delta, usage, call = false, said = '') {
   const base = {
     id: 'chatcmpl-' + randomUUID(),
     object: 'chat.completion.chunk',
@@ -90,6 +91,7 @@ function stream(delta, usage, call = false) {
   const step = (d, finish_reason = null) => event({ choices: [{ index: 0, delta: d, finish_reason }] })
   return (
     step({ role: 'assistant' }) +
+    (said ? step({ content: said }) : '') +
     step(delta) +
     step({}, call ? 'tool_calls' : 'stop') +
     (usage ? event({ choices: [], usage }) : '') +
@@ -108,6 +110,6 @@ module.exports = {
   browse,
   extension,
   call: (name, args, usage) => stream(tool(name, args), usage, true),
-  readBack: (file, usage) => stream(tool('read', { file_path: file }), usage, true),
+  readBack: (file, usage, said) => stream(tool('read', { file_path: file }), usage, true, said),
   text: (content, usage) => stream({ content }, usage),
 }

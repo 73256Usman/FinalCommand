@@ -13,7 +13,8 @@ const ITEM = /^\s*(?:[-*\u2022]|\d{1,2}[.)])\s/, PAGE = /^[\W\d]*(?:(?:sources?|
 const unnamed = (t) => { let list = false; return t.split('\n').filter((l) => { const item = ITEM.test(l); list ||= item; return !list || !l.trim() || (!PAGE.test(l) && (item || /^\s/.test(l) || ENDS.test(l) || WARNS.test(l))) }).join('\n') }
 class Flow {
   // "Wish": the request, when something is to be done.
-  constructor({ most = MOST, all = false, rest = '', wish = '' } = {}) { Object.assign(this, { most, all, rest, wish, steps: false, text: '', given: 0, words: 0, told: [], before: [], full: false, cut: false }) }
+  // "News": a step has changed something, and nobody has heard of it yet.
+  constructor({ most = MOST, all = false, rest = '', wish = '' } = {}) { Object.assign(this, { most, all, rest, wish, news: false, steps: false, text: '', given: 0, words: 0, told: [], before: [], full: false, cut: false }) }
   // Gives the sentences that became whole with these words.
   push(more) { this.text += more; return this.take(false) }
   end() { return this.take(true) }
@@ -57,8 +58,10 @@ class Flow {
       }
       this.words += S.count(s)
       this.told.push(s)
-      // The model has answered, looks once more and writes the same answer again. That sentence was heard already. And that it is done is told once.
-      if (!S.repeats(s, this.before) && !(this.wish && S.stale(s, [...this.before, ...this.told.slice(0, -1)], this.wish))) out.push(s)
+      // The model has answered, looks once more and writes the same answer again. That sentence was heard already. And that it is done is told once for each step.
+      const news = this.news && S.claims(s)
+      if (news) this.news = false
+      if (news || (!S.repeats(s, this.before) && !(this.wish && S.stale(s, [...this.before, ...this.told.slice(0, -1)], this.wish)))) out.push(s)
     }
     return out
   }

@@ -106,6 +106,8 @@ function label(body, turn, focused) {
   if (!turn?.journal || !body.messages?.length || body.messages[0]?.role !== 'system' ||
     /\b(?:quote|verbatim|exact contents?|copy|reproduce|diff|raw|line numbers?|edit|modify|create|save|write|replace|patch|run|generate|export|format|delimiter|headers?|column names?)\b/i.test(turn.journal.question) ||
     body.messages.some(m=>Array.isArray(m.content)&&m.content.some(x=>x.type==='image_url'))) return
+  // For a change the lines are needed as they stand in the file. Seen on a real PC: the first edit always looked for {"month":"December", ...}, and that was in no file.
+  if (turn.truth?.lines || require('./file-job.cjs').alters(turn.journal.question)) return
   const { map, pos } = require('./record-view.cjs').collect(body.messages)
   if (!map.size) return
   let labels=0, left=1500
