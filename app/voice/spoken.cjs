@@ -174,7 +174,11 @@ const POINTS = new RegExp(`^(?:\\w+, )?(?:(?:to|if|when)\\b[^,.;:!?]{0,90}, )?(?
 // "The row for August reads: month,rent,food,gym,power with values 1250,459,45,30,61." A line of a table is for the eyes. Heard on a real PC, behind the one number that was asked for.
 // One long number such as 36,000,000,000,000 is no such line.
 const ROW = /(?<![^\s,;|])(?:[^\s,;|]+[,;|]){4,}[^\s,;|]/, ROUND = /(?<![\d,])\d{1,3}(?:,\d{3})*,000(?![\d,])/g
-const idle = (s) => ROW.test(s.replace(ROUND, '0')) || POINTS.test(s) || (OFFER.test(s) && (!ACTS.test(s) || /\b(?:any (?:other|further|additional)|anything else|more details?)\b/i.test(s)))
+// "If you need to rename it again or perform any other file operations, please let me know." That stands under many answers, and nobody has to hear it. "If you smell gas
+// again, tell me", "let me know if you have more details" and "tell me if you want any changes before I send it" are none of these.
+const ANY = '(?:(?:any|other|more|further|additional)\\s+)', AID = new RegExp(`\\b(?:anything (?:else|more|further)|${ANY}+(?:[\\w-]+\\s+){0,2}(?:help|assistance|support|questions?|requests?|changes?|tasks?|details?|information|operations?|adjustments?|edits?)|at your (?:service|disposal)|else (?:can|may|could|shall|should) i)\\b`, 'i')
+const BIDS = new RegExp(`^(?:(?:and|or|so|sir|well|please|just|of course|as always|also)\\b[,\\s]*)*(?!.*\\b(?:before|until) i\\b)(?!.*\\byou (?:can |could |may |might )?(?:have|know|remember|share|tell|give|see|notice)\\b(?! ${ANY}*(?:questions?|requests?|changes?)\\b))(?:(?:if|should|when(?:ever)?) you\\b.*\\b(?:let me know|tell me|just (?:ask|say)|ask me|say (?:so|the word)|feel free|reach out|i(?: am|['\u2019]m| can|['\u2019]ll| will))\\b|(?:let me know|tell me|ask me|say the word|feel free|(?:do not|don['\u2019]t) hesitate to (?:ask|let me|tell|say|reach out))\\b|i(?: am|['\u2019]m|['\u2019]ll be| will be| remain) (?:always )?(?:here|happy|glad|ready|available|at your)\\b|(?:is there|do you (?:need|have))\\b|(?:how|what) else (?:can|may|could|shall|should) i\\b)`, 'i')
+const idle = (s) => ROW.test(s.replace(ROUND, '0')) || POINTS.test(s) || (OFFER.test(s) && (!ACTS.test(s) || /\b(?:any (?:other|further|additional)|anything else|more details?)\b/i.test(s))) || (BIDS.test(s) && AID.test(s) && (!warns(s) || /\bhesitate\b/i.test(s)))
 // "Milk has been added to your notes." The model writes that first and does it behind it, and then the window may still ask for permission. "It will be added",
 // "it was not added" and "shall I add it?" claim nothing.
 const DEEDS = '(?:added|appended|put|written|jotted|noted|entered|inserted|included|logged|recorded|removed|deleted|erased|dropped|crossed|struck|taken|changed|replaced|corrected|fixed|repaired|updated|set|adjusted|swapped|raised|lowered|increased|decreased|marked|renamed|moved|copied|duplicated|cloned|backed up|saved|stored|created|made|built|sorted|merged|split|converted|turned|installed|uninstalled|started|restarted|stopped|closed|opened|emptied|cleaned|cleared|undone|restored|sent|scheduled|cancell?ed|booked|committed|pushed|edited|modified|altered|amended|rewritten|reverted|formatted|translated|applied|completed|finished|done)'
@@ -213,8 +217,11 @@ const ALSO = /\b(?:and|then|also|both|too)\b|[,;]/i, PLACE = /\b(?:in|to|into|on
 // Heard on a real PC, 3 times in 30: the same line once by its place, "the second line", and once by what stood in it. Its text in quotes is a third name for it.
 const NTH = /\b(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|\d+(?:st|nd|rd|th)) (?=(?:lines?|rows?|entry|items?|notes?|points?)\b)|\b(?:line|row|entry|item|point) (?:number )?\d+\b/gi, QUOTED = /["\u201c][^"\u201c\u201d]+["\u201d]/g
 const oneWish = (question) => !ALSO.test(another(question) ? polished(question).replace(/^(?:and|also|plus)\b|\b(?:too|as well)\W*$/gi, '') : question)
+// "notes.txt is now the name again", and then "The file has been renamed back to notes.txt": a name, to rename and to call it so are one thing.
+const CALLED = /\b(?:re)?nam(?:e[ds]?|ing)\b|\bcall(?:s|ed)?\b/gi
 const stale = (s, told, question = '') => {
   if (!claims(s, question) || !told.some((t) => claims(t, question))) return false
+  if (/\b(?:re)?nam(?:e|ing)\b|\bcall it\b/i.test(question)) [s, told, question] = [s.replace(CALLED, 'name'), told.map((t) => t.replace(CALLED, 'name')), question.replace(CALLED, 'name')]
   const asks = fold(question).split(' '), place = [...question.toLowerCase().matchAll(PLACE)].map((m) => m[1]), one = oneWish(question), any = one && !place.length, his = new Set([...fold(told.join(' ')).split(' '), ...(one ? asks : place.length === 1 ? place : [])].map(stem))
   const known = (w) => !w || EMPTY.test(w) || his.has(stem(w)), says = one && !/\b(?:too|also|as well)\b/i.test(s) ? s.replace(NTH, '').replace(QUOTED, (all) => (fold(all).split(' ').some((w) => his.has(stem(w)) && !EMPTY.test(w)) ? '' : all)) : s
   return fold((any ? says.replace(THERE, '') : says).replace(/\b([\w-]+)\.[a-z]\w{1,4}\b/gi, (all, name) => (any || asks.includes(name.toLowerCase()) ? '' : all))).split(' ').every(known)
@@ -226,6 +233,8 @@ function heard(sentence, said) {
   const list = (t) => fold(t).split(' ').filter((w) => w.length > 3 || /\d/.test(w)), stem = (w) => w.slice(0, 5), his = new Set(list(said).map(stem)), all = list(sentence)
   return all.length ? all.filter((w) => his.has(stem(w))).length / all.length : 1
 }
+// Told with the answer before. "1,350 dollars" behind "1,260 dollars" is news, and so is another day, another name or a "no". A "not" is looked after by warns().
+const again = (s, before) => sentences(before).some((t) => { const his = new Set(fold(t).split(' ')); return heard(s, t) >= 0.7 && !!checked(s, '', t, '').text && fold(s).split(' ').every((w) => his.has(w) || !(w === 'no' || COMMON.has(w))) })
 // A step is told with all of its numbers. "Process for twenty minutes" was said, and on the screen the step went on: "or twenty-five minutes for quarts".
 const whole = (s, all) => { const from = all.map((x) => [heard(s, x), x]).sort((a, b) => b[0] - a[0])[0]; return from?.[0] >= 0.7 && [...numbers(from[1])].some((n) => !numbers(s).has(n)) ? from[1] : s }
 // Heard on a real PC: "Wait at least 10 minutes before proceeding if you smell gas." The answer said to leave at once then, and to wait ten minutes before the next try. A
@@ -331,7 +340,8 @@ const points = (question, text, said) => HOW.test(question) && shows(question, t
 // "Looked": a tool was used, so the answer is about the things of the person. What the model knows by itself needs no more than a warning.
 // "Cut": they have heard already that the rest is on the screen, so only a warning or a question is worth coming back for.
 // Gives '' when nothing is missing.
-async function missing({ question, answer, said, looked = true, cut = false, name, style, call = '', ask }) {
+// "Before": what they have heard of the answer before this one. Behind "When does my rent go up?" and "And when is the heating serviced?" the rent was told a second time.
+async function missing({ question, answer, said, looked = true, cut = false, before = '', name, style, call = '', ask }) {
   if (cut) looked = false
   const pick = choices(answer), asks = pick?.ask(said ?? lead(answer), manner.line('choices', { style, call }))
   if (pick) answer = pick.rest
@@ -345,7 +355,8 @@ async function missing({ question, answer, said, looked = true, cut = false, nam
   // "Please specify which file and the new name", and right behind it "Which file would you like to rename, and what should the new name be?"
   const asked = asks ?? (/\?["'*_)\u201d]*$/.test(all.at(-1)) ? all.at(-1) : ''), twice = (t) => !!asked && (ORDERS.test(t) || heard(t, asked) >= 0.5)
   const prose = !/^\s*(?:[-*\u2022+]|\d+[.)])\s|^\s*\||```|^\s*#|\d = \d/m.test(answer)
-  if (prose && !cut && count(left.join(' ')) <= 12) return [...left.filter((s) => heard(s, said) < 0.7), asks].filter(Boolean).join(' ')
+  const known = (s) => heard(s, said) >= 0.7 || (again(s, before) && !warns(s))
+  if (prose && !cut && count(left.join(' ')) <= 12) return [...left.filter((s) => !known(s)), asks].filter(Boolean).join(' ')
   if (!looked && !left.some(warns)) return none
   const plainly = left.find((s) => PLAIN.test(s) && count(s) <= 35 && heard(s, said) < 0.7)
   const text = shown.length > 7000 ? shown.slice(0, 4500) + '\n(\u2026)\n' + shown.slice(-2300) : shown
@@ -355,7 +366,7 @@ async function missing({ question, answer, said, looked = true, cut = false, nam
     const got = sayable(await ask([{ role: 'system', content: LATER(name, style, call) }, ...MISSED.flatMap(([q, s, a, m]) => [{ role: 'user', content: pair(q, s, a) }, { role: 'assistant', content: m }]), { role: 'user', content: pair(String(question).slice(0, 1200), said || first, text) }], 110)).replace(/^["\u201c]([\s\S]*)["\u201d]$/, '$1').replace(/\n/g, ' ')
     if (/^\W*nothing\b/i.test(got)) return plainly ? tidy(plainly) : none
     // It may use other words than the answer, but not words about something else. What the model knows by itself has to stand there nearly as it is said.
-    more = sentences(checked(got, question, answer, `${name} ${call}`).text).map((s) => [bound(s, all, answer), s]).filter(([s, t]) => s && heard(s, said) < 0.7 && !idle(s) && !stale(s, heeds, question) && !(pick && s.includes('?')) && !twice(s) && meant(t, answer) && !/^\p{Ll}+ /u.test(s) && heard(s, answer) >= (looked ? 0.2 : 0.6) && (looked || warns(s) || warns(t))).map(([s]) => (kind === 'steps' ? whole(s, all) : s)).join(' ')
+    more = sentences(checked(got, question, answer, `${name} ${call}`).text).map((s) => [bound(s, all, answer), s]).filter(([s, t]) => s && !known(s) && !idle(s) && !stale(s, heeds, question) && !(pick && s.includes('?')) && !twice(s) && meant(t, answer) && !/^\p{Ll}+ /u.test(s) && heard(s, answer) >= (looked ? 0.2 : 0.6) && (looked || warns(s) || warns(t))).map(([s]) => (kind === 'steps' ? whole(s, all) : s)).join(' ')
     if (count(more) > 30) more = ''
   } catch (e) { if (e.name === 'AbortError') throw e; return kind === 'steps' ? none : tidy(manner.line('more', { style })) }
   return more || plainly ? tidy(more || plainly) : none

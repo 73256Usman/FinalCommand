@@ -828,7 +828,7 @@ class Voice {
   who() { return { name: this.name, style: this.options.voiceStyle, call: this.call, ask: (m, max) => this.short(m, max) } }
   // A finished answer in a few sentences, or all of it when the person asked for a story.
   async brief(question, answer) { return (speech.wantsAll(question) ? speech.recital(answer) : await speech.spoken({ question, answer, ...this.who() })) || this.line('done') }
-  lacking(question, answer, said, looked, cut) { return speech.missing({ question, answer, said, looked, cut, ...this.who() }) }
+  lacking(question, answer, said, looked, cut) { return speech.missing({ question, answer, said, looked, cut, before: this.last?.before, ...this.who() }) }
   // "Read me all of it." The answer stands in the chat already, so it is read from there, and the model has nothing to do.
   async recite(which) {
     const last = this.last, times = this.diary.x
@@ -906,7 +906,7 @@ class Voice {
       if (kind !== 'approval') {
         s.over = kind
         const flow = this.live.get(sid)?.flow
-        if (kind === 'complete') this.last = { sid, told: flow?.told.join(' ') || '' }
+        if (kind === 'complete') this.last = { sid, told: flow?.told.join(' ') || '', before: this.last?.sid === sid ? this.last.told : '' }
         this.limit(s.turn, flow?.all ? flow.text : '')
       }
       return s.wake?.()
