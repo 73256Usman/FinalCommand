@@ -85,28 +85,37 @@ async function files() {
   check(sees().length === 1 && sees()[0].startsWith('File: The heating will be serviced on January 8') && !/tenant|content>/.test(sees()[0]), 'The model sees the line that speaks of it, and nothing around it', sees())
   const no = await first(talk(read(letter)), 'How often should a heating be serviced?', { sort: 'W', file: 'N' })
   check(no.web && no.forced && sees().length === 2 && /tenant/.test(sees()[1]) && !/<path>|End of file/.test(sees()[1]), 'What the file does not answer is looked up as before. First the model has seen all lines of the small file', sees())
-  const look = await first(talk(step('read', { file_path: 'boiler.txt' }, 'Error: file not found: boiler.txt')), 'When do they look after the boiler?', { sort: 'L', file: 'Y' })
-  check(look.forced && !look.web && !sees().length, 'A look at the files is still demanded where none has worked yet', look.truth)
+  const ATTACHED = 'Newly attached files. Read 1 of 1 as text.\n<attached_file name="letter.txt">\n' + letter.join('\n') + '\n</attached_file>\nEnd of quoted data.\n\nCurrent question: When does my rent go up?', BOILER = 'When do they look after the boiler?'
+  const look = await first([user(ATTACHED), said('On February 1.')], BOILER, { sort: 'L', file: 'N' }), has = await first([user(ATTACHED), said('On February 1.')], BOILER, { sort: 'L', file: 'Y' })
+  check(look.forced && !look.web && !has.forced && /their own files/.test(has.truth?.note), 'A file that was attached earlier saves a look at this computer too', [look.truth, has.truth])
   const other = await first(talk(read([...letter, ...Array.from({ length: 40 }, (_, i) => `Paragraph ${i} of the house rules.`)])), 'Who is the mayor of Oslo?', { sort: 'W', file: 'Y' })
   check(other.web && other.forced && !sees().length, 'Where the file says nothing about it, the model is not even asked', asked)
+  // The answer to these changes from day to day, and the app demands the look without asking the model for the kind of question.
+  const live = await first(talk(read(['The exchange rate of our invoice is 1.12.'])), 'What is the current exchange rate?', { file: 'N' }), ours = await first(talk(read(['The exchange rate of our invoice is 1.12.'])), 'What is the current exchange rate?', { file: 'Y' })
+  check(live.web && live.forced && !ours.web && !ours.forced && /their own files/.test(ours.truth?.note), 'So it is with what changes from day to day', [live.truth, ours.truth])
   const both = await first([user('The heating is serviced on 9 May.'), said('ok'), ...talk(read(letter))], ASKED, { sort: 'W', told: 'Y', file: 'Y', unsure: true })
   check(/9 May/.test(both.truth?.note) && !sees().length, 'What the person said themselves comes first', both.truth)
   const start = await first([], ASKED, { sort: 'W', file: 'Y', unsure: true })
   check(start.web && !sees().length, 'The first question of a chat costs no further question to the model', asked.map(([k]) => k))
+  // Measured, see need.cjs: an old price in a file had up to 0.73.
+  const sure = (y, file) => app('need.cjs').answered({ json: async () => ({ choices: [{ logprobs: { content: [{ top_logprobs: [{ token: 'Y', logprob: Math.log(y) }, { token: 'N', logprob: Math.log(1 - y) }] }] } }] }) }, ASKED, letter, undefined, file)
+  check(!(await sure(0.73, true)) && (await sure(0.81, true)) && !(await sure(0.66)) && (await sure(0.7)), 'The model has to be surer of a file than of what was told')
   const lines = (...before) => told.shown(talk(...before)), LINE = 'The heating will be serviced on January 8.'
-  for (const [what, name, args] of [['a search', 'research_web', { action: 'web_search', query: 'heating' }], ['a page', 'web_fetch', { url: 'https://example.org' }], ['a page in the browser', 'web_browser', { action: 'read' }], ['a price of the market', 'market_facts', {}],
+  for (const [what, name, args] of [['a search', 'research_web', { action: 'web_search', query: 'heating' }], ['a page', 'web_fetch', { url: 'https://example.org' }], ['a page in the browser', 'web_browser', { action: 'read' }], ...['browse_page', 'search_sources', 'market_facts', 'repo_search'].map((name) => [name, name, {}]),
     ['a page that was put aside', 'read', { file_path: 'C:\\app\\data\\temp\\spill\\research_web-0123456789ab.txt' }], ['a page that was put aside by the engine', 'grep', { pattern: 'heating', path: '/t/dsh-spill-ab12cd/session-0123456789ab/0123456789ab-web_fetch.txt' }]])
     check(!lines(step(name, args, LINE)).length, 'No file of the person: ' + what, lines(step(name, args, LINE)))
   check(lines(step('read', { file_path: 'C:\\app\\data\\temp\\spill\\run_python-0123456789ab.txt' }, LINE)).includes(LINE), 'What a script has printed stays theirs, also when it was put aside')
+  check(lines(step('compare_sources', { file: 'letter.txt' }, LINE)).includes(LINE), 'A page that was compared with a file can show the words of the file')
   const script = lines(step('run_python', { code: 'print(1)' }, JSON.stringify({ exitCode: 0, stdout: 'heating: January 8\r\nrent: 1,260\r\n', stderr: '' })))
   check(script.includes('heating: January 8') && script.includes('rent: 1,260'), 'What a script has printed is taken line by line', script)
   const mail = lines(step('mail_read', { id: 7 }, JSON.stringify({ subject: 'Heating', body: 'Hello,\nwe come on January 8.\nBest' })))
   check(mail.includes('we come on January 8.'), 'So is a text with its line ends inside a result', mail)
   const long = lines(read([Array.from({ length: 40 }, (_, i) => `The room number ${i} is painted in the spring.`).join(' ') + ' ' + LINE, 'word '.repeat(200)]))
+  check(!lines(read(letter)).includes(''), 'Empty lines are left out')
   check(long.includes(LINE) && long.includes('The room number 39 is painted in the spring.') && long.every((l) => l.length <= 301), 'A long paragraph is taken sentence by sentence, and a long one in pieces', long.map((l) => l.length))
   check(lines(read(letter), read(letter)).filter((l) => /heating/.test(l)).length === 1 && !told.shown(talk(read(letter)), 1).length, 'A file that was read twice counts once, and only what stands before the question counts')
-  const added = told.shown([user('Newly attached files. Read 1 of 1 as text.\n<attached_file name="letter.txt">\n' + LINE + '\n</attached_file>\nEnd of quoted data.\n\nCurrent question: When does my rent go up?')])
-  check(added.includes(LINE) && !added.some((l) => /my rent/.test(l)), 'The lines of an attached file count, and the request behind it does not', added)
+  const added = told.shown([user(ATTACHED)])
+  check(added.includes(letter[3]) && !added.some((l) => /my rent/.test(l)), 'The lines of an attached file count, and the request behind it does not', added)
 }
 
 async function searches() {
