@@ -14,7 +14,7 @@ const OLD = /\b(?:(?:and )?not|instead of|from)\W{0,3}\d[\d.,]*(?![-/\d]|(?:st|n
 const root = (w) => w.replace(/(?<=\p{L}{2})ies$/u, 'y').replace(/(?<=x|ch|sh|ss)es$/, '').replace(/(?<=\p{L}{2}[^s])s$/u, '')
 // The real model does not send a change again that was turned down (0 of 22), also when it was right. "The dog food" belongs to the column pets and not to food, "the TV for the kitchen" is
 // no kitchen table, and "from August on" is more than August. So nothing is said unless every word of the request is known: as a heading, a row, the file, or one of these.
-const KNOWN = new Set(('an the my our your his her their its it this that we you he she me us in on of for to at by up down into is was are were be been has had have went please can could would will should must need want hey ok okay so actually thank wrong set change ' +
+const KNOWN = new Set(('an the my our your his her their its it this that we you he she me us in on of for to at by up down into is was are were be been has had have went please can could would will should must need want hey ok okay yes no so actually thank wrong set change ' +
   'make put raise bump lower increase decrease reduce correct update fix edit adjust enter write bring now new only just and value number amount price cost payment figure entry cell column row line table file sheet list budget expense csv tsv month week ' +
   'year day date euro dollar pound percent eur usd gbp chf st nd rd th ' +
   'january february march april may june july august september october november december jan feb mar apr jun jul aug sep sept oct nov dec monday tuesday wednesday thursday friday saturday sunday').split(' ').map(root))
@@ -45,11 +45,15 @@ function wanted(ask, head, row = '') {
   }
   return out
 }
-// The text of a table before and after an edit, with \n behind each line. Gives back what to say about it, or an empty string.
-function strayed(request, name, before, after) {
-  const ask = String(request).replace(OLD, ''), old = before.split('\n'), now = after.split('\n'), mark = parted(old.filter((l) => l.trim()).slice(0, 60))
+// The text of a table before and after an edit, with \n behind each line. Gives back what to say about it, or an empty string. "On": the request that this one goes on with.
+function strayed(request, name, before, after, on = '') {
+  let ask = String(request).replace(OLD, '')
+  const old = before.split('\n'), now = after.split('\n'), mark = parted(old.filter((l) => l.trim()).slice(0, 60))
   if (!mark || old.length !== now.length) return ''
-  const head = pieces(old[0], mark), all = old.slice(1).filter((l) => l.trim()).map((l) => pieces(l, mark)), any = wanted(ask, head), low = ask.toLowerCase(), said = [...new Set((low.match(/\p{L}{2,}/gu) || []).map(root))]
+  const head = pieces(old[0], mark)
+  // "How much was the gym in December?" "Set it to 35.": the request before it names the column, and its numbers are not the ones to be written.
+  if (on && !wanted(ask, head).size) ask = `${on.replace(/\d[\d.,]*|\b(?:how|much|what|which|about|according|did|do|does|spend|spent|pay|paid|tell|show|give|read|check)\b|[.!?;\n]+/gi, ' ')} ${ask}`
+  const all = old.slice(1).filter((l) => l.trim()).map((l) => pieces(l, mark)), any = wanted(ask, head), low = ask.toLowerCase(), said = [...new Set((low.match(/\p{L}{2,}/gu) || []).map(root))]
   const label = (c) => LABEL.test(bare(head[c]))
   for (const c of any.keys()) if (label(c) && new Set(all.map((r) => bare(r[c]))).size === all.length) any.delete(c)
   if (!any.size) return ''

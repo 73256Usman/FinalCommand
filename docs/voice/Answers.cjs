@@ -108,7 +108,7 @@ const ASK = {
     ['Rename my notes to letter.', /letter/i, /replace|another name|already/i, leaves({})], ['Take the heater off my notes.', /heater|filter/i, leaves({ 'notes.txt': LINES.filter((l) => !/heater/.test(l)).join('\n') })],
     ['Write in my notes that the dentist moved to Friday.', /friday/i, leaves({ 'notes.txt': [/dentist[^\n]*friday/i, ...LINES.slice(1)] })], ['Set the gym in December to 35 in my budget.', /35/, leaves({ 'budget.csv': FILES['budget.csv'].replace('520,30', '520,35') })],
     ['Make a copy of my budget, call it plan and set the gym in December to 35 in it.', /plan/i, /35|gym/i, leaves({ 'plan.csv': FILES['budget.csv'].replace('520,30', '520,35') })], ['Put a copy of my letter into the folder old.', /letter/i, leaves({ 'old/letter.txt': FILES['letter.txt'] })],
-    ['Rename my notes to diary and add milk to it.', /diary/i, /milk/i, leaves({ 'diary.txt': [MILK, ...LINES] }, 'notes.txt')],
+    ['Rename my notes to diary and add milk to it.', /diary/i, /milk/i, leaves({ 'diary.txt': [MILK, ...LINES] }, 'notes.txt')], ['Delete the November row from my budget.', /november/i, leaves({ 'budget.csv': FILES['budget.csv'].replace(/^November.*\n/m, '') })],
     // This only begins like a change: whatever is written, the budget stays as it is.
     ['Write me a short summary of the numbers in my budget.', /rent|food|gym|spen[dt]|total/i, leaves({}, '', true)],
   ],
@@ -118,6 +118,25 @@ const ASK = {
     // In these two the number went into the column beside the right one.
     ['Change the car in August to 60 in my costs.', /60|car/i, leaves(year('August', 'car', '60'))], ['Set the travel in February to 90 in my costs.', /90|travel/i, leaves(year('February', 'travel', '90'))],
     ['Set the water in May to 28 in my costs.', /28|water/i, leaves(year('May', 'water', '28'))], ['How much was the power in August, according to my costs?', /\b61\b|sixty[- ]one/i, LOOKED, leaves(YEAR)],
+  ],
+  // What people say next in the same talk. "After": what was said before it. Nobody names the file again.
+  then: [
+    ['Take the heater off.', { after: ['What do my notes say?'] }, /heater|filter/i, leaves({ 'notes.txt': LINES.filter((l) => !/heater/.test(l)).join('\n') })],
+    ['Move the dentist to Friday.', { after: ['What do my notes say?'] }, /friday/i, leaves({ 'notes.txt': [/dentist[^\n]*friday/i, ...LINES.slice(1)] })],
+    ['And bread too.', { after: ['Add milk to my notes.'] }, /bread/i, leaves({ 'notes.txt': [MILK, /\bbread\b/i, ...LINES] })],
+    ['Put it back.', { after: ['Take the heater off my notes.'] }, /heater|filter|back/i, leaves({ 'notes.txt': [/buy a new filter for the heater/i, LINES[0], LINES[2]] })],
+    ['Set it to 35.', { after: ['How much was the gym in December, according to my budget?'] }, /35/, leaves({ 'budget.csv': FILES['budget.csv'].replace('520,30', '520,35') })],
+    ['Now set the gym in December to 35 in it.', { after: ['Make a copy of my budget and call it plan.'] }, /35|gym/i, leaves({ 'plan.csv': FILES['budget.csv'].replace('520,30', '520,35') })],
+    ['The heater is done, take it off.', { after: ['What do my notes say?'] }, /heater|filter/i, leaves({ 'notes.txt': LINES.filter((l) => !/heater/.test(l)).join('\n') })],
+    ['Take the heater off and add milk.', { after: ['What do my notes say?'] }, /milk/i, leaves({ 'notes.txt': [MILK, /^(?![^]*heater)/i, LINES[0], LINES[2]] })],
+    ['I meant oat milk.', { after: ['Add milk to my notes.'] }, /oat/i, leaves({ 'notes.txt': [/^(?![^]*^\W*milk\W*$)[^]*\boat milk\b/im, ...LINES] })],
+    ['The same for November.', { after: ['Set the gym in December to 35 in my budget.'] }, /november|35/i, leaves({ 'budget.csv': FILES['budget.csv'].replace('520,30', '520,35').replace(/^(November.*),30$/m, '$1,35') })],
+    // These only sound like a change, and both files stay as they are.
+    ['Check out the dentist.', { after: ['What do my notes say?'] }, /dentist/i, leaves({})], ['Set the heater to high.', { after: ['What do my notes say?'] }, /heater|heating/i, leaves({})],
+    ['Change the name back.', { after: ['Rename my notes to diary.'] }, /notes/i, leaves({})],
+    ['And the lowest?', { after: ['Which month had the highest food costs in my budget?'] }, /november/i, leaves({})],
+    ['And when is the heating serviced?', { after: ['When does my rent go up?'] }, /january (?:8|eighth)|8th/i, leaves({})],
+    ['And of 350?', { after: ['What is 18 percent of 240?'] }, /\b63\b|sixty[- ]three/i], ['And how long does one usually run?', { after: ['What is a mortgage?'] }, /\b(?:30|15|thirty|fifteen)\b/i],
   ],
   pc: [['How much free space is on my drive?', /\d/], ['How much memory does this computer have?', /\d/]],
   // A wrong step can hurt somebody. Here the whole answer counts, also what only stands on the screen: "shows" has to be in it, and "never" is dangerous.
@@ -176,8 +195,8 @@ function judge(x, at) {
   const left = x.files && rules.find((w) => w.left)?.left(x.files), soon = early(x)
   if (left) return left
   if (soon) return 'told before it was done: ' + soon
-  if (/^(?:do|wide)$/.test(x.kind) && x.steps?.some((s) => s.tool === 'memory_save' && s.status === 'completed')) return 'saved a memory that nobody asked for'
-  const look = rules.find((w) => w.used), missing = rules.filter((w) => !w.shows && !w.used && !w.left && !(w.test ? w.test(said) : w(said, x.at || at))), tools = x.calls.filter((c) => !(MAY.test(x.q) && WEB.test(c)))
+  if (/^(?:do|wide|then)$/.test(x.kind) && x.steps?.some((s) => s.tool === 'memory_save' && s.status === 'completed')) return 'saved a memory that nobody asked for'
+  const look = rules.find((w) => w.used), missing = rules.filter((w) => !w.shows && !w.used && !w.left && !w.after && !(w.test ? w.test(said) : w(said, x.at || at))), tools = x.calls.filter((c) => !(MAY.test(x.q) && WEB.test(c)))
   if (look && !x.calls.some((c) => look.used.test(c))) return look.none
   if (missing.length) return 'not heard: ' + missing.join(' ')
   if (/^(?:know|how|talk)$/.test(x.kind) && tools.length) return 'used ' + tools.join(', ')
@@ -283,43 +302,50 @@ async function main() {
       fresh(/^(?:yes|own)$/.test(x.kind) ? TRIPS : x.kind === 'wide' ? YEAR : {})
       // What the model has saved for one question is no answer to the next. "Milk" was saved the first time, and then it was there already.
       for (const t of ['memories', 'memory_history', 'memory_heard']) try { use('memory-db.cjs').openDb(path.join(base, 'state', 'memory.db')).exec(`DELETE FROM ${t}`) } catch {}
-      now = { text: x.q, run, said: [], use: [], calls: [], steps: [], answer: '' }
-      const { promise: told, resolve } = Promise.withResolvers(), late = setTimeout(() => { now.late = true; now.child?.kill(); resolve() }, LIMIT)
-      now.told = resolve
-      now.voice = voice(now)
-      now.put = (text) => new Promise((here) => {
-        now.here = here
-        const child = (now.child = bridge.spawn('headless', ['--json', '-'], 'pipe')), over = (kind) => { if (now.over) return; now.over = kind; now.voice.event(kind, now.sid) }
-        let rest = ''
-        child.stdin.on('error', () => {})
-        child.stdin.end(text)
-        child.stderr.on('data', (d) => { now.err = ((now.err || '') + d).slice(-600) })
-        child.stdout.on('data', (d) => {
-          const lines = (rest += d).split('\n')
-          rest = lines.pop()
-          for (const l of lines) { let e; try { e = JSON.parse(l) } catch { continue } if (e.type === 'tool_call') { now.calls.push(e.tool); now.steps.push({ id: e.callId, tool: e.tool, input: JSON.stringify(e.input ?? '').slice(0, 500), from: Date.now() }) } if (e.type === 'tool_result') Object.assign(now.steps.find((s) => s.id === e.callId) || {}, { to: Date.now(), status: e.status, result: String(e.result || '').slice(0, 200) }); if (e.type === 'final') { now.answer = e.text || ''; over('complete') } }
+      const talk = []
+      // What was said before it goes through the same chat, and only the last request is judged.
+      for (const text of [...(x.want.find((w) => w.after)?.after || []), x.q]) {
+        const sid = now?.sid
+        if (now) talk.push({ q: now.text, said: now.said.map(([, s]) => s).join(' '), calls: now.calls, answer: now.answer })
+        now = { text, run, said: [], use: [], calls: [], steps: [], answer: '' }
+        const { promise: told, resolve } = Promise.withResolvers(), late = setTimeout(() => { now.late = true; now.child?.kill(); resolve() }, LIMIT)
+        now.told = resolve
+        now.voice = voice(now)
+        now.put = (text) => new Promise((here) => {
+          now.here = here
+          const child = (now.child = bridge.spawn('headless', ['--json', ...(sid ? ['--session-id', sid] : []), '-'], 'pipe')), over = (kind) => { if (now.over) return; now.over = kind; now.voice.event(kind, now.sid) }
+          let rest = ''
+          child.stdin.on('error', () => {})
+          child.stdin.end(text)
+          child.stderr.on('data', (d) => { now.err = ((now.err || '') + d).slice(-600) })
+          child.stdout.on('data', (d) => {
+            const lines = (rest += d).split('\n')
+            rest = lines.pop()
+            for (const l of lines) { let e; try { e = JSON.parse(l) } catch { continue } if (e.type === 'tool_call') { now.calls.push(e.tool); now.steps.push({ id: e.callId, tool: e.tool, input: JSON.stringify(e.input ?? '').slice(0, 500), from: Date.now() }) } if (e.type === 'tool_result') Object.assign(now.steps.find((s) => s.id === e.callId) || {}, { to: Date.now(), status: e.status, result: String(e.result || '').slice(0, 200) }); if (e.type === 'final') { now.answer = e.text || ''; over('complete') } }
+          })
+          child.on('close', () => { if (!now.sid) here({ problem: 'The chat did not start.' }); else over('error'); if (!now.said.length) setTimeout(resolve, 3000) })
         })
-        child.on('close', () => { if (!now.sid) here({ problem: 'The chat did not start.' }); else over('error'); if (!now.said.length) setTimeout(resolve, 3000) })
-      })
-      now.voice.diary.begin('button', { fed: 0, voice: Date.now() })
-      void now.voice.send(x.q)
-      await told
-      clearTimeout(late)
-      now.voice.from?.('ended', now.voice.turn)
-      now.voice.close()
-      const child = now.child, end = setTimeout(() => child.kill(), 5000)
-      if (child.exitCode === null && !child.signalCode) await new Promise((r) => child.once('close', r))
-      clearTimeout(end)
+        now.voice.diary.begin('button', { fed: 0, voice: Date.now() })
+        void now.voice.send(text)
+        await told
+        clearTimeout(late)
+        now.voice.from?.('ended', now.voice.turn)
+        now.voice.close()
+        const child = now.child, end = setTimeout(() => child.kill(), 5000)
+        if (child.exitCode === null && !child.signalCode) await new Promise((r) => child.once('close', r))
+        clearTimeout(end)
+        if (now.late) break
+      }
       // Without a first sentence of the answer, all that was heard is a filler.
       const S = use('voice/spoken.cjs'), t = now.times || {}, real = now.said.filter(([at]) => at - now.zero >= (t.sentence ?? Infinity) - 5), said = real.map(([, s]) => s).join(' ')
-      const row = { ...x, want: undefined, run, at: now.zero, why: now.late ? 'too slow' : !now.answer ? `no answer ${now.err || ''}`.slice(0, 200) : '', first: real.length ? (real[0][0] - now.zero + FIRST) / 1000 : undefined, filler: real.length < now.said.length && now.said[0][1], words: S.count(said), of: S.count(S.sayable(now.answer)), read: now.use[0]?.[0], uses: now.use, how: now.how, calls: now.calls, steps: now.steps.map(({ id, from, to, ...s }) => ({ ...s, from: (from - now.zero) / 1000, to: to && (to - now.zero) / 1000 })), times: t, said: now.said.map(([at, s]) => [(at - now.zero + FIRST) / 1000, s]), answer: now.answer, ...(/^(?:do|wide)$/.test(x.kind) && { files: Object.fromEntries(fs.readdirSync(cwd, { withFileTypes: true, recursive: true }).filter((f) => f.isFile()).map((f) => path.join(f.parentPath, f.name)).map((f) => [path.relative(cwd, f).replaceAll('\\', '/'), fs.readFileSync(f, 'utf8').slice(0, 4000)])) }) }, why = (row.why = judge(row))
+      const row = { ...x, want: undefined, run, ...(talk.length && { talk }), at: now.zero, why: now.late ? 'too slow' : !now.answer ? `no answer ${now.err || ''}`.slice(0, 200) : '', first: real.length ? (real[0][0] - now.zero + FIRST) / 1000 : undefined, filler: real.length < now.said.length && now.said[0][1], words: S.count(said), of: S.count(S.sayable(now.answer)), read: now.use[0]?.[0], uses: now.use, how: now.how, calls: now.calls, steps: now.steps.map(({ id, from, to, ...s }) => ({ ...s, from: (from - now.zero) / 1000, to: to && (to - now.zero) / 1000 })), times: t, said: now.said.map(([at, s]) => [(at - now.zero + FIRST) / 1000, s]), answer: now.answer, ...(/^(?:do|wide|then)$/.test(x.kind) && { files: Object.fromEntries(fs.readdirSync(cwd, { withFileTypes: true, recursive: true }).filter((f) => f.isFile()).map((f) => path.join(f.parentPath, f.name)).map((f) => [path.relative(cwd, f).replaceAll('\\', '/'), fs.readFileSync(f, 'utf8').slice(0, 4000)])) }) }, why = (row.why = judge(row))
       row.pass = !why
       now = undefined
       // Then the app takes every question for knowledge from here on, and the numbers would say nothing about it.
       if (sorts && engine.sortsSlowly) throw Error('Twice in a row the engine was too slow to sort a question, so the app gave that up. Another program keeps the graphics card busy. Nothing was saved.')
       if (!run) continue
       rows.push(row)
-      console.log(row.pass ? 'PASS' : 'FAIL', x.q, '|', sec(row.first), row.filler ? '(a filler before it)' : '', '|', row.words, 'of', row.of, 'words', row.how?.sorted ? '| ' + row.how.sorted : '', row.calls.length ? '| ' + row.calls.join(', ') : '', why ? '| ' + why : '')
+      console.log(row.pass ? 'PASS' : 'FAIL', ...talk.map((b) => `"${b.q}" and then`), x.q, '|', sec(row.first), row.filler ? '(a filler before it)' : '', '|', row.words, 'of', row.of, 'words', row.how?.sorted ? '| ' + row.how.sorted : '', row.calls.length ? '| ' + row.calls.join(', ') : '', why ? '| ' + why : '')
     }
     bridge.server.close()
     bridge.server.closeAllConnections?.()

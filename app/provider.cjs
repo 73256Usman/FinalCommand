@@ -1113,7 +1113,7 @@ class Bridge {
       // that step would count as one from before the request, and the next script would get another name beside it.
       const noted = () => {
         if (mode !== 'work' || lookup || compress || !session || !activeFolder) return
-        require('./wish.cjs').save(this.home, session, stepQuestion, frame?.seq, liveTurn?.careful)
+        require('./wish.cjs').save(this.home, session, stepQuestion, frame?.seq, liveTurn?.careful, liveTurn?.truth?.on)
         const guard = require('./protected.cjs')
         guard.save(this.home, session, guard.guarded(body.messages, activeFolder, liveTurn))
       }
@@ -1548,6 +1548,7 @@ class Bridge {
             require('./typed-names.cjs').correct(call, stepQuestion, JSON.stringify(body.messages.filter((m) => m.role !== 'assistant')), activeFolder)
             feedback.locate(call, activeFolder)
             if (mode === 'work') require('./page-script.cjs').before(call, activeFolder, liveTurn)
+            if (mode === 'work') require('./file-job.cjs').wholeLines(call, activeFolder, stepQuestion)
           },
           retry: !lookup && body.tools?.length && boundary.correction(eng, sent, liveTurn, signal, current, capacity - used - cap),
           record: (k, why) => {
