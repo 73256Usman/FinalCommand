@@ -157,4 +157,6 @@ function answer(ask, at = new Date(), here = HERE()) {
 }
 // The day of the person, which is not the day in UTC for some hours.
 const day = (at = new Date()) => `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`
-module.exports = { answer, zones, day, say }
+// The country of this PC by its clock, such as US. A page of another country names another number for help.
+const country = (zone = HERE()) => 'US CA GB IE AU NZ IN ZA DE AT CH FR NL ES IT'.split(' ').find((c) => { try { const l = new Intl.Locale('und-' + c); return (l.getTimeZones?.() || l.timeZones || []).includes(zone) } catch { return false } }) || ''
+module.exports = { answer, zones, day, say, country }

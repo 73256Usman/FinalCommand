@@ -968,6 +968,8 @@ class Bridge {
           engine: eng, body, turn: liveTurn, ask: require('./places.cjs').typed(stepQuestion), folder: activeFolder, mode, signal, used: o.needs, level: o.level, selected,
           attached: selected ? (frame.files || []).map((f) => f?.name) : [], partial: evidence?.rows.some((r) => r.full === false), tables: evidence?.tables,
         }))
+      // Somebody may be in danger: they hear whom to call before the look at the web begins, and later every step.
+      if (follow && liveTurn?.careful === 'alarm' && !liveTurn.alarmed) (liveTurn.alarmed = true), follow({ alarm: liveTurn.truth?.alarm || false })
       // What was asked in the pause before this request has been used by now, or nobody needs it.
       if (body.stream && liveTurn) require('./need.cjs').drop()
       if (!compress && !lookup) {
@@ -989,7 +991,7 @@ class Bridge {
       if (!compress) require('./overflow.cjs').again(body.messages, { kept, gone })
       const spoken = body.stream && !compress && !lookup && this.aloud?.(session, body.messages)
       // A thought before the first word is a second of silence. What the model knows by heart needs none, and a step that has to look keeps it.
-      const quick = spoken && liveTurn?.known && !liveTurn.truth?.act && (frame?.step || 1) <= 1
+      const quick = spoken && (liveTurn?.handed || (liveTurn?.known && !liveTurn.truth?.act && (frame?.step || 1) <= 1))
       if (quick) body.chat_template_kwargs.enable_thinking = false
       let used = await measurePrompt(body.messages)
       // Close to the end of the room, old pictures are the first to go. They have been looked at.
@@ -1097,7 +1099,7 @@ class Bridge {
       // that step would count as one from before the request, and the next script would get another name beside it.
       const noted = () => {
         if (mode !== 'work' || lookup || compress || !session || !activeFolder) return
-        require('./wish.cjs').save(this.home, session, stepQuestion, frame?.seq)
+        require('./wish.cjs').save(this.home, session, stepQuestion, frame?.seq, liveTurn?.careful)
         const guard = require('./protected.cjs')
         guard.save(this.home, session, guard.guarded(body.messages, activeFolder, liveTurn))
       }
@@ -1283,7 +1285,7 @@ class Bridge {
       if (mode === 'work' && !lookup && !compress) sent.messages = require('./ask-order.cjs').order(sent.messages)
       if (mode === 'work' && !lookup && !compress) await require('./asked-enough.cjs').stop(eng, sent, body.messages, stepQuestion, signal, activeFolder).catch(() => {})
       // The answer ends with its words then: neither the model nor a check of the app goes on with a tool.
-      const onlyWords = quick && mode === 'work' && liveTurn.onlyWords && body.tool_choice !== 'required' && (await require('./asked-enough.cjs').onlyWords(eng, sent, signal).catch(() => false))
+      const onlyWords = quick && mode === 'work' && (liveTurn.onlyWords || liveTurn.handed) && body.tool_choice !== 'required' && (await require('./asked-enough.cjs').onlyWords(eng, sent, signal).catch(() => false))
       if (!eng.ownTemplate) sent.messages = require('./added.cjs').fold(sent.messages)
       if (mode === 'work' && !lookup && session && sent.messages[0]?.role === 'system' && body.tools?.length) {
         this.heads.delete(session)
@@ -1510,7 +1512,7 @@ class Bridge {
           undoes: (call) => require('./final-check.cjs').undoes(liveTurn, call),
           locate: (call) => {
             require('./setup.cjs').first(call, liveTurn, new Set((body.tools || []).map((t) => t.function?.name)))
-            require('./web-way.cjs').redirect(call, stepQuestion, new Set((body.tools || []).map((t) => t.function?.name)))
+            require('./web-way.cjs').redirect(call, stepQuestion, new Set((body.tools || []).map((t) => t.function?.name)), liveTurn?.careful)
             const given = JSON.parse(call.function.arguments)
             const args = require('./places.cjs').fix(given, this.places)
             if (args !== given) call.function.arguments = JSON.stringify(args)

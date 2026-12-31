@@ -38,6 +38,8 @@ const LINES = {
     done: ['It is done{c}. You will find it on your screen.', 'All taken care of{c}. It is on your screen.'],
     opened: ['Right away{c}. {n}, as requested.', 'Very good{c}. {n}, at your service.', '{n}{c}. Do let me know if you need anything else.', 'Of course{c}. {n} should be with you in a moment.'],
     wait: ['One moment{c}. I am looking into it.', 'Allow me a moment{c}.', "I'm on it{c}. This may take a little while."],
+    alarm: ['If this is happening now{c}, call emergency services first. I am looking up the exact steps.'],
+    leave: ['If this is happening now{c}, get everybody out first, and call emergency services from outside. I am looking up the exact steps.'],
     hello: ['Good {t}{c}. {n}, at your service. I trust this voice will do.'],
     more: ['The rest is on your screen{c}.'],
     all: ['That was all of it{c}.'],
@@ -47,9 +49,9 @@ const LINES = {
   },
   friendly: {
     approval: ['I need your okay for the next step{c}. It is on your screen.'], error: ["Sorry{c}, that didn't work. What went wrong is on your screen."], done: ['All done{c}. It is on your screen.'],
-    opened: ['Sure thing{c}. Opening {n}.', 'Here you go{c}. {n}.'], wait: ["Give me a moment{c}. I'm on it.", 'Let me have a look{c}.'], hello: ["Hi{c}! I'm {n}. This is how I sound."], more: ['The rest is on your screen.'], all: ['That was all of it.'], details: ['The exact details are on your screen.'], also: ['One more thing.', 'Oh, one more thing.'], steps: ['The exact steps are on your screen.'], list: ['The list is on your screen.'], table: ['The table is on your screen.'],
+    opened: ['Sure thing{c}. Opening {n}.', 'Here you go{c}. {n}.'], wait: ["Give me a moment{c}. I'm on it.", 'Let me have a look{c}.'], alarm: ["If this is happening right now, call emergency services first. I'm looking up the steps."], leave: ["If this is happening right now, get everybody out first and call emergency services from outside. I'm looking up the steps."], hello: ["Hi{c}! I'm {n}. This is how I sound."], more: ['The rest is on your screen.'], all: ['That was all of it.'], details: ['The exact details are on your screen.'], also: ['One more thing.', 'Oh, one more thing.'], steps: ['The exact steps are on your screen.'], list: ['The list is on your screen.'], table: ['The table is on your screen.'],
   },
-  facts: { approval: ['Your okay is needed. It is on your screen.'], error: ['That did not work. What went wrong is on your screen.'], done: ['Done. It is on your screen.'], opened: ['Opened {n}.'], wait: [], hello: ['This is {n}.'], more: ['The rest is on your screen.'], all: ['That was all of it.'], details: ['The exact details are on your screen.'], also: ['One more thing.'], steps: ['The exact steps are on your screen.'], list: ['The list is on your screen.'], table: ['The table is on your screen.'] },
+  facts: { approval: ['Your okay is needed. It is on your screen.'], error: ['That did not work. What went wrong is on your screen.'], done: ['Done. It is on your screen.'], opened: ['Opened {n}.'], wait: [], alarm: ['If this is happening now, call emergency services first. The steps follow.'], leave: ['If this is happening now, get everybody out first and call emergency services from outside. The steps follow.'], hello: ['This is {n}.'], more: ['The rest is on your screen.'], all: ['That was all of it.'], details: ['The exact details are on your screen.'], also: ['One more thing.'], steps: ['The exact steps are on your screen.'], list: ['The list is on your screen.'], table: ['The table is on your screen.'] },
 }
 const last = {}
 // "at": the hour, for "Good evening".

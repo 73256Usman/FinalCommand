@@ -198,7 +198,9 @@ function start(ask, tools, known = '') {
   return tools.has('web_fetch') && !local(u) ? { tool: 'web_fetch', input: { url: u.href } } : null
 }
 // A call that only reads, for a page that has to be used. It becomes the call that can do both.
-function redirect(call, ask, tools) {
+// careful: a wrong step in the answer can hurt somebody. Of the two tools that read a page, only one looks at who has written it.
+function redirect(call, ask, tools, careful) {
+  if (careful && call.function?.name === 'web_fetch' && tools.has('research_web')) try { const { url } = JSON.parse(call.function.arguments); if (url) call.function = { ...call.function, name: 'research_web', arguments: JSON.stringify({ action: 'fetch_url', url }) } } catch {}
   const name = call.function?.name
   if (name === 'web_browser') {
     // A list is read to its end when the request is about all of it.

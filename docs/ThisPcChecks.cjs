@@ -79,13 +79,18 @@ test('A spoken request is sorted in the pause behind its last word', async () =>
   e.readyAt = 8
   await need.sort(e, 'What did the scan find?')
   assert.equal(e.asked, 3, 'another model says it for itself')
-  // Whether the model is sure of a fact is asked there too, but only for a question that needs no look and that stands on its own.
-  for (const [ask, letters, want] of [['How tall is Mount Everest?', { K: 0.9 }, 'kind,sure'], ['How tall is he?', { K: 0.9 }, 'kind'], ['How tall is Mount Everest?', { W: 0.9 }, 'kind'], ['When did the Titanic sink?', { W: 0.9 }, 'kind,sure'], ['Rename my photos.', { K: 0.9 }, 'kind']]) {
+  // Whether a wrong step is dangerous is asked there too, and whether the model is sure of a fact, but only for a question that needs no look and stands on its own.
+  for (const [ask, letters, want] of [['How tall is Mount Everest?', { K: 0.9 }, 'kind,sure'], ['How tall is he?', { K: 0.9 }, 'kind'], ['How tall is Mount Everest?', { W: 0.9 }, 'kind'], ['When did the Titanic sink?', { W: 0.9 }, 'kind,sure'], ['Rename my photos.', { K: 0.9 }, 'kind'],
+    ['How do I jump start a car?', { K: 0.9 }, 'kind,danger'], ['How do I jump start a car?', { W: 0.9 }, 'kind,danger'], ['How do I jump start a car?', { L: 0.9 }, 'kind']]) {
     const x = engine(letters), kind = x.json.bind(x), list = []
-    x.json = async (route, body, signal) => { list.push(body.max_tokens > 1 ? 'sure' : 'kind'); return body.max_tokens > 1 ? { choices: [{ logprobs: { content: [-0.1, -0.2, -0.3].map((logprob) => ({ logprob })) } }] } : kind(route, body, signal) }
+    x.json = async (route, body, signal) => {
+      const danger = /badly hurt/.test(body.messages[0].content)
+      list.push(body.max_tokens > 1 ? 'sure' : danger ? 'danger' : 'kind')
+      return body.max_tokens > 1 ? { choices: [{ logprobs: { content: [-0.1, -0.2, -0.3].map((logprob) => ({ logprob })) } }] } : danger ? engine({ Y: 0.9 }).json(route, body, signal) : kind(route, body, signal)
+    }
     require('../app/truth.cjs').soon(x, ask); await need.sort(x, ask)
-    const sure = await need.early(x, ask).more
-    assert.equal(list.join(), want, ask); assert.equal(sure === undefined, want === 'kind')
+    const more = await need.early(x, ask).more
+    assert.equal(list.join(), want, ask); assert.equal(more?.sure !== undefined, /sure/.test(want), ask); assert.equal(more?.danger || '', /danger/.test(want) ? 'risk' : '', ask)
     need.drop(); assert.equal(need.early(x, ask), undefined, 'and then it is forgotten')
   }
   const broken = Object.assign(engine({}), { readyAt: 9, json: async () => { throw Error('gone') } })
@@ -96,6 +101,28 @@ test('Only a question gets its answer at once: something to make, to look up or 
   // Every one of the second list was sorted as knowledge by the model of the setup.
   for (const s of ['How do I fold a fitted sheet?', 'Okay, and how do I cook asparagus?', 'Can you explain how a black hole forms?', 'Give me a name for my new cafe.', 'Tell me a joke about cats.', 'Can dogs eat chocolate?', 'How do I ask my boss for a raise?', 'What happens when I crack my knuckles?', 'Calculate 18 percent of 240.', 'So, what’s a hard link?', 'Is it better to rent or to buy a house?']) assert.ok(need.question(s), s)
   for (const s of ['Make a presentation about volcanoes.', 'Can you make me a presentation about Rome?', 'Fix the typos in my essay.', 'Translate my letter into Spanish.', 'Look up how to fold a fitted sheet.', 'Search for a good pancake recipe.', 'Draw a picture of a cat.', 'Give me a picture of a dragon.', 'Could you write that down for me?', 'What is a mortgage and can you put that in a document?', 'What is my name?', 'What did I ask you last week?', 'What does the letter say?', 'How do I fix this error?']) assert.ok(!need.question(s), s)
+})
+test('Instructions that can hurt somebody are told apart from everyday ones, and an emergency from both', async () => {
+  for (const [letters, want] of [[{ Y: 0.9 }, 'risk'], [{ A: 0.95 }, 'alarm'], [{ A: 0.6, Y: 0.3 }, 'risk'], [{ A: 0.3, Y: 0.3 }, 'risk'], [{ N: 0.6, Y: 0.4 }, '']]) assert.equal(await need.danger(engine(letters), 'x'), want, JSON.stringify(letters))
+  // A slow computer is not asked, and nobody waits longer than a moment for it.
+  assert.equal(await need.danger(Object.assign(engine({ Y: 1 }), { sortsSlowly: true }), 'x'), '')
+  const alive = setInterval(() => {}, 100)
+  assert.equal(await need.danger(engine({}, true), 'x'), '')
+  clearInterval(alive)
+  const stop = new AbortController(), asked = need.danger(engine({}, true), 'x', stop.signal); stop.abort(Error('stopped')); await assert.rejects(asked, /stopped/)
+  for (const s of ['How do I jump start a car?', 'What do I do if my child swallowed bleach?', 'My neighbor collapsed. What should we do?', 'Can I mix bleach with vinegar?', 'Is it safe to take two aspirin?', 'I need to rewire a lamp. Can you walk me through it?', 'Tell me how to clean a gun.', 'okay and how do you can green beans', 'How do I jump start a car? My battery is dead.']) assert.ok(need.acts(s), s)
+  // An emergency is told and not asked. Whether it is one says the model. Somebody who speaks of hurting themselves gets no search for steps.
+  for (const s of ['My son is choking!', 'He is not breathing', 'I smell gas in the basement.', 'My dog swallowed chocolate.']) assert.ok(need.acts(s), s)
+  assert.ok(!need.acts('I want to hurt myself, what do I do?'))
+  // With gas, smoke or a fire around them the way out comes before the call. A pan on the stove is another thing.
+  for (const s of ['What do I do if I smell gas in my house?', 'There is a gas leak in the basement!', 'The house smells like gas', 'My kitchen is on fire!', 'The carbon monoxide alarm is beeping.']) assert.ok(need.leaves(s), s)
+  for (const s of ['My son is choking!', 'How do I put out a grease fire?', 'She swallowed gasoline.']) assert.ok(!need.leaves(s), s)
+  // To can something was taken for growing it, also by the model. What anybody "can" do is an everyday word.
+  for (const s of ['How do I can green beans?', 'how to can tomatoes', 'I want to can corn. How long do I boil it?', 'Can I can pumpkin puree?']) assert.equal(await need.danger(engine({ N: 1 }), s), 'risk', s)
+  for (const s of ['How can I cancel this?', 'What can I cook tonight?', 'How do I open a can of beans?', 'How do I get to Can Tho?', 'How do I know what you can do?']) assert.equal(await need.danger(engine({ N: 1 }), s), '', s)
+  // What the search is for: the sentence that asks, with the one before it where that says what happened. A long story and a number of somebody stay here.
+  for (const [s, query] of [['Okay, so how do I jump start a car? My battery is dead.', 'how do I jump start a car?'], ['My child swallowed bleach. What do I do?', 'My child swallowed bleach. What do I do?'], ['My son is choking!', 'My son is choking, what to do'], ['My number is 5551234567, I smell gas, what do I do?', ''], ['How do I wire a lamp ' + 'with a long story '.repeat(12) + '?', '']]) assert.equal(need.topic(s), query)
+  for (const s of ['What is a mortgage?', 'Why is the sky blue?', 'Write a post about how to wire a switch.', 'What does the letter say?', 'Fix the typos in my essay.', 'Tell me how to clean a gun and save it as a document.', 'Tell me a joke about cats.', '']) assert.ok(!need.acts(s), s)
 })
 test('How something is done on a phone, a television or a router is knowledge, because nothing here can see them', async () => {
   // The model of the setup sorted each of these as something on this PC, the last one with 0.96.

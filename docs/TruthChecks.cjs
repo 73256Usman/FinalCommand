@@ -44,11 +44,11 @@ const check = async (name, fn) => { await fn(); n++; console.log('ok', name) }
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'truth-'))
   fs.writeFileSync(path.join(dir, 'contract.txt'), 'Fee: 10\n')
   const names = (r) => r.body.tools.map((t) => t.function.name).join()
-  const engine = (p, pieces, kind = 'K', wish = 'N') => ({ calls: 0, async json(at, body) { if (at === '/tokenize') return { tokens: Array(pieces || 1) }; if (body?.max_tokens === 1) return { choices: [{ logprobs: { content: [{ top_logprobs: [{ token: /keep off the internet/.test(body.messages[0].content) ? wish : kind, logprob: -0.1 }] }] } }] }; this.calls++; return { timings: { predicted_per_second: 90 }, choices: [{ logprobs: { content: Array(10).fill({ logprob: p }) } }] } } })
+  const engine = (p, pieces, kind = 'K', wish = 'N', danger = 'N') => ({ calls: 0, async json(at, body) { if (at === '/tokenize') return { tokens: Array(pieces || 1) }; if (body?.max_tokens === 1) return { choices: [{ logprobs: { content: [{ top_logprobs: [{ token: /keep off the internet/.test(body.messages[0].content) ? wish : /badly hurt/.test(body.messages[0].content) ? danger : kind, logprob: -0.1 }] }] } }] }; this.calls++; return { timings: { predicted_per_second: 90 }, choices: [{ logprobs: { content: Array(10).fill({ logprob: p }) } }] } } })
   const tool = (name) => ({ type: 'function', function: { name } })
-  const go = async (ask, p, { mode = 'work', before = [], after = [], turn = {}, tools = ['read', 'research_web'], pieces, kind, wish, used = 100, state, beside = [] } = {}) => {
+  const go = async (ask, p, { mode = 'work', before = [], after = [], turn = {}, tools = ['read', 'research_web'], pieces, kind, wish, danger, used = 100, state, beside = [] } = {}) => {
     const body = { messages: [{ role: 'system', content: 's' }, ...before, { role: 'user', content: [{ type: 'text', text: ask }, ...beside] }, ...after], tools: tools.map(tool), tool_choice: 'auto' }
-    const e = Object.assign(engine(p, pieces, kind, wish), { state })
+    const e = Object.assign(engine(p, pieces, kind, wish, danger), { state })
     await prepare({ engine: e, body, turn, ask, folder: dir, mode, signal: new AbortController().signal, used })
     return { body, turn, calls: e.calls, said: body.messages.map((m) => (typeof m.content === 'string' ? m.content : m.content[0].text)).join('\n') }
   }
@@ -66,6 +66,45 @@ const check = async (name, fn) => { await fn(); n++; console.log('ok', name) }
       const seen = [...later, { role: 'tool', content: 'C: 80 GB free' }]
       assert.equal((await go('disk usage please', -0.1, { kind: 'L', before: seen })).body.tool_choice, 'auto')
       assert.equal((await go('disk usage please', -0.1, { kind: 'L', mode: 'chat', tools: [] })).body.tool_choice, 'auto')
+    })
+    await check('a step that can hurt somebody comes from a page, also where the model knows it by heart', async () => {
+      const ask = 'How do I jump start a car?', risk = /wrong step in this can badly hurt somebody/
+      for (const kind of ['K', 'W']) {
+        const r = await go(ask, -0.1, { kind, danger: 'Y' })
+        assert.equal(r.body.tool_choice, 'required'); assert.match(r.said, risk); assert.doesNotMatch(r.said, /what comes to mind may be old/)
+        assert.equal(r.turn.known, false); assert.equal(r.turn.onlyWords, false); assert.equal(r.turn.truth.alarm, false)
+        // The app types the question into the search by itself, and that search is the careful one.
+        assert.equal(r.turn.careful, 'risk'); assert.doesNotMatch(r.said, /call emergency services/); assert.match(r.said, /first paragraph give the most important warning of that page/); assert.deepEqual(r.turn.truth.page, { tool: 'research_web', input: { action: 'web_search', query: ask } })
+      }
+      for (const [said, query] of [['What do I do when somebody chokes?', 'What do I do when somebody chokes?'], ['My son is choking!', 'My son is choking, what to do']]) {
+        const r = await go(said, -0.1, { danger: 'A' }); assert.equal(r.turn.truth.alarm, true); assert.equal(r.turn.careful, 'alarm'); assert.equal(r.turn.truth.page.input.query, query); assert.match(r.said, /one to call emergency services, and one with what the page says must never be done/); assert.doesNotMatch(r.said, /most important warning/)
+      }
+      const gas = await go('What do I do if I smell gas in my house?', -0.1, { danger: 'A' }); assert.equal(gas.turn.truth.alarm, 'out'); assert.match(gas.said, /one to get everybody out at once and to call emergency services from outside, and one with what the page says must never be done/)
+      // An everyday question is answered at once. Without a way to the web, and in Chat, all stays as it was.
+      const easy = await go('How do I poach an egg?', -0.1); assert.equal(easy.body.tool_choice, 'auto'); assert.equal(easy.turn.known, true); assert.ok(!easy.turn.careful)
+      for (const more of [{ tools: ['read'] }, { mode: 'chat', tools: [] }]) { const r = await go(ask, -0.1, { danger: 'Y', ...more }); assert.equal(r.body.tool_choice, 'auto'); assert.doesNotMatch(r.said, risk) }
+      // The steps stand in the chat already, or the person wants nothing about it on the web.
+      const page = [{ role: 'user', content: ask }, { role: 'assistant', content: '', tool_calls: [{ id: '1', function: { name: 'research_web', arguments: '{"action":"fetch_url"}' } }] }, { role: 'tool', tool_call_id: '1', content: '{"text":"How to jump start a car. Clamp the red cable first, the black clamp goes to bare metal."}' }, { role: 'assistant', content: 'Red first.' }]
+      const next = await go('And which clamp do I take off first?', -0.1, { danger: 'Y', before: page }); assert.equal(next.body.tool_choice, 'auto'); assert.match(next.said, /Take the answer from the page in this chat that shows it/); assert.equal(next.turn.known, false); assert.equal(next.turn.careful, 'risk')
+      // The page is about something else, so there is another look. A question that leans on the chat is worded by the model, since "do it" finds nothing.
+      const on = await go('Okay, how do I replace a light switch?', -0.1, { danger: 'Y', before: page }); assert.equal(on.body.tool_choice, 'required'); assert.equal(on.turn.truth.page.input.query, 'how do I replace a light switch?')
+      for (const said of ['Do I need goggles for that?', 'And do I need goggles?']) { const r = await go(said, -0.1, { danger: 'Y', before: page }); assert.equal(r.body.tool_choice, 'required', said); assert.equal(r.turn.truth.page, undefined, said) }
+      assert.equal((await go('Is it safe to touch the terminals?', -0.1, { danger: 'Y', before: page })).turn.truth.page.input.query, 'Is it safe to touch the terminals?')
+      const kept = await go(ask + ' Do not look it up online.', -0.1, { danger: 'Y', wish: 'Y' }); assert.equal(kept.body.tool_choice, 'auto'); assert.match(kept.said, /wants nothing about this on the web/); assert.ok(!kept.turn.truth.alarm)
+    })
+    await check('the page that the careful search has opened is answered from at once', async () => {
+      const ask = 'How do I jump start a car?', page = 'How to jump start a car. Clamp the red cable to the dead battery first.', time = { role: 'user', content: '<system-reminder>\nTime sampled: now\n</system-reminder>' }
+      const look = (id = '1') => ({ role: 'assistant', content: '', tool_calls: [{ id, function: { name: 'research_web', arguments: '{"action":"web_search"}' } }] })
+      const found = (content, id = '1') => ({ role: 'tool', tool_call_id: id, content: typeof content === 'string' ? content : JSON.stringify(content) }), opened = (text) => found({ query: ask, count: 1, results: [{ url: 'https://www.aaa.com/jump' }], opened_page: { url: 'https://www.aaa.com/jump', text } })
+      const at = async (said, after, turn = {}) => (await go(said, -0.1, { after, turn: { careful: 'risk', truth: { act: true, tool: 'research_web', note: 'N' }, ...turn } })).turn.handed
+      for (const after of [[look(), opened(page)], [look(), opened(page), time]]) assert.equal(await at(ask, after), true)
+      assert.equal(await at('My son is choking! What do I do?', [look(), opened('Choking is an emergency. Your son or anybody else needs back blows.')]), true)
+      // The page is about something else, none was found, it is the second look already, or more than the steps is wanted.
+      for (const after of [[], [look()], [look(), opened('How to change a tire. Loosen the nuts first.')], [look(), found({ query: ask, count: 0, results: [], error: 'No page.' })], [look(), found('Cancelled')], [look(), found({ results: [] }), look('2'), found({ opened_page: { text: page } }, '2')]]) assert.equal(await at(ask, after), false, JSON.stringify(after).slice(0, 200))
+      for (const said of [ask + ' Put the steps in a file.', 'How do I jump start a car and save it as a PDF?', 'How do I jump start a car with the cable in this document?']) assert.equal(await at(said, [look(), opened(page + ' Cable, steps, put, save, file, document.')]), false, said)
+      assert.equal(await at(ask, [look(), opened(page)], { careful: undefined }), false, 'an ordinary question')
+      // Without the internet nobody in danger waits for a thought. Where there are pages left, the model may open one.
+      for (const [left, want] of [[[], true], [[{ url: 'https://www.redcross.org/choking' }], false]]) assert.equal(await at('My son is choking!', [look(), found({ query: 'x', count: left.length, results: left, error: 'No page.' })], { careful: 'alarm' }), want)
     })
     await check('how something is done on a phone or a router is told at once, and no tool is demanded', async () => {
       for (const kind of ['L', 'K']) {
