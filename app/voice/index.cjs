@@ -791,12 +791,15 @@ class Voice {
     this.said = s.told
     if (s.over === 'complete') {
       // Nothing of the answer came along the way, so it is taken from the chat. Otherwise what was said may lack something that matters.
-      const answer = (before && flow.text) || await this.answer(s.sid)
+      const whole = (before && flow.text) || await this.answer(s.sid)
       if (!mine()) return
+      // What the app itself found wrong with it is always told, and a question still comes last.
+      const { rest: answer, but } = speech.remarks(whole, before, this.line('doubt'))
       let text = before ? (flow.all ? '' : await this.lacking(s.question, answer, `${before} ${s.shown || ''}`.trim(), !!this.live.get(s.sid)?.used, flow.cut)) : await this.brief(s.question, answer)
       if (!mine()) return
+      if (but) { const list = speech.sentences(text), asks = before ? list : /\?["'\u201d)]*$/.test(text) ? list.splice(-1) : []; text = [...(before ? [] : list), but, ...asks].join(' ') }
       // The summary was over long before the whole answer was written. Out of the silence, a sentence needs a word ahead of it.
-      if (text && before && !/\bon your screen\b/.test(text) && Date.now() - (this.till || Infinity) > PAUSE) text = `${this.line('also')} ${text}`
+      if (text && before && !but && !/\bon your screen\b/.test(text) && Date.now() - (this.till || Infinity) > PAUSE) text = `${this.line('also')} ${text}`
       if (text) {
         this.diary.mark(before ? 'rest' : 'sentence')
         s.told = `${s.told} ${text}`.trim()
