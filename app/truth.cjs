@@ -359,9 +359,39 @@ const THEIRS = /^\W*(?:who|whos|whose|which (?:user|person|employee|colleague|de
 const HOST = /^(?:DESKTOP|LAPTOP|WIN|PC|NB|LT|WS|SRV|VM)[-_]|^\p{L}+[-_]\p{L}+[-_]/iu, USED = /^\W*(?:who|whose|which (?:user|person|employee|colleague|department|team|account))\b[^]*\b(?:owns?|uses?|using|(?:logged|signed) (?:in|on)(?: (?:on|to|at))?|(?:computer|laptop|pc) is) $/i, TICKET = /\b(?:tickets?|cases?|incidents?) $/i
 const inner = (ask) => (ask.match(OWN) || []).find((w) => !PUBLIC.test(w) && (INNER.test(w) || (MACHINE.test(w) && ((before) => THEIRS.test(before) || TICKET.test(before) || (HOST.test(w) && USED.test(before)))(ask.slice(0, ask.indexOf(w)))))) || ''
 // The files of the project that hold one of these words, each with the word as it stands there. Case does not count.
+const rg = (args, signal, whole) => new Promise((done) => require('node:child_process').execFile(require('./platform-env.cjs').rgBin(path.join(__dirname, '..')), ['--no-ignore', '--no-messages', '--max-filesize', '50M', '-g', '!node_modules', ...args], { windowsHide: true, timeout: 2000, signal }, (e, out) => done(whole && e?.killed ? '' : String(out || ''))))
 async function stands(words, folder, signal) {
-  const said = await new Promise((done) => require('node:child_process').execFile(path.join(__dirname, '../runtime/harness/node_modules/@vscode/ripgrep-win32-x64/bin/rg.exe'), ['-iwFoNH0', '-m1', '--no-ignore', '--no-messages', '--max-filesize', '50M', '-g', '!node_modules', ...words.flatMap((w) => ['-e', w]), folder], { windowsHide: true, timeout: 2000, signal }, (_e, out) => done(String(out || ''))))
+  const said = await rg(['-iwFoNH0', '-m1', ...words.flatMap((w) => ['-e', w]), folder], signal)
   return said.split(/\r?\n/).filter((l) => l.includes('\0')).map((l) => l.split('\0')).map(([file, word]) => ({ file: path.relative(folder, file), word }))
+}
+// "When does my rent go up?" names no file. The model listed the files, opened the one whose name sounded right, and told from there that nothing changes. The
+// letter with the answer stayed closed. So the app looks for the words of a short question in all files first, and the model begins with the lines where they stand.
+const ASKS = /^\W*(?:(?:hey|hi|ok|okay|so|and|please|pls|quick question|remind me|tell me|do you know|(?:can|could|would) you (?:please )?(?:tell|remind) me)[,:]?\s+)*(?:(?:by|until|till|since|from|on|at|in|for|to|with) )?(?:what|when|where|who|whom|whose|which|why|how|did|does|do|is|are|was|were|has|have|had|will|am)\b|^(?![^]*\b(?:can|could|would|will) you\b)[^]*\?\s*$/i
+const LITTLE = new Set(`about above after again ago all also always and any anyone anything are around ask asked away back bad because been before being below best between big both but buy came can cannot come comes coming cost costs could day days
+  did does doing done dont dot down due each either else end ends ever every exactly far few file files find first folder for from full gave get gets getting give given gives goes going gone good got great had happen happened happens has have having hear
+  heard her here hers high him his hour hours how into its just keep kind know known last later least left less let like list little long look looks lot low made make makes many may maybe mean means might mine minute minutes money month months
+  more most much must name named names near need needed needs never new next none not nothing now number off often old once one only open other others our ours out over own paid part pay people per person place please price project put
+  read really remind right said same saw say saying says see seen send sent set several she should show side since some somebody someone something soon start started starts still stop such sum sure take taken takes tell than that the their them
+  then there these they thing things think this those three time times today together told tomorrow tonight too took total true try turn two under until upon use used very want wanted wants was way week weeks well went were what when where
+  whether which while who whole whom whose why will with within without word words work works would write written wrong wrote year years yes yesterday yet you your yours`.split(/\s+/))
+// "Heating" is also "heat" and "heats". A short word only gets its plural, for "car" is not "care".
+const stem = (w) => {
+  if (w.length < 6) return w.replace(/(?<=\p{L}{2}(?:[xz]|[cs]h))es$|(?<=\p{L}{2}[^s])s$/u, '')
+  const cut = w.replace(/(?:ings?|ed|es|[sey])$/u, '')
+  return cut.length > 3 ? cut : w
+}
+const form = (w) => '\\b' + stem(w) + (w.length > 5 ? '\\w*' : /(?:[sxz]|[cs]h)$/.test(stem(w)) ? '(?:es)?\\b' : 's?\\b')
+async function seek(ask, folder, signal) {
+  if (!folder || ask.length > 200 || /\n/.test(ask.trim()) || !ASKS.test(ask) || NAMES.test(ask) || ask.match(FILE)) return ''
+  const words = [...new Set((ask.toLowerCase().replace(/['’]s\b|n['’]t\b/g, '').match(/\p{L}{3,}/gu) || []).filter((w) => !LITTLE.has(w)))].slice(0, 6)
+  if (!words.length) return ''
+  const [said, papers] = await Promise.all([rg(['-ioHN0', '-m31', ...words.flatMap((w) => ['-e', form(w)]), folder], signal, true), rg(['--files', '-g', '*.{pdf,docx,docm,xlsx,xlsm,pptx,pptm}', folder], signal, true)])
+  const hits = said.split(/\r?\n/).filter((l) => l.includes('\0')).map((l) => l.toLowerCase().split('\0')), documents = papers.split('\n').filter(Boolean).length
+  // A word that stands nearly everywhere shows nothing, and its lines would only fill the chat. What no text file holds can still stand in a document.
+  const found = words.map((w) => { const own = hits.filter(([, x]) => x.startsWith(stem(w))); return { w, lines: own.length, files: new Set(own.map(([f]) => f)).size } }).filter((x) => x.files < 9).sort((a, b) => a.lines - b.lines)
+  let room = 30
+  const good = found.filter((x) => (x.lines ? (room -= x.lines) >= 0 : documents > 0 && documents <= 50))
+  return good.length ? `(?i)${good.length > 1 ? `(?:${good.map((x) => form(x.w)).join('|')})` : form(good[0].w)}` : ''
 }
 async function ownName(ask, folder, signal) {
   const names = [...new Set((ask.match(OWN) || []).filter((w) => !PUBLIC.test(w)))].slice(0, 6)
@@ -614,7 +644,10 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
       }
       // Two generations side by side, such as "USB4 vs Thunderbolt 4 specs", are looked up also where the model sorted them as known.
       else if ((need === 'web' || (!need && lookup.specs(ask) && factual(ask))) && web && !lookup.story(ask) && !past(ask) && !lookup.covered(ask, before, missingWords)) turn.truth = await outside(lookup.chained(ask) ? lookup.CHAIN : lookup.WEB)
-      else if (need === 'look' && fresh) turn.truth = { act: true, note: LOOK, home: !!inner(ask) }
+      else if (need === 'look' && fresh) {
+        const pattern = tools.has('grep') && (await seek(ask, folder, signal))
+        turn.truth = { act: true, note: LOOK, home: !!inner(ask), ...(pattern ? { tool: 'grep', page: { tool: 'grep', input: { pattern } } } : {}) }
+      }
       if (!turn.truth && !need && require('./need.cjs').elsewhere(ask)) turn.truth = { note: ELSEWHERE }
       if (need === 'talk' && alone) {
         turn.truth = { note: TALK }
@@ -711,4 +744,4 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
   // After a summary the chat holds no step of this request any more, but the look was taken. Insisting on it again opened the same file 13 times.
   if ((first && !turn.looked && turn.truth.act && tools.size) || stranded || listed || (opened && tools.has('research_web'))) body.tool_choice = 'required'
 }
-module.exports = { onward, missingWords, nameCheck, sum, factual, certainty, sureness, prepare, soon, LIMIT }
+module.exports = { onward, seek, missingWords, nameCheck, sum, factual, certainty, sureness, prepare, soon, LIMIT }

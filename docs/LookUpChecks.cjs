@@ -14,7 +14,7 @@ const words = (m) => m.map((x) => (typeof x.content === 'string' ? x.content : '
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'look-up-'))
 fs.writeFileSync(path.join(dir, 'team.txt'), 'Kofi Maher runs the night shift.\n')
 // "kind" is what the sorting says, also for an earlier question. "sure" is how sure the model is of its own answer.
-async function go(ask, { kind = 'K', sure = -0.05, before = [], after = [], turn = {}, tools = ['read', 'research_web', 'web_fetch'], pieces = 1, mode = 'work', level = 2, thought = 'So he is 14. **14 years ago**' } = {}) {
+async function go(ask, { kind = 'K', sure = -0.05, before = [], after = [], turn = {}, tools = ['read', 'research_web', 'web_fetch'], pieces = 1, mode = 'work', level = 2, folder = dir, thought = 'So he is 14. **14 years ago**' } = {}) {
   const body = { tool_choice: 'auto', tools: tools.map((name) => ({ function: { name, description: name } })), messages: [{ role: 'system', content: 's' }, ...before, user(ask), ...after] }
   const engine = { state: {}, sorted: [], measured: 0, json: async (at, b) => {
     if (at === '/tokenize') return { tokens: Array(typeof pieces === 'function' ? pieces(b.content.trim()) : pieces).fill(1) }
@@ -24,7 +24,7 @@ async function go(ask, { kind = 'K', sure = -0.05, before = [], after = [], turn
     engine.measured++
     return { choices: [{ finish_reason: 'stop', message: { content: 'none' }, logprobs: { content: Array(5).fill({ logprob: sure }) } }] }
   } }
-  await truth.prepare({ engine, body, turn, ask, folder: dir, mode, signal: new AbortController().signal, used: 100, level })
+  await truth.prepare({ engine, body, turn, ask, folder, mode, signal: new AbortController().signal, used: 100, level })
   return { body, turn, engine, must: body.tool_choice === 'required', tool: turn.truth?.tool, text: words(body.messages.slice(before.length + 1)) }
 }
 const web = (r) => r.must && r.tool === 'research_web'
@@ -55,6 +55,18 @@ async function first() {
   for (const ask of ['what is my IP address', 'who am I logged in as', 'where do I work out for free in Boston', 'what is the population of my city', 'My screen went black. What do I do?', 'What does Google know about me?', 'Write a poem with the title "Who am I?"', 'translate into Spanish: where do I live?', 'Where do I live and what is the weather there today?', 'What is my name and what is written in the last mail from Anna?', 'My sister is 30 and I am 4 years younger. How old am I?', 'I speak without a mouth and hear without ears. Who am I?', 'What do I do for a job interview at Google?', 'remember my name is Jonas', 'Who am I and what permissions do I have in this folder?', 'Can you do my job?']) { const r = await go(ask, { kind: 'L' }); check(!/asks about themselves/.test(r.text), 'no question about the person: ' + ask, r.text) }
   // The person's own names stay here, whatever the sorting says.
   for (const ask of ['who is svc-backup', 'what happened in INC0012345?', 'who is Kofi Maher']) { const r = await go(ask, { kind: 'W' }); check(r.must && !r.tool && r.turn.truth.home && !/action web_search/.test(r.text), '162: a private name is not searched for: ' + ask, r.text) }
+  // "When does my rent go up?" names no file. The model opened the one whose name sounded right, and the letter with the answer stayed closed.
+  const flat = path.join(dir, 'flat'), papers = path.join(dir, 'papers'), begin = async (ask, o = {}) => { const { must, turn } = await go(ask, { kind: 'L', folder: flat, tools: ['read', 'glob', 'grep', 'research_web'], ...o }), { page } = turn.truth || {}; return page?.tool === 'grep' && must ? page.input.pattern : '' }
+  for (const [f, t] of [['letter.txt', 'Dear tenant,\nfrom February 1 your rent rises to $1,260.\nThe heating will be serviced on January 8.\n'], ['budget.csv', 'month,rent,food\nNovember,1200,385\n'], ['recipe.md', 'Cut the carrots and ask for the card of the cook.\n'], ['log.txt', 'the server answers\n'.repeat(40)]]) { fs.mkdirSync(flat, { recursive: true }); fs.writeFileSync(path.join(flat, f), t) }
+  const finds = async (ask, yes, no) => { const p = await begin(ask), r = p && RegExp(p.replace('(?i)', ''), 'iu'); check(p.startsWith('(?i)') && yes.every((x) => r.test(x)) && !no.some((x) => r.test(x)), 'the words are looked for in all files: ' + ask, p) }
+  await finds('When does my rent go up?', ['month,rent,food', 'your rent rises', 'Rents'], ['the current one', 'rental', 'go up'])
+  await finds('hey, can you tell me when the heating is serviced?', ['The heating', 'Heat', 'our service'], ['hey', 'tell me when'])
+  // A word that stands nearly everywhere shows nothing, "car" is not "carrots" or "card", and what asks for something else needs no such look.
+  for (const ask of ['How long does the server answer?', 'Is my car insured?', 'What files are in this folder?', 'What does letter.txt say about the rent?', 'Can you delete the letter about the rent?', 'Raise the rent in the table to 1260', 'What is it about?']) check(!(await begin(ask)), 'no look for the words: ' + ask, await begin(ask))
+  check(!(await begin('When does my rent go up?', { tools: ['read', 'glob'] })) && !(await begin('When does my rent go up?', { kind: 'K' })), 'only with the tool for it, and where something has to be looked at')
+  // What stands in a PDF or in Word is only seen by the tool itself.
+  fs.mkdirSync(papers); fs.writeFileSync(path.join(papers, 'scan 12.pdf'), '%PDF-1.4'); fs.writeFileSync(path.join(papers, 'b.txt'), 'nothing here\n')
+  check(/lease/.test(await begin('When does the lease end?', { folder: papers })) && !(await begin('When does the lease end?')), 'documents are looked into as well')
   const story = await go('Kofi met the client in Hamburg on Monday. The client wants the blue version, but Lena had already ordered the red one from Turin. What should Lena do now?', { kind: 'W' })
   check(!story.must, '162: an account of the person is no search', story.text)
   for (const [ask, kind] of [['what is a mutex', 'K'], ['write a poem about autumn', 'K'], ['translate good luck into italian', 'K'], ['hey there', 'T'], ['what is 15% of 80?', 'W']]) { const r = await go(ask, { kind }); check(!r.must, '162: nothing is looked up for: ' + ask, r.text) }
