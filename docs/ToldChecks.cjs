@@ -58,6 +58,9 @@ async function questions() {
   const file = await first([user('Our rent is 1,240 euros.'), said('ok')], 'What does rent.md say about the rent?', { sort: 'L', told: 'Y' })
   check(!/earlier in this chat/.test(file.truth?.note || ''), 'A file that is named is still opened', file.truth)
   fs.rmSync(path.join(dir, 'rent.md'))
+  // Seen in the real app: a festival that was moved, and a summary with other notes beside it. The model became unsure, and the new date went to a search.
+  const notes = said('<compacted-summary>\n- harbour master: Ottilie Brandvold\n- festival date: 23 August\n- chapter 1 status: read\n</compacted-summary>'), moved = await first([notes, user('The festival is now on 30 August. Answer only with: noted.'), said('noted.')], 'When is the festival?', { sort: 'W', told: 'Y' })
+  check(!moved.web && moved.truth.note.indexOf('30 August') > moved.truth.note.indexOf('23 August') && !/chapter 1/.test(asked.find(([k]) => k === 'told')[1]), 'The model sees the lines about the festival first, without the others', asked)
   // After a summary the words of the person stand in a message of the assistant.
   const summary = said('Archived facts from prior turns.\n<compacted-summary>\n- Earlier user note (quoted): ' + JSON.stringify(FACTS) + '\n- spare key location: locker 417\n</compacted-summary>')
   const after = await first([summary, said('Chapter 9 read.')], ASK, { sort: 'W', told: 'Y' })

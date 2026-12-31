@@ -79,9 +79,11 @@ const refusal = ({ words }) => `Nothing was sent. This search holds what the per
 // ---- A question that the chat itself answers ----
 const FEW = 2500, NOTE = 'The person asks about something that was said earlier in this chat: '
 async function answers(engine, ask, messages, start, signal) {
-  // "Who is in charge of the port?" shares no word with "the harbour master is called Ottilie". Where little was told, the model sees all of it.
-  const all = lines(messages, start), told = all.length <= 25 && all.join('\n').length <= FEW ? all : near(ask, all)
-  if (!told.length || !(await require('./need.cjs').answered(engine, ask, told, signal))) return ''
+  // The lines that share a word with the question come first, because others beside them make the model unsure. "Who is in charge of the port?" shares
+  // none with "the harbour master is called Ottilie", so where little was told the model then sees all of it.
+  const all = lines(messages, start), some = near(ask, all), few = all.length <= 25 && all.join('\n').length <= FEW, yes = async (l) => l.length && (await require('./need.cjs').answered(engine, ask, l, signal))
+  const told = (await yes(some)) ? some : few && all.length > some.length && (await yes(all)) ? all : []
+  if (!told.length) return ''
   return NOTE + JSON.stringify(told) + '. The answer stands there. Give it now, with the names, dates and numbers as they are written there, and use no tool. It is not about the world outside, so nothing of it is searched for on the web. Where two lines differ, the later one counts.'
 }
 module.exports = { lines, near, held, find, wanted, refusal, answers }
