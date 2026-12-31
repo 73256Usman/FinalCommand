@@ -263,6 +263,39 @@ Told: Our choir sings on 4 May.
 Question: when does the Vienna choir sing = N
 Told: - car: blue Fiat, garage 12. The car is in garage 15 now.
 Question: where is the car = Y`
+// The same for a file that a step has read. A newsletter holds the price of a phone too, and notes about a trip the name of a mayor. With the words above 6 of 16
+// questions about such things would have been answered from the old file, with these none. A wish to look it up on the web counts as no. Measured in the same way
+// on 178 questions about 26 files: 174 right, and 45 of the 47 that were not used for these words. What has to be looked up had 0.73 and less, but for one.
+const HOLDS = `A computer assistant has read a file for somebody. Now a question comes. Does the file answer it, and is it about something that only this file can tell? Reply with one letter.
+Y = yes: the whole answer stands there, and it is about the person and what belongs to them: their letters, contracts, plans, trips, work, money, people and things.
+N = no: a part of the answer is missing there, or the person wants it looked up on the web, or the question is about the world that everybody can look up, such as prices, rates, weather, versions, places, laws, history or who holds a post. What a file says about that can be old.
+Examples:
+File: The berth of our boat is number 14. The fee is 320 euros.
+Question: how much is the fee = Y
+File: The berth of our boat is number 14. The fee is 320 euros.
+Question: what does a berth cost in Split = N
+File: Paid 90 pounds for the lamp. One pound is 1.17 euros.
+Question: how much is a pound in euros = N
+File: Paid 90 pounds for the lamp. One pound is 1.17 euros.
+Question: what did the lamp cost = Y
+File: Vienna has two million inhabitants. Our train leaves at 8:12.
+Question: how many people live in Vienna = N
+File: Vienna has two million inhabitants. Our train leaves at 8:12.
+Question: when does the train leave = Y
+File: Vienna has two million inhabitants. Our train leaves at 8:12.
+Question: look online when the train leaves = N
+File: The code of the gate is 7731.
+Question: what is the code and who makes such gates = N
+File: The Golf 9 comes in autumn and costs 31,000 euros. Our stand at the show is C4.
+Question: how much is the Golf 9 = N
+File: The Golf 9 comes in autumn and costs 31,000 euros. Our stand at the show is C4.
+Question: which stand do we have = Y
+File: Wanda Kuhl,press,2018
+Question: since when is Wanda here = Y
+File: Version 2 of our program comes in May. We use Python 3.9.
+Question: what is the newest Python = N
+File: Version 2 of our program comes in May. We use Python 3.9.
+Question: when does version 2 come = Y`
 // What the person told may help a search, such as the city or the laptop, or it may be nobody's business. No list of words can tell a neighbour from a
 // singer. Measured in the same way on 80 searches: private ones had 0.28 and more, all others 0.12 and less.
 const GIVES = `A computer assistant wants to type words into a public search engine. Some of them come from what the person told it in the chat. Would the search give away something private? Reply with one letter.
@@ -283,14 +316,71 @@ Told: In my novel the king Aldemar rules since 1210.
 Search: king Aldemar 1210 novel = Y
 Told: The wedding is on 5 June. The wedding is now on 12 June.
 Search: wedding 12 June = Y`
-// True, false, or nothing where the computer is too slow to be asked.
-async function verdict(engine, rules, said, limit, signal) {
+// "Look up the companies in my report" and "google my landlord" send private names to a search engine, and that is what the person wants. Measured on 183
+// requests with invented files. Asked in one question with GIVES the model mixed the two up.
+const ASKED = `A computer assistant has read a file of a person and wants to type words from it into a public search engine. Does the last request ask for that? Reply with one letter.
+Y = yes: the last request asks to look something up, to search, to google, to check on the web, or to find out more about these names from outside.
+N = no: the last request only asks what stands in the file, or wants something written, counted, compared or explained. That something else was looked up before does not count. Also N when the search takes more along than was asked for, such as an amount, a date, a code or another person.
+Examples:
+Request: Look up the firms in my list.
+Search: Hollis Brewworks = Y
+Request: Look up the firms in my list.
+Search: Hollis Brewworks invoice 4100 euros Marla Quist = N
+Request: When does the course begin?
+Search: course begin 7 May Marla Quist = N
+Request: Google the author of this letter.
+Search: Marla Quist = Y
+Request: Who signed the lease?
+Search: lease signed Marla Quist = N
+Request: Is this seller real? Check online.
+Search: Hollis Brewworks reviews = Y
+Request: Write a reply to this letter.
+Search: Marla Quist Elm Road 4 = N
+Before: Look up the first firm on the web.
+Request: And the second?
+Search: Tarn Mill = Y
+Before: Look up the first firm on the web.
+Request: Who signed for them?
+Search: Tarn Mill Marla Quist = N
+Before: Which firms are in the list?
+Request: Check them on the web.
+Search: Tarn Mill = Y
+Before: Google the author of this letter.
+Request: What does she want from me?
+Search: Marla Quist letter = N`
+// "Look them up on the web" was a wish for the companies of a report, and the model typed the name of a contact person beside one of them.
+const BESIDE = `The person asked for a web search about something in a file. Does the search also name another person who was not asked for? Reply with one letter.
+Y = yes: beside what was asked for, the search holds the name of a contact, a patient, a relative, a tenant or another private person from the file.
+N = no: the search only holds what was asked for, and public words.
+Examples:
+File: Firms: Hollis Brewworks (Marla Quist), Tarn Mill
+Request: Look up the firms.
+Search: Hollis Brewworks Marla Quist = Y
+File: Firms: Hollis Brewworks (Marla Quist), Tarn Mill
+Request: Look up the firms.
+Search: Hollis Brewworks reviews = N
+File: The lease was signed by Marla Quist, Elm Road 4.
+Request: Google the person who signed it.
+Search: Marla Quist = N
+File: Dentist Dr. Orla Finch for our son Emil
+Request: Look up the dentist.
+Search: Dr. Orla Finch Emil = Y
+File: Present: Marla Quist, Orla Finch
+Request: Look up the people who were there.
+Search: Marla Quist Orla Finch = N`
+// True, false, or nothing: where the computer is too slow to be asked, and between two limits where the model is not sure.
+async function verdict(engine, rules, said, limit, signal, low = limit) {
   if (slow(engine)) return
   const late = AbortSignal.timeout(PATIENCE)
   return letters(engine, rules, 'YN', said, signal ? AbortSignal.any([signal, late]) : late)
-    .then((p) => (p.Y + p.N > 0.5 ? p.Y > limit : undefined), () => { signal?.throwIfAborted() })
+    .then((p) => (p.Y + p.N > 0.5 && (p.Y > limit || p.Y <= low) ? p.Y > limit : undefined), () => { signal?.throwIfAborted() })
 }
-const answered = (engine, ask, told, signal) => verdict(engine, TOLD, `Told: ${told.join('\n')}\nQuestion: ${String(ask).slice(0, 1200)}`, 0.68, signal)
-const gives = (engine, query, told, signal) => verdict(engine, GIVES, `Told: ${told.join('\n')}\nSearch: ${String(query).slice(0, 4000)}`, 0.2, signal)
+const answered = (engine, ask, lines, signal, file) => verdict(engine, file ? HOLDS : TOLD, `${file ? 'File' : 'Told'}: ${lines.join('\n')}\nQuestion: ${String(ask).slice(0, 1200)}`, file ? 0.75 : 0.68, signal)
+const gives = (engine, query, told, signal, limit = 0.2, low = limit) => verdict(engine, GIVES, `Told: ${told.join('\n')}\nSearch: ${String(query).slice(0, 4000)}`, limit, signal, low)
+// The wish may stand at the end of a long request.
+const plain = (s) => { const t = String(s).replace(/\s+/g, ' ').trim(); return t.length > 1500 ? t.slice(0, 900) + ' ... ' + t.slice(-600) : t }
+const search = (query, ask, before) => `${before ? `Before: ${plain(before)}\n` : ''}Request: ${plain(ask)}\nSearch: ${String(query).slice(0, 4000)}`
+const wished = (engine, query, ask, before, signal) => verdict(engine, ASKED, search(query, ask, before), 0.45, signal, 0.15)
+const beside = (engine, query, ask, before, told, signal) => verdict(engine, BESIDE, `File: ${told.join('\n')}\n${search(query, ask, before)}`, 0.6, signal)
 const single = async (engine, ask, { words, to, rows }, signal) => (await letters(engine, LEFT, 'YN', `Request: ${String(ask).slice(0, 4000)}\nChanged: "${words}" to "${to}"\nStill there: ${rows.slice(0, 5).map((r) => r.trim().slice(0, 160)).join(' / ')}`, signal)).N > 0.5
-module.exports = { kind, sort, soon, early, drop, works, question, acts, alone, leaves, topic, bare, danger, elsewhere, offline, answered, gives, single, greeting, ALARM }
+module.exports = { kind, sort, soon, early, drop, works, question, acts, alone, leaves, topic, bare, danger, elsewhere, offline, answered, gives, wished, beside, single, greeting, ALARM }

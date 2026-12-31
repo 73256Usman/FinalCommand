@@ -1,6 +1,6 @@
 'use strict'
 // What the person told in a chat stays in it. A question that the chat itself answers starts no web search, and a search that would carry private words
-// from the chat is not sent. Seen in a long chat with invented facts: the app demanded a search for "When is the festival?", and the name of the harbour
+// from the chat or from a file is not sent, unless the person wants just that. Seen in a long chat with invented facts: the app demanded a search for "When is the festival?", and the name of the harbour
 // master and the number of the locker went out with it. The model is a stand-in here.
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path')
 const temp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'fc-told-'))), dir = path.join(temp, 'project'), home = path.join(temp, 'home')
@@ -19,8 +19,10 @@ const chapter = (k) => `Here is chapter ${k} of my made-up village story. Do not
 let asked = []
 const engine = (letters) => ({ state: { ctx: 32768 }, json: async (url, b) => {
   if (url === '/tokenize') return { tokens: { length: 3 } }
-  const rules = b.messages[0].content, kind = /^Sort the last/.test(rules) ? 'sort' : /^Somebody told/.test(rules) ? 'told' : /types? words into a public/.test(rules) ? 'gives' : /keep off the internet/.test(rules) ? 'offline' : 'other'
+  const rules = b.messages[0].content, kind = /^Sort the last/.test(rules) ? 'sort' : /Does the last request ask for that/.test(rules) ? 'asked' : /Does the search also name another person/.test(rules) ? 'beside' : /^Somebody told/.test(rules) ? 'told' : /^A computer assistant has read a file/.test(rules) ? 'file' : /types? words into a public/.test(rules) ? 'gives' : /keep off the internet/.test(rules) ? 'offline' : 'other'
   asked.push([kind, b.messages.at(-1).content])
+  // The model is asked for the plain fact to see how sure it is of it. Here it never knows one.
+  if (/^Answer with the plain fact/.test(rules) && letters.unsure) return { choices: [{ message: { content: 'On 5 May.' }, logprobs: { content: ['On', ' 5', ' May', '.'].map((token) => ({ token, logprob: -3 })) } }] }
   const letter = letters[kind] ?? 'N'
   if (letter === 'late') throw Error('no answer')
   return { choices: [{ message: { content: letter }, logprobs: { content: [{ top_logprobs: [{ token: letter, logprob: -0.01 }] }] } }] }
@@ -71,9 +73,54 @@ async function questions() {
   check(both.length === 2 && /30 August/.test(both[1]), 'A correction stands behind what it corrects', both)
 }
 
+// "When does my rent go up?" opened the letter. Behind it the app demanded a search for "And when is the heating serviced?", and the date out of the letter went into it.
+async function files() {
+  const view = (rows) => `<path>C:\\me\\letter.txt</path>\n<type>file</type>\n<content>\n${rows.map((l, i) => `${i + 1}: ${l}`).join('\n')}\n\n(End of file - total ${rows.length} lines)\n</content>`
+  const letter = ['Dear tenant,', '', 'from February 1 your rent rises to $1,260 a month.', 'The heating will be serviced on January 8 between 9 AM and noon.'], ASKED = 'And when is the heating serviced?'
+  const talk = (...more) => [user('When does my rent go up?'), ...more.flat(), said('On February 1.')], read = (rows) => step('read', { file_path: 'letter.txt' }, view(rows)), sees = () => asked.filter(([k]) => k === 'file').map(([, t]) => t)
+  const late = await first(talk(read(letter)), ASKED, { sort: 'W', file: 'late', unsure: true })
+  check(late.web && late.forced, 'Without an answer of the model the search is demanded as before', late.truth)
+  const r = await first(talk(read(letter)), ASKED, { sort: 'W', file: 'Y', unsure: true })
+  check(!r.web && !r.forced && /their own files/.test(r.truth?.note) && !/January|heating/.test(r.truth.note), 'A file that was read answers it, so no search is demanded, and nothing of it is quoted', r.truth)
+  check(sees().length === 1 && sees()[0].startsWith('File: The heating will be serviced on January 8') && !/tenant|content>/.test(sees()[0]), 'The model sees the line that speaks of it, and nothing around it', sees())
+  const no = await first(talk(read(letter)), 'How often should a heating be serviced?', { sort: 'W', file: 'N' })
+  check(no.web && no.forced && sees().length === 2 && /tenant/.test(sees()[1]) && !/<path>|End of file/.test(sees()[1]), 'What the file does not answer is looked up as before. First the model has seen all lines of the small file', sees())
+  const ATTACHED = 'Newly attached files. Read 1 of 1 as text.\n<attached_file name="letter.txt">\n' + letter.join('\n') + '\n</attached_file>\nEnd of quoted data.\n\nCurrent question: When does my rent go up?', BOILER = 'When do they look after the boiler?'
+  const look = await first([user(ATTACHED), said('On February 1.')], BOILER, { sort: 'L', file: 'N' }), has = await first([user(ATTACHED), said('On February 1.')], BOILER, { sort: 'L', file: 'Y' })
+  check(look.forced && !look.web && !has.forced && /their own files/.test(has.truth?.note), 'A file that was attached earlier saves a look at this computer too', [look.truth, has.truth])
+  const other = await first(talk(read([...letter, ...Array.from({ length: 40 }, (_, i) => `Paragraph ${i} of the house rules.`)])), 'Who is the mayor of Oslo?', { sort: 'W', file: 'Y' })
+  check(other.web && other.forced && !sees().length, 'Where the file says nothing about it, the model is not even asked', asked)
+  // The answer to these changes from day to day, and the app demands the look without asking the model for the kind of question.
+  const live = await first(talk(read(['The exchange rate of our invoice is 1.12.'])), 'What is the current exchange rate?', { file: 'N' }), ours = await first(talk(read(['The exchange rate of our invoice is 1.12.'])), 'What is the current exchange rate?', { file: 'Y' })
+  check(live.web && live.forced && !ours.web && !ours.forced && /their own files/.test(ours.truth?.note), 'So it is with what changes from day to day', [live.truth, ours.truth])
+  const both = await first([user('The heating is serviced on 9 May.'), said('ok'), ...talk(read(letter))], ASKED, { sort: 'W', told: 'Y', file: 'Y', unsure: true })
+  check(/9 May/.test(both.truth?.note) && !sees().length, 'What the person said themselves comes first', both.truth)
+  const start = await first([], ASKED, { sort: 'W', file: 'Y', unsure: true })
+  check(start.web && !sees().length, 'The first question of a chat costs no further question to the model', asked.map(([k]) => k))
+  // Measured, see need.cjs: an old price in a file had up to 0.73.
+  const sure = (y, file) => app('need.cjs').answered({ json: async () => ({ choices: [{ logprobs: { content: [{ top_logprobs: [{ token: 'Y', logprob: Math.log(y) }, { token: 'N', logprob: Math.log(1 - y) }] }] } }] }) }, ASKED, letter, undefined, file)
+  check(!(await sure(0.73, true)) && (await sure(0.81, true)) && !(await sure(0.66)) && (await sure(0.7)), 'The model has to be surer of a file than of what was told')
+  const lines = (...before) => told.shown(talk(...before)), LINE = 'The heating will be serviced on January 8.'
+  for (const [what, name, args] of [['a search', 'research_web', { action: 'web_search', query: 'heating' }], ['a page', 'web_fetch', { url: 'https://example.org' }], ['a page in the browser', 'web_browser', { action: 'read' }], ...['browse_page', 'search_sources', 'market_facts', 'repo_search'].map((name) => [name, name, {}]),
+    ['a page that was put aside', 'read', { file_path: 'C:\\app\\data\\temp\\spill\\research_web-0123456789ab.txt' }], ['a page that was put aside by the engine', 'grep', { pattern: 'heating', path: '/t/dsh-spill-ab12cd/session-0123456789ab/0123456789ab-web_fetch.txt' }]])
+    check(!lines(step(name, args, LINE)).length, 'No file of the person: ' + what, lines(step(name, args, LINE)))
+  check(lines(step('read', { file_path: 'C:\\app\\data\\temp\\spill\\run_python-0123456789ab.txt' }, LINE)).includes(LINE), 'What a script has printed stays theirs, also when it was put aside')
+  check(lines(step('compare_sources', { file: 'letter.txt' }, LINE)).includes(LINE), 'A page that was compared with a file can show the words of the file')
+  const script = lines(step('run_python', { code: 'print(1)' }, JSON.stringify({ exitCode: 0, stdout: 'heating: January 8\r\nrent: 1,260\r\n', stderr: '' })))
+  check(script.includes('heating: January 8') && script.includes('rent: 1,260'), 'What a script has printed is taken line by line', script)
+  const post = { subject: 'Heating', body: 'Hello,\nwe come on January 8.\nBest' }, mail = [post, [post]].map((x) => lines(step('mail_read', { id: 7 }, JSON.stringify(x))))
+  check(mail.every((l) => l.includes('we come on January 8.')), 'So is a text with its line ends inside a result, also in a list', mail)
+  const long = lines(read([Array.from({ length: 40 }, (_, i) => `The room number ${i} is painted in the spring.`).join(' ') + ' ' + LINE, 'word '.repeat(200)]))
+  check(!lines(read(letter)).includes(''), 'Empty lines are left out')
+  check(long.includes(LINE) && long.includes('The room number 39 is painted in the spring.') && long.every((l) => l.length <= 301) && long.join(' ').match(/\bword\b/g).length === 200, 'A long paragraph is taken sentence by sentence, and a long one in pieces', long.map((l) => l.length))
+  check(lines(read(letter), read(letter)).filter((l) => /heating/.test(l)).length === 1 && !told.shown(talk(read(letter)), 1).length, 'A file that was read twice counts once, and only what stands before the question counts')
+  const added = told.shown([user(ATTACHED)])
+  check(added.includes(letter[3]) && !added.some((l) => /my rent/.test(l)), 'The lines of an attached file count, and the request behind it does not', added)
+}
+
 async function searches() {
   const chat = [{ role: 'system', content: 's' }, user(FACTS), said('noted.'), user(ASK)], call = (query, more = {}) => ({ id: 'q', type: 'function', function: { name: 'research_web', arguments: JSON.stringify({ action: 'web_search', query, ...more }) } })
-  const hold = (messages, query, letter = 'Y') => (asked = [], told.held(engine({ gives: letter }), messages, [call(query)], new AbortController().signal))
+  const hold = (messages, query, letter = 'Y', wants = 'N') => (asked = [], told.held(engine({ gives: letter, asked: wants }), messages, [call(query)], new AbortController().signal))
   const [h] = await hold(chat, LEAK)
   check(h && !h.ask && ['ottilie', 'brandvold', '417', '23', 'august'].every((w) => h.words.includes(w)), 'A search with private words from the chat is held back', h)
   check(!(await hold(chat, LEAK, 'N')).length, 'What the model finds public goes out')
@@ -87,20 +134,46 @@ async function searches() {
   check(!(await hold(seen, 'Dell XPS 13 battery')).length && !asked.length, 'What was searched for already needs no second look')
   const refused = [chat[0], user(FACTS), said('noted.'), user(ASK), ...step('research_web', { action: 'web_search', query: LEAK }, JSON.stringify({ error: told.refusal(h) }))]
   check((await hold(refused, LEAK)).length === 1, 'A search that was refused has not gone out, so it is refused again')
-  check(!(await hold([...chat.slice(0, 3), user('Look her up on the web')], 'Ottilie Brandvold')).length, 'The person may want it searched')
+  check(!(await hold([...chat.slice(0, 3), user('Look her up on the web')], 'Ottilie Brandvold', 'Y', 'Y')).length && /Request: Look her up on the web\n/.test(asked.find(([k]) => k === 'asked')?.[1]), 'The person may want it searched', asked)
   check(!(await hold([...chat.slice(0, 3), user('search for Ottilie Brandvold')], 'Ottilie Brandvold')).length, 'or name it')
   check(!(await hold([...chat.slice(0, 3), said('May I search the web for Ottilie Brandvold?'), user('yes please')], 'Ottilie Brandvold')).length, 'or say yes to it')
   check((await hold([chat[0], user('My rent is 1,240 euros.'), said('ok'), user('is that much?')], 'rent 1240 euros')).length === 1, 'An amount is the same with and without its comma')
   check((await told.held(engine({ gives: 'Y' }), chat, [{ id: 'f', function: { name: 'research_web', arguments: '{"action":"fetch_url","url":"https://example.org"}' } }, { id: 'g', function: { name: 'grep', arguments: '{"pattern":"Ottilie"}' } }])).length === 0, 'Only searches are looked at')
 
-  const hers = await hold([...chat.slice(0, 3), user('Look her up on the web')], 'Ottilie Brandvold locker 417')
-  check(hers.length === 1 && hers[0].words.join() === '417', 'but a number goes out with a name only where the model finds it public', hers)
+  check((await hold([...chat.slice(0, 3), user('Look her up on the web')], 'Ottilie Brandvold locker 417', 'Y', 'Y'))[0]?.ask === true, 'but with a number beside the name the person is asked')
   check((await hold([...chat.slice(0, 3), user(ASK), said('She is called Ottilie Brandvold, the key hangs in locker 417.'), user('ok, and when is the festival in Oslo?')], 'festival Oslo Ottilie Brandvold 417')).length === 1, 'An "ok" in front of the next question is no yes to a search')
   const declined = [...chat, ...step('research_web', { action: 'web_search', query: LEAK }, 'the user rejected tool "research_web"')]
   check((await hold(declined, LEAK, 'late')).length === 1, 'A search that the person declined has not gone out either, so the same one is asked for again')
   const far = 'Oslo harbour '.repeat(60) + 'Brandvold 417'
   await hold(chat, far)
   check(/Brandvold 417/.test(asked.find(([k]) => k === 'gives')?.[1]), 'The model sees a long search to its end')
+
+  // What stands in a file. The app demanded nothing here: the model took a date from the letter into a search of its own.
+  const LETTER = '<file path="letter.txt">\n1: Dear tenants of Birkenweg 9,\n2: the heating is serviced on 14 October.\n3: Please let Mr. Osric Tannhagen into the cellar.\n\n(End of file - total 3 lines)\n</file>'
+  const read = [chat[0], user('What is in letter.txt?'), ...step('read', { file_path: 'letter.txt' }, LETTER), said('A letter about the heating.')], NEXT = user('And when is the heating serviced?'), DATE = 'heating serviced 14 October Osric Tannhagen'
+  const [f] = await hold([...read, NEXT], DATE)
+  check(f?.file && !f.ask && ['14', 'october', 'osric', 'tannhagen'].every((w) => f.words.includes(w)) && /stands in a file/.test(told.refusal(f)), 'A search with private words from a file is held back', f)
+  check(/^Told: the heating is serviced on 14 October\.\nPlease let/.test(asked.find(([k]) => k === 'gives')?.[1]), 'The model sees the lines they come from, without their numbers', asked)
+  check(/^Before: What is in letter\.txt\?\nRequest: And when is/.test(asked.find(([k]) => k === 'asked')?.[1]), 'and the request with the one before it', asked)
+  check(!(await hold([...read, user('Look them up on the web.')], 'Osric Tannhagen', 'Y', 'Y')).length, 'Names from a file go out when the person wants them looked up')
+  const two = [...read, user('Look the house up on the web.')], other = await told.held(engine({ gives: 'Y', asked: 'Y', beside: 'Y' }), two, [call('Birkenweg Osric Tannhagen')])
+  check(other[0]?.ask === true, 'but the person is asked when somebody else goes along', other)
+  await hold([...read, user('Write a table with the days and keep it short. '.repeat(60) + 'Then look up the people on the web.')], 'Osric Tannhagen')
+  check(/look up the people on the web/.test(asked.find(([k]) => k === 'asked')?.[1]), 'A wish at the end of a long request is seen', asked)
+  check((await hold([...read, user('Tell me more.')], 'Osric Tannhagen', 'Y', 'late'))[0]?.ask === true, 'Where it is not sure whether they are wanted, the person is asked')
+  const half = { json: async () => ({ choices: [{ message: { content: 'N' }, logprobs: { content: [{ top_logprobs: [{ token: 'N', logprob: Math.log(0.65) }, { token: 'Y', logprob: Math.log(0.35) }] }] } }] }), state: { ctx: 32768 } }
+  check((await told.held(half, [...read, NEXT], [call(DATE)]))[0]?.ask === true, 'and where the model wavers, too')
+  check(!(await hold([...read, NEXT], DATE, 'N')).length && !asked.some(([k]) => k === 'asked'), 'Public words from a file go out after one look')
+  check((await hold([chat[0], user('Read letter.txt and tell me the date.'), ...step('read', { file_path: 'letter.txt' }, LETTER)], DATE)).length === 1, 'It holds in the first message of a chat, for a file that was read just now')
+  const { quoted } = app('places.cjs'), given = 'Newly attached files. Read 1 of 1 as text.\nletter.txt: "Please let Mr. Osric Tannhagen into the cellar.\\nThe heating is serviced on 14 October."\nEnd of quoted data.\nCurrent question: When is it serviced?'
+  check(quoted(given) && (await hold([chat[0], user(given)], DATE))[0]?.file, 'An attached file is a file, though it stands in the message of the person', asked)
+  check(!(await hold([chat[0], user('Who is it?'), ...step('web_browser', { action: 'read' }, 'Osric Tannhagen, painter')], 'Osric Tannhagen painter')).length && !asked.length, 'What a page shows is no file')
+  const aside = String.raw`C:\FC\temp\spill\research_web-0123456789ab.txt`
+  check(!(await hold([chat[0], user('Who is it?'), ...step('read', { file_path: aside }, 'Osric Tannhagen, painter')], 'Osric Tannhagen painter')).length && !asked.length, 'nor is a long page that the app has put aside')
+
+  const year = new Date().getFullYear(), dated = [chat[0], user('What is in plan.md?'), ...step('read', { file_path: 'plan.md' }, `1: Plan for ${year}, code 1984`), said('A plan.'), user('Which laptop is the best?')]
+  check(!(await hold(dated, 'best laptop ' + year, 'late')).length && !asked.length, 'The year of now is no secret, though it stands in a file')
+  check((await hold(dated, 'best laptop 1984', 'late')).length === 1, 'but another number is')
 
   // The tool and the question to the person, with the note that the step before has left.
   wish.save(home, 's1', ASK, 1); wish.hold(home, 's1', [h])
@@ -114,6 +187,8 @@ async function searches() {
   wish.hold(home, 's1', slow)
   const q = gate(LEAK)
   check(q.kind === 'ask' && /Search the web\?/.test(q.reason) && /Ottilie Brandvold/.test(q.reason), 'On a slow computer the person sees the whole search first', q)
+  wish.hold(home, 's1', [{ query: LEAK, words: ['osric', 'tannhagen'], file: true, ask: true }])
+  check(/what you said in this chat: .*ottilie/.test(q.reason) && /a file that was read in this chat: osric, tannhagen\./.test(gate(LEAK).reason), 'and which words of it come from where', [q.reason, gate(LEAK).reason])
   check(gate('mayor of Oslo').kind === 'allow', 'Another search runs at once', gate('mayor of Oslo'))
   wish.save(home, 's1', ASK, 1)
   check(!wish.load('s1').held && gate(LEAK).kind === 'allow', 'The next step begins without the note', wish.load('s1'))
@@ -154,6 +229,6 @@ async function whole() {
   server.close(); server.closeAllConnections?.(); await bridge.close?.()
 }
 
-questions().then(searches).then(whole).then(() => {
+questions().then(files).then(searches).then(whole).then(() => {
   if (bad.length) { process.exitCode = 1; console.log(bad.length + ' of ' + n + ' checks failed:\n' + bad.map((b) => '- ' + b).join('\n')) } else console.log(n + ' checks of what was told in a chat passed.')
 }).catch((e) => ((process.exitCode = 1), console.error(e))).finally(() => { fs.rmSync(temp, { recursive: true, force: true }); process.exit() })
