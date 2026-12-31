@@ -1,7 +1,7 @@
 'use strict'
-// What the person has told in this chat belongs to the chat. "When is the festival?" was taken for a question about the real world, also right behind "the
-// festival in my village is on 23 August". So the app demanded a web search, and the only words the model had for it were the private ones: the name of
-// the harbour master and the number of the locker went to a search engine, although the answer stood above.
+// What the person has told in this chat, and what stands in a file that was read here, stays here. "When is the festival?" was taken for a question about
+// the real world, also right behind "the festival in my village is on 23 August". So the app demanded a web search, and the only words the model had for
+// it were the private ones: the name of the harbour master and the number of the locker went to a search engine, although the answer stood above.
 const { parts, asks } = require('./look-up.cjs')
 const text = (m) => (typeof m?.content === 'string' ? m.content : (m?.content || []).map((p) => p.text || '').join('\n'))
 // After a long chat was shortened, what the person said stands in a summary. Their own words are quoted there as JSON.
@@ -32,26 +32,27 @@ function near(ask, all, most = 5) {
   const worth = want.map((_, i) => { const n = has.filter((h) => h[i]).length; return n ? Math.log(1 + all.length / n) : 0 })
   return all.map((l, i) => [has[i].reduce((s, h, j) => s + (h ? worth[j] : 0), 0), i, l]).filter(([n]) => n > 0).sort((a, b) => b[0] - a[0] || b[1] - a[1]).slice(0, most).sort((a, b) => a[1] - b[1]).map(([, , l]) => l)
 }
-// ---- A search that carries what was told ----
+// ---- A search that carries what was told, or what stands in a file ----
 const WEB = /^(?:research_web|web_fetch|web_search)$/, FAILED = /^\s*(?:<[a-z_-]+>\s*)?(?:Error\b|\{\s*"error"|the user rejected|approval for tool)/i
 const real = (m) => m.role === 'user' && !/^\s*</.test(text(m)), steps = (messages) => new Map(messages.flatMap((m) => m.tool_calls || []).map((c) => [c.id, c.function]))
-// "Look her up" (a number still counts as private there) and a yes to "May I search for Runa Falkenrath?" are the wish of the person.
-const HER = /\b(?:google|look up|look|search(?: for)?|find)\s+(?:for\s+)?(?:him|her|them)\b/i, YES = /^\W*(?:yes|yeah|yep|sure|ok|okay|go ahead|do it|please do|ja|oui|s[ií])(?!\p{L})/iu
+// A yes to "May I search for Runa Falkenrath?" is the wish of the person.
+const YES = /^\W*(?:yes|yeah|yep|sure|ok|okay|go ahead|do it|please do|ja|oui|s[ií])(?!\p{L})/iu
 // "1,240" and "1240" are the same amount.
 const bare = (s) => String(s).normalize('NFC').toLowerCase().replace(/(?<=\d)[.,](?=\d)/g, '')
 const tokens = (s) => new Set((bare(s).match(/[\p{L}\p{N}]+/gu) || []).filter((w) => (w.length > 2 || /\d/.test(w)) && !LITTLE.has(w)))
-// The words of a search that only stand in what the person told earlier, and the pieces they come from. What the message of now names, what a page has shown
-// and what was searched for before is out already.
+// The words of a search that only stand in what the person told earlier (chat) or in files (file), and the pieces they come from. What the message of now
+// names, what a page has shown and what was searched for before is out already.
 function carried(messages, query) {
-  const start = messages.findLastIndex(real), now = messages.slice(Math.max(start, 0)).filter((m) => m.role === 'user' && (real(m) || /^\s*<added-by-person>/.test(text(m)))).map(text).join('\n')
-  if (start < 1) return { words: [], told: [] }
-  const all = lines(messages, start, true), told = new Set(all.flatMap((l) => [...tokens(l)])), sent = [...tokens(query)].filter((w) => told.has(w))
-  if (!sent.length) return { words: [], told: [] }
+  const own = (m) => require('./places.cjs').typed(text(m)), start = messages.findLastIndex(real), before = messages.slice(0, Math.max(start, 0)), ask = messages.slice(Math.max(start, 0)).filter((m) => m.role === 'user' && (real(m) || /^\s*<added-by-person>/.test(text(m)))).map(own).join('\n')
   const calls = steps(messages), web = messages.filter((m) => m.role === 'tool' && WEB.test(calls.get(m.tool_call_id)?.name) && !FAILED.test(text(m)))
   // A yes counts for what was offered or asked, not for all that the answer said.
-  const last = now.length < 80 && YES.test(now) ? (text(messages.slice(0, start).findLast((m) => m.role === 'assistant')).match(/[^.!?\n]*(?:\?|\bsearch[^.!?\n]*)/gi) || []).join('\n') : ''
-  const known = tokens([now, last, ...web.map((m) => text(m) + ' ' + calls.get(m.tool_call_id).arguments)].join('\n')), words = sent.filter((w) => !known.has(w) && (/\d/.test(w) || !HER.test(now)))
-  return { words, told: words.length ? near(words.join(' '), all, 4) : [] }
+  const last = ask.length < 80 && YES.test(ask) ? (text(before.findLast((m) => m.role === 'assistant')).match(/[^.!?\n]*(?:\?|\bsearch[^.!?\n]*)/gi) || []).join('\n') : ''
+  const known = tokens([ask, last, ...web.map((m) => text(m) + ' ' + calls.get(m.tool_call_id).arguments)].join('\n')), year = new Date().getFullYear()
+  // The model likes to put the year of now behind a search, and it stands in many files.
+  const rest = new Set([...tokens(query)].filter((w) => !known.has(w) && !(/^\d{4}$/.test(w) && Math.abs(w - year) < 2)))
+  const from = (all) => { const there = new Set(all.flatMap((l) => [...tokens(l)])), words = [...rest].filter((w) => there.has(w) && rest.delete(w)); return { words, told: words.length ? near(words.join(' '), all, 4) : [] } }
+  const chat = from(lines(before, before.length, true)), asked = before.findLast(real)
+  return { chat, file: from(rest.size ? shown(messages) : []), ask, before: asked ? own(asked) : '' }
 }
 // A number, or a word that is written large somewhere in what was told.
 const marked = (words, told) => { const large = new Set(told.flatMap((l) => l.match(/\p{Lu}[\p{L}\p{N}]*/gu) || []).map(bare)); return words.filter((w) => /\d/.test(w) || large.has(w)) }
@@ -61,20 +62,29 @@ const wanted = (call) => {
     return f.name === 'research_web' && !/^(?:fetch|read|get|browse|open|page|github|gh|repo)/i.test(String(a?.action || '').trim()) ? String(a?.query || a?.q || a?.topic || a?.term || '').trim() : ''
   } catch { return '' }
 }
-// Which of these searches must not go out, with the words that are private. "ask": this computer is too slow to judge it, so the person decides.
+// Which of these searches must not go out, with the words that are private. "ask": the model is not sure, or this computer is too slow
+// for the question, so the person decides.
 async function held(engine, messages, calls, signal) {
   const out = []
   for (const query of new Set((calls || []).map(wanted).filter(Boolean))) {
-    const { words, told } = carried(messages, query)
-    if (!words.length) continue
-    const gives = await require('./need.cjs').gives(engine, query, told, signal), some = marked(words, told)
-    if (gives || (gives === undefined && some.length)) out.push({ query, words: some.length ? some : words, ...(gives ? {} : { ask: true }) })
+    const { chat, file, ask, before } = carried(messages, query), need = require('./need.cjs')
+    for (const part of [chat, file]) {
+      const { words, told } = part
+      if (!words.length) continue
+      const gives = await need.gives(engine, query, told, signal, ...(part === file ? [0.45, 0.3] : [])), some = marked(words, told)
+      if (gives === false || (gives === undefined && !some.length)) continue
+      const wished = await need.wished(engine, query, ask, before, signal)
+      // A wish for a name is no wish to send a date, an amount or somebody else with it, so there the person decides too.
+      const more = wished && ([...chat.words, ...file.words].some((w) => /\d/.test(w)) || (await need.beside(engine, query, ask, before, told, signal)) !== false)
+      if (!wished || more) out.push({ query, words: some.length ? some : words, ...(part === file && { file: true }), ...(gives && wished === false ? {} : { ask: true }) })
+      break
+    }
   }
   return out
 }
 const same = (a, b) => String(a).replace(/\s+/g, ' ').trim() === String(b).replace(/\s+/g, ' ').trim()
 const find = (list, query) => (list || []).find((h) => same(h.query, query))
-const refusal = ({ words }) => `Nothing was sent. This search holds what the person told you in this chat (${words.slice(0, 6).join(', ')}), and that is private. If the answer stands in this chat, give it now and do not search. If a part of the question is about the world outside, search for that part alone, without these words. Only the person can decide to send them: then ask first and name them.`
+const refusal = ({ words, file }) => `Nothing was sent. This search holds ${file ? 'what stands in a file of the person' : 'what the person told you in this chat'} (${words.slice(0, 6).join(', ')}), and that is private. If the answer stands ${file ? 'there' : 'in this chat'}, give it now and do not search. If a part of the question is about the world outside, search for that part alone, without these words. Only the person can decide to send them: then ask first and name them.`
 
 // ---- A question that the chat itself answers ----
 const FEW = 2500, NOTE = 'The person asks about something that was said earlier in this chat: '
