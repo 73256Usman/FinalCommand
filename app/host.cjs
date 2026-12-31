@@ -155,7 +155,7 @@ if (!app.requestSingleInstanceLock()) {
   const wake = () => {
     engine.last = Date.now() // Somebody is here, so it does not go to rest right now.
     if (closed || engine.state.loaded || engine.loading || !catalog.length || !engine.state.hardware) return
-    return engine.load(options)
+    return bridge ? bridge.ahead.wake() : engine.load(options)
   }
   // Brings the window to the front, wherever it was.
   const front = () => {
@@ -1462,6 +1462,11 @@ if (!app.requestSingleInstanceLock()) {
       })
       ipcMain.on('fc-wake', (e) => {
         if (view && e.sender === view.webContents && e.senderFrame === e.sender.mainFrame) void Promise.resolve(wake()).catch(() => {})
+      })
+      ipcMain.on('fc-photo', (e, there) => {
+        if (!view || e.sender !== view.webContents || e.senderFrame !== e.sender.mainFrame || !bridge) return
+        bridge.ahead.photo = there === true
+        if (bridge.ahead.photo) void Promise.resolve(engine.state.loaded ? bridge.ahead.look() : wake()).catch(() => {})
       })
       ipcMain.on('fc-voice', (e, what) => {
         if (view && e.sender === view.webContents && e.senderFrame === e.sender.mainFrame) voice.act(what)
