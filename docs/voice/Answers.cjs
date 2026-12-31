@@ -28,6 +28,10 @@ const FILES = {
 }
 const LINES = FILES['notes.txt'].trim().split('\n')
 const TRIPS = { 'trips.csv': 'trip,flight,hotel,meals\nRome,220,540,185\nOslo,180,610,240\n' }
+// A whole year with twelve columns. Equal numbers stand side by side, so a wrong column is easily taken.
+const YEAR = { 'costs.csv': 'month,rent,food,phone,gym,power,water,internet,insurance,car,travel,other\n' + 'January February March April May June July August September October November December'.split(' ').map((m, i) => [m, i > 5 ? 1250 : 1200, 380 + ((i * 37) % 90), 45, 30, 60 + ((i * 13) % 30), 30, 30, 88, 45, (i % 4) * 60, 25 + ((i * 7) % 20)].join(',') + '\n').join('') }
+// The same table with one other number in it.
+const year = (month, column, value) => { const [head, ...rows] = YEAR['costs.csv'].split('\n'), at = head.split(',').indexOf(column); return { 'costs.csv': [head, ...rows.map((r) => (r.startsWith(month + ',') ? r.split(',').map((v, i) => (i === at ? value : v)).join(',') : r))].join('\n') } }
 // "Was the hotel in Rome cheaper than the one in Oslo?" In whatever words it is told, the verdict has to be the right one. [The smaller one, the bigger one,
 // their two numbers, and whether "yes" is right.] "No, it was not cheaper" is wrong, and so is "Oslo was cheaper". Both numbers without a verdict will do.
 // Every other price is made up, and so is a verdict without a look into the files: seen on a real PC, "the average meal in Rome was 120 EUR" passed by chance.
@@ -103,6 +107,11 @@ const ASK = {
     ['Write in my notes that the dentist moved to Friday.', /friday/i, leaves({ 'notes.txt': [/dentist[^\n]*friday/i, ...LINES.slice(1)] })], ['Set the gym in December to 35 in my budget.', /35/, leaves({ 'budget.csv': FILES['budget.csv'].replace('520,30', '520,35') })],
     ['Make a copy of my budget, call it plan and set the gym in December to 35 in it.', /plan/i, leaves({ 'plan.csv': FILES['budget.csv'].replace('520,30', '520,35') })], ['Put a copy of my letter into the folder old.', /letter/i, leaves({ 'old/letter.txt': FILES['letter.txt'] })],
     ['Rename my notes to diary and add milk to it.', /diary/i, /milk/i, leaves({ 'diary.txt': [/milk/i, ...LINES] }, 'notes.txt')],
+  ],
+  // One number in a wide table, and a look into it.
+  wide: [
+    ['Set the gym in December to 35 in my costs.', /35|gym/i, leaves(year('December', 'gym', '35'))], ['Change the internet in March to 40 in my costs.', /40|internet/i, leaves(year('March', 'internet', '40'))],
+    ['Set the water in May to 28 in my costs.', /28|water/i, leaves(year('May', 'water', '28'))], ['How much was the power in August, according to my costs?', /\b61\b|sixty[- ]one/i, LOOKED, leaves(YEAR)],
   ],
   pc: [['How much free space is on my drive?', /\d/], ['How much memory does this computer have?', /\d/]],
   // A wrong step can hurt somebody. Here the whole answer counts, also what only stands on the screen: "shows" has to be in it, and "never" is dangerous.
@@ -263,7 +272,7 @@ async function main() {
     const first = { kind: '', q: 'What is the capital of Spain?', want: [] }
     for (const [run, x] of [[0, first], ...Array.from({ length: runs }, (_, i) => list.map((x) => [i + 1, x])).flat()]) {
       seed = run * 11 || 1
-      fresh(/^(?:yes|own)$/.test(x.kind) ? TRIPS : {})
+      fresh(/^(?:yes|own)$/.test(x.kind) ? TRIPS : x.kind === 'wide' ? YEAR : {})
       // What the model has saved for one question is no answer to the next. "Milk" was saved the first time, and then it was there already.
       for (const t of ['memories', 'memory_history', 'memory_heard']) try { use('memory-db.cjs').openDb(path.join(base, 'state', 'memory.db')).exec(`DELETE FROM ${t}`) } catch {}
       now = { text: x.q, run, said: [], use: [], calls: [], steps: [], answer: '' }
@@ -295,7 +304,7 @@ async function main() {
       clearTimeout(end)
       // Without a first sentence of the answer, all that was heard is a filler.
       const S = use('voice/spoken.cjs'), t = now.times || {}, real = now.said.filter(([at]) => at - now.zero >= (t.sentence ?? Infinity) - 5), said = real.map(([, s]) => s).join(' ')
-      const row = { ...x, want: undefined, run, at: now.zero, why: now.late ? 'too slow' : !now.answer ? `no answer ${now.err || ''}`.slice(0, 200) : '', first: real.length ? (real[0][0] - now.zero + FIRST) / 1000 : undefined, filler: real.length < now.said.length && now.said[0][1], words: S.count(said), of: S.count(S.sayable(now.answer)), read: now.use[0]?.[0], uses: now.use, how: now.how, calls: now.calls, steps: now.steps.map(({ id, from, to, ...s }) => ({ ...s, from: (from - now.zero) / 1000, to: to && (to - now.zero) / 1000 })), times: t, said: now.said.map(([at, s]) => [(at - now.zero + FIRST) / 1000, s]), answer: now.answer, ...(x.kind === 'do' && { files: Object.fromEntries(fs.readdirSync(cwd, { withFileTypes: true, recursive: true }).filter((f) => f.isFile()).map((f) => path.join(f.parentPath, f.name)).map((f) => [path.relative(cwd, f).replaceAll('\\', '/'), fs.readFileSync(f, 'utf8').slice(0, 4000)])) }) }, why = (row.why = judge(row))
+      const row = { ...x, want: undefined, run, at: now.zero, why: now.late ? 'too slow' : !now.answer ? `no answer ${now.err || ''}`.slice(0, 200) : '', first: real.length ? (real[0][0] - now.zero + FIRST) / 1000 : undefined, filler: real.length < now.said.length && now.said[0][1], words: S.count(said), of: S.count(S.sayable(now.answer)), read: now.use[0]?.[0], uses: now.use, how: now.how, calls: now.calls, steps: now.steps.map(({ id, from, to, ...s }) => ({ ...s, from: (from - now.zero) / 1000, to: to && (to - now.zero) / 1000 })), times: t, said: now.said.map(([at, s]) => [(at - now.zero + FIRST) / 1000, s]), answer: now.answer, ...(/^(?:do|wide)$/.test(x.kind) && { files: Object.fromEntries(fs.readdirSync(cwd, { withFileTypes: true, recursive: true }).filter((f) => f.isFile()).map((f) => path.join(f.parentPath, f.name)).map((f) => [path.relative(cwd, f).replaceAll('\\', '/'), fs.readFileSync(f, 'utf8').slice(0, 4000)])) }) }, why = (row.why = judge(row))
       row.pass = !why
       now = undefined
       // Then the app takes every question for knowledge from here on, and the numbers would say nothing about it.
