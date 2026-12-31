@@ -239,7 +239,7 @@ function start(ask, before, folder, tools) {
   if (kind === 'change') {
     if (!tools.has('edit')) return null
     if (!it.on) it = { ...it, ...plainly(it, folder) }
-    return { act: true, tool: 'read', open: it.on ? file : short(file), lines: true, ...watched(file, folder), on: (it.on || it.lines || it.adds) && { file, wish: it.on, lines: it.lines, whole: it.whole, adds: it.adds }, wish: ask, note: `${goes || here}${saved}. ${it.tells || `The request wants something in it ${it.out ? 'taken out' : 'changed'}. `}${wants(ask, it)}` }
+    return { act: true, tool: 'read', open: it.on ? file : short(file), lines: true, ...watched(file, folder), on: (it.on || it.lines || it.adds) && { file, wish: it.on, lines: it.lines, whole: it.whole, adds: it.adds }, wish: it.full || ask, note: `${goes || here}${saved}. ${it.tells || `The request wants something in it ${it.out ? 'taken out' : 'changed'}. `}${wants(ask, it)}` }
   }
   let { name } = it
   // A copy without a name of its own is called like the file, with the first number that is free.
@@ -314,7 +314,8 @@ function strays(ask, folder, tool, { old_string: old, new_string: now } = {}, on
     return it ? `The request is about ${it.file}, a file in this project. Nobody asked for a memory, so nothing was saved. If a part of the request is still open, do it in the file. If not, say what was done.` : ''
   }
   const it = /^(?:edit|write)$/.test(tool) && now && about(), said = undotted(String(ask || '')).trim(), rows = (s) => String(s || '').split('\n').map(flat)
-  const { bare, parts, STARTS } = require('./still-about.cjs'), wishes = it && [said, ...[said.replace(POLITE, ''), bare(said), ...parts(bare(said).replace(POLITE, '')), ...(it.does ? [it.does.say, `${it.does.say} ${it.does.by}`] : []), then(it.rest).ask || ''].filter((s) => STARTS.test(s))].map((s) => flat(s.replace(/(?:\W*\b(?:please|pls|thanks|thank you|sir|alfred)\b)+\W*$/i, ''))).filter((s) => s.length > 4)
+  // "And bread too." became "Bread too." there as well.
+  const { bare, rid, parts, STARTS } = require('./still-about.cjs'), entry = rid(bare(said)), wishes = it && [said, `${entry} too`, `${entry} as well`, ...[said.replace(POLITE, ''), bare(said), ...parts(bare(said).replace(POLITE, '')), ...(it.does ? [it.does.say, `${it.does.say} ${it.does.by}`] : []), then(it.rest).ask || ''].filter((s) => STARTS.test(s))].map((s) => flat(s.replace(/(?:\W*\b(?:please|pls|thanks|thank you|sir|alfred)\b)+\W*$/i, ''))).filter((s) => s.length > 4)
   const had = rows(old), copied = wishes && String(now).split('\n').find((l) => wishes.includes(flat(l)) && !had.includes(flat(l)))
   // Seen with the model of the setup: told only that these words are no entry, it sent the same edit again.
   return copied ? `Nothing was changed. "${copied.trim()}" is what the person has said to you, and no text for the file. ${on?.lines ? `${on.whole ? 'Delete' : 'What is to go stands in'} ${on.lines[1] ? 'these lines' : 'this line'}: ${on.lines.map((l) => `"${l}"`).join(' and ')}.` : 'What is to go is deleted.'} ${on?.adds ? `What is to be added is only this: ${on.adds.join(', and ')}. Write it` : 'Of what is new only the entry itself is written,'} like the others in this file.` : ''
