@@ -213,9 +213,12 @@ const DEED = new RegExp(`^${DEEDS}$`, 'i'), stem = (w) => w.replace(/(?<=\w\w)s$
 // Where it goes has been said by the person, "in my budget", and with one such place there is no doubt which one is meant. With one wish all of its words are known:
 // "The second line has been removed", and then "The heater note has been removed from your notes file".
 // Where nobody has named a place, "set it to 35", there is only one: "... from 30 to 35", and then the same words with "in your budget".
-const ALSO = /\b(?:and|then|also|both|too)\b|[,;]/i, PLACE = /\b(?:in|to|into|onto|from|off|on|of) (?:my|our|the|this) ([\p{L}\p{N}]+)/giu, THERE = /\b(?:in|to|into|onto|from|off|on|of) (?:my|our|your|the|this) [\p{L}\p{N}]+(?: (?:file|list|table|sheet))?\b/giu
+const ALSO = /\b(?:and|then|also|both|too)\b|[,;](?!\d)/i, PLACE = /\b(?:in|to|into|onto|from|off|on|of) (?:my|our|the|this) ([\p{L}\p{N}]+)/giu, THERE = /\b(?:in|to|into|onto|from|off|on|of) (?:my|our|your|the|this) [\p{L}\p{N}]+(?: (?:file|list|table|sheet))?\b/giu
 // Heard on a real PC, 3 times in 30: the same line once by its place, "the second line", and once by what stood in it. Its text in quotes is a third name for it.
 const NTH = /\b(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|\d+(?:st|nd|rd|th)) (?=(?:lines?|rows?|entry|items?|notes?|points?)\b)|\b(?:line|row|entry|item|point) (?:number )?\d+\b/gi, QUOTED = /["\u201c][^"\u201c\u201d]+["\u201d]/g
+// "The gym in December is now set to 35", and then "The gym cost for December has been changed from 30 to 35": the number that stood there before is no news of its own,
+// and neither is the word for it.
+const WAS = /\bfrom \S*\d\S*(?: \p{L}+)? to (?=\S*\d)/iu, WORTH = /\b(?:amount|cost|expense|figure|number|price|dollar|euro|pound)s?\b/gi
 const oneWish = (question) => !ALSO.test(another(question) ? polished(question).replace(/^(?:and|also|plus)\b|\b(?:too|as well)\W*$/gi, '') : question)
 // "notes.txt is now the name again", and then "The file has been renamed back to notes.txt": a name, to rename and to call it so are one thing.
 const CALLED = /\b(?:re)?nam(?:e[ds]?|ing)\b|\bcall(?:s|ed)?\b/gi
@@ -223,7 +226,7 @@ const stale = (s, told, question = '') => {
   if (!claims(s, question) || !told.some((t) => claims(t, question))) return false
   if (/\b(?:re)?nam(?:e|ing)\b|\bcall it\b/i.test(question)) [s, told, question] = [s.replace(CALLED, 'name'), told.map((t) => t.replace(CALLED, 'name')), question.replace(CALLED, 'name')]
   const asks = fold(question).split(' '), place = [...question.toLowerCase().matchAll(PLACE)].map((m) => m[1]), one = oneWish(question), any = one && !place.length, his = new Set([...fold(told.join(' ')).split(' '), ...(one ? asks : place.length === 1 ? place : [])].map(stem))
-  const known = (w) => !w || EMPTY.test(w) || his.has(stem(w)), says = one && !/\b(?:too|also|as well)\b/i.test(s) ? s.replace(NTH, '').replace(QUOTED, (all) => (fold(all).split(' ').some((w) => his.has(stem(w)) && !EMPTY.test(w)) ? '' : all)) : s
+  const known = (w) => !w || EMPTY.test(w) || his.has(stem(w)), says = one && !/\b(?:too|also|as well)\b/i.test(s) ? s.replace(NTH, '').replace(QUOTED, (all) => (fold(all).split(' ').some((w) => his.has(stem(w)) && !EMPTY.test(w)) ? '' : all)).replace(WAS, 'to ').replace(/\d/.test(s) ? WORTH : '', '') : s
   return fold((any ? says.replace(THERE, '') : says).replace(/\b([\w-]+)\.[a-z]\w{1,4}\b/gi, (all, name) => (any || asks.includes(name.toLowerCase()) ? '' : all))).split(' ').every(known)
 }
 // Was this told already in the same words? Of a longer sentence a part is enough. "No." is not the "no" in "No mail came".
