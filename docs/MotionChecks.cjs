@@ -19,6 +19,27 @@ pass('every movement uses one of the four shared times')
 assert.match(read('bar.html'), /colors\.css[\s\S]*motion\.css[\s\S]*style\.css/)
 assert.match(read('host.cjs'), /'colors\.css', 'motion\.css', 'workspace\.css'/)
 pass('the main window and the chat page share the same style')
+// The chat gives way by the clock of the app, the panel comes by the clock of the page. Both must say the same.
+const beside = read('side-panel.cjs'), sideCss = read('side.css'), num = (name) => /cubic/.test(name = new RegExp('--' + name + ': ([^;]+);').exec(motion)[1]) ? name.match(/[\d.]+/g).join(', ') : +/(\d+)ms/.exec(name)[1]
+const [, comes] = /#side\.open \{[^}]*transform var\(--(fc-\w+)\) var\(--fc-in\)/.exec(sideCss), [, goes] = /#side \{[^}]*transform var\(--(fc-\w+)\) var\(--fc-out\)/.exec(sideCss)
+assert.deepEqual([+/\bIN = (\d+)/.exec(beside)[1], +/\bOUT = (\d+)/.exec(beside)[1]], [num(comes), num(goes)])
+assert.ok(beside.includes(`COMES = curve(${num('fc-in')}), GOES = curve(${num('fc-out')})`))
+assert.ok(read('host.cjs').includes(`'calm' ? ${num('fc-quick') * 1.4} : ${num('fc-quick')}`), 'the chat comes back before the dialog has faded, or long after')
+pass('the chat makes room exactly as the browser panel comes and goes')
+for (const f of ['style.css', 'bar.css'])
+  for (const [rule, does] of read(f).matchAll(/dialog[\w.-]*\[open\] \{([^}]*)\}/g)) assert.doesNotMatch(does, /\b(width|height|grid-|margin|translate|flex-)/, 'it changes its shape in the first picture of closing: ' + rule)
+pass('a window keeps its size while it closes')
+const { Side } = require(path.join(app, 'side-panel.cjs'))
+const slides = async () => {
+  const widths = [], b = { tabs: [1], state: () => ({}), files: [] }, side = Object.assign(Object.create(Side.prototype), { open: false, ready: false, part: 1, copies: [], options: {}, browser: b, tell() {}, paper: () => '', win: { getContentSize: () => [1340, 800], isDestroyed: () => false, webContents: { send() {} } } })
+  side.relayout = () => widths.push(side.open ? Math.round(side.room(1340) * side.part) : 0)
+  await side.show(); assert.equal(widths.at(-1), side.room(1340)); assert.ok(widths.length > 3 && widths.every((w, i) => !i || w >= widths[i - 1]), 'it grows step by step: ' + widths)
+  const gone = side.hide(); await new Promise((r) => setTimeout(r, 200)); const at = widths.at(-1); widths.length = 0
+  await side.show(); await gone
+  assert.ok(side.open && side.ready && side.part === 1 && Math.min(...widths) >= at - 1, 'whoever changes their mind gets it back from where it is'); await side.hide(); assert.ok(!side.open && !side.leaving && widths.at(-1) === 0)
+  pass('the browser panel comes and goes step by step, also when somebody changes their mind')
+}
+slides().catch((e) => { console.error('FAIL', e); process.exitCode = 1 })
 // The question before a command is read in both themes, on a dark card and on a white one.
 const page = read('workspace.css'), colour = (rule) => new RegExp('(?:^|\\})\\s*(?:/\\*[^*]*\\*/\\s*)?' + rule.replace(/[.()[\]]/g, '\\$&') + ' \\{[^}]*?\\bcolor: var\\((--c-[\\w-]+)\\)').exec(page)?.[1]
 const shade = (rule) => { const name = colour(rule); return (name && new RegExp('^  ' + name + ': (#\\w{6});', 'm').exec(read('colors.css'))?.[1]) || assert.fail(rule + ' has no named color') }
@@ -74,3 +95,31 @@ const box = cut(bar, 'function toolbox()', '\n}\n'), groups = Object.values(Func
 const tools = [...cut(box, 'for (const [title, subtitle', '\n  ])').matchAll(/\[\s*'([^']+)',\s*'[^']+',/g)].map((m) => m[1])
 assert.equal(tools.length, 16); assert.deepEqual([...tools].sort(), [...groups].sort(), 'a tool without a group, or a group with a tool that is gone')
 pass('the settings are one list, and every tool is in a group')
+// The page after a growing answer. A line more every 400 ms, one frame every 16: it goes in small steps, arrives, and never goes back.
+const engine = path.join(app, '../runtime/harness/node_modules/@deepseek-ai'), client = (name) => fs.readFileSync(path.join(engine, name, 'lib/client.js'), 'utf8')
+const chat = client('dsh-client-ui-chat'), from = chat.indexOf('function scrollMetrics(element)'), to = chat.indexOf('function useScrollFollow', from)
+const follows = (reduced) => {
+  let now = 0, frame, tall = 2000
+  const row = { getBoundingClientRect: () => ({ top: 300 - el.scrollTop }) }, steps = []
+  const el = { clientHeight: 600, top: 1400, get scrollHeight() { return tall }, get scrollTop() { return this.top }, set scrollTop(y) { this.top = Math.min(Math.max(0, y), tall - 600) }, scrollTo({ top }) { this.scrollTop = top }, isConnected: true, querySelectorAll: () => [row], querySelector: () => row }
+  const world = { performance: { now: () => now }, requestAnimationFrame: (f) => ((frame = f), 1), cancelAnimationFrame: () => (frame = null), matchMedia: () => ({ matches: reduced }), getComputedStyle: () => ({ getPropertyValue: () => '' }), document: {} }
+  const { ScrollFollow, scrollMetrics } = Function(...Object.keys(world), chat.slice(from, to) + ';return{ScrollFollow,scrollMetrics}')(...Object.values(world))
+  const page = new ScrollFollow(true, 24)
+  page.sample(scrollMetrics(el))
+  for (; now < 4000; now += 16) {
+    const was = el.scrollTop, due = frame
+    if (now % 400 === 0 && now < 3000) { tall += 28; page.toBottom(el, scrollMetrics(el), 'instant') }
+    if (due) { frame = null; due(now) }
+    steps.push(el.scrollTop - was)
+  }
+  assert.equal(el.scrollTop, tall - 600, 'the newest line is not in sight')
+  assert.ok(steps.every((x) => x >= 0), 'the page goes back')
+  return Math.max(...steps)
+}
+const most = follows(false)
+assert.ok(most > 0 && most < 8, `the page jumps by ${most} px`)
+assert.equal(follows(true), 28, 'without movement the line is in sight at once')
+pass('the page glides after a growing answer, and stands still where Windows says so')
+// Such a rule is worked out again for every part of the page with every new word. It made long chats falter.
+for (const name of fs.readdirSync(engine).filter((x) => x.startsWith('dsh-client-ui-') && fs.existsSync(path.join(engine, x, 'lib/client.js')))) assert.ok(!/:nth-child\(n\+\d of [^{};]*:has\(/.test(client(name)), name + ' counts parts of the page in a style rule')
+pass('no style rule counts parts of the page while an answer is written')

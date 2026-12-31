@@ -165,7 +165,7 @@ function runProPython(payload, cwd, signal, timeoutMs = 45000) {
 // The page that the last careful search has opened by itself, and the request it was for.
 let handed = {}
 const bare = (url) => String(url || '').trim().replace(/^https?:\/\/(?:www\.)?/i, '').replace(/#.*$/, '').replace(/\/$/, '')
-async function researchWeb(args = {}, cwd, signal, ask, before, careful) {
+async function researchWeb(args = {}, cwd, signal, ask, before, careful, held) {
   let action = String(args.action || '').trim().toLowerCase()
   if (['search', 'web', 'google', 'ddg', 'lookup', 'find'].includes(action)) action = 'web_search'
   else if (['arxiv', 'papers', 'paper_search', 'scholar'].includes(action)) action = 'arxiv_search'
@@ -177,6 +177,9 @@ async function researchWeb(args = {}, cwd, signal, ask, before, careful) {
   }
   const norm = { ...args, action }
   if (!norm.query && (args.q || args.topic || args.term)) norm.query = args.q || args.topic || args.term
+  // With "ask" the person has been asked and said yes, see file-access.cjs.
+  const kept = /_search$|^wiki/.test(action) && require('./told.cjs').find(held, norm.query)
+  if (kept && !kept.ask) return { error: require('./told.cjs').refusal(kept) }
   const query = /_search$|^wiki/.test(action) && norm.query && require('./about-me.cjs').nameless(norm.query, ask, { before })
   if (String(norm.query || '').trim() && query === '') return { error: 'This search holds only the name of a private person, and the web knows nothing about them. Nothing was sent. Ask the person who wrote the request instead.' }
   const less = query && query !== String(norm.query).replace(/\s+/g, ' ').trim()

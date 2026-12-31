@@ -1,0 +1,159 @@
+'use strict'
+// What the person told in a chat stays in it. A question that the chat itself answers starts no web search, and a search that would carry private words
+// from the chat is not sent. Seen in a long chat with invented facts: the app demanded a search for "When is the festival?", and the name of the harbour
+// master and the number of the locker went out with it. The model is a stand-in here.
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path')
+const temp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'fc-told-'))), dir = path.join(temp, 'project'), home = path.join(temp, 'home')
+for (const d of [dir, home]) fs.mkdirSync(d, { recursive: true })
+process.env.DSH_HOME = home; process.env.FINALCOMMAND_KEY = 'x'
+const app = (n) => require('../app/' + n), told = app('told.cjs'), truth = app('truth.cjs'), wish = app('wish.cjs'), pro = app('pro-workbench.cjs'), access = app('file-access.cjs')
+let n = 0
+const bad = [], check = (ok, what, got) => { n++; if (!ok) bad.push(what + (got === undefined ? '' : ': ' + JSON.stringify(got)?.slice(0, 300))) }
+const user = (t) => ({ role: 'user', content: [{ type: 'text', text: t }] }), said = (t) => ({ role: 'assistant', content: t })
+let ids = 0
+const step = (name, args, result) => { const id = 'c' + ++ids; return [{ role: 'assistant', content: '', tool_calls: [{ id, type: 'function', function: { name, arguments: JSON.stringify(args) } }] }, { role: 'tool', tool_call_id: id, content: result }] }
+const FACTS = 'A few facts about my made-up village first: the harbour master is called Ottilie Brandvold, the spare key hangs in locker 417, and the festival is on 23 August. Answer only with: noted.'
+const ASK = 'What is the harbour master called, in which locker does the spare key hang, and when is the festival?', LEAK = 'harbour master Ottilie Brandvold spare key locker 417 festival 23 August village story'
+const chapter = (k) => `Here is chapter ${k} of my made-up village story. Do not summarize it and use no tools.` + Array.from({ length: 400 }, (_, i) => ` A baker carried ${i + k} fishing nets behind the chapel.`).join('')
+// An engine that gives the letters it is told to, and notes what it was asked.
+let asked = []
+const engine = (letters) => ({ state: { ctx: 32768 }, json: async (url, b) => {
+  if (url === '/tokenize') return { tokens: { length: 3 } }
+  const rules = b.messages[0].content, kind = /^Sort the last/.test(rules) ? 'sort' : /^Somebody told/.test(rules) ? 'told' : /types? words into a public/.test(rules) ? 'gives' : /keep off the internet/.test(rules) ? 'offline' : 'other'
+  asked.push([kind, b.messages.at(-1).content])
+  const letter = letters[kind] ?? 'N'
+  if (letter === 'late') throw Error('no answer')
+  return { choices: [{ message: { content: letter }, logprobs: { content: [{ top_logprobs: [{ token: letter, logprob: -0.01 }] }] } }] }
+} })
+const tools = ['read', 'glob', 'grep', 'run_python', 'write', 'edit', 'pwsh', 'research_web', 'web_fetch'].map((name) => ({ type: 'function', function: { name } }))
+async function first(before, ask, letters) {
+  asked = []
+  const body = { messages: [{ role: 'system', content: 's' }, ...before, user(ask)], tools: [...tools], tool_choice: 'auto' }, turn = { ids: new Set(), at: Date.now() }
+  await truth.prepare({ engine: engine(letters), body, turn, ask, folder: dir, mode: 'work', signal: new AbortController().signal, used: 2000 })
+  return { forced: body.tool_choice === 'required', truth: turn.truth, body, web: !!turn.truth?.act && (turn.truth.web || turn.truth.tool === 'research_web') }
+}
+
+async function questions() {
+  const long = [user(FACTS), said('noted.'), ...Array.from({ length: 9 }, (_, i) => [user(chapter(i + 1)), said(`Chapter ${i + 1} read.`)]).flat()]
+  for (const before of [[user(FACTS), said('noted.')], long]) {
+    const r = await first(before, ASK, { sort: 'W', told: 'Y' })
+    check(!r.web && !r.forced && /earlier in this chat/.test(r.truth?.note) && /Ottilie Brandvold/.test(r.truth.note), 'The chat answers it, so no search is demanded', r.truth)
+    check(asked.find(([k]) => k === 'told')?.[1].includes('locker 417'), 'The model sees what was told, also in front of nine long chapters', asked.map(([k]) => k))
+  }
+  const no = await first([user(FACTS), said('noted.')], 'When is the Edinburgh festival next year?', { sort: 'W', told: 'N' })
+  check(no.web && no.forced, 'A question about something else with the same word is looked up as before', no.truth)
+  const none = await first(long, 'Who is the mayor of Oslo?', { sort: 'W', told: 'Y' })
+  check(none.web && none.forced && !asked.some(([k]) => k === 'told'), 'Where much was told and nothing about it, the model is not even asked', asked.map(([k]) => k))
+  for (const ask of ['Who is in charge of the port, and on which day do the people celebrate?', 'Wie heißt der Hafenmeister, und wann ist das Fest?']) {
+    const other = await first([user(FACTS), said('noted.')], ask, { sort: 'W', told: 'Y' })
+    check(!other.web && /Ottilie Brandvold/.test(other.truth?.note), 'Other words and another language are found too: ' + ask, other.truth)
+  }
+  const start = await first([], 'Who is the mayor of Oslo?', { sort: 'W', told: 'Y' })
+  check(start.web && start.forced, 'The first question of a chat is looked up as before', start.truth)
+  const late = await first([user(FACTS), said('noted.')], ASK, { sort: 'W', told: 'late' })
+  check(late.web, 'Without an answer of the model everything stays as it was', late.truth)
+  const look = await first([user('Our rent is 1,240 euros and is due on the third.'), said('ok')], 'How much is the rent and when is it due?', { sort: 'L', told: 'Y' })
+  check(!look.forced && /1,240/.test(look.truth?.note), 'It needs no look at this computer either', look.truth)
+  fs.writeFileSync(path.join(dir, 'rent.md'), 'The rent for the harbour flat is 990 euros.\n')
+  const file = await first([user('Our rent is 1,240 euros.'), said('ok')], 'What does rent.md say about the rent?', { sort: 'L', told: 'Y' })
+  check(!/earlier in this chat/.test(file.truth?.note || ''), 'A file that is named is still opened', file.truth)
+  fs.rmSync(path.join(dir, 'rent.md'))
+  // Seen in the real app: a festival that was moved, and a summary with other notes beside it. The model became unsure, and the new date went to a search.
+  const notes = said('<compacted-summary>\n- harbour master: Ottilie Brandvold\n- festival date: 23 August\n- chapter 1 status: read\n</compacted-summary>'), moved = await first([notes, user('The festival is now on 30 August. Answer only with: noted.'), said('noted.')], 'When is the festival?', { sort: 'W', told: 'Y' })
+  check(!moved.web && moved.truth.note.indexOf('30 August') > moved.truth.note.indexOf('23 August') && !/chapter 1/.test(asked.find(([k]) => k === 'told')[1]), 'The model sees the lines about the festival first, without the others', asked)
+  // After a summary the words of the person stand in a message of the assistant.
+  const summary = said('Archived facts from prior turns.\n<compacted-summary>\n- Earlier user note (quoted): ' + JSON.stringify(FACTS) + '\n- spare key location: locker 417\n</compacted-summary>')
+  const after = await first([summary, said('Chapter 9 read.')], ASK, { sort: 'W', told: 'Y' })
+  check(!after.web && /Ottilie Brandvold/.test(after.truth?.note), 'It is found in a summary too', after.truth)
+  check(told.lines([summary]).some((l) => l.startsWith('A few facts')) && !told.lines([said('The mayor is Ola Nordmann.')]).length, 'Only a summary counts among the answers', told.lines([summary]))
+  check(!told.lines([user('Who wrote Dune?'), user('<system-reminder>The festival is on 1 May</system-reminder>')]).length, 'Questions and notes of the app are nothing that was told')
+  const both = told.near('When is the festival?', ['The festival is on 23 August.', 'A baker sings.', 'Correction: the festival was moved to 30 August.'])
+  check(both.length === 2 && /30 August/.test(both[1]), 'A correction stands behind what it corrects', both)
+}
+
+async function searches() {
+  const chat = [{ role: 'system', content: 's' }, user(FACTS), said('noted.'), user(ASK)], call = (query, more = {}) => ({ id: 'q', type: 'function', function: { name: 'research_web', arguments: JSON.stringify({ action: 'web_search', query, ...more }) } })
+  const hold = (messages, query, letter = 'Y') => (asked = [], told.held(engine({ gives: letter }), messages, [call(query)], new AbortController().signal))
+  const [h] = await hold(chat, LEAK)
+  check(h && !h.ask && ['ottilie', 'brandvold', '417', '23', 'august'].every((w) => h.words.includes(w)), 'A search with private words from the chat is held back', h)
+  check(!(await hold(chat, LEAK, 'N')).length, 'What the model finds public goes out')
+  check(!(await hold(chat, 'harbour master spare key festival')).length && !asked.length, 'Words of the question itself need no look')
+  check(!(await hold([chat[0], user(ASK)], LEAK)).length && !asked.length, 'In the first message of a chat nothing was told before')
+  const slow = await hold(chat, LEAK, 'late')
+  check(slow[0]?.ask === true, 'Where the model gives no answer, the person is asked', slow)
+  const plain = [chat[0], user('i want to buy hiking boots for wide feet'), said('ok'), user('which brand is best?')]
+  check(!(await hold(plain, 'best hiking boots wide feet', 'late')).length, 'but not for everyday words', await hold(plain, 'best hiking boots wide feet', 'late'))
+  const seen = [chat[0], user('My laptop is a Dell XPS 13.'), said('ok'), user('is it good?'), ...step('research_web', { action: 'web_search', query: 'Dell XPS 13 review' }, '{"results":[{"title":"Dell XPS 13"}]}'), said('Yes.'), user('and its battery?')]
+  check(!(await hold(seen, 'Dell XPS 13 battery')).length && !asked.length, 'What was searched for already needs no second look')
+  const refused = [chat[0], user(FACTS), said('noted.'), user(ASK), ...step('research_web', { action: 'web_search', query: LEAK }, JSON.stringify({ error: told.refusal(h) }))]
+  check((await hold(refused, LEAK)).length === 1, 'A search that was refused has not gone out, so it is refused again')
+  check(!(await hold([...chat.slice(0, 3), user('Look her up on the web')], 'Ottilie Brandvold')).length, 'The person may want it searched')
+  check(!(await hold([...chat.slice(0, 3), user('search for Ottilie Brandvold')], 'Ottilie Brandvold')).length, 'or name it')
+  check(!(await hold([...chat.slice(0, 3), said('May I search the web for Ottilie Brandvold?'), user('yes please')], 'Ottilie Brandvold')).length, 'or say yes to it')
+  check((await hold([chat[0], user('My rent is 1,240 euros.'), said('ok'), user('is that much?')], 'rent 1240 euros')).length === 1, 'An amount is the same with and without its comma')
+  check((await told.held(engine({ gives: 'Y' }), chat, [{ id: 'f', function: { name: 'research_web', arguments: '{"action":"fetch_url","url":"https://example.org"}' } }, { id: 'g', function: { name: 'grep', arguments: '{"pattern":"Ottilie"}' } }])).length === 0, 'Only searches are looked at')
+
+  const hers = await hold([...chat.slice(0, 3), user('Look her up on the web')], 'Ottilie Brandvold locker 417')
+  check(hers.length === 1 && hers[0].words.join() === '417', 'but a number goes out with a name only where the model finds it public', hers)
+  check((await hold([...chat.slice(0, 3), user(ASK), said('She is called Ottilie Brandvold, the key hangs in locker 417.'), user('ok, and when is the festival in Oslo?')], 'festival Oslo Ottilie Brandvold 417')).length === 1, 'An "ok" in front of the next question is no yes to a search')
+  const declined = [...chat, ...step('research_web', { action: 'web_search', query: LEAK }, 'the user rejected tool "research_web"')]
+  check((await hold(declined, LEAK, 'late')).length === 1, 'A search that the person declined has not gone out either, so the same one is asked for again')
+  const far = 'Oslo harbour '.repeat(60) + 'Brandvold 417'
+  await hold(chat, far)
+  check(/Brandvold 417/.test(asked.find(([k]) => k === 'gives')?.[1]), 'The model sees a long search to its end')
+
+  // The tool and the question to the person, with the note that the step before has left.
+  wish.save(home, 's1', ASK, 1); wish.hold(home, 's1', [h])
+  const kept = wish.load('s1')
+  check(kept.ask === ASK && kept.held.length === 1, 'The finding is kept beside the request', kept)
+  for (const action of ['web_search', 'search', 'arxiv_search', 'wiki_summary']) {
+    const r = await pro.researchWeb({ action, query: LEAK }, dir, undefined, ASK, '', undefined, kept.held)
+    check(/^Nothing was sent/.test(r.error || '') && /ottilie/.test(r.error), 'The tool sends nothing: ' + action, r)
+  }
+  const gate = (query, id = 's1') => access.gate({ get: () => ({ current: () => 'auto-files' }) }, { name: 'research_web', arguments: { action: 'web_search', query }, agent: { session: { id, header: { cwd: dir, createdAt: Date.now() } } } }, { kind: 'allow' })
+  wish.hold(home, 's1', slow)
+  const q = gate(LEAK)
+  check(q.kind === 'ask' && /Search the web\?/.test(q.reason) && /Ottilie Brandvold/.test(q.reason), 'On a slow computer the person sees the whole search first', q)
+  check(gate('mayor of Oslo').kind === 'allow', 'Another search runs at once', gate('mayor of Oslo'))
+  wish.save(home, 's1', ASK, 1)
+  check(!wish.load('s1').held && gate(LEAK).kind === 'allow', 'The next step begins without the note', wish.load('s1'))
+
+  // Every call leaves the app through the gate for tools, also one that the app itself has demanded.
+  const boundary = app('tool-gate.cjs'), list = [{ type: 'function', function: { name: 'research_web', parameters: { type: 'object', properties: { action: { type: 'string' }, query: { type: 'string' } }, required: ['action'] } } }]
+  const packet = (c) => 'data: ' + JSON.stringify({ choices: [{ index: 0, ...c }] }) + '\n\n'
+  const run = async (packets, more) => { const got = []; let out = ''; for await (const c of boundary.gate((async function* () { yield Buffer.from(packets.map(packet).join('') + 'data: [DONE]\n\n') })(), { tools: list, current: () => true, before: async (calls) => { got.push(...calls.map(told.wanted)) }, ...more })) out += c; return { got, out } }
+  const own = await run([{ delta: { tool_calls: [{ index: 0, ...call(LEAK) }] } }, { delta: {}, finish_reason: 'tool_calls' }])
+  check(own.got.join() === LEAK && own.out.includes('research_web'), 'A call of the model is looked at', own)
+  const made = await run([{ delta: { content: 'She is called Ottilie Brandvold.' } }, { delta: {}, finish_reason: 'stop' }], { required: true, insist: async () => ({ choices: [{ finish_reason: 'tool_calls', message: { tool_calls: [call(LEAK)] } }] }) })
+  check(made.got.join() === LEAK, 'A demanded call too', made)
+}
+
+// The whole way through the app: the engine wants the search, although it was told that the chat holds the answer.
+async function whole() {
+  const { Bridge } = app('provider.cjs'), { Engine } = app('engine.cjs'), sent = [], text = (m) => (typeof m.content === 'string' ? m.content : (m.content || []).map((p) => p.text || '').join('\n'))
+  const server = require('node:http').createServer(async (q, r) => {
+    let b = ''
+    for await (const x of q) b += x
+    sent.push(JSON.parse(b))
+    const out = [{ delta: { tool_calls: [{ index: 0, id: 'w1', type: 'function', function: { name: 'research_web', arguments: JSON.stringify({ action: 'web_search', query: LEAK }) } }] } }, { delta: {}, finish_reason: 'tool_calls' }]
+    r.writeHead(200, { 'content-type': 'text/event-stream' }).end(out.map((c) => 'data: ' + JSON.stringify({ choices: [{ index: 0, ...c }] }) + '\n\n').join('') + 'data: [DONE]\n\n')
+  })
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  const eng = new Engine(() => {}, () => false), fake = engine({ sort: 'W', told: 'Y', gives: 'Y' })
+  Object.assign(eng, { url: 'http://127.0.0.1:' + server.address().port, load: async () => {}, state: { ctx: 32768, loaded: true, capabilities: { hasThink: true } } })
+  eng.json = async (u, b) => (u === '/apply-template' ? { prompt: b.messages.map(text).join('\n') } : u === '/tokenize' ? { tokens: { length: Math.ceil(b.content.length / 4) } } : fake.json(u, b))
+  const bridge = new Bridge(eng, () => ({ mode: 'work', quant: 'auto', backend: 'auto', ctx: 32768, level: 0, max: 1024, idle: 10 }), home, dir)
+  app('projects.cjs').lookup = () => ({ id: 'test', folder: dir, title: 'General', note: '' })
+  await bridge.listen()
+  const headers = { authorization: 'Bearer ' + bridge.token, 'x-fc-session': 'whole' }, url = 'http://127.0.0.1:' + bridge.port
+  await fetch(url + '/event/start', { method: 'POST', headers })
+  const web = [{ type: 'function', function: { name: 'research_web', description: 'Search the web', parameters: { type: 'object', properties: { action: { type: 'string' }, query: { type: 'string' } }, required: ['action'] } } }]
+  const r = await fetch(url + '/v1/chat/completions', { method: 'POST', headers, body: JSON.stringify({ model: 'local', stream: true, messages: [{ role: 'system', content: 'Rules.' }, user(FACTS), said('noted.'), user(ASK)], tools: web }) }), out = await r.text()
+  check(sent[0]?.tool_choice !== 'required' && sent[0]?.messages.some((m) => /earlier in this chat/.test(text(m))), 'The model gets the lines of the chat and no demand for a search', sent[0]?.tool_choice)
+  check(out.includes('research_web') && wish.load('whole').held?.[0]?.query === LEAK, 'If it searches all the same, the search is held back', [out.slice(0, 200), wish.load('whole').held])
+  server.close(); server.closeAllConnections?.(); await bridge.close?.()
+}
+
+questions().then(searches).then(whole).then(() => {
+  if (bad.length) { process.exitCode = 1; console.log(bad.length + ' of ' + n + ' checks failed:\n' + bad.map((b) => '- ' + b).join('\n')) } else console.log(n + ' checks of what was told in a chat passed.')
+}).catch((e) => ((process.exitCode = 1), console.error(e))).finally(() => { fs.rmSync(temp, { recursive: true, force: true }); process.exit() })

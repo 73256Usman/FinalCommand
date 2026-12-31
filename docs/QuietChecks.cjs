@@ -23,6 +23,10 @@ const page = (line) => `%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 
 put(path.join(dir, 'lease.pdf'), page('The lease ends on 30 June 2027')); put(path.join(dir, 'my password.pdf'), page('this is private, too')); put(path.join(away, 'other.pdf'), page('this is private, too'))
 put(path.join(home, 'attachments', 'letter.txt'), 'hi')
 fs.symlinkSync(away, path.join(dir, 'link'), 'junction')
+// Two long results that the app has put aside, with the names that the chat gives for them, and the same name behind a link that leads somewhere else.
+const spill = path.join(home, 'temp', 'spill'), stored = path.join(spill, 'web_browser-0123456789ab.txt'), other = path.join('session-0123456789ab', 'abcdef012345-web_fetch.txt'), raw = path.join(home, 'temp', 'dsh-spill-aB3dE9', other), led = path.join(home, 'temp', 'dsh-spill-zz9zz9', other)
+for (const f of [stored, raw]) { fs.mkdirSync(path.dirname(f), { recursive: true }); put(f, 'Lamp 7, $19') }
+put(path.join(spill, 'notes.txt'), 'private'); fs.mkdirSync(path.join(temp, 'far', 'session-0123456789ab'), { recursive: true }); put(path.join(temp, 'far', other), 'private'); fs.symlinkSync(path.join(temp, 'far'), path.join(home, 'temp', 'dsh-spill-zz9zz9'), 'junction')
 const calm = require('../app/harmless.cjs'), local = require('../app/local-tools.cjs')
 let n = 0
 const bad = []
@@ -40,6 +44,9 @@ const calls = [
   ['glob', { pattern: '*', path: away }, 0], ['doc_analytics', { action: 'convert_doc', file: 'notes.txt' }, 0], ['doc_analytics', { action: 'extract_doc', file: 'notes.txt|../away/other.txt' }, 0], ['doc_analytics', { action: 'sql_query', sql: "copy (select 1) to 'a.csv'" }, 0],
   ['git_ops', { action: 'push' }, 0], ['git_ops', { action: 'branch', name: 'x' }, 0], ['git_ops', { action: 'diff', ref: '--output=a.txt' }, 0], ['git_ops', { action: 'status', folder: '../away' }, 0], ['research_web', { action: 'fetch_url', url: 'https://example.com/?a=1' }, 0],
   ['research_web', { action: 'web_search', query: 'x'.repeat(400) }, 0], ['write', { file_path: 'a.txt', content: 'x' }, 0], ['edit', { file_path: 'notes.txt' }, 0], ['something_new', {}, 0], ['mcp__files__read', { file_path: 'notes.txt' }, 0], ['check_python', { file_path: 'helper.py' }, 0],
+  // A stored result of this chat has a name that nobody can guess. Its folder holds those of other chats too.
+  ['read', { file_path: stored, offset: 40, limit: 20 }, 1], ['read', { file_path: raw }, 1], ['read', { file_path: raw.replaceAll('\\', '/') }, 1], ['grep', { pattern: 'Lamp', path: stored }, 1], ['read', { file_path: spill }, 0], ['grep', { pattern: 'Lamp', path: spill }, 0], ['glob', { pattern: '*', path: spill }, 0], ['grep', { pattern: 'Lamp', path: path.dirname(raw) }, 0],
+  ['read', { file_path: path.join(spill, 'web_browser-*.txt') }, 0], ['read', { file_path: path.join(spill, 'notes.txt') }, 0], ['read', { file_path: path.join(spill, 'web_browser-0123.txt') }, 0], ['read', { file_path: stored + ':x' }, 0], ['read', { file_path: led }, 0], ['write', { file_path: stored, content: 'x' }, 0], ['edit', { file_path: stored }, 0],
 ]
 const commands = [
   ['Get-ChildItem', 1], ['Get-ChildItem -Path data -Recurse', 1], ['dir', 1], ['Get-Content notes.txt', 1], ['Get-Content "data/sales.csv" | Measure-Object -Line', 1], ['(Get-ChildItem -File).Count', 1], ['Get-ChildItem -Recurse -Filter *.csv | Select-Object Name, Length', 1],
@@ -55,12 +62,13 @@ const commands = [
   ['Get-ChildItem | Select-Object -First 1 -ExpandProperty Directory | Get-ChildItem', 0], ['Get-ChildItem -OutV x', 0], ['Get-ChildItem \u2013OutVariable x', 0], ['Get-Item notes.txt -Cr x', 0], ['Get-Content *\\other.txt', 0], ['Select-String -Path *\\*.txt -Pattern private', 0],
   ['(Get-Content notes.txt).Length', 1], ['(Get-ChildItem).Name | Sort-Object', 1], ['Get-ChildItem -Recurse -Filter *.csv | Get-Content | Measure-Object -Line', 1], ['Get-ChildItem | Sort-Object Length | Select-Object -First 2 | Get-Content', 1],
   ['Get-Content (Get-ChildItem *.txt)', 1], ['Get-ChildItem (Get-Location) -File', 1], ['Compare-Object (Get-Content notes.txt) (Get-Content sheet.json)', 1], ['Get-Content sheet.json | ConvertFrom-Json | Select-Object -ExpandProperty a', 1],
+  [`Get-Content "${stored}" -TotalCount 50`, 1], [`Select-String -Path "${raw}" -Pattern "Lamp"`, 1], [`Get-Content "${spill}\\*"`, 0], [`Get-ChildItem "${spill}"`, 0], [`Remove-Item "${stored}"`, 0], [`Get-Content "${led}"`, 0],
   ['Get-Content notes.txt | Select-String hello', 1], ['Get-ChildItem -Recurse | Select-String -Pattern North -SimpleMatch', 1], ['Get-Content data\\*.csv', 1], ['Get-ChildItem data\\*\\*.csv', 1], ['Get-ChildItem -File | Get-FileHash', 1],
 ]
 // Scripts that have to run at once, with what they print.
 const fine = [
   ['# -*- coding: utf-8 -*-\nprint(1)', '1'], ['#!/usr/bin/env python3\n# coding: UTF_8\nprint(2)', '2'], ['import pandas as pd\nprint(pd.DataFrame({"a": ["y", "x"]}).sort_values("a")["a"].iloc[0])', 'x'],
-  ['cost = 12 * 24.50\nprint(cost)', '294.0'],
+  ['cost = 12 * 24.50\nprint(cost)', '294.0'], [`print(open(${JSON.stringify(stored)}).read())`, 'Lamp 7'], [`import re\nfrom pathlib import Path\nprint(re.findall("Lamp .", Path(r"${raw}").read_text()))`, 'Lamp 7'],
   ['import pandas as pd\nd = pd.read_csv("data/sales.csv")\nprint(d.groupby("region").amount.sum().to_string())', 'North'],
   ['import csv\nwith open("data/sales.csv", newline="", encoding="utf-8") as f:\n    print(sum(int(r["amount"]) for r in csv.DictReader(f)))', '200'],
   ['import os\nfor top, folders, files in os.walk("data"):\n    for name in files:\n        print(os.path.join(top, name), os.path.getsize(os.path.join(top, name)))', 'sales.csv'],
@@ -100,6 +108,7 @@ const asked = [
 ]
 // The check of the text sees nothing wrong with these. The guard has to stop them, and nothing may have happened.
 const hidden = [
+  `import os\nprint(os.listdir(r"${spill}"))`, `# ${stored}\nprint(open(r"${path.join(spill, 'notes.txt')}").read())`, `print(open(r"${led}").read())`,
   'from pathlib import Path\nPath("notes.txt").replace("b.txt")', 'from pathlib import Path\nPath("notes.txt").rename("b.txt")', 'from pathlib import Path\nprint(Path("..", "away", "other.txt").read_text())', 'print(open("link/other.txt").read())', 'print(open("." + "env").read())',
   'import glob\nprint(glob.glob("../away/*"))', 'import os\nprint(os.listdir(".."))', 'import pandas as pd\nprint(pd.read_csv("ht" + "tps:" + "//example.com/a.csv"))', 'try:\n    print(open("../away/other.txt").read())\nexcept BaseException:\n    print("fine")',
   'from pathlib import Path\nprint([p.name for p in Path.cwd().parent.iterdir()])', 'import json\nf = open("../away/other.txt", encoding="utf-8")\nprint(json.load(f))', 'import pandas as pd\nw = pd.ExcelWriter("b.xlsx")\nw.close()',

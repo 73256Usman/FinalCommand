@@ -19,6 +19,11 @@ function save(home, session, ask, seq, careful) {
   try { if (fs.readFileSync(file, 'utf8') === now) return } catch {}
   try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, now) } catch {}
 }
+// Searches of this step that hold something private from the chat, see told.cjs. The next step begins without them.
+function hold(home, session, held) {
+  const file = where(home, session), now = JSON.stringify({ ...load(session, home), held })
+  try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, now) } catch {}
+}
 function load(session, home = process.env.DSH_HOME) {
   try { return JSON.parse(fs.readFileSync(where(home, session), 'utf8')) } catch { return { totals: '', kinds: [] } }
 }
@@ -84,4 +89,4 @@ function needless(questions, wish) {
   })
   return why.every(Boolean) ? [...new Set(why)].join(' ') : ''
 }
-module.exports = { totals, save, load, since, single, answered, needless }
+module.exports = { totals, save, hold, load, since, single, answered, needless }

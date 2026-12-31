@@ -231,6 +231,7 @@ const soon = (engine, ask) => require('./need.cjs').soon(engine, ask, async (kin
 
 const note = (s) => ({ role: 'user', content: '<system-reminder>' + s + '</system-reminder>' })
 const PAGE = 'This request is about a page that is open in web_browser. Do everything on it with web_browser: click, type and choose with the numbers in square brackets, and open lists or further pages until you have seen all of it. After each step, read what the page says now. Report only what it really shows. If something does not work, look at action "errors", and at action "size" for phones. Only the person types passwords and codes: if a sign-in is needed, say so.'
+const ONWARD = 'This question goes on with a page that was read before. Of a long page, only its two ends are left above. So the app has looked at all of it once more for this question, and the result shows what it found. Answer from that. If the answer is not in it, look further with web_browser.'
 const CHECKED = 'web_browser has tried out the page of this request. Explain each fault it found: the cause, and the exact line that fixes it. Look further with web_browser if something the person named is not covered. If the source of the page is in the project, read it before you change it. Otherwise give only the lines to change. Never write out a page or a file that you have not seen.'
 const LOOK = 'This request needs a look or an action outside this chat. Start with the tool that fits it. Say only what the results show, never a value from your own mind.'
 const ours = (files) => `The words of this question stand together in ${files.join(' and ')} of this project, so it is most likely about that. Say only what it shows, never a value from your own mind. If it does not hold the answer, do not guess one: open the group web with more_tools and look the question up there.`
@@ -555,6 +556,10 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     if (!turn.truth && mode === 'work') {
       const page = require('./web-way.cjs').start(ask, tools, before.map((m) => text(m) + JSON.stringify(m.tool_calls || '')).join('\n'))
       if (page) turn.truth = { act: true, tool: page.tool, page, note: page.input.action === 'check' ? CHECKED : page.tool === 'web_browser' ? PAGE : undefined }
+      // "And which one is the most expensive?" about the list of the request before.
+      const on = !page && require('./web-way.cjs').goesOn(ask, before, tools)
+      if (on && turn.integrationIntent) turn.integrationIntent.earlier = on.earlier
+      if (on?.page || on?.note) turn.truth = on.page ? { act: true, tool: on.page.tool, page: on.page, note: ONWARD } : { note: on.note }
     }
     // "Make it look better" about a workbook: the app gives it a clean look by itself.
     const look = !turn.truth && mode === 'work' && folder ? require('./new-look.cjs').first(ask, before, folder, tools) : null
@@ -731,6 +736,12 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     }
     // Then words are all that is wanted, and a spoken answer ends with them. "Does it work now?" leans on the chat and can still need a look.
     turn.onlyWords = !!turn.known && (require('./need.cjs').greeting(ask) || (require('./need.cjs').question(ask) && (!BACK.test(ask) || !before.some((m) => m.role === 'assistant'))))
+  }
+  // "When is the festival?" behind "the festival in my village is on 23 August": the answer stands in the chat. A search would find nothing and carry what
+  // the person told into the web. A look at the files of the project that the app has found for it stays, and so do the steps that can hurt somebody.
+  if (first && !turn.looked && !turn.careful && turn.truth?.act && (turn.truth.web || turn.truth.tool === 'research_web' || (!turn.truth.tool && turn.truth.note?.startsWith(LOOK)))) {
+    const said = await require('./told.cjs').answers(engine, ask, body.messages, start, signal)
+    if (said) turn.truth = { note: said }
   }
   // The person may want nothing about this on the web. That is only asked where the app itself is about to demand a search, and where one more question
   // costs the engine a lot, only with a word in the message that speaks of it.

@@ -30,7 +30,19 @@ async function read(chunks,options={}) {
   const calls=events.flatMap(e=>e.choices?.[0]?.delta?.tool_calls||[])
   return {raw,content,calls,spent,usage:events.findLast(x=>x.usage)?.usage}
 }
+// The pages of the browser are read again there, and everything else in a file.
+function pages(){
+  const long=(top)=>top+Array.from({length:500},(_,i)=>`Lamp ${i} | red | $${i+20}`).join('\n'),u='https://halden.example/lamps'
+  const cut=(name,text,tools=[name])=>{const m=[{role:'user',content:'The cheapest lamp?'},{role:'assistant',tool_calls:[{id:'a',function:{name,arguments:'{}'}}]},{role:'tool',tool_call_id:'a',content:text},{role:'assistant',content:'Lamp 0.'},{role:'user',content:'And the most expensive one?'}];journal.budget({messages:m,tools:tools.map((n)=>({type:'function',function:{name:n}}))},{journal:{question:'And the most expensive one?'}});return /\n\n\[\.\.\. (.*?) \.\.\.\]\n\n/.exec(m[2].content)?.[1].replace(/^\d+ chars omitted \(\d+ total lines\)\. ?/,'')}
+  const list='This is the whole list, put together from 20 pages. Its numbers can be used as they are.\n',say='To see them, or to compare the rows for another question, call web_browser with action "read"'
+  assert.equal(cut('web_browser',long(`Lamps\n${u}?p=20\n${list}`)),`${say}, url "${u}?p=20" and all true.`);assert.equal(cut('web_browser',long(`Clicked link "Lamps".\nLamps\n${u} (shortened)\n`)),`${say} and url "${u}".`)
+  assert.equal(cut('web_browser',long(`Lamps\n${u}\n`)+'\nThe list goes on. Click ref 7 ("Next") to see more, or use action "read" with all set to true to get every page at once.'),`${say}, url "${u}" and all true.`)
+  // Without an address or without the browser, a page of this computer, and the result of another tool.
+  for(const x of [cut('web_browser',long('Nothing to see\n')),cut('web_browser',long('Report\nhttp://127.0.0.1:50123/report.html\n')),cut('web_browser',long(`Lamps\n${u}\n`),['read']),cut('web_fetch',long(`Fetched ${u} (HTTP 200)\n\n`),['web_fetch','web_browser'])])assert.match(x,/^Full output saved at: .+\.txt \(use read with offset\/limit or run_python to inspect\)\.$/)
+  assertions+=7
+}
 async function main(){
+  pages()
   const proto = [
     '<tool_call>\n<function=unlisted>\n<parameter=action>\nx\n</parameter>\n</function>\n</tool_call>',
     '<function=read><parameter=path>tmp</parameter></function>',

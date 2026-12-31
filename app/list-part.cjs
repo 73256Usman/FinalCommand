@@ -1,7 +1,7 @@
 'use strict'
 // web_fetch brings back one page, of a long one only the beginning, and of what is still long the model reads only both ends. "The cheapest of the whole list" was then the
 // cheapest on page 1 of 20: the app had compared the rows that were there and called that enough. So the text itself is read for signs that there is more.
-const { MOST, SUM, limits, totals, within, ranked } = require('./extremes.cjs')
+const { totals, within, ranked, carried, compares, seeks } = require('./extremes.cjs')
 // CUT is what the harness writes where the end of a page is missing, HOLE where it has left out the middle of any long result.
 const HEAD = /^Fetched (https?:\/\/\S+) \(HTTP 2\d\d\)/, CUT = '\n(Content truncated. ', GAP = '\n[...]\n', HOLE = /\n\(Omitted \d+ bytes\.[^\n]* Full formatted result stored at: /
 const LINK = /\[([^[\]]{1,60})\]\(<?([^\s()<>]{1,2000})>?(?:\s+"[^"\n]{0,300}")?\)/g
@@ -17,6 +17,8 @@ const beside = (s) => !/\|[^]*\n/.test(s) && /^[^\p{L}\d]*(?:\d{1,4}[^\p{L}\d]*)
 const plain = (s) => s.replace(/[*_\\]/g, '').replace(/\s+/g, ' ').trim()
 // The place of a list without its page: "/laptops/page/3/" and "/laptops/index.html" are "/laptops".
 const place = (p) => p.replace(new RegExp(`/${WORD}[/_=-]?\\d+/?$`, 'i'), '').replace(/\/index\.\w+$|\.\w{2,5}$|\/$/i, '')
+// Which list an address leads to, whatever page of it. What follows the "#" is a page of its own only when it looks like one: "#/tents".
+const route = (u) => (/^#!?\//.test(u.hash) ? u.hash : ''), listOf = (u) => u.host.replace(/^www\./, '') + place(u.pathname) + '?' + [...u.searchParams].filter(([k]) => !PAGED.test(k)).sort().join('&') + route(u)
 // Whether an address is the same list a few pages on: 2 if it calls that a page, 1 if it only has a number, otherwise 0. "Next: how to clean a lamp" leads to another article, and "3"
 // under a calendar to a day. n: the number that is written on the link. "48" with page=1 in its address changes how many rows a page has.
 const DAY = /^(?:19|20)\d\d-?[01]\d-?[0-3]\d/
@@ -98,24 +100,24 @@ function wants(said, now) {
   const all = LIST.test(said) || (ALL.test(said) && !ONE.test(said)), one = !all && (ONE.test(said) || now > 1)
   return { all, one, some: !one && !FRONT.test(said) && !SHORT.test(said) && /\p{L}{3}/u.test(said) }
 }
-// What the app can compare, count and add up in a text by itself. ends: the signs that its rows are not all of them.
-const compares = (ask) => MOST.test(ask) || SUM.test(ask) || limits(ask).list.length > 0
-function compared(text, ask, ends) {
-  if (!compares(ask) || text.length >= 400000) return ''
-  const lines = (/^\s*[{[]/.test(text) ? text.replace(/\\n/g, '\n') : text).split('\n')
-  return [totals, within, ranked].map((f) => f(lines, ask, ends)).filter(Boolean).join('\n')
+// ends: the signs that the rows of the text are not all of them.
+// earlier: the requests before it about the same text, see goesOn() in web-way.cjs.
+function compared(text, ask, ends, earlier) {
+  if (!(compares(ask) || earlier?.some(seeks)) || text.length >= 400000) return ''
+  const lines = (/^\s*[{[]/.test(text) ? text.replace(/\\n/g, '\n') : text).split('\n'), on = carried(lines, ask, earlier, ends)
+  return [...[totals, within, ranked].map((f) => f(lines, on?.want || ask, ends)), on?.besides].filter(Boolean).join('\n')
 }
 // So many pages of a list the browser reads one after the other. MEASURED: "the cheapest wooden lamp" needs all of the lamps, also where the app cannot tell which of them are of wood.
 const FAR = 40, MEASURED = /\b(?:cheap(?:er|est)|expensive|(?:low|high|small|larg|bigg|short|long|old|young|light|heavi|slow|fast|near|clos|few)est)\b/i
 const SURE = /\. Use this instead|^(?:Counted|Added up) by the app/m
 // What is added to a result: the comparison where that is safe, and otherwise what is missing and how to get it. browser: whether the page can be opened there.
-function seen(text, ask, browser) {
+function seen(text, ask, browser, earlier) {
   const p = part(text)
-  if (!p) return compared(text, ask)
+  if (!p) return compared(text, ask, undefined, earlier)
   const words = ask.replace(/https?:\/\/\S+/gi, ' '), { url, now, of, cut, stored, torn, next, ends } = p, { all, one, some } = wants(words, now), list = !one && (of > 1 || !!next)
   // The rows as if they were all. Nobody knows how long the news goes on, and "the story with the most comments" is about those in view.
-  const rows = compared(text.split('\n').filter((_, i) => !ends.some((e) => e.line === i)).join('\n'), ask)
-  const sure = cut || all || (of > 1 && !one) ? compared(text, ask, ends) : of > 1 ? rows : compared(text, ask)
+  const rows = compared(text.split('\n').filter((_, i) => !ends.some((e) => e.line === i)).join('\n'), ask, undefined, earlier)
+  const sure = cut || all || (of > 1 && !one) ? compared(text, ask, ends, earlier) : of > 1 ? rows : compared(text, ask, undefined, earlier)
   const short = !sure && (SURE.test(rows) || (!!rows && MEASURED.test(words)) || (torn && compares(words)))
   const is = of > 1 ? `this is only page ${now} of a list with at least ${of} pages` : next ? `this is only the first part of a list. It goes on behind "${next}"` : short ? `only some of this ${url ? 'page' : 'result'} is shown here, the rest was left out` : ''
   if (!is) return sure
@@ -133,4 +135,4 @@ function rest(text) {
   const m = /^Seen by the app: .* The request needs the rest too, so call web_browser with action "open"(,| and) url "/m.exec(text)
   return m && { all: m[1] === ',' }
 }
-module.exports = { part, seen, rest }
+module.exports = { HEAD, part, seen, rest, wants, compares, compared, listOf, route }

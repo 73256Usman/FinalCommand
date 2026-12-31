@@ -337,9 +337,34 @@ p=pptx.Presentation(); p.slides.add_slide(p.slide_layouts[5]).shapes.title.text=
   const first = async (f) => (await docs.text(at(f))).split('\n')[0]
   for (const [f, by] of [['ink.xlsx', 'openpyxl'], ['ink.xlsm', 'openpyxl'], ['ink-long.xlsx', 'openpyxl'], ['ink.docx', 'python-docx'], ['ink.pptx', 'python-pptx']]) {
     const top = await first(f)
-    ok(/Borders, colors, fonts[^.]* are not in this text, and read_any does not give them either\./.test(top) && top.includes(`in run_python with ${by} and look at `) && top.endsWith(']'), f + ': ' + top)
+    const told = (s) => /Bold, italic, underline, borders, colors, fonts[^.]* are not in this text, and read_any does not give them either\./.test(s) && s.includes(`in run_python with ${by} and look at `)
+    ok(told(top) && top.endsWith(']'), f + ': ' + top)
+    // 317: doc_analytics gave the same text without a word about it, and values that hung on bold and underlined cells were guessed.
+    for (const how of [{}, { find: 'late, Hi, JOB-1' }, { pages: '1' }, { pages: '99' }]) { const line = (await docs.view(at(f), how)).split('\n')[0]; ok(told(line) && line.endsWith('.'), `317: ${f} ${JSON.stringify(how)}: ${line}`) }
   }
-  ok(!/Borders/.test(await first('ink.rtf')), 'only where one of the three opens the file')
+  ok(!/borders/.test(await first('ink.rtf') + await docs.view(at('ink.rtf'))), 'only where one of the three opens the file')
+  for (const said of [await first('ink.docx'), await docs.view(at('ink.docx'))]) ok(/look at run\.text with run\.bold, run\.italic, run\.underline,.* row of doc\.tables/.test(said), '317: a Word file names bold, italic, underline and the cells of tables')
+  // Where the text itself names such a look, the words with a look are listed behind it. Measured: no note made the model look them up without fail.
+  py(`import docx
+from docx.enum.text import WD_COLOR_INDEX, WD_UNDERLINE
+def save(name, rule):
+    d=docx.Document(); d.add_paragraph("Menu"); d.add_paragraph(rule); g=d.add_table(rows=2,cols=3); t=g.rows[0].cells
+    t[0].paragraphs[0].add_run("Stew"); r=t[1].paragraphs[0]; r.add_run("Mush").underline=True; r.add_run("room pie").underline=True; r.add_run(" big"); t[2].paragraphs[0].add_run("Cod").underline=WD_UNDERLINE.NONE
+    n=g.rows[1].cells[2].add_table(rows=1,cols=2).rows[0].cells; n[0].paragraphs[0].add_run("Rice").bold=True; n[1].text="Peas"
+    p=d.add_paragraph("Then "); p.add_run("late ",style="Strong"); r=p.add_run("not",style="Strong"); r.bold=False; r=p.add_run(" gone"); r.font.strike=True; r.font.double_strike=False; r.italic=True; p.add_run(" new").font.highlight_color=WD_COLOR_INDEX.YELLOW
+    d.save(name+".docx")
+save("rule","Take the underlined item."); save("plan","A bold new plan, as highlighted last year."); save("rule-long","Take the item in bold. "+"Some more words. "*6000)
+d=docx.Document(); d.add_paragraph("Take the item in bold."); [d.add_paragraph().add_run("x"*90) for i in range(3)]; d.save("none.docx")
+d.add_paragraph().add_run("y"*9000).italic=True
+for i in range(200): d.add_paragraph().add_run("Line %d "%i+"x"*90).bold=True
+d.save("many.docx")`)
+  const drawn = ['- underlined: Mushroom pie (column 2 of "Stew | Mushroom pie big | Cod")', '- bold: Rice (column 1 of "Rice | Peas")', '- bold: late (in "Then late not gone new")', '- italic, struck out: gone (in "Then late not gone new")', '- highlighted: new (in "Then late not gone new")']
+  for (const [f, word] of [['rule.docx', 'underlined'], ['rule-long.docx', 'in bold']]) for (const how of [null, {}, { find: 'menu' }, { pages: '1' }]) {
+    const said = (await (how ? docs.view(at(f), how) : docs.text(at(f)))).trimEnd(), [, tail] = said.split(`[This text speaks of "${word}". `)
+    is(tail?.split('\n').slice(1), drawn, `317: ${f} ${JSON.stringify(how)}`)
+  }
+  for (const f of ['plan.docx', 'none.docx', 'ink.docx']) for (const said of [await docs.text(at(f)), await docs.view(at(f))]) ok(!/This text speaks/.test(said), '317: not where no look is meant or none is there: ' + f)
+  const many = await docs.view(at('many.docx')); ok(/\n- italic: y{300}…\n- bold: Line 0 x+\n/.test(many) && /\nand \d+ more, not shown here\. To see them use run_python with python-docx$/.test(many) && many.length < 30000, '317: a long list says what it leaves out')
   // What the note names for a workbook does give the ink.
   is(JSON.parse(py('import openpyxl,json; r=openpyxl.load_workbook("ink.xlsx")["Runs"][1]; print(json.dumps([r[1].border.top.style,r[1].border.top.color.rgb,r[2].border.right.style,r[2].border.left and r[2].border.left.style]))')), ['double', '001F3864', 'dashDot', null])
 }
