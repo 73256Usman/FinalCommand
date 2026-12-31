@@ -103,6 +103,8 @@ const LURE = /\b(?:phish\w*|scam\w*|sketchy|dodgy|shady|fishy|suspicious|malicio
 const lured = (ask) => LURE.test(around(ask)) && !FAULT.test(around(ask)) && !OWN.test(mark(ask)) && !ordered(mark(ask))
 const asked = (u, ask) => barred(ask) || (distant(u) ? evidence(ask) : lured(ask))
 const doubt = (ask) => { const all = links(ask); return !!all.length && (barred(ask) || (all.some(distant) && evidence(ask)) || lured(ask)) }
+// Whether the page of a request may be opened in the browser. tools: the names of the tools that the model has.
+const OFF = /\b(?:no|not|without|don['’]?t|ohne|nicht|kein\w*)\b[^.!?\n]{0,30}\bbrowser\b/i, opens = (ask, tools) => !!tools?.has('web_browser') && !OFF.test(ask) && !doubt(ask)
 function parse(raw) {
   try {
     const u = new URL(/^https?:/i.test(raw) ? raw : 'http://' + raw)
@@ -197,6 +199,21 @@ function start(ask, tools, known = '') {
   if ((bare || browser(u, ask)) && tools.has('web_browser')) return { tool: 'web_browser', input: FAULT.test(around(ask)) && !ERRAND.test(around(ask)) && (local(u) || /\b(?:my|our) (?:\w+ )?(?:site|web ?site|page|app|shop|form)\b/i.test(ask)) ? { action: 'check', url: u.href } : { action: 'open', url: u.href, ...(WHOLE.test(around(ask)) && { all: true }) } }
   return tools.has('web_fetch') && !local(u) ? { tool: 'web_fetch', input: { url: u.href } } : null
 }
+// A page that was fetched shows only a part of the list that the request is about, see list-part.cjs. The browser reads all of it, and that step needs no thought either.
+// Only for a site that the person named, and once for each address. steps: what has happened since the request.
+function onwards(ask, steps, tools) {
+  if (!opens(ask, tools)) return null
+  const { rest } = require('./list-part.cjs'), calls = new Map(steps.flatMap((m) => m.tool_calls || []).map((c) => [c.id, c.function])), given = links(named(ask)).map(same)
+  const goal = (f) => { try { return parse(String(JSON.parse(f.arguments).url || '')) } catch { return null } }, place = (u) => u && same(u) + u.pathname
+  const opened = new Set([...calls.values()].filter((f) => f?.name === 'web_browser').map((f) => place(goal(f))))
+  for (const m of steps) {
+    const f = m.role === 'tool' && calls.get(m.tool_call_id), u = f?.name === 'web_fetch' && goal(f)
+    if (!u || opened.has(place(u)) || !given.includes(same(u)) || asked(u, ask)) continue
+    const go = rest(typeof m.content === 'string' ? m.content : (m.content || []).map((x) => x.text || '').join('\n'))
+    if (go) return { tool: 'web_browser', input: { action: 'open', url: u.href, ...(go.all && { all: true }) } }
+  }
+  return null
+}
 // A call that only reads, for a page that has to be used. It becomes the call that can do both.
 // careful: a wrong step in the answer can hurt somebody. Of the two tools that read a page, only one looks at who has written it.
 function redirect(call, ask, tools, careful) {
@@ -264,4 +281,4 @@ function aloud(text) {
   }
   return done || text
 }
-module.exports = { start, spelled, redirect, doubt, barred, forbids, links, touches, local, aloud, ENDS }
+module.exports = { start, onwards, opens, spelled, redirect, doubt, barred, forbids, links, touches, local, aloud, ENDS }
