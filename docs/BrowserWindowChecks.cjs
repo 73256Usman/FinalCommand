@@ -1130,6 +1130,8 @@ Family $29`)
     assert.match(await next('And the most expensive one?', 'Thanks!', first.want), /over 5 rows with "red"[^]*\n- Price, highest: \$64: Kiruna /)
     assert.match(await next('And the most expensive blue one?', first.want), /with "blue"[^]*\$99: Pell /)
     for (const [want, ...asks] of [['Which one is the most expensive of all of them?', first.want], ['Which one is the most expensive?']]) { const t = await next(want, ...asks); assert.match(t, /over 15 rows\. Use this[^]*\n- Price, highest: \$99: Pell /, want); assert.doesNotMatch(t, /"red"/, want) }
+    // The same question about others, also where it was only to count them.
+    assert.match(await next('And the blue ones?', first.want), /over 5 rows with "blue"[^]*\$12: Vela /); assert.match(await next('And the green ones?', 'How many red lamps are there?'), /Counted by the app: "green" stands in 5 lines/)
     // They were about their own list, and not about another one that is opened for the same question.
     assert.doesNotMatch(await about(base + '/tents')('And which one is the most expensive?', first.want), /"red"/)
     // The app takes that step by itself, from the words that the model was given: about all of the list, and also where only its first page was shown.

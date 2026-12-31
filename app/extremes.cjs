@@ -3,7 +3,7 @@
 const { COINS, MANY, FREE, amount, day, NUM, PRICE, INSTEAD, SAME, family, clean, cellsOf, plain, numbers } = require('./list-values.cjs')
 const { tables, entries, without, cards, open, below, together, label, WITHOUT } = require('./list-rows.cjs')
 const { sums, own, grouped } = require('./list-sums.cjs')
-const { clock, MOST, SUM, ADDRESS, TAG, COUNTS, COUNT, limits, times, inside, escape, forms, any, like, GRAMMAR, ASKING, OPENLY, DOES, DIDS, COMMANDS, EVENTS, JOINS, NOT, NTH, tokens } = require('./list-request.cjs')
+const { clock, MOST, SUM, ADDRESS, TAG, COUNTS, COUNT, MON, limits, times, inside, escape, forms, any, like, GRAMMAR, ASKING, OPENLY, DOES, DIDS, COMMANDS, EVENTS, JOINS, NOT, NTH, tokens } = require('./list-request.cjs')
 const STOP = /^(?:the|and|are|our|your|their|there|with|from|have|has|had|does|did|for|that|this|page|all|what|was|were|you|can|tell|please|list|each|which|who|whose|when|where|how|site|website|put|add|get|give|find|show|want|need|name|names|one|ones|row|rows|item|items|most|least|best|worst|top|bottom|first|last|price|cost|costs|buy|open|look|check|html?|php|index)$/i
 // The cells of a row or the parts of a card, with what stands in brackets, in front of a colon and behind it: "Tent", "Blue lamp (song)", "Question: which anchor?", "Kind: tent".
 const bits = (r) => (cellsOf(r.text) || r.text.split(/, |\s[·•]\s/).map(clean)).flatMap((c, at) => [c, ...(c.match(/(?<=\()[^()]{3,30}(?=\))/g) || []), ...(/^([^:]{3,30}):\s+(.{3,40})$/u.exec(c)?.slice(1) || [])].map((x) => [x.replace(/^#+\s*|[.!\s]+$/g, '').toLowerCase(), at]))
@@ -802,22 +802,67 @@ function sorted(lines, s, ways, over, { known, many, more, sure }) {
   })
   return `Sorted by the app ${over}${ways.length > 1 ? '' : `, by ${ways[0][0].it}, ${ways[0][0].w[ways[0][1]]} first`}${more}. ${sure ? 'Use' : 'If the request is about these rows, use'} this instead of judging by eye, and ${!known || s.nth === 'next' ? 'look only at those that are' : many > 1 && !s.nth ? `take the first ${many} that are` : `take the ${s.nth.replace(/-$/, '') || 'first'} one that is`} what the request asks for:\n${[...texts, ...lacking(s)].join('\n')}`
 }
+// What the app can compare, count and add up in a text by itself.
+const compares = (ask) => MOST.test(ask) || SUM.test(ask) || limits(ask).list.length > 0, seeks = (ask) => compares(ask) || /\b(?:how many|count)\b/i.test(ask)
+// "And the blue ones?" and "In blue?" are the question before them, now about others. "And which ones are blue?" and "And open the blue one" want something of their own.
+const OTHERS = new RegExp(`^\\W*(?:(?:(?:and|or|but)\\s+)?(?:what|how) about\\s|(?:and|or|but)\\s|(?=(?:(?:only|just)\\s+)?(?:(?:the|in)\\s+)?[\\p{L}-]+(?:\\s+(?:and|or)\\s+[\\p{L}-]+)?(?:\\s+ones?)?\\W*$))(?!${COMMANDS.source.slice(1, -1)}\\s+(?!ones?(?!\\p{L})))(?!.*(?<!\\p{L})(?:wh(?:ich|at|o|ose|ere|en|y)|how|do|does|did|is|are|was|were|can|could|will|would|should|has|have|had|of|show|list|names?)(?!\\p{L}))`, 'iu')
+// "What about June?" means "in June".
+const BARE = new RegExp(`^(\\W*(?:(?:and|or|but)\\s+)?(?:(?:what|how) about\\s+)?)(?=${MON}(?!\\p{L}))`, 'iu')
+const others = (ask) => (ask.length < 60 && OTHERS.test(ask) && !seeks(ask) ? ask.replace(BARE, '$1in ') : '')
 // "And the most expensive one?" after "the cheapest red lantern" still means the red ones. earlier: the requests before this one about the same list, the latest first. The words of theirs that
 // only some rows have go with the new request, unless it has such words itself or speaks of all. besides: the same over all rows in one line, for a question that does not mean the red ones any more.
-const ENTIRE = /(?<!\p{L})(?:overall|in total|altogether|whole|entire|complete|(?:of|from|among|across) (?:all|everything)|all (?:of )?(?:the|them|its|these|those))(?!\p{L})/iu
-function carried(lines, want, earlier, ends, lists) {
-  const s = earlier?.length && lines.length <= 6000 && !ENTIRE.test(want) && select(lines, want, ends, lists)
-  if (!s || s.used.length || s.words.length || s.none.length) return null
-  for (const one of earlier) {
-    const o = select(lines, one, ends, lists), less = o ? [...o.used, ...o.checks.map((x) => `${x.c.by} ${x.c.v}`)] : [], words = o ? [...less, ...o.words.map((x) => x.w)] : []
-    // What was asked about a single row says nothing about the others.
-    if (!words.length || o.rows.length < 3) continue
-    const g = s.goals.length === 1 && s.goals[0], c = !s.part && less.length && s.rows.length > 1 && g && measures(s, want).find((x) => x.k === g.k), up = c ? +(g.up !== sinks(c, want)) : 0, order = c && c.order[up]
+const ENTIRE = /(?<!\p{L})(?:overall|(?<=how many.*)(?:in total|altogether)|whole|entire|complete|(?:of|from|among|across) (?:all|everything)|all (?:of )?(?:the|them|its|these|those))(?!\p{L})/iu
+function carried(lines, said, before, ends, lists, known) {
+  const short = others(said), want = short || said
+  // Each request is looked up only once. Those before the last one need no more than their words.
+  const found = known || new Map(), pick = (q) => { if (!found.has(q)) found.set(q, select(lines, q, ends, lists)); return found.get(q) }
+  // The same over more rows than those of the answer, in a few words. than: the rows that the answer is about.
+  const wider = (s, want, than) => {
+    if (known) return ''
+    const g = s.goals.length === 1 && s.goals[0], c = !s.part && s.rows.length > 1 && g && measures(s, want).find((x) => x.k === g.k), up = c ? +(g.up !== sinks(c, want)) : 0, order = c && c.order[up]
     const top = order ? order.slice(0, s.nth ? 3 : howMany(want)) : [], same = top.length ? order.slice(top.length).filter((x) => x.n === top.at(-1).n).length : 0
-    const first = order && !o.rows.some((r) => r.i === order[0].r.i) && `${c.it}, ${c.w[up]}: ${top.map(({ r, v }) => `${v}: ${flat(r).slice(0, 110)}`).join('; ')}${same ? `; and ${same} more with ${top.at(-1).v}` : ''}`
-    const said = less.length ? [first, within(lines, want, ends, lists).replace(/^Counted by the app: |(?<=\bha(?:s|ve)\b.*?): .*/gs, ''), totals(lines, want, ends, lists).replace(/^.*?:\n/, '').slice(0, 500)].filter(Boolean) : []
-    return { want: `${want.replace(/[\s.?!]+$/, '')} ${words.join(' ')}`, besides: said.length ? `If the question is about the whole list and not only about ${less.map((w) => `"${w}"`).join(' and ')}, over ${s.from.length} rows: ${said.join('\n')}` : '' }
+    const first = order && !than.some((r) => r.i === order[0].r.i) && `${c.it}, ${c.w[up]}: ${top.map(({ r, v }) => `${v}: ${flat(r).slice(0, 110)}`).join('; ')}${same ? `; and ${same} more with ${top.at(-1).v}` : ''}`
+    return [first, within(lines, want, ends, lists).replace(/^Counted by the app: |(?<=\bha(?:s|ve)\b.*?): .*/gs, ''), totals(lines, want, ends, lists).replace(/^.*?:\n/, '').slice(0, 500)].filter(Boolean).join('\n')
+  }
+  // Each of them may go on with the one before it as well.
+  const [now, ...rest] = before || [], earlier = now ? [carried(lines, now, rest, ends, lists, found)?.want || now, ...rest] : []
+  const s = now && lines.length <= 6000 && !ENTIRE.test(want) && pick(want)
+  if (!s || s.none.length) return null
+  if (s.used.length) return short ? again(s, earlier.find(seeks), pick, wider) : null
+  if (s.words.length) return null
+  const some = (w) => { const re = like(w), n = s.all.filter((r) => re.test(clean(r.text))).length; return n > 0 && n < s.all.length }
+  for (const one of earlier) {
+    const o = pick(one)
+    // What was asked about a single row says nothing about the others. "And over $50?" takes the place of "under $50".
+    if (!o || (s.checks.length ? o.from : o.rows).length < 3) continue
+    const bounds = s.checks.length ? [] : o.checks.map((x) => `${x.c.by} ${x.c.v}`), less = [...o.used, ...bounds]
+    const words = [...[...o.used, ...o.words.map((x) => x.w)].map((w) => new RegExp(`(?<!\\p{L})(?:in|on|at|during|from|for|by)\\s+${escape(w)}(?!\\p{L})`, 'iu').exec(one)?.[0] || w.replace(/" (?:and "|(?=or "))/g, ' ').replace(/ or "/g, ' or ')), ...(one.match(NOT) || []).filter((x) => topics(x).some(some)), bounds.join(' and ')].filter(Boolean)
+    if (!words.length) continue
+    const about = less.map((w) => `"${w}"`).join(' and '), more = `${want.replace(/[\s.?!]+$/, '')}, ${words.join(' ')}`, t = pick(more), had = new Set((s.checks.length ? o.from : o.rows).map((r) => r.i))
+    // Where the app does not find these rows again, the model has to know at least.
+    if (less.length && !t?.rows.every((r) => had.has(r.i))) return { want, besides: `This was over all ${s.from.length} rows, and the question before it was only about ${about}.` }
+    const all = less.length ? wider(s, want, o.rows) : ''
+    return { want: more, besides: all ? `If the question is about the whole list and not only about ${about}, over ${s.from.length} rows: ${all}` : '' }
   }
   return null
 }
-module.exports = { SUM, topics, totals, within, limits, ranked, carried, below, together, MOST, day, numbers, gatherRows }
+// "And the blue ones?" asks the same as before about others: blue takes the place of red, which stands in the same column or never beside it. "Tent" stays.
+function again(s, one, pick, wider) {
+  const o = one && pick(one), each = (l) => l.flatMap((w) => w.split(/" (?:and|or) "/)), now = each(s.used)
+  if (!o) return null
+  const cells = s.all.map((r) => (cellsOf(r.text) || r.text.split(', ')).map(clean))
+  // The column in which most rows have a word.
+  const place = (w) => { const re = like(w), n = new Map(); for (const l of cells) { const i = l.findIndex((c) => re.test(c)); if (i >= 0) n.set(i, (n.get(i) || 0) + 1) } return [...n].sort((a, b) => b[1] - a[1])[0]?.[0] }
+  // "April" stands in no cell where that says 2026-04-12, and stays as well, unless the new word is such a one.
+  const at = now.map(place), gone = each(o.used).filter((w) => { const i = place(w), re = like(w); return at.includes(i) || (i >= 0 && !s.rows.some((r) => re.test(clean(r.text)))) })
+  // A single row with that word is a thing by its name: "And the Oslo 3?"
+  if (s.rows.length < 2 && at.some((i) => i >= 0)) return null
+  const asks = (less) => `${s.want.replace(/^\W*(?:(?:and|or|but|what about|how about|only|just)\s+)?|[\s.?!]+$/giu, '')}, ${less.reduce((q, w) => q.replace(new RegExp(`(?:(?<!\\p{L})(?:or|and)\\s+)?(?<!\\p{L})${escape(w)}(?!\\p{L})`, 'giu'), ' '), one)}`.replace(/\s+/g, ' ')
+  // Without its new words, the answer would be about something else.
+  const all = asks(gone), t = pick(all)
+  if (!t || !s.used.every((w) => t.used.includes(w))) return null
+  // "And the tents?" after "the cheapest red lamp" may mean all tents, or only the red ones.
+  const kept = each(o.used).filter((w) => !gone.includes(w)), any = asks(each(o.used)), u = kept.length && pick(any), said = u && u.rows.length > t.rows.length ? wider(u, any, t.rows) : ''
+  return { want: all, besides: said ? `If the question is about all with ${s.used.map((w) => `"${w}"`).join(' and ')} and not only about ${kept.map((w) => `"${w}"`).join(' and ')}, over ${u.from.length} rows: ${said}` : '' }
+}
+module.exports = { SUM, topics, totals, within, limits, ranked, carried, compares, seeks, others, below, together, MOST, day, numbers, gatherRows }

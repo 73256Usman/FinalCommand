@@ -219,9 +219,9 @@ function onwards(ask, steps, tools) {
 const NEUTRAL = /^(?:todo_write|more_tools|ask_user_question|memory_\w+|job_\w+|write|edit|workspace_undo)$/, OPENED = /\b(?:p?open|run|system|check_output|connect|urlopen|request|get|read_\w+|read(?:lines)?|Path|listdir|scandir|walk|i?glob|load\w*)\s*\(/
 const REFERS = /^\W*(?:(?:thanks?(?: you)?|great|cool|nice|perfect|ok(?:ay)?|now|so|then)[\s,.!]+)*(?:and|or|but|also|what about|how about)(?!\p{L})|(?<!\p{L})(?:ones?|them|these|those|they)(?!\p{L})/iu
 // Something of the person's own is meant, a way to do something, or how it stands by now.
-const MINE = /\b(?:my|our|this|your) (?:[\w-]+ )?(?:pc|computer|laptop|phone|folders?|files?|downloads?|desktop|documents?|project|workspace|notes?|calendar|e?-?mails?|inbox)\b|\b(?:best|easiest|fastest|quickest) (?:way|method|time|practice)\b|\bhow to\b/i
-const AFRESH = /\b(?:right|as of|by) now\b|\bnow\W*$|\b(?:refresh\w*|reload\w*|re-?check\w*|(?:check|look) again|updated?|still|currently|at the moment)\b/i
-const ORDERS = /^(?:first|last|second|third|fourth|fifth|next|average|mean|total|sum|sort\w*|order\w*|rank\w*|compare\w*|remaining|number|amount|overall|altogether|combined|again|instead|same|others?|another|else|different|better|worse|(?:high|low|bigg|small|larg|long|short|new|old|light|heavi|fast|slow|strong|bright|cheap|prici|few|clos|near)er)$/
+const MINE = /(?<!\bfor )\b(?:my|our|this|your) (?:[\w-]+ )?(?:pc|computer|laptop|phone|folders?|files?|downloads?|desktop|documents?|project|workspace|notes?|calendar|e?-?mails?|inbox)\b|\b(?:best|easiest|fastest|quickest) (?:way|method|time|practice)\b|\bhow to\b/i
+const AFRESH = /\b(?:right|as of|by) now\b|\bnow\W*$|\b(?:refresh\w*|reload\w*|re-?check\w*|(?:check|look) again|update|still|currently|at the moment)\b/i
+const ORDERS = /^(?:first|last|second|third|fourth|fifth|next|average|mean|total|sum|sort\w*|order\w*|rank\w*|compare\w*|remaining|number|amount|overall|altogether|combined|again|instead|same|others?|another|else|different|better|worse|make|count|whole|two|three|four|five|six|seven|eight|nine|ten|(?:high|low|bigg|small|larg|long|short|new|old|light|heavi|fast|slow|strong|bright|cheap|prici|few|clos|near)er)$/
 const MANY = /^This is the whole list|pages of the list, put together|to get every page at once/m, ROWS = new RegExp(`${MANY.source}|^(?:Sorted|Compared|Added up) by the app over |^Seen by the app: this is only page `, 'm')
 // What the last looks have brought, the latest first: { name, url, from, text, asks, since }. from: the address that was opened, where the browser may stand on page 20 of a list by now.
 // asks: the requests since that page was opened, the latest first. A look at anything else ends it.
@@ -251,10 +251,11 @@ function looks(before) {
 }
 function goesOn(ask, before, tools) {
   if (ask.length > 240 || links(named(ask)).length || MINE.test(ask) || OTHER.test(ask) || /\bpage (?:[2-9]|\d\d+)\b/i.test(ask)) return null
-  const { compares, compared, seen, rest, wants } = require('./list-part.cjs'), { topics, MOST } = require('./extremes.cjs'), { GRAMMAR, COMMANDS } = require('./list-request.cjs')
-  if (!compares(ask) && !/\b(?:how many|count)\b/i.test(ask)) return null
+  const { compared, seen, rest, wants } = require('./list-part.cjs'), { topics, seeks, others, MOST } = require('./extremes.cjs'), { GRAMMAR, ASKING, COMMANDS, like, times } = require('./list-request.cjs')
+  const again = others(ask)
+  if (!again && !seeks(ask)) return null
   // Words that neither the page nor the requests about it have.
-  const strange = (q, x) => { const said = [x.text, ...x.asks.filter((s) => s !== q)].join('\n').toLowerCase(); return topics(q).filter((w) => !GRAMMAR.has(w) && !COMMANDS.test(w) && !ORDERS.test(w) && !said.includes(w)) }
+  const strange = (q, x) => { const said = [x.text, ...x.asks.filter((s) => s !== q)].join('\n').toLowerCase(); return topics(times(others(q) || q).rest).filter((w) => !GRAMMAR.has(w) && !ASKING.has(w) && !COMMANDS.test(w) && !ORDERS.test(w) && !said.includes(w) && !like(w).test(said)) }
   // Behind the list, a single one of its things may have been opened: "open the second one". Such a page has nothing to compare. "What about their tents?" is another subject.
   const all = looks(before), moved = (x) => x.asks.slice(0, x.since).some((q) => strange(q, x).length && !/\b(?:its?|(?:this|that|first|second|third|last|\w+est) one)\b/i.test(q))
   const at = all[0] && !all[0].rows && !compared(all[0].text, ask) ? all.find((x) => x.rows && !moved(x)) || all[0] : all[0]
@@ -263,7 +264,7 @@ function goesOn(ask, before, tools) {
   // "Which has the longest battery life?" names what is compared, and not another thing.
   const what = ask.replace(new RegExp(`(?<=(?<!\\p{L})(?:has|have|had|with|got|offers?)\\s+(?:the\\s+)?(?:${MOST.source.slice(2, -2)}))(?:\\s+[\\p{L}-]+){1,2}`, 'giu'), ' ')
   const odd = strange(what, at).length
-  if (odd && !(at.since < 2 && REFERS.test(ask) && odd < 3)) return null
+  if (again ? odd || !compared(at.text, ask, undefined, asks) : odd && !(at.since < 2 && REFERS.test(ask) && odd < 3)) return null
   const browser = !at.no && opens(ask, tools), step = (input) => ({ earlier, page: { tool: 'web_browser', input } })
   if (at.name === 'web_browser') return !browser ? null : step({ ...(AFRESH.test(ask) || /\b(?:first|front|home|start) ?page\b|\bpage (?:1|one)\b/i.test(ask) ? { action: 'open', url: at.from } : { action: 'read', url: at.url }), ...(at.many && !wants(ask).one && { all: true }) })
   const got = seen(whole(at.text), ask, browser, asks), go = rest(got)

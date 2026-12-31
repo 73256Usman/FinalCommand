@@ -1383,7 +1383,7 @@ class Browser {
     const done = /\. Use this instead/.test(best)
     // The button that shows the rest, where the app says nothing about the rows only because these are not all of them.
     const rest = entire && !best && ends.length && ranked(p.lines, asked, [], cards) ? ends.slice(0, 8).find((e) => e.ref && !ranked(p.lines, asked, [e], cards)) : null
-    list += [kept || done || (p.long?.length && !t.whole) ? '' : this.counted(p.lines, want), await this.rounded(t, p.lines, want), entire ? [kept, far(totals(p.lines, asked, ends, cards)), best, on && far(on.besides)].filter(Boolean).join('\n') : ''].filter(Boolean).map((x) => x + '\n').join('')
+    list += [kept || done || (p.long?.length && !t.whole) ? '' : this.counted(p.lines, asked), await this.rounded(t, p.lines, want), entire ? [kept, far(totals(p.lines, asked, ends, cards)), best, on && far(on.besides)].filter(Boolean).join('\n') : ''].filter(Boolean).map((x) => x + '\n').join('')
     const secret = p.lines.some((l) => /\(private, only the person fills this in\)/.test(l))
     const goes = (secret && !find ? 'The person signs in or pays on this page themselves, in the browser panel. Never ask for a password, code or card number in the chat.\n' : '') + (find || t.whole ? '' : bare || (done ? '' : await this.pages(t, p.lines, rest, p.lists)))
     const whole = sums(p.lines, cards)

@@ -100,7 +100,7 @@ const SAME = {
 }
 const family = (all) => Object.entries(SAME).find(([, by]) => all.every((u) => u in by))
 // "Nimbus 14[3] 899 €": where a link ends, its number ends too.
-const clean = (s) => s.replace(/(?<=\d)\[\d+\](?=\s+\d)/g, ',').replace(/\[\d+\]/g, '').replace(/\s+/g, ' ').trim()
+const clean = (s) => (s.includes('[') ? s.replace(/(?<=\d)\[\d+\](?=\s+\d)/g, ',').replace(/\[\d+\]/g, '') : s).replace(/\s{2,}|[^\S ]/g, ' ').trim()
 const cellsOf = (l) => (l.includes('|') ? l.replace(/^\s*\|/, '').split('|').map(clean) : l.includes('\t') ? l.split('\t').map(clean) : null)
 // What one row says: the name of a column, the text of its value, and which column it is. free: an entry of a list whose parts stand side by side, with no names over its columns.
 function values(line, head, free) {

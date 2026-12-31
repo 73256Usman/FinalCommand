@@ -1,7 +1,7 @@
 'use strict'
 // web_fetch brings back one page, of a long one only the beginning, and of what is still long the model reads only both ends. "The cheapest of the whole list" was then the
 // cheapest on page 1 of 20: the app had compared the rows that were there and called that enough. So the text itself is read for signs that there is more.
-const { MOST, SUM, limits, totals, within, ranked, carried } = require('./extremes.cjs')
+const { totals, within, ranked, carried, compares, seeks } = require('./extremes.cjs')
 // CUT is what the harness writes where the end of a page is missing, HOLE where it has left out the middle of any long result.
 const HEAD = /^Fetched (https?:\/\/\S+) \(HTTP 2\d\d\)/, CUT = '\n(Content truncated. ', GAP = '\n[...]\n', HOLE = /\n\(Omitted \d+ bytes\.[^\n]* Full formatted result stored at: /
 const LINK = /\[([^[\]]{1,60})\]\(<?([^\s()<>]{1,2000})>?(?:\s+"[^"\n]{0,300}")?\)/g
@@ -100,11 +100,10 @@ function wants(said, now) {
   const all = LIST.test(said) || (ALL.test(said) && !ONE.test(said)), one = !all && (ONE.test(said) || now > 1)
   return { all, one, some: !one && !FRONT.test(said) && !SHORT.test(said) && /\p{L}{3}/u.test(said) }
 }
-// What the app can compare, count and add up in a text by itself. ends: the signs that its rows are not all of them.
-const compares = (ask) => MOST.test(ask) || SUM.test(ask) || limits(ask).list.length > 0
+// ends: the signs that the rows of the text are not all of them.
 // earlier: the requests before it about the same text, see goesOn() in web-way.cjs.
 function compared(text, ask, ends, earlier) {
-  if (!compares(ask) || text.length >= 400000) return ''
+  if (!(compares(ask) || earlier?.some(seeks)) || text.length >= 400000) return ''
   const lines = (/^\s*[{[]/.test(text) ? text.replace(/\\n/g, '\n') : text).split('\n'), on = carried(lines, ask, earlier, ends)
   return [...[totals, within, ranked].map((f) => f(lines, on?.want || ask, ends)), on?.besides].filter(Boolean).join('\n')
 }
