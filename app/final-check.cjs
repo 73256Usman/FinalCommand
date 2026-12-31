@@ -76,17 +76,23 @@ function glance(name, folder, messages) {
 // Office files in the project that the request names, also with spaces in the name.
 const papers = (ask, folder) => require('./file-place.cjs').named(ask, folder, /\.(?:docx|xls[xm]|pptx|pdf)\b/gi)
 const REWORK = /\b(?:change|edit|update|fix|replace|add|remove|delete|correct|rewrite|set|insert|modify|revise|adjust|append|swap|fill in|put)\b/i
-// The request changes a named Office file, and that file is exactly as it was before.
-function untouched(ask, folder, turn, facts) {
-  if (turn.paperAsked || ADVICE.test(ask) || !REWORK.test(ask.replace(LIMITS, '')) || !turn.at) return ''
-  const all = papers(ask, folder)
+// The files that the request wants changed, all of them exactly as they were before. "Into": it says plainly that the result belongs in the file (app/into-file.cjs).
+function asBefore({ ask, facts, changed, before }, folder, turn) {
+  if (!turn?.at || changed.size) return { all: [] }
+  const into = require('./into-file.cjs').targets(ask, folder, before), all = into.length ? into : ADVICE.test(ask) || !REWORK.test(ask.replace(LIMITS, '')) || intel.requestedFiles(ask).length ? [] : papers(ask, folder)
   // One of them was changed, or something else was made or changed as the request says: then the others were only read.
-  if (!all.length || all.some((f) => written(path.resolve(folder, f), turn.at)) || intel.requestedFiles(ask).length || facts.some((f) => /^(?:changed|moved) /.test(f) && !copyOf(f, all))) return ''
-  const copies = [...new Set(facts.filter((f) => copyOf(f, all)).map((f) => /^\w+ (.+?\.\w+)\b/.exec(f)[1]))]
+  return { into: into.length > 0, all: all.some((f) => written(path.resolve(folder, f), turn.at)) || facts.some((f) => /^(?:changed|moved) /.test(f) && !copyOf(f, all)) ? [] : all }
+}
+function untouched(done, folder, turn, said) {
+  const { all, into } = turn.paperAsked ? { all: [] } : asBefore(done, folder, turn)
+  if (!all.length) return ''
+  const copies = [...new Set(done.facts.filter((f) => copyOf(f, all)).map((f) => /^\w+ (.+?\.\w+)\b/.exec(f)[1]))]
   turn.paperAsked = true
   const f = all[0], ext = path.extname(f).toLowerCase()
-  const way = ext === '.pdf' ? 'do it now with run_python: read it with pypdf or pymupdf, make the change and save it under the same name. Keep everything else in it, and print the changed places' : `do it now with edit on ${f}: old_string is a line as read shows it, new_string is the line as it should be. Everything else in it stays`
-  return `No file was changed in this turn that the request names: ${all.join(', ')} ${all.length > 1 ? 'are' : 'is'} exactly as before.${copies.length ? ` The script wrote to ${copies.join(', ')} instead.` : ''} If the request asks you to change ${f}, the work is not done yet: ${way}. Only if the request does not ask for a change of that file itself, reply only: OK`
+  const way = ext === '.pdf' ? 'do it now with run_python: read it with pypdf or pymupdf, make the change and save it under the same name. Keep everything else in it, and print the changed places' : `do it now with edit on ${into && all.length > 1 ? 'the one that the request means' : f}: old_string is a line as read shows it, new_string is the line as it should be. Everything else in it stays`
+  return `No file was changed in this turn that the request names: ${all.join(', ')} ${all.length > 1 ? 'are' : 'is'} exactly as before.${copies.length ? ` The script wrote to ${copies.join(', ')} instead.` : ''} ` +
+    (into ? `The request wants the result in the file, so the work is not done yet: ${way}.` + (said.trim() && said.length <= 6000 ? `\nThe other assistant only answered this in chat, nothing was saved:\n<answer>\n${said.trim()}\n</answer>` : '')
+      : `If the request asks you to change ${f}, the work is not done yet: ${way}. Only if the request does not ask for a change of that file itself, reply only: OK`)
 }
 // "created msa_edited.docx" next to msa.docx.
 const copyOf = (fact, all) => { const m = /^(?:created|changed) (.+?)(\.\w+)\b/.exec(fact); return !!m && all.some((f) => path.extname(f).toLowerCase() === m[2].toLowerCase() && path.basename(m[1]).toLowerCase().includes(path.basename(f, path.extname(f)).toLowerCase()) && path.basename(m[1] + m[2]).toLowerCase() !== path.basename(f).toLowerCase()) }
@@ -230,7 +236,7 @@ function notice(messages, folder, said = '', turn = null) {
     (never.length ? `\n\n> **Not confirmed:** ${never.slice(0, 4).join(', ')} ${never.length > 1 ? 'were' : 'was'} never opened, so nothing in this answer about ${never.length > 1 ? 'them' : 'it'} is proven.` : '') +
     (onlyTried(done, messages, folder) && String(said || '').replace(/```[\s\S]*?```/g, ' ').split(/(?<=[.!?])\s+|\n+/).some((s) => REPAIRED.test(s) && !/\b(?:not|never|no|nothing|without)\b|n['’]t\b|\?\s*$/i.test(s)) ? '\n\n> **Left unchanged:** no file was changed. The repair only stands in this answer.' : '')
   // Where the answer claims it, the app has put its own sentence in that place already, see app/claims.cjs.
-  const idle = left(said, done.ask, messages, folder, turn), same = idle && !idle.claimed ? `\n\n> **Left unchanged:** nothing in ${idle.file} was changed.` : ''
+  const idle = left(said, done.ask, messages, folder, turn), waits = idle ? [] : bare(done, folder, turn, said), same = idle && !idle.claimed ? `\n\n> **Left unchanged:** nothing in ${idle.file} was changed.` : waits.length ? `\n\n> **Left unchanged:** nothing in ${waits.join(' or ')} was changed.${done.facts.some((f) => /^created /.test(f)) ? '' : ' The result only stands in this answer.'}` : ''
   const seen = new Set()
   for (const [file, pairs] of done.changed) {
     const now = pairs.length ? load(file) : undefined
@@ -424,7 +430,7 @@ function question(messages, folder, turn, said = '') {
       return `${SURE}${MERGE}The merge in ${merges[0] === '.' ? 'this project' : merges[0]} is still open, although the answer says that it is done. Finish it now with git_ops, action "commit"${merges[0] === '.' ? '' : `, folder "${merges[0]}"`} and a message that follows the rules of the repository.`
     }
   }
-  const idle = !changed.size && untouched(ask, folder, turn, facts)
+  const idle = untouched(done, folder, turn, said)
   if (idle) return idle + again
   // A script changed a file that the request does not name. The app has read what stands there now, and it does the sums itself.
   const now = facts.filter((f) => /^changed .*\d rows?: /.test(f)).slice(-3)
@@ -611,6 +617,27 @@ function left(said, ask, messages, folder, turn) {
   const claimed = file && require('./voice/spoken.cjs').sentences(all).some((s) => require('./claims.cjs').changed(s, ask))
   return file && (claimed || !WHY.test(all)) ? { file, claimed, open: claimed || !all || PROMISES.test(all) } : null
 }
+// The request wants its result in a file, and all of it stands in the answer. One that asks something back, or says in a few words why nothing was done, is left in peace.
+function bare(done, folder, turn, said) {
+  const { all, into } = turn?.userDenied ? {} : asBefore(done, folder, turn), told = String(said || '').trim()
+  return into && !/\?["'*_)\u201d]*$/.test(told) && !(told.length < 600 && WHY.test(told)) ? all : []
+}
+// What the model hears when its result is not in the file, or only a part of it. The rows of its own answer are compared with the file, so a finished job costs nothing.
+async function unsaved(body, folder, turn, said, signal) {
+  const done = work(body.messages, folder)
+  if (!done || turn.toldLeft) return null
+  const list = turn.into ? [] : bare(done, folder, turn, said)
+  if (list.length) {
+    turn.into = { list, said, rounds: 0 }
+    return { must: true, text: `Your answer was not shown, because the request is not done yet. It wants the result in the file, and ${list.join(' and ')} ${list.length > 1 ? 'are' : 'is'} exactly as before. Write the result into ${list.length > 1 ? 'the one that the request means' : list[0]} now with a tool call, with every line that changes. Keep everything else that is in it, and save it under the same name.` }
+  }
+  const file = turn.into?.rounds < 3 && turn.into.list.find((f) => written(path.resolve(folder, f), turn.at)), at = file && path.resolve(folder, file)
+  const now = file && (load(at) ?? (await Promise.resolve(require('./document-search.cjs').text(at, signal)).catch(() => { signal?.throwIfAborted() })))
+  const open = now ? require('./into-file.cjs').gaps(turn.into.said, now) : []
+  if (!open.length) return null
+  turn.into.rounds++
+  return { must: open.every((g) => g.sure), text: `${file} does not hold all of the result yet. These lines are not as in the answer that you gave before:\n${open.slice(0, 40).map((g) => `in the file: ${g.line}\nin your answer: ${g.row}`).join('\n')}\nWrite what is missing into ${file} now with a tool call, all of these lines.${open.every((g) => g.sure) ? '' : ' Only if the file is right as it is, reply only: OK'}` }
+}
 async function resume(engine, body, sent, { folder, turn, signal, said, measure, capacity, room }) {
   const facts = require('./live-facts.cjs')
   const from = body.messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
@@ -651,6 +678,22 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
       const reply = await engine.json('/v1/chat/completions', request, signal)
       trace('left as it was', idle.file, reply)
       if (/^(?:edit|write|read|grep|run_python|pwsh|bash|doc_analytics|ask_user_question)$/.test(reply?.choices?.[0]?.message?.tool_calls?.[0]?.function?.name)) return reply
+    }
+  }
+  const short = body.tools?.some((t) => /^(?:edit|run_python)$/.test(t.function?.name)) ? await unsaved(body, folder, turn, said, signal) : ''
+  if (short) {
+    const request = {
+      ...body, stream: false, tool_choice: short.must ? 'required' : 'auto',
+      messages: [...sent.messages, { role: 'assistant', content: String(said || '') }, { role: 'user', content: `<system-reminder>${short.text}</system-reminder>` }],
+    }
+    delete request.stream_options
+    // A whole table goes into the file, so the step gets the room that is there.
+    const free = Math.floor(measure ? capacity - (await measure(request.messages)) - 128 : room)
+    if (free >= 700) {
+      request.max_tokens = Math.min(body.max_tokens || 4096, free)
+      const reply = await engine.json('/v1/chat/completions', request, signal)
+      trace('not in the file', short.text, reply)
+      if (/^(?:edit|read|grep|run_python|pwsh|bash|doc_analytics|ask_user_question)$/.test(reply?.choices?.[0]?.message?.tool_calls?.[0]?.function?.name)) return reply
     }
   }
   // The answer names results that the run did not show. They are put next to the real ones before anybody reads them.
@@ -999,7 +1042,7 @@ async function run(engine, body, sent, { folder, turn, signal, room, said, measu
   trace('', ask, reply)
   let calls = reply?.choices?.[0]?.message?.tool_calls
   // Something is wrong with a file, and the model wants to see that file or its source first. It gets it here and then corrects it.
-  for (let n = 0; n < 2 && calls?.[0]?.function?.name === 'read' && /\n?Correct (?:this|it) now|^The request asks for/m.test(ask); n++) {
+  for (let n = 0; n < 2 && calls?.[0]?.function?.name === 'read' && /\n?Correct (?:this|it) now|^The request asks for|^No file was changed in this turn that the request names/m.test(ask); n++) {
     const now = glance(parse(calls[0].function.arguments).file_path, folder, body.messages)
     if (!now) break
     const before = reply.usage
