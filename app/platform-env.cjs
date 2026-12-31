@@ -55,6 +55,11 @@ function ruffBin(root) {
   )
 }
 
+// The search program that comes with the harness.
+function rgBin(root) {
+  return firstExisting([path.join(root, 'runtime', 'harness', 'node_modules', '@vscode', `ripgrep-${platform}-${isWin ? 'x64' : arch}`, 'bin', exeName('rg'))], exeName('rg'))
+}
+
 function nodeBin(root) {
   return firstExisting(
     isWin
@@ -199,6 +204,7 @@ module.exports = {
   pythonBin,
   ruffBin,
   nodeBin,
+  rgBin,
   llamaServerBin,
   isExecutableFile,
   freeDiskMiB,

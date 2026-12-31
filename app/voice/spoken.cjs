@@ -166,6 +166,7 @@ const MISSED = [
 ]
 // "Would you like a detailed report?" stands under many answers and can be left to the screen. "Shall I delete them?" waits for an answer.
 const OFFER = /^(?:(?:and|or|so|sir|well)\b[,\s]*)*(?:would you like|do you (?:want|wish)|want me|shall i|should i|may i|can i)\b/i
+const ORDERS = /^(?:(?:so|and|or|sir|well|now|please)\b[,\s]*)*(?:specify|tell me|let me know|choose|pick|confirm|indicate|clarify|select|decide|say)\b/i
 const ACTS = /\b(?:delete|remove|clear|empty|move|rename|overwrite|replace|send|post|submit|publish|pay|buy|order|book|sign|install|uninstall|update|close|stop|cancel|restart|proceed|continue|go ahead|retry|try|fix|repair|save|keep)\b/i
 // "Below are the steps." only makes sense to somebody who reads.
 const THINGS = '(?:\\w+ ){0,3}(?:steps?|details?|instructions?|list|table|guide|breakdown|overview|procedure|process|method|explanation)'
@@ -205,6 +206,56 @@ function shows(question, answer, said, looked, left) {
   if (!looked || !MANY.test(question)) return ''
   return more(all.filter((l) => /^\s*\|.*\p{L}/u.test(l)).slice(1)) ? 'table' : more(all.filter((l) => /^\s*(?:[-*\u2022+]|\d{1,3}[.)])\s+\S/.test(l))) ? 'list' : ''
 }
+// "Would you like me to: 1. rename it, 2. delete the old one first, 3. keep both?" Seen on a real PC: only "Keep both files with their current names?" was
+// told, because that line ends with the question mark, and a yes to it answers something they never heard. So a question that ends the answer is told with
+// its choices. Gives back the answer without that question, and "ask", which makes its words from what was told already. Nothing for any other end.
+const ITEM = /^\s*(?:[-*\u2022+]|\d{1,2}[.)]|[a-dA-D][.)])\s+(?=\S)/, POLITE = String.raw`^(?:(?:and|or|so|but|sir|well|now|please)\b[,\s]*)*`
+const ASKING = new RegExp(POLITE + String.raw`(?:would|do|does|did|shall|should|may|can|could|will|is|are|was|were|has|have|which|what|how|where|when|who|want|choose|pick|tell me|let me know|say)\b`, 'i')
+const PICKS = new RegExp(POLITE + String.raw`(?:which|(?:choose|pick|say|tell me|let me know) which)\b`, 'i'), WAYS = /\b(?:options?|choices?|ways?|possib\w*|alternatives?|either|can|could)\b/i
+const LABEL = /^(?:[\w']+ ){0,6}(?:options?|choices?|possibilities|alternatives|formats?)(?: \w+){0,3}\s*[:.]?$/i
+// "**Word**: with headings" and "PDF (for printing)" are the choices Word and PDF.
+const bared = (l) => sayable(/^\*\*([^*\n]{2,60})\*\*\s*(?:[:\u2013\u2014-]|$)/.exec(l.replace(ITEM, ''))?.[1] || l.replace(ITEM, '')).replace(/\s*\([^()]*\)/g, '').replace(/^(?:or|and)\s+/i, '').replace(/[\s?.!;,:]+$/, '')
+function choices(answer) {
+  const lines = String(answer || '').trimEnd().split('\n'), sentence = (l) => sentences(sayable(l)).at(-1) || ''
+  let end = lines.length, close = ''
+  if (lines.length && !ITEM.test(lines.at(-1)) && !/^\s{2,}\S/.test(lines.at(-1))) {
+    close = sentence(lines.at(-1))
+    if (!/\?["'\u201d)]*$/.test(close)) return
+    end--
+  }
+  // What stands indented below a choice explains it.
+  let from = end
+  while (from > 0 && (!lines[from - 1].trim() || ITEM.test(lines[from - 1]) || (/^\s{2,}\S/.test(lines[from - 1]) && lines.slice(0, from - 1).some((l) => ITEM.test(l))))) from--
+  const items = lines.slice(from, end).filter((l) => ITEM.test(l)), parts = items.map(bared).filter(Boolean)
+  // "Which format do you prefer?" "Options:" and then the list: that line in between only gives the list its name.
+  let head = from ? sentence(lines[from - 1]) : ''
+  if (LABEL.test(head)) {
+    let at = from - 1
+    while (at > 0 && !lines[at - 1].trim()) at--
+    if (at && /\?["'\u201d)*_]*$/.test(sentence(lines[at - 1]))) from = at
+  }
+  const above = from ? lines[from - 1] : ''
+  head = sentence(above)
+  if (parts.length < 2) return
+  // "Which one?" chooses from the list above it, and "What shall I do?" only where that list holds ways to go on. "Shall I delete them?" is a yes or a no.
+  const open = !close && /:[*_\s]*$/.test(above), q = close || head, all = !close && items.every((l) => /\?[*_"')\s]*$/.test(l))
+  if (close ? !(PICKS.test(close) || (/^\W*(?:what|how)\b/i.test(close) && WAYS.test(head))) : !(/\?["'\u201d)*_]*$/.test(head) || (open && (all || ASKING.test(head))))) return
+  // "Before I begin: 1. What is the title? 2. How long shall it be?" are questions of their own.
+  const own = all && open && !ASKING.test(head) && parts.every((s) => ASKING.test(s)), whole = own ? parts.map((s) => s + '?').join(' ') : ''
+  const small = (s) => (/^\p{Lu}\p{Ll}/u.test(s) ? s[0].toLowerCase() + s.slice(1) : s), long = parts.some((s) => /,|\b(?:or|and|then)\b/i.test(s) || count(s) > 3)
+  const joined = (l) => (long ? l.join(', or ') : `${l.slice(0, -1).join(', ')} or ${l.at(-1)}`) + '?', stem = q.replace(/[\s?:.!"'*_\u201d)]+$/, '')
+  const line = (l, x) => { const i = l.lastIndexOf(x); return i < 0 ? '' : l.slice(0, i) }, cut = close ? line(sayable(lines.at(-1)), close) : line(sayable(above), head)
+  // "I can:" only announces the list.
+  const rest = [...lines.slice(0, close && !/:[*_\s]*$/.test(above) ? from : Math.max(0, from - 1)), cut].join('\n').trim()
+  return { rest, ask: (said = '', far = '') => {
+    if (own) return whole
+    const full = open && !close ? `${stem} ${joined(parts.map(small))}` : `${stem}: ${joined(parts)}`
+    if (idle(full)) return ''
+    // Was the question told already, then only its choices are left.
+    const left = fold(said).includes(fold(stem)) ? joined(parts).replace(/^./u, (c) => c.toUpperCase()) : full
+    return parts.length > 5 || count(left) > 50 ? far : left
+  } }
+}
 const untold = (answer, said) => { const known = fold(said); return sentences(sayable(answer)).filter((s) => !known.includes(fold(s)) && !idle(s)) }
 // The same while the answer is still being written. Nobody has to sit in silence until all of the steps are there.
 const points = (question, text, said) => HOW.test(question) && shows(question, text, said, false, untold(text, said)) === 'steps'
@@ -214,15 +265,19 @@ const points = (question, text, said) => HOW.test(question) && shows(question, t
 // Gives '' when nothing is missing.
 async function missing({ question, answer, said, looked = true, cut = false, name, style, call = '', ask }) {
   if (cut) looked = false
+  const pick = choices(answer), asks = pick?.ask(said ?? lead(answer), manner.line('choices', { style, call }))
+  if (pick) answer = pick.rest
   const first = lead(answer), shown = plain(answer), all = sentences(sayable(answer)), left = untold(answer, said)
   // Where nothing has to be added, a list that the person asked for is at least mentioned.
   const kind = shows(question, answer, said, looked, left), hint = kind ? manner.line(kind, { style }) : ''
-  if (!left.length) return hint
-  const last = /\?["'*_)\u201d]*$/.test(all.at(-1)) && left.includes(all.at(-1)) && !idle(all.at(-1)) ? all.at(-1) : '', none = `${hint} ${last}`.trim()
+  const last = asks ?? (/\?["'*_)\u201d]*$/.test(all.at(-1)) && left.includes(all.at(-1)) && !idle(all.at(-1)) ? all.at(-1) : ''), none = `${hint} ${last}`.trim()
+  if (!left.length) return none
   const tidy = (t) => `${kind === 'steps' ? hint : ''} ${t} ${last && !t.includes('?') ? last : ''}`.replace(/ +/g, ' ').trim()
   // Only prose is read as it is. A list below its own summary says the same again.
+  // "Please specify which file and the new name", and right behind it "Which file would you like to rename, and what should the new name be?"
+  const asked = asks ?? (/\?["'*_)\u201d]*$/.test(all.at(-1)) ? all.at(-1) : ''), twice = (t) => !!asked && (ORDERS.test(t) || heard(t, asked) >= 0.5)
   const prose = !/^\s*(?:[-*\u2022+]|\d+[.)])\s|^\s*\||```|^\s*#|\d = \d/m.test(answer)
-  if (prose && !cut && count(left.join(' ')) <= 12) return left.filter((s) => heard(s, said) < 0.7).join(' ')
+  if (prose && !cut && count(left.join(' ')) <= 12) return [...left.filter((s) => heard(s, said) < 0.7), asks].filter(Boolean).join(' ')
   if (!looked && !left.some(warns)) return none
   const plainly = left.find((s) => PLAIN.test(s) && count(s) <= 35 && heard(s, said) < 0.7)
   const text = shown.length > 7000 ? shown.slice(0, 4500) + '\n(\u2026)\n' + shown.slice(-2300) : shown
@@ -232,7 +287,7 @@ async function missing({ question, answer, said, looked = true, cut = false, nam
     const got = sayable(await ask([{ role: 'system', content: LATER(name, style, call) }, ...MISSED.flatMap(([q, s, a, m]) => [{ role: 'user', content: pair(q, s, a) }, { role: 'assistant', content: m }]), { role: 'user', content: pair(String(question).slice(0, 1200), said || first, text) }], 110)).replace(/^["\u201c]([\s\S]*)["\u201d]$/, '$1').replace(/\n/g, ' ')
     if (/^\W*nothing\b/i.test(got)) return plainly ? tidy(plainly) : none
     // It may use other words than the answer, but not words about something else. What the model knows by itself has to stand there nearly as it is said.
-    more = sentences(checked(got, question, answer, `${name} ${call}`).text).filter((s) => heard(s, said) < 0.7 && !idle(s) && meant(s, answer) && !/^\p{Ll}+ /u.test(s) && heard(s, answer) >= (looked ? 0.2 : 0.6) && (looked || warns(s))).map((s) => (kind === 'steps' ? whole(s, all) : s)).join(' ')
+    more = sentences(checked(got, question, answer, `${name} ${call}`).text).filter((s) => heard(s, said) < 0.7 && !idle(s) && !(pick && s.includes('?')) && !twice(s) && meant(s, answer) && !/^\p{Ll}+ /u.test(s) && heard(s, answer) >= (looked ? 0.2 : 0.6) && (looked || warns(s))).map((s) => (kind === 'steps' ? whole(s, all) : s)).join(' ')
     if (count(more) > 30) more = ''
   } catch (e) { if (e.name === 'AbortError') throw e; return kind === 'steps' ? none : tidy(manner.line('more', { style })) }
   return more || plainly ? tidy(more || plainly) : none
@@ -249,6 +304,8 @@ const aloud = (text) => String(text)
   .replace(/(\d+(?:[.,]\d+)*) ?([KMGT]i?B)\b/g, (_, n, u) => `${n} ${many(n, SIZES[u])}`)
   .replace(/\b([A-Z]):(?:[\\/]+)?(?=[\s,.!?]|$)/g, '$1')
   .replace(/(?<=\w)\.(?=(?:com|org|net|gov|edu|io|dev|ai|py|js|cjs|mjs|ts|tsx|jsx|css|html?|json|xml|yml|yaml|toml|ini|txt|md|csv|pdf|docx?|xlsx?|pptx?|png|jpe?g|gif|svg|webp|mp[34]|wav|zip|exe|dll|bat|ps1|sh|log|db|sql|java|cpp|cs|go|rs|rb|php)\b)/g, ' dot ')
+  // The model writes 206 as "two hundred and zero-six" now and then.
+  .replace(/\b(hundred|thousand|million)( and)? zero[- ](?=(?:one|two|three|four|five|six|seven|eight|nine)\b)/gi, '$1$2 ')
   // The title of a page: "First Aid for Seizures | Epilepsy | CDC".
   .replace(/ [|\u00b7\u2022\u203a\u00bb] /g, ', ')
   .replace(/ ?& ?/g, ' and ').replace(/(?<=\d) ?[\u00d7x] ?(?=\d)/g, ' by ').replace(/(?<=\d) ?\+ ?(?=\d)/g, ' plus ').replace(/ = /g, ' is ')
@@ -277,6 +334,16 @@ function pieces(text, most = 0) {
 const TEXTS = "story|stories|tale|fairy ?tale|joke|poem|poetry|limerick|haiku|riddle|rhyme|song|lyrics|lullaby|tongue twister|verse|psalm|prayer"
 const EVERY = new RegExp(`\\b(?:tell|give|write|make up|sing|recite|read|say|do|got|know|hear|want)\\b[^.?!]{0,30}\\b(?:a|an|any|another|one more|some|the|your|that|this)\\b[^.?!]{0,30}\\b(?:${TEXTS})s?\\b|\\b(?:recite|sing) |\\bread (?:me|us)\\b|\\bread(?:(?! and )[^.?!]){1,60}\\b(?:to (?:me|us)|out loud|aloud)\\b|\\bread (?:it |that |this )?out\\b|\\b(?:word for word|every (?:single )?word|out loud|don't (?:shorten|summari[sz]e)|without (?:shortening|summari[sz]ing|leaving))\\b`, 'i')
 const wantsAll = (text) => EVERY.test(text) && !/\b(?:summar\w+|important|gist|in short|brief(?:ly)?|(?:main|key) (?:points?|parts?|things?)|what matters|quick(?:ly)?)\b/i.test(text)
+// "Is my new rent more than 1,250 dollars?", "check if my drive is full", "Rome was cheaper, right?": asks whether something is so. "Can you open it?" wants
+// something done, "Monday or Tuesday?" is a choice, and "how do I know if it is safe" asks for a way.
+const START = /^\W*(?:(?:hey|hi|hello|ok|okay|so|and|but|well|now|then|also|please|um|uh|alfred|sir|by the way|quick question)\b[\s,.:!]*)*/i
+const WHETHER = [/^(?:is|are|am|was|were|do|does|did|has|have|had|will|would|can|could|should|may|might|must)(?:n['\u2019]t)?\s+(?!you (?:know|have)\b)/i, /\b(?:tell me|let me know|know|check|see|look|find out|figure out|wonder|sure|remember) (?:if|whether)\b/i, /,\s*(?:right|correct|is(?:n['\u2019]t)? (?:it|that)|was(?:n['\u2019]t)? it|does(?:n['\u2019]t)? it|did(?:n['\u2019]t)? it)\s*\?\s*$/i]
+// "Can I mix bleach with vinegar?" "Is it safe to eat?" Whoever asks what they may do needs a plain "No, never" as the first word.
+const ADVICE = /^(?:(?:can|could|may|might|should|shall|must) (?:i|we|one|people|somebody|someone|(?:my|our|the|a) (?:\w+ )?(?:kids?|child(?:ren)?|baby|son|daughter|dogs?|cats?|pets?))\b|am i (?:allowed|supposed)|(?:is|are|would|was) .{1,60}\b(?:safe|ok|okay|all ?right|allowed|legal|illegal|dangerous|harmful|healthy|unhealthy|poisonous|toxic|risky|bad|good) (?:to|for|if|when)\b)/i
+const whether = (text) => String(text).split(/(?<=[.!?])\s+/).some((l) => {
+  const s = l.replace(START, '')
+  return !/^(?:what|how|when|where|who|whose|which|why)\b/i.test(s) && !/^(?:can|could|will|would) you\b(?!.*\b(?:if|whether)\b)/i.test(s) && !/\bor\b(?! not\b)/i.test(s) && !ADVICE.test(s) && WHETHER.some((r) => r.test(s))
+})
 // "Read me all of it", said about the answer that was just told. "rest": only what was not said yet. The chat has it already, so nothing is sent.
 const AGAIN = /^(?:(?:please|okay|ok|and|now|yes|yeah|sure|no|well|so|can you|could you|would you|will you|i want you to|i'd like you to|go ahead and|just|then)[\s,.]+)*(?:read|tell|give|say)(?: (?:me|us|it))?(?: out)?(?: loud| aloud)?(?: to (?:me|us))? ?(?:(all(?: of)?(?: (?:it|that|this))?|(?:the |your )?(?:whole|full|entire|complete)(?: (?:thing|answer|text|reply|response|story|version))?|everything|in full|completely|word for word|from the (?:beginning|start|top))|(the (?:rest|remainder)|(?:some )?more of it|on))(?: of (?:it|that|this|the (?:answer|text)))?(?:[\s,.]+(?:out loud|aloud|out|loud|to me|please|again|word for word|in full|now|then|that(?:'s| is) on (?:my|the) screen|on (?:my|the) screen))*\W*$/i
 const READ = /^(?:(?:please|okay|ok|and|now|yes|can you|could you|would you|will you|just)[\s,.]+)*read (?:it|that|this|(?:the|your) (?:answer|text|reply|response))(?: (?:out|loud|aloud|out loud|to me|for me|please|again|all|completely))*\W*$/i
@@ -401,4 +468,4 @@ function glue(a, b) {
   if (!unfinished(a) && !bare(a) && !ONLY.test(a)) return (a + ' ' + b).trim()
   return (a.replace(/[\s,.!?\u2026-]+$/, '') + ' ' + b.replace(/^(?:To|The|A|An|And|Or|But|How|What|Where|When|Why|Who|If|In|On|At|For|From|With|My|Your|Some|About|It|That|This|Which|Of)\b/, (w) => w.toLowerCase())).trim()
 }
-module.exports = { idle, repeats, points, patience, STYLE, units, system, plain, sayable, sentences, numbers, opened, lead, heard, recital, missing, wantsAll, reads, checked, opening, spoken, aloud, LONG, size, pieces, enough, onward, unfinished, bare, hesitates, nod, bye, echo, person, glue, count }
+module.exports = { idle, choices, repeats, points, patience, STYLE, units, system, plain, sayable, sentences, numbers, opened, lead, heard, recital, missing, wantsAll, whether, reads, checked, opening, spoken, aloud, LONG, size, pieces, enough, onward, unfinished, bare, hesitates, nod, bye, echo, person, glue, count }

@@ -83,6 +83,20 @@ function level(ctx, session) {
 const one = (s) => s.replace(/['‘’‚‛]/g, '$&$&')
 // The folder may not be there yet, and a backup is to stay as it is.
 const real = (from, file, folder) => `Copy the file itself with pwsh: ${fs.existsSync(path.resolve(folder, path.dirname(file))) ? '' : `mkdir -Force '${one(path.dirname(file))}'; `}Copy-Item -LiteralPath '${one(from)}' '${one(file)}'. Then make the changes with edit, in the file that the request wants changed`
+// A file is renamed or moved as it is, and nothing of it stays behind.
+const moves = (from, file, folder) => {
+  const old = path.resolve(folder, from), to = path.dirname(file), near = path.relative(folder, file).replaceAll('\\', '/')
+  return path.dirname(old) === to ? `Rename-Item -LiteralPath '${one(from)}' -NewName '${one(path.basename(file))}'` : `${fs.existsSync(to) ? '' : `mkdir -Force '${one(path.dirname(near))}'; `}Move-Item -LiteralPath '${one(from)}' -Destination '${one(near)}'`
+}
+// "Rename budget.csv to costs.csv": write would make a second file, and edit changes the text inside, never the name. Seen on a real PC, the model tried both, one after the other.
+function renames(exec) {
+  const file = target(exec), folder = folderOf(exec), a = exec.arguments || {}, edit = exec.name === 'edit', here = edit && there(file), name = String(a.new_string ?? '').trim()
+  if (!file || exec.host !== undefined || (here && !/^(?:[a-z]:)?[^:*?"<>|\n]{1,160}$/i.test(name))) return ''
+  const to = here ? path.resolve(path.dirname(file), path.extname(name) ? name : name + path.extname(file)) : file, from = require('./file-place.cjs').movedFrom(require('./wish.cjs').load(exec.agent.session?.id), folder, to, edit ? '' : a.content)
+  if (!from || (here && path.resolve(folder, from) !== path.resolve(folder, file))) return ''
+  const wants = `The request wants the file itself to have the new ${path.basename(from).toLowerCase() === path.basename(to).toLowerCase() ? 'place' : 'name'}.`
+  return `${edit ? `edit changes the text inside a file. ${wants} Nothing was changed.` : `That would make a second file, and ${from} would stay. ${wants} Nothing was created.`} Use pwsh: ${moves(from, to, folder)}`
+}
 // Text saved as a Word file or a picture cannot be opened, and "[content of the report]" is no content.
 // "Edit report.docx in a new copy": put together from its text, the copy had lost the table. Only a real copy keeps everything.
 function unreal(file, content, asked = '', folder = '') {
@@ -273,6 +287,10 @@ function gate(ctx, exec, base) {
   const office = ['edit', 'write'].includes(exec.name) && exec.host === undefined && require('./office-edit.cjs').takes(target(exec))
   const wrong = exec.name === 'write' && !office && unreal(String(exec.arguments?.file_path ?? ''), String(exec.arguments?.content ?? ''), String(require('./wish.cjs').load(exec.agent.session?.id).ask || ''), exec.agent.session?.header?.cwd)
   if (wrong) return { kind: 'deny', reason: wrong }
+  const moved = exec.name === 'write' && renames(exec)
+  if (moved) return { kind: 'deny', reason: moved }
+  // Seen on a real PC: for "Rename budget.csv to costs.csv" the file was opened in a program first.
+  if (exec.name === 'desktop_ide' && exec.arguments?.action === 'open' && require('./file-place.cjs').unopened(require('./wish.cjs').load(exec.agent.session?.id).ask)) return { kind: 'deny', reason: 'Nothing was opened. The request wants a file to have another name or place, and no program is needed for that. Use pwsh with Rename-Item -LiteralPath and -NewName, or with Move-Item. If the name of the file or its new name is missing in the request, ask for it.' }
   // These files are packed. The text tools cannot change them, so nobody has to be asked for it.
   const packed = !office && ['edit', 'write'].includes(exec.name) && /\.(xlsx|xlsm|docx|pptx|pdf)$/i.exec(String(exec.arguments?.file_path ?? ''))
   // "Then copy budget.xlsx to budget_final.xlsx": edit was called for the copy that was not there yet, and this answer sent the model to build it by hand.
@@ -280,7 +298,7 @@ function gate(ctx, exec, base) {
   if (from) return { kind: 'deny', reason: `${exec.arguments.file_path} is not there yet. ${real(from, exec.arguments.file_path, folderOf(exec))}, if the request wants that.` }
   if (packed) return { kind: 'deny', reason: `${exec.name} works on plain text, not on .${packed[1].toLowerCase()} files. Nothing was changed. ${PACKED[packed[1].toLowerCase().replace('xlsm', 'xlsx')]}` }
   const vain = ['edit', 'write'].includes(exec.name) && exec.host === undefined && futile(exec.name, target(exec), exec.arguments || {}, office, String(require('./wish.cjs').load(exec.agent.session?.id).ask || ''))
-  if (vain) return { kind: 'deny', reason: vain }
+  if (vain) return { kind: 'deny', reason: (exec.name === 'edit' && renames(exec)) || vain }
   const bad = unfit(exec) || mild(original, exec) || tramples(exec, level(ctx, exec.agent.session) === 'full')
   if (bad) return { kind: 'deny', reason: bad }
   const access = level(ctx, exec.agent.session), full = access === 'full'
@@ -621,4 +639,4 @@ function verifyExport(body, turn, frame, folder) {
 }
 module.exports = {
   confirms, OWN_QUESTION, ANSWERED, NEEDLESS, REPLACES, describe, files,
-  startOf, chatOf, verifyExport, literal, focus, level, gate, allow, filePolicy, hint, needsReview, takeOriginal }
+  startOf, chatOf, verifyExport, literal, focus, level, gate, allow, filePolicy, hint, needsReview, takeOriginal, moves }

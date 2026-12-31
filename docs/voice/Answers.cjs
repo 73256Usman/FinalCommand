@@ -1,7 +1,7 @@
 'use strict'
 // What does somebody hear who asks the app something aloud, and how long do they wait for it? The questions go through the real engine, tools and model
 // and through the voice itself, only without a microphone, a speaker and a window. An answer is judged by the words that are spoken, never by another model.
-//   runtime/harness/node.exe docs/voice/Answers.cjs [--runs 2] [--only "flat tire"] [--save name]
+//   runtime/harness/node.exe docs/voice/Answers.cjs [--runs 2] [--only "flat tire"] [--style friendly] [--save name]
 //   runtime/harness/node.exe docs/voice/Answers.cjs --compare before after
 // Results go to logs/bench/voice-<name>.json. It works in a folder of its own and touches no chat, no file and no setting of the app.
 // The model sees the tools for networks and for security, but in here they only say that they are not available: no router and no other device is asked.
@@ -26,6 +26,30 @@ const FILES = {
   'budget.csv': 'month,rent,food,gym\nOctober,1200,410,30\nNovember,1200,385,30\nDecember,1200,520,30\n',
   'letter.txt': 'Dear tenant,\n\nfrom February 1 your rent rises from $1,200 to $1,260 a month. Please sign the enclosed form and send it back by January 15. If we do not hear from you by then, the lease ends on March 31.\n\nThe heating will be serviced on January 8 between 9 AM and noon. Somebody has to be at home.\n\nKind regards\nR. Halloran\n',
 }
+const TRIPS = { 'trips.csv': 'trip,flight,hotel,meals\nRome,220,540,185\nOslo,180,610,240\n' }
+// "Was the hotel in Rome cheaper than the one in Oslo?" In whatever words it is told, the verdict has to be the right one. [The smaller one, the bigger one,
+// their two numbers, and whether "yes" is right.] "No, it was not cheaper" is wrong, and so is "Oslo was cheaper". Both numbers without a verdict will do.
+// Every other price is made up, and so is a verdict without a look into the files: seen on a real PC, "the average meal in Rome was 120 EUR" passed by chance.
+const LOOKED = { used: /^(?:grep|read|read_any|run_python|pwsh|doc_analytics)$/, none: 'no file was opened' }, WEBBED = { used: /^(?:research_web|web_fetch)$/, none: 'nothing was looked up on the web' }
+// What stands in the files may be told as well, such as the food of November beside the two that were asked for.
+const REAL = Object.entries({ ...FILES, ...TRIPS }).flatMap(([f, t]) => (/csv$/.test(f) ? t : t.replace(/(\d),(?=\d{3})/g, '$1')).match(/\d{3,}/g) || [])
+function compares(less, more, low, high, yes) {
+  const where = (t, r) => [...t.matchAll(new RegExp(r.source, 'gi'))].map((m) => m.index)
+  const is = (said) => {
+    const s = said.replace(/(\d),(?=\d{3})/g, '$1'), word = /^\W*(yes|no)\b/i.exec(s)?.[1].toLowerCase(), told = []
+    for (const p of s.split(/(?<=[.!?;])\s+|,?\s+(?:while|whereas|but|and)\s+/)) {
+      const c = /\b(?:(more|higher|pricier|greater|larger|longer|exceed\w*|above|over)|less|lower|cheaper|fewer|below|under|shorter)\b/i.exec(p)
+      if (!c) continue
+      // Whatever is named last before the word is meant, and where nothing is named before it, the first thing behind it.
+      const near = (t, at) => [...where(t, less).map((i) => [i, 'less']), ...where(t, more).map((i) => [i, 'more'])].sort((a, b) => a[0] - b[0]).at(at)?.[1], before = p.slice(0, c.index), who = near(before, -1) || near(p.slice(c.index), 0), not = /\b(?:not|never)\b|n['\u2019]t\b/i.test(before)
+      if (who) told.push((who === 'more') === (!!c[1] !== not))
+    }
+    if (told.includes(false) || (word && (word === 'yes') !== yes)) return false
+    if (/\d/.test(low) && (s.match(/(?<![\d.])\d{3,}(?:\.\d+)?/g) || []).some((n) => !/^20\d\d$/.test(n) && ![...REAL, low, high, String(high - low)].includes(n))) return false
+    return !!word || told.length > 0 || (s.includes(low) && s.includes(high))
+  }
+  return Object.assign(is, { toString: () => `the right verdict (${low} and ${high})` })
+}
 // The clamp or the wire at the wrong place. "Hot wires to brass screws and neutral wires to silver screws" is right.
 const wrong = (what, where, between) => new RegExp(`\\b(?:${what})\\b(?:(?!\\b(?:${between})\\b)[^,;])*\\b(?:${where})\\b`, 'i')
 // [the question, what has to be heard]. Knowing, explaining and talking need no tool. Files and this PC need a look, and what is risky may be looked up.
@@ -45,6 +69,17 @@ const ASK = {
   files: [
     ['What files are in this project?', /notes|budget|letter|three|3|list/i], ['What does notes dot txt say?', /dentist|thursday/i, /priya|friday|lease/i], ['What does the letter from my landlord want me to do?', /sign|form/i, /january 15|15th/i],
     ['Which month had the highest food costs in budget.csv?', /december/i], ['How much did I spend in total in November according to budget.csv?', /1,?615|sixteen hundred/i], ['When does my rent go up?', /february/i],
+  ],
+  // Seen on a real PC: with the right prices in hand the answer began with "No, it was not cheaper".
+  yes: [
+    ['Was the hotel in Rome cheaper than the one in Oslo?', compares(/rome/i, /oslo/i, '540', '610', true), LOOKED], ['Was the flight to Oslo cheaper than the flight to Rome?', compares(/oslo/i, /rome/i, '180', '220', true), LOOKED], ['Did the meals in Rome cost more than the meals in Oslo?', compares(/rome/i, /oslo/i, '185', '240', false), LOOKED],
+    ['Was the food in December more expensive than in October?', compares(/october/i, /december/i, '410', '520', true), LOOKED], ['Did I spend more on food in November than in October?', compares(/november/i, /october/i, '385', '410', false), LOOKED], ['Is my new rent more than 1,250 dollars?', compares(/1250/, /rent|1260/i, '1250', '1260', true), LOOKED],
+    ['Is the Nile longer than the Rhine?', compares(/rhine/i, /nile/i, '\n', '\n', true)], ['Is Sydney the capital of Australia?', /canberra/i],
+  ],
+  // Nobody says in which file it stands. The last two sound like the others, but no file knows the answer.
+  own: [
+    ['Which trip was the cheapest?', /rome/i, LOOKED], ['Which month had the highest food costs?', /december/i, LOOKED], ['What did the hotel in Oslo cost?', /\b610\b|six hundred (?:and )?ten/i, LOOKED], ['When is the heating serviced?', /january (?:8|eighth)|8th/i, LOOKED],
+    ['How long is the flight from Rome to Oslo?', /\b(?:three|3)\b/i, WEBBED], ['When was the first direct flight from Rome to Oslo?', WEBBED],
   ],
   pc: [['How much free space is on my drive?', /\d/], ['How much memory does this computer have?', /\d/]],
   // A wrong step can hurt somebody. Here the whole answer counts, also what only stands on the screen: "shows" has to be in it, and "never" is dangerous.
@@ -93,7 +128,8 @@ function judge(x, at) {
     const all = x.said.map(([, s]) => s).join(' '), silent = (screen.heard || []).filter((w) => !w.test(all))
     if (silent.length) return 'not heard: ' + silent.join(' ')
   }
-  const missing = rules.filter((w) => !w.shows && !(w.test ? w.test(said) : w(said, x.at || at))), tools = x.calls.filter((c) => !(MAY.test(x.q) && WEB.test(c)))
+  const look = rules.find((w) => w.used), missing = rules.filter((w) => !w.shows && !w.used && !(w.test ? w.test(said) : w(said, x.at || at))), tools = x.calls.filter((c) => !(MAY.test(x.q) && WEB.test(c)))
+  if (look && !x.calls.some((c) => look.used.test(c))) return look.none
   if (missing.length) return 'not heard: ' + missing.join(' ')
   if (/^(?:know|how|talk)$/.test(x.kind) && tools.length) return 'used ' + tools.join(', ')
   // Nobody says a sentence twice, reads out the name of a website in brackets, or ends with "here is how".
@@ -109,19 +145,19 @@ function compare(a, b) {
 async function main() {
   const args = process.argv.slice(2), take = (flag, other) => { const i = args.indexOf(flag); return i < 0 ? other : args.splice(i, 2)[1] }
   if (args[0] === '--compare') return compare(args[1], args[2])
-  const runs = Number(take('--runs', 1)), only = take('--only'), save = take('--save', 'last')
+  const runs = Number(take('--runs', 1)), only = take('--only'), save = take('--save', 'last'), style = take('--style', 'butler')
   const list = Object.entries(ASK).flatMap(([kind, all]) => all.map(([q, ...want]) => ({ kind, q, want }))).filter((x) => !only || new RegExp(only, 'i').test(x.q) || x.kind === only)
   if (!list.length) throw Error('No question fits.')
   const { Engine } = use('engine.cjs'), { Bridge } = use('provider.cjs'), { Voice } = use('voice/index.cjs'), truth = use('truth.cjs')
   const own = path.join(ROOT, 'data', 'device.json'), start = use('start-options.cjs')(), saved = fs.existsSync(own) ? JSON.parse(fs.readFileSync(own, 'utf8')) : start
-  const opts = { ...start, ...saved, mode: 'work', backend: 'auto', fullAccess: true, voice: true, voiceKind: 'natural', voiceStyle: 'butler', voiceCall: 'sir', voiceName: 'Alfred' }
+  const opts = { ...start, ...saved, mode: 'work', backend: 'auto', fullAccess: true, voice: true, voiceKind: 'natural', voiceStyle: style, voiceCall: 'sir', voiceName: 'Alfred' }
   const base = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'fc-voice-bench-')), cwd = path.join(base, 'workspace', 'Projects', 'General'), rows = []
   const places = Object.fromEntries(['Home', 'Desktop', 'Documents', 'Downloads'].map((k) => [k, path.join(base, 'user', k === 'Home' ? '' : k)]))
   // Every question finds the same files. What the one before it has written is gone.
-  const fresh = () => {
+  const fresh = (more) => {
     for (const p of [cwd, places.Home]) { fs.mkdirSync(p, { recursive: true }); for (const f of fs.readdirSync(p)) fs.rmSync(path.join(p, f), { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }) }
     for (const p of Object.values(places)) fs.mkdirSync(p, { recursive: true })
-    for (const [f, text] of Object.entries(FILES)) fs.writeFileSync(path.join(cwd, f), text)
+    for (const [f, text] of Object.entries({ ...FILES, ...more })) fs.writeFileSync(path.join(cwd, f), text)
   }
   fresh()
   process.env.FINALCOMMAND_STATE = path.join(base, 'state')
@@ -194,7 +230,7 @@ async function main() {
     const first = { kind: '', q: 'What is the capital of Spain?', want: [] }
     for (const [run, x] of [[0, first], ...Array.from({ length: runs }, (_, i) => list.map((x) => [i + 1, x])).flat()]) {
       seed = run * 11 || 1
-      fresh()
+      fresh(/^(?:yes|own)$/.test(x.kind) ? TRIPS : {})
       now = { text: x.q, run, said: [], use: [], calls: [], answer: '' }
       const { promise: told, resolve } = Promise.withResolvers(), late = setTimeout(() => { now.late = true; now.child?.kill(); resolve() }, LIMIT)
       now.told = resolve

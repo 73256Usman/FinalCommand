@@ -309,6 +309,11 @@ const me = require('../app/about-me.cjs')
   check(!enough(page(), edit, 'The page is running. Now I will add dark mode.') && !enough(page(), edit, 'Created the page, but the title is missing.') && !enough(page(), edit, ''), 'More to do')
   check(!enough(page('\n- Button "Clear": fails with x is not defined'), edit, 'Done!') && !enough(page('\n- Button "Clear": pressed, nothing visible happened'), edit, 'Done!'), 'The check found something')
   check(!enough(page(), [{ function: { name: 'run_app' } }], 'Done!') && !enough([U('x'), T('Created file')], edit, 'Done!'), 'Other steps')
+  // "How many bones does an adult human have?" was answered, and then the model saved the number, which nobody had asked for.
+  const keeps = [{ function: { name: 'memory_save', arguments: '{"content":"An adult human has 206 bones."}' } }], bones = 'How many bones does an adult human have?', number = 'An adult human has 206 bones, sir.'
+  check(enough([U(bones)], keeps, number) && enough([U(bones + '\n\n<system-reminder>The person said this aloud. Write what they want to hear.</system-reminder>'), U('<system-reminder>Look first.</system-reminder>')], keeps, number) && enough([U('What is the tallest building in the US?')], keeps, 'It is One World Trade Center.'), 'What the model knew by itself is no note')
+  check(![['Remember that bones are fun.', number], ['Can you save this as a note?', 'Done.'], ['Where did I put my keys?', 'On the shelf.'], ['What did we decide about the logo?', 'It stays blue.'], ['The build runs with npm run build.', 'Good to know.'], [bones, 'I will note this:'], [bones, '']].some(([q, said]) => enough([U(q)], keeps, said)), 'What the person says is kept')
+  check(!enough([U(bones), T('206')], keeps, number) && !enough([U(bones)], [...keeps, { function: { name: 'read' } }], number), 'What was found is kept as well')
   // "delete old notes.txt": the model looks for notes.txt, and names with spaces are everyday.
   const { nearNames, applyGrepTool, applyGlobTool } = await import(require('node:url').pathToFileURL(path.join(root, 'runtime/harness/node_modules/@deepseek-ai/dsh-tool-fs-search/lib/index.js')).href), drawer = path.join(base, 'near')
   fs.mkdirSync(path.join(drawer, 'Letters'), { recursive: true }); for (const f of ['old notes.txt', 'Letters/Müller answer.docx', 'photo.png']) fs.writeFileSync(path.join(drawer, f), 'x')

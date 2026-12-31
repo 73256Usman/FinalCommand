@@ -512,7 +512,7 @@ class Engine {
   // chat that was deleted meanwhile: a few seconds later the engine goes to rest without it.
   rest() {
     return (this.resting ||= (async () => {
-      const { ver, last } = this, { main } = this.keep, pack = await this.keep.pack().catch(() => null)
+      const { ver, last } = this, { main } = this.keep, pack = await this.keep.pack(true).catch(() => null)
       if (ver !== this.ver || last !== this.last || this.busy || main !== this.keep.main) return this.keep.discard(pack)
       this.stop('Idle')
       this.slept = pack
@@ -528,6 +528,7 @@ class Engine {
   async load(o) {
     const turn = (this.turn = {})
     this.last = Date.now()
+    this.keep.halt()
     if (Number.isInteger(o.idle)) this.idle = o.idle
     if (this.loading) {
       await this.loading

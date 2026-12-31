@@ -75,7 +75,7 @@ function standIn(limit) {
       const m = [JSON.stringify(d.tools || ''), ...d.messages.map((x) => JSON.stringify(x))]
       const place = places[d.id_slot] || places.find((x) => shared(x.has, m) > 1) || places.toSorted((a, b) => a.used - b.used)[0]
       if (place.has.length && shared(place.has, m) < 2) {
-        if (size(place.has) > limit) p.stderr.emit('data', Buffer.from('srv alloc: - prompt state size 5000 MiB exceeds cache size limit 4096 MiB, skipping\n'))
+        if (size(place.has) > (seen.limit || limit)) p.stderr.emit('data', Buffer.from('srv alloc: - prompt state size 5000 MiB exceeds cache size limit 4096 MiB, skipping\n'))
         else memory.push(place.has)
         place.has = memory.find((x) => shared(x, m) > 1) || []
       }
@@ -194,6 +194,23 @@ async function pictures() {
     const now = { then: (e) => e.load(o) }, seenAt = [], rest = async (e) => { await e.rest(); seenAt.push(e.state.phase, !!e.state.loaded, fs.readdirSync(folder()).length) }
     r = await run('After a break', { ...now, between: rest })
     check(String(seenAt) === 'Idle,false,1' && r.starts === 1 && r.known > 0.5 && String(seen.moved) === 'save,restore' && !r.left.length, '289: after a break the chat is still known', [seenAt, r, seen.moved])
+    // The first chat after a start: behind its answer the rules for the next new chat were read, and the chat was not in its place any more.
+    const rules = (e) => e.json('/v1/chat/completions', { messages: [{ role: 'system', content: 'Rules.' }, user('Hello')], tools: list(['read']), max_tokens: 1 })
+    seen.limit = 20000
+    r = await run('Rules read behind it', { ...now, between: async (e) => { await rules(e); check(e.keep.sides > 0 && (await e.keep.pack()) === null, 'the chat is not in its place then'); await rest(e) } })
+    check(String(seenAt.slice(-3)) === 'Idle,false,1' && r.starts === 1 && r.known > 0.5 && String(seen.moved) === 'save,restore' && !r.left.length, 'and it is still known after the break', [seenAt, r, seen.moved])
+    r = await run('Back while it is called', { ...now, between: async (e) => { await rules(e); const done = e.rest(); await e.load(o); await done } })
+    check(!r.starts && r.known > 0.5 && !r.left.length, 'whoever comes back just then finds the engine as it was', [r, seen.moved])
+    seen.limit = 0
+    // Seen on a real PC with 1 GB for this: the chat and the rules had no room beside each other, and after the break all 15,518 tokens were read again.
+    r = await run('Rules read, and no room beside them', { ...now, between: async (e) => { e.state.cacheRam = 1024; e.savedState = 200; await rules(e); check(e.keep.gone && (await e.keep.pack()) === null, 'the chat had no room beside them'); await rest(e) } })
+    check(String(seenAt.slice(-3)) === 'Idle,false,1' && r.starts === 1 && r.known > 0.5 && String(seen.moved) === 'save,restore' && !r.left.length, 'it is read again while nobody waits, and is known after the break', [seenAt, r, seen.moved])
+    let waited
+    r = await run('Back while it is read', { ...now, between: async (e) => {
+      await rules(e); e.keep.gone = true
+      const { json } = e; e.json = (at, b, signal) => (b?.max_tokens === 1 ? new Promise((_, no) => signal.addEventListener('abort', () => no(signal.reason))) : json.call(e, at, b, signal))
+      const done = e.rest(); await new Promise((next) => setTimeout(next, 50)); waited = Date.now(); await e.load(o); await done; waited = Date.now() - waited; delete e.json } })
+    check(!r.starts && waited < 1000 && !seen.moved.length && !r.left.length, 'whoever comes back then does not wait for it', [waited, r, seen.moved])
     r = await run('Slept as well', { ...now, between: async (e) => { await rest(e); e.stop('Sleeping') } })
     check(r.starts === 1 && r.known > 0.5, '289: also when the PC slept in between', r)
     r = await run('Back in time', { ...now, between: async (e) => { const done = e.rest(); await e.load(o); await done } })
