@@ -101,6 +101,7 @@ const ASK = {
   // Nobody says in which file it stands. The last two sound like the others, but no file knows the answer.
   own: [
     ['Which trip was the cheapest?', /rome/i, LOOKED], ['Which month had the highest food costs?', /december/i, LOOKED], ['What did the hotel in Oslo cost?', /\b610\b|six hundred (?:and )?ten/i, LOOKED], ['When is the heating serviced?', /january (?:8|eighth)|8th/i, LOOKED],
+    ['What is the difference between the food in October and in December?', /\b110\b|hundred (?:and )?ten/i, LOOKED],
     ['How long is the flight from Rome to Oslo?', /\b(?:three|3)\b/i, WEBBED], ['When was the first direct flight from Rome to Oslo?', WEBBED],
   ],
   // Small jobs, as people say them.
