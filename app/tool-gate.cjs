@@ -150,6 +150,22 @@ function several(calls, fit) {
   const batch = batchOf(calls || []), bad = batch.findIndex((c, i) => !fit(c) || batch.slice(0, i).some((x) => x.id === c.id))
   return bad < 0 ? batch : batch.slice(0, bad)
 }
+// A second reply comes behind words that stand on the screen already. Seen with the model of the setup: it had told what the notes say, wanted to read them once more, was
+// turned down and told the same again, so one line held it twice, and the voice read it aloud three times. What stands there is left out, and what is new begins a paragraph.
+// Only behind "Let me look once more." it goes on in the same one, because that is the paragraph that the voice tells.
+const SOON = /^(?:(?:ok(?:ay)?|sure|certainly|of course|right|now|first|next|wait)\b[\s,.!]*)*(?:let me|let['\u2019]s|i(?:['\u2019]ll| will| need to| should| have to| am going to|['\u2019]m going to))\b[^.!?\n]*[.!\u2026]*$/i, ITEMS = /^\s*(?:[-*+\u2022#|>]|\d+[.)]|```)/
+function sentencesOf(text) {
+  const ends = [...text.matchAll(/[.!?\u2026]+["'*_)\u201d]*(?=\s|$)|\n/g)].map((m) => m.index + m[0].length)
+  return [...ends, text.length].map((to, i) => ({ to, said: text.slice(ends[i - 1] || 0, to).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim() })).filter((x) => x.said)
+}
+function behind(shown, more) {
+  const had = sentencesOf(shown), next = sentencesOf(more)
+  if (!had.length || !next.length) return more
+  let from = 0
+  for (let i = 0; i < had.length; i++) { let n = 0; while (n < next.length && had[i + n]?.said === next[n].said) n++; if (n) from = Math.max(from, next[n - 1].to) }
+  const rest = more.slice(from).trimStart()
+  return rest && (SOON.test(shown.trim()) && !ITEMS.test(rest) ? ' ' : '\n\n') + rest
+}
 async function* gate(
   incoming,
   { tools = [], enough, again, insist, current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', onlyCode = () => false, required = false, replay = () => false, stalled = () => false, expand, undoes = () => false, instead, before, permits: inScope = () => true, forbids = () => '', once = () => true, why = () => '', paused = () => '', unread, locate, onUsage, onSkipped, stuck, inWords },
@@ -362,6 +378,7 @@ async function* gate(
     if (u) onUsage?.(u)
     // Every call leaves through here. For somebody who listens, a question of the model becomes the end of the reply.
     const other = delta.tool_calls && inWords?.(delta.tool_calls, proseText)
+    if (typeof delta.content === 'string') delta = { ...delta, content: behind(proseText, delta.content) }
     if (typeof other === 'string') [delta, finish] = [{ content: other }, 'stop']
     else if (other) delta = { tool_calls: other }
     if (delta.tool_calls) await before?.(delta.tool_calls)
