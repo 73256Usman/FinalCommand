@@ -345,8 +345,13 @@ class Browser {
       if (t.refused !== null && own(d)) t.refused = d.statusCode >= 400 ? `The server answered with error ${d.statusCode}` : `The connection failed (${why})`
       this.trouble(t, `${why} ${d.method || 'GET'} ${short(d.url, 160)}`)
     }
-    // A line for news stays open for as long as the page does.
-    session.webRequest.onResponseStarted((d) => { if (/event-stream/i.test(String(Object.entries(d.responseHeaders || {}).find(([k]) => /^content-type$/i.test(k))?.[1]))) from(d)?.asks.delete(d.id) })
+    session.webRequest.onResponseStarted((d) => {
+      const t = from(d)
+      // A line for news stays open for as long as the page does.
+      if (/event-stream/i.test(String(Object.entries(d.responseHeaders || {}).find(([k]) => /^content-type$/i.test(k))?.[1]))) t?.asks.delete(d.id)
+      // What the next page sends says nothing any more about the form that led to it. On a busy computer it can get its answer before the app hears that this page is there.
+      if (t && d.resourceType === 'mainFrame' && d.statusCode < 400) t.refused ||= null
+    })
     session.webRequest.onCompleted((d) => { this.heard(from(d), d.id, true); if (d.statusCode >= 400) failed(d, String(d.statusCode)); else if (own(d)) from(d).took = true })
     session.webRequest.onErrorOccurred((d) => { this.heard(from(d), d.id); failed(d, d.error) })
     session.on('will-download', (_e, item, wc) => {
@@ -417,7 +422,6 @@ class Browser {
     wc.on('did-start-navigation', (e) => { if (e.isMainFrame && !e.isSameDocument) { t.ready = 0; t.stood = null; this.heard(t) } })
     wc.on('input-event', (_e, x) => { if (/down|up|key|char|wheel/i.test(x?.type)) t[this.working ? 'did' : 'input'] = Date.now() })
     wc.on('dom-ready', () => (t.ready = Date.now()))
-    // What the next page sends says nothing any more about the form that led to it.
     wc.on('did-navigate', (_e, u, status) => { for (const off of t.open) off(); t.open.clear(); if (t.hushed) wc.setAudioMuted((t.hushed = false)); t.refused ||= null; t.status = status >= 400 ? status : 0; t.twice = false; if (siteOf(u) !== siteOf(t.url)) t.icon = ''; t.url = u === HOME ? '' : u; t.error = ''; t.trouble = []; t.looked = t.told = t.asked = t.sought = ''; t.looks = t.mouse = t.hovers = 0; t.prior = t.past = t.vain = t.stuck = null; if (u !== HOME) view.setBackgroundColor('#ffffff'); tell() })
     // Where the person went themselves, their next keys are for the page.
     wc.on('did-navigate', () => { t.went = true; t.crashed = false; t.wants = null; this.unpaper(t); const own = !this.working && this.active === t.id && Date.now() - t.own < 20000; t.own = 0; if (own) this.keys?.(wc) })
@@ -2549,7 +2553,7 @@ class Browser {
         if (!full && !f.own) await ask('Send this text?', host(wc.getURL()) + '\n\n' + short(text, 500), 'Send')
         const over = await this.reach(t, f.n), before = await this.lines(t)
         over.said = shut + over.said
-        let was, said, went
+        let was, said, went, moved
         for (let i = 0; i < 2; i++) {
           this.leave(t)
           lost(await this.taken(t, f.n), f.n)
@@ -2573,13 +2577,15 @@ class Browser {
           // A single line without any of the words can have changed by itself, such as a slogan that goes round. Then the button for the search is pressed as well. Not if the words went out, though, or if the line came with the key.
           let faint = false
           const sought = squash(text).split(' ').filter(Boolean), tips = new Set()
-          const moved = async () => {
+          moved = async (late) => {
             faint = false
             if (wc.getURL() !== url || this.arriving(t) || !(await here())) return true
             const now = new Set(bare(await this.lines(t)))
             // Its suggestions can also come after Enter.
             for (const l of bare(await this.run(t, `fcPage.tips(${f.n})`).catch(() => []))) tips.add(l)
             const fresh = [...now].filter((l) => /\p{L}{2}/u.test(l) && !known.has(l) && !tips.has(l)), left = now.size ? stood.filter((l) => !now.has(l)) : []
+            // A banner may have gone round by then as well, so only what carries the longest of the words is surely the answer.
+            if (late) return fresh.some((l) => !/^ field /.test(l) && squash(l).includes(sought.reduce((a, w) => (w.length > a.length ? w : a), '')))
             faint = fresh.length === 1 && left.length === 1 && !sought.some((w) => squash(fresh[0]).includes(w)) && !t.carried && !(await this.run(t, `fcPage.sensed(${JSON.stringify(fresh[0])})`).catch(() => false))
             return fresh.length + left.length > 0
           }
@@ -2593,6 +2599,8 @@ class Browser {
             const b = by && !MONEY.test(by.name) && (await this.run(t, `fcPage.at(${by.n})`).catch(() => null))
             if (b && !b.error && !b.covered) { t.step = Date.now(); await this.tap(t, by.n, b); await this.settled(t); how = `clicked "${by.name}"`; went = (await moved()) || went }
           }
+          // Some answers take a moment and come without a request that could be waited for.
+          for (const end = Date.now() + 1500; !went && Date.now() < end; went = await moved(true)) if (await this.run(t, `fcPage.stirs(${end - Date.now()})`).catch(() => true)) await this.settled(t, 4000)
           t.words = ''
           said = `${over.said || ''}Typed "${short(text, 100)}" into ${f.name ? `the field "${f.name}"` : 'the search field'}${first} and ${how}.`
           if (!went) break
@@ -2613,15 +2621,16 @@ class Browser {
           t.into = f.n
           return said + '\n' + (await shown(t, wc.getURL() === url ? {} : { full: true }))
         }
+        const ends = async (none) => { const got = await shown(t); return `${said} ${(await moved()) ? 'Something new came up only a moment later, so go by what the page says now. If it only suggests' : none} something below, click the one that fits.\n` + got }
         // A list that gets shorter with every letter needs nothing more.
-        if (this.news(was, before, f.n).length || this.news(before, was, f.n).length) return `${said} The page changed while this was typed, and nothing more came after it. If it only suggests something below, click the one that fits.\n` + (await shown(t))
+        if (this.news(was, before, f.n).length || this.news(before, was, f.n).length) return ends('The page changed while this was typed, and nothing more came after it. If it only suggests')
         // Then the site wants one of its suggestions to be clicked. They come up again with the text.
         await this.run(t, `fcPage.ready(${f.n})`)
         t.step = Date.now()
         await wc.insertText(text)
         await nap(600)
         await this.settled(t, 6000)
-        return `${said} The site did nothing with that. If it suggests something below, click the one that fits.\n` + (await shown(t))
+        return ends('The site did nothing with that. If it suggests')
       }
       if (action === 'choose' || action === 'select') {
         const n = ref(), r = await this.run(t, `fcPage.choose(${n}, ${JSON.stringify(String(args.text ?? args.value ?? ''))})`)
