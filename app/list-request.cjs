@@ -179,6 +179,8 @@ function times(text) {
     if (unit === 'quarter') { const q = Math.floor(M / 3) + k; return { readings: how === 'last' && M % 3 === 2 ? [[months(q * 3, q * 3 + 2)], [months(q * 3 + 3, q * 3 + 5)]] : [[months(q * 3, q * 3 + 2)]] } }
     return { readings: [[months(0, 11, Y + k)]] }
   })
+  // "In the last 24 hours": a day alone does not tell the hour.
+  sub(String.raw`${AT}(last|past|previous|next|coming)\s+(?:(\d{1,3}|${COUNT}|couple of|few)[\s-]?)?(hours?|hrs?|h|minutes?|mins?)${END}`, (m) => { const n = Number.isFinite(number(m[2] || '1')) ? number(m[2] || '1') : 3, days = /^m/i.test(m[3]) ? 1 : Math.ceil(n / 24); return { readings: [/^(?:next|coming)$/i.test(m[1]) ? span(at(0), at(days)) : span(at(-days), at(0))], vague: true } })
   sub(String.raw`(?<![\p{L}\d])(\d{1,3}|an?|${COUNT})\s+(day|month|year)s?\s+ago${END}`, (m) => { const n = number(m[1]), u = m[2].toLowerCase(); return { readings: [u === 'day' ? span(at(-n)) : u === 'month' ? [months(M - n)] : [months(0, 11, Y - n)]], vague: u !== 'day' } })
   sub(String.raw`(?<!\p{L})(?:on\s+)?(this|next|last|coming)\s+(${DAYNAME})${END}`, (m) => { const d = (WEEKDAYS.indexOf(m[2].slice(0, 3).toLowerCase()) - now.getDay() + 7) % 7, how = m[1].toLowerCase(); return { readings: how === 'last' ? [span(at(d - 7))] : how === 'next' ? [span(at(d || 7)), span(at((d || 7) + 7))] : [span(at(d))] } })
   sub(String.raw`(?<!\p{L})(?:(?:in|during|for|from|of|throughout)\s+)(?:the\s+)?(?:years?\s+)?(${YEAR})(?:\s*(?:,|and|or|&)\s*(?:in\s+)?(${YEAR}))?(?![\p{L}\d]|\s*[-–/]\s*\d|\s+(?:to|until|till)\s)`, (m) => ({ readings: [[m[1], m[2]].filter(Boolean).map((y) => months(0, 11, +y))] }))

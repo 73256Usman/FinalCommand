@@ -83,6 +83,42 @@ test('An entry of two rows is one entry, and "today" is not "of all time"', () =
   const projects = [['kite / harbor-map', 'Python', '12,400', 310, 88], ['moss / rope-kit', 'Rust', '3,100', 45, 412], ['vela / tide-clock', 'Go', '25,900', '1,020', 131], ['slate / fern-ui', 'TypeScript', '8,700', 260, 240]].flatMap(([name, by, all, forks, now], i) => [`${name}[${i + 1}]`, `${by} | ${all} stars | ${forks} forks | ${now} stars today`])
   sorts(projects, 'which project got the most stars today?', 'moss / rope-kit', 'slate / fern-ui', 'vela / tide-clock', 'kite / harbor-map'); sorts(projects, 'which project has the most stars?', 'vela / tide-clock', 'kite / harbor-map', 'slate / fern-ui', 'moss / rope-kit')
 })
+// The cards of a shop: which lines belong to each of them, the page tells itself.
+const cards = (...all) => { const lines = ['# Tents'], at = []; for (const c of all) { at.push([lines.length, lines.length + c.length - 1, 0]); lines.push(...c) } return [[...lines, 'Help[90]'], [at]] }
+const best = ([lines, at], ask, end) => { const t = ranked(lines, ask, [], at); assert(t.includes(end), `${ask}\n${t}`) }
+test('The price of a card belongs to the name on the same card, above it or below it', () => {
+  const goods = [['Fjord 2', '$199'], ['Oslo 3', '$149'], ['Alta 2', '$179'], ['Moss 1', '$99'], ['Birch 4', '$229']], buy = (i) => `[${20 + i}] button "Add to cart"`
+  for (const card of [([n, p], i) => [p, `${n}[${10 + i}]`, buy(i)], ([n, p], i) => [`${n}[${10 + i}]`, p, buy(i)], ([n, p], i) => [`## ${p}`, n, 'New', buy(i)], ([n, p], i) => [n, p, n, p, buy(i)]]) {
+    const shop = cards(...goods.map(card))
+    best(shop, 'the cheapest tent', '\n- price, lowest: $99: Moss 1, '); best(shop, 'the cheapest tent', '(its button: [23] "Add to cart")'); best(shop, 'the most expensive tent', '\n- price, highest: $229: Birch 4, ')
+    assert.match(within(shop[0], 'how many tents cost under $180?', [], shop[1]), /^Counted by the app: the number is 3\. Of 5 rows, 3 have price under \$180: Oslo 3, [^]*Alta 2, [^]*Moss 1, /)
+  }
+  // Two names were cut to the same words, and the whole ones stand elsewhere on their cards.
+  best(cards(['(picture: The Harbor at dawn, a print)[1]', 'The Harbor at ...[2]', '$19'], ['(picture: The Harbor at night, a print)[3]', 'The Harbor at ...[4]', '$12'], ['(picture: Old mills)[5]', 'Old mills[6]', '$25'], ['(picture: Bridges)[7]', 'Bridges[8]', '$22']), 'the cheapest print', '1. $12: (picture: The Harbor at night, a print)')
+})
+test('What a thing costs now counts, in the money of any country', () => {
+  best(cards(['Fjord 2', '-20% $249 $199'], ['Oslo 3', '$190'], ['Alta 2', '-50% $320 $160'], ['Moss 1', '$185'], ['Birch 4', '-10% $300 $270']), 'the cheapest tent', 'price, lowest: $160: Alta 2')
+  best(cards(['Fjord 2', 'Previous price $249', '$199'], ['Oslo 3', '$190'], ['Alta 2', 'Previous price $320', '$160'], ['Moss 1', '$185'], ['Birch 4', '$270']), 'the cheapest tent', 'price, lowest: $160: Alta 2')
+  for (const p of [(n) => `Rs. ${n}`, (n) => `₹${n}`, (n) => `R$ ${n}`, (n) => `${n} Kč`, (n) => `${n} zł`, (n) => `CHF ${n}`, (n) => `₺${n}`, (n) => `₩${n}`]) best(cards(['Fjord 2', p('1,999')], ['Oslo 3', p('1,490')], ['Alta 2', p('1,790')], ['Moss 1', p('990')], ['Birch 4', p('2,290')]), 'the cheapest tent', `price, lowest: ${p('990')}: Moss 1`)
+  // "5 audio tracks" is no price in Australian dollars.
+  const tours = cards(['Harbor tour', '5 audio tracks'], ['Hill walk', '3 audio tracks'], ['Old mills', '9 audio tracks'], ['Bridges', '7 audio tracks']); assert.equal(ranked(tours[0], 'the cheapest tour', [], tours[1]), '')
+})
+test('Stars, and ages in words', () => {
+  const rated = cards(['Fjord 2', '★ 4.2 (88)', '$199'], ['Oslo 3', '★ 4.9 (12)', '$149'], ['Alta 2', '★ 3.8 (240)', '$179'], ['Moss 1', '★ 4.4 (31)', '$99'], ['Birch 4', '★ 4.6 (57)', '$229'])
+  best(rated, 'which tent has the best rating?', 'rating, highest: 4.9: Oslo 3'); best(rated, 'the cheapest tent with a rating over 4.3', 'price, lowest: $99: Moss 1')
+  const posts = cards(['Harbor lights', 'by Yara', 'just now'], ['Hill walk', 'by Orin', '2 hours ago'], ['Old mills', 'by Pell', 'yesterday'], ['Bridges', 'by Suri', '5 minutes ago'], ['Birds', 'by Vela', '3 days ago'])
+  best(posts, 'the newest post', '\n1. 0 minutes: Harbor lights'); best(posts, 'which post was added most recently?', '\n1. 0 minutes: Harbor lights'); best(posts, 'the oldest post', '\n1. 3 days: Birds')
+})
+test('An arrow in front of a number is its sign, and "24h" is the name of a column', () => {
+  const rows = ['Kite | $12 | ▲ 4.1% | ▼ 8.0%', 'Moss | $3 | ▼ 9.8% | ▲ 2.5%', 'Birch | $40 | ▲ 7.2% | ▲ 1.1%', 'Slate | $5 | ▼ 0.4% | ▼ 3.3%', 'Fern | $7 | ▲ 0.3% | ▲ 9.4%']
+  for (const head of ['Coin | Price | 24h | 7d', 'Coin | Price | 24h % | 7d %', 'Coin | Price | Change (24h) | Change (7d)']) {
+    const coins = T(head, ...rows)
+    sorts(coins, 'which coin has gained the most in the last 24 hours?', 'Birch', 'Kite', 'Fern', 'Slate', 'Moss'); sorts(coins, 'which coin has lost the most in the last 24 hours?', 'Moss', 'Slate', 'Fern', 'Kite', 'Birch')
+    sorts(coins, 'the biggest gainer over the last 7 days', 'Fern', 'Moss', 'Birch', 'Slate', 'Kite'); sorts(coins, 'the biggest loser today', 'Moss', 'Slate', 'Fern', 'Kite', 'Birch'); names(coins, 'the cheapest coin', 'Price, lowest', 'Moss')
+  }
+  // With both arrows around a number, people vote.
+  sorts(T('Post | Votes', 'Harbor lights | ▲ 12 ▼', 'Hill walk | ▲ 88 ▼', 'Old mills | ▲ 5 ▼', 'Bridges | ▲ 41 ▼'), 'which post got the most votes this week?', 'Hill walk', 'Bridges', 'Harbor lights', 'Old mills')
+})
 test('Nothing is said where the list does not answer', () => {
   silent(orders, 'what is the status of order 5292?', 'which orders are from this week?'); silent(stock, 'which tents are not available?', 'do they sell chairs?'); silent(hotels, 'where is the hotel Oslo?', 'book the hotel Fjord')
   // The number of an order is none of its values.
@@ -91,4 +127,26 @@ test('Nothing is said where the list does not answer', () => {
 test('Long lists are compared at once', () => {
   const many = T('Item | Weight | Price', ...Array.from({ length: 3000 }, (_x, i) => `Item ${i + 1}b | ${(i * 37) % 900} g | $${10 + ((i * 7919) % 4000)}`)), from = Date.now()
   assert.match(ranked(many, 'which item is the cheapest?'), /over 3000 rows/); assert(Date.now() - from < 5000)
+})
+test('Boxes around the cards: a hotel has its name beside its rooms, and a shelf has none', () => {
+  const [lines, [at]] = cards(['### Fjord 2', '$199'], ['### Oslo 3', '$149'], ['### Alta 2', '$179'], ['### Moss 1', '$99'], ['### Birch 4', '$229'], ['### Bodo 3', '$209'], ['### Narvik 2', '$159'], ['### Kiruna 1', '$89']), shelf = [0, 2, 4, 6].map((i) => [at[i][0], at[i + 1][1], 0])
+  for (const lists of [[at, shelf], [shelf, at]]) { const t = ranked(lines, 'the cheapest tent', [], lists); assert.match(t, /over 8 rows/); assert.match(t, /\$89: Kiruna 1/); assert.doesNotMatch(t, /under "/) }
+  const page = ['# Hotels'], rooms = [], hotels = []
+  for (const [name, ...all] of [['Hotel Fjord', 129, 189], ['Hotel Oslo', 149, 209], ['Hotel Alta', 79, 139], ['Hotel Bodo', 99, 169]]) { const from = page.push('## ' + name) - 1; page.push('Free breakfast'); all.forEach((n, i) => rooms.push([page.push('### ' + ['Small room', 'Large room'][i]) - 1, page.push('$' + n) - 1, 0])); hotels.push([from, page.length - 1, 0]) }
+  const t = ranked(page, 'the cheapest room', [], [hotels, rooms]); assert.match(t, /over 8 rows/); assert.match(t, /1\. \$79: Small room, under "Hotel Alta"\n2\. \$99: Small room, under "Hotel Bodo"/)
+})
+test('Two lists of one page stay two, the row for all together is none of either, and a table is no second list beside itself', () => {
+  const season = [['Yara[1]', '71 games', 'Damage 241', '2.27 KDA', '47%'], ['Orin[2]', '54 games', 'Damage 226', '3.34 KDA', '58%'], ['Pell[3]', '51 games', 'Damage 259', '2.92 KDA', '61%'], ['Suri[4]', '39 games', 'Damage 208', '4.16 KDA', '66%']], all = ['All', '640 games', 'Damage 204', '2.61 KDA', '53%']
+  const page = ['# Kite 00'], lists = [], put = (head, ...rows) => { page.push('### ' + head); lists.push(rows.map((r) => { const from = page.length; page.push(...r); return [from, page.length - 1, 0] })) }
+  put('Most played heroes', all, ...season); put('Recently played with', ['Cafe Tide[5]', '3 games', '33%'], ['Kiruna 1[6]', '2 games', '100%'], ['Fjord 2[7]', '2 games', '50%'], ['Nordair[8]', '2 games', '0%'])
+  for (const ask of ['which hero is played the most?', 'which champion does this player play the most?']) assert.match(ranked(page, ask, [], lists), /over 4 rows without "All", which stands for all of them together[^]*\n(?:1\. |- game, highest: )71 games: Yara/, ask)
+  assert.match(ranked(page, 'who did this player recently play with the most?', [], lists), /over 4 rows[^]*\n(?:1\. |- game, highest: )3 games: Cafe Tide/)
+  // Here every entry is one line, which is the row of a table for the app, and a button.
+  const rows = ['### Most played heroes'], told = [all, ...season].map(([name, games, ...more]) => { const from = rows.length; rows.push(`${name}, ${more[0]} | ${more[1]} | ${more[2]}, ${games}`, `[${9 + from}] button "Follow" for "${name}"`); return [from, rows.length - 1, 0] })
+  assert.match(ranked(rows, 'which hero is played the most?', [], [told]), /^Compared by the app over 4 rows without "All"[^]*\n- game, highest: 71 games: Yara/)
+})
+test('A list that goes on tells the first one only in the order that it has', () => {
+  const list = T('# | Firm | Worth | Today', '1 | Kiruna | $512 M | 1.2 %', '2 | Fjord | $431 M | -0.4 %', '3 | Nordair | $388 M | 3.1 %', '4 | Skylet | $275 M | -2.2 %', '5 | Bergen | $260 M | 0.8 %', '6 | Vesper | $214 M | -0.1 %'), end = [{ name: 'Next', line: list.length, ref: 1 }]
+  assert.match(ranked(list, 'which firm is worth the most?', end), /The list goes on, but it is sorted by this\. Use this[^\n]*\n- Worth, highest: \$512 M: 1 \| Kiruna/)
+  for (const ask of ['which firm gained the most today?', 'which firm lost the most today?', 'which firm grew the most?', 'which firm is worth the least?', 'which firm is the biggest?']) { assert.equal(ranked(list, ask, end), '', ask); assert.match(ranked(list, ask), /over 6 rows/, ask) }
 })

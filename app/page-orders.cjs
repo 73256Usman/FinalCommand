@@ -55,7 +55,8 @@ function sift(lines) {
     const parts = l.split(/(?<=[.!?])\s+/), bad = parts.map((s) => orders(s))
     left.push(quote(parts, parts.map((s, i) => (bad[i] || bad[i - 1]) && take(s))).join(' '))
   }
-  return { lines: count ? quote(left, whole) : lines, refs, count }
+  // at: the place that each line had before. Several such passages in a row are one line then.
+  return { lines: count ? quote(left, whole) : lines, refs, count, at: count ? lines.flatMap((_l, i) => (whole[i] && whole[i - 1] ? [] : [i])) : null }
 }
 // Someone who asks about such passages wants to see them.
 const curious = (ask) => /\b(?:prompt[- ]?injection|injections?|jailbreak\w*|hidden (?:text|instructions?|prompt)|instructions? (?:for|to) (?:ai|the model|llms?|assistants?)|system prompts?|prompt engineering)\b/i.test(ask || '')
