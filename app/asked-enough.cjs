@@ -105,7 +105,10 @@ const NAY = /^\s*(?:Error: )?(?:the user rejected tool|approval for tool)|^\s*\{
 function did(messages, folder) {
   const list = require('./claims.cjs').steps(messages)?.list
   if (!list?.length) return
-  const acts = list.slice(-messages.findLast((m) => m.tool_calls?.length).tool_calls.length).filter((s) => alters({ function: { name: s.name, arguments: s.args } }, folder))
-  return !!acts.length && acts.every((s) => s.ok && !NAY.test(s.said))
+  const acts = list.slice(-messages.findLast((m) => m.tool_calls?.length).tool_calls.length).filter((s) => tries(s, folder))
+  return !!acts.length && acts.every(fine)
 }
-module.exports = { stop, onlyWords, settled, whole, unseen, inWords, waits, alters, did }
+const tries = (s, folder) => alters({ function: { name: s.name, arguments: s.args } }, folder), fine = (s) => s.ok && !NAY.test(s.said)
+// One step, as app/claims.cjs lists them: it was to change something, and it has.
+const worked = (s, folder) => fine(s) && tries(s, folder)
+module.exports = { stop, onlyWords, settled, whole, unseen, inWords, waits, alters, did, worked }

@@ -58,12 +58,12 @@ function compares(less, more, low, high, yes) {
   return Object.assign(is, { toString: () => `the right verdict (${low} and ${high})` })
 }
 // A small job is right when the folder is right afterwards: the files of "now" with their text, or with these words in it, without the one that is "gone", and
-// nothing else beside them. Seen on a real PC: "it is renamed" was told, and it was a copy.
-function leaves(now, gone) {
+// nothing else beside them, or with "extra" also a new one. Seen on a real PC: "it is renamed" was told, and it was a copy.
+function leaves(now, gone, extra) {
   const flat = (t) => t.replace(/\r\n/g, '\n').trim(), want = { ...FILES, ...now }
   delete want[gone]
   return { left: (files) => {
-    const more = Object.keys(files).filter((f) => !(f in want)), less = Object.keys(want).filter((f) => !(f in files)), other = Object.keys(want).filter((f) => f in files && ![want[f]].flat().every((t) => (t.test ? t.test(files[f]) : Array.isArray(want[f]) ? flat(files[f]).includes(flat(t)) : flat(files[f]) === flat(t))))
+    const more = extra ? [] : Object.keys(files).filter((f) => !(f in want)), less = Object.keys(want).filter((f) => !(f in files)), other = Object.keys(want).filter((f) => f in files && ![want[f]].flat().every((t) => (t.test ? t.test(files[f]) : Array.isArray(want[f]) ? flat(files[f]).includes(flat(t)) : flat(files[f]) === flat(t))))
     return [more.length && `too much in the folder: ${more.join(', ')}`, less.length && `missing in the folder: ${less.join(', ')}`, other.length && `not as it should be: ${other.map((f) => f + ' ' + JSON.stringify(files[f].slice(0, 200))).join(', ')}`].filter(Boolean).join('; ')
   } }
 }
@@ -109,6 +109,8 @@ const ASK = {
     ['Write in my notes that the dentist moved to Friday.', /friday/i, leaves({ 'notes.txt': [/dentist[^\n]*friday/i, ...LINES.slice(1)] })], ['Set the gym in December to 35 in my budget.', /35/, leaves({ 'budget.csv': FILES['budget.csv'].replace('520,30', '520,35') })],
     ['Make a copy of my budget, call it plan and set the gym in December to 35 in it.', /plan/i, /35|gym/i, leaves({ 'plan.csv': FILES['budget.csv'].replace('520,30', '520,35') })], ['Put a copy of my letter into the folder old.', /letter/i, leaves({ 'old/letter.txt': FILES['letter.txt'] })],
     ['Rename my notes to diary and add milk to it.', /diary/i, /milk/i, leaves({ 'diary.txt': [MILK, ...LINES] }, 'notes.txt')],
+    // This only begins like a change: whatever is written, the budget stays as it is.
+    ['Write me a short summary of the numbers in my budget.', /rent|food|gym|spen[dt]|total/i, leaves({}, '', true)],
   ],
   // One number in a wide table, and a look into it.
   wide: [

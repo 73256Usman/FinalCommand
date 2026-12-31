@@ -176,7 +176,7 @@ const idle = (s) => POINTS.test(s) || (OFFER.test(s) && (!ACTS.test(s) || /\b(?:
 // "it was not added" and "shall I add it?" claim nothing.
 const DEEDS = '(?:added|appended|put|written|jotted|noted|entered|inserted|included|logged|recorded|removed|deleted|erased|dropped|crossed|struck|taken|changed|replaced|corrected|fixed|repaired|updated|set|adjusted|swapped|raised|lowered|increased|decreased|marked|renamed|moved|copied|duplicated|cloned|backed up|saved|stored|created|made|built|sorted|merged|split|converted|turned|installed|uninstalled|started|restarted|stopped|closed|opened|emptied|cleaned|cleared|undone|restored|sent|scheduled|cancell?ed|booked|committed|pushed|edited|formatted|translated|applied|completed|finished|done)'
 const LITTLE = '(?:(?:now|just|also|already|all|both|successfully|been) )*'
-const CLAIM = new RegExp(`^(?:(?:and|so|sir|well|okay|ok|alright|very well|certainly|of course)\\b[,\\s]*)*(?:(?:it is|it['’]s|that is|that['’]s|all|everything is) )?(?:done|finished|all set|taken care of)\\b|(?<!\\b(?:you|they|he|she) )\\b(?:has|have) ${LITTLE}${DEEDS}\\b|\\b(?:i|we)(?:['’]ve)? ${LITTLE}${DEEDS}\\b|\\b(?:is|are) (?:now|complete|(?:added|removed|deleted|renamed|updated|changed|replaced|copied|moved|corrected|fixed|created|saved)\\b)|\\bnow (?:includes?|contains?|holds?|shows?|reads?|says?|lists?|stands?|has|have)\\b`, 'i')
+const CLAIM = new RegExp(`^(?:(?:and|so|sir|well|okay|ok|alright|very well|certainly|of course)\\b[,\\s]*)*(?:(?:it is|it['’]s|that is|that['’]s|all|everything is) )?(?:done|finished|all set|taken care of)\\b|(?<!\\b(?:you|they|he|she) )\\b(?:has|have) ${LITTLE}${DEEDS}\\b|\\b(?:i|we)(?:['’]ve)? ${LITTLE}(?:${DEEDS}|wrote|got rid of|took (?!an? |another |care not))\\b|\\b(?:is|are) (?:now|complete|(?:added|removed|deleted|renamed|updated|changed|replaced|copied|moved|corrected|fixed|created|saved)\\b)|\\bnow (?:includes?|contains?|holds?|shows?|reads?|says?|lists?|stands?|has|have)\\b`, 'i')
 // "Added milk to your notes." and "Milk added to your notes." say the same with fewer words. But "Set the oven to 220 degrees." is a step of a recipe and "The house
 // built in 1900 stood empty." belongs to a story, so at least half of what such a sentence names has to be in the request. Behind a mere "yes" nobody knows that.
 const SHORT = new RegExp(`^(?:(?:and|so|sir|well|okay|ok|alright|very well|certainly|of course)\\b[,\\s]*)*${LITTLE}${DEEDS}\\b(?! (?:by|of)\\b)|^(?!.*\\b(?:is|are|was|were|be|has|have|had|do|does|did|you|they|he|she)\\b)[^,;:]{1,60} ${LITTLE}${DEEDS} (?:to|from|in|into|as|at|on)\\b`, 'i'), DOUBLE = /^\W*(?:set|put|split)\b/i
@@ -184,7 +184,10 @@ const short = (s, wish) => {
   const at = SHORT.exec(s), names = (t) => fold(t).split(' ').filter((w) => w && !EMPTY.test(w) && !DEED.test(w)).map(stem), his = names(wish), all = names(s)
   return at && (((!wish || YES.test(wish)) && !DOUBLE.test(s)) || all.filter((w) => his.includes(w)).length >= all.length / 2) ? at : null
 }
-const claims = (s, wish = '') => { const at = CLAIM.exec(s) || short(s, wish); return !!at && !/\?["'*_)\u201d]*\s*$/.test(s) && !/\b(?:will|shall|would|should|can|could|may|must|to be|let me|let us|once|if|when|before|until|not|never|no|nothing|nobody)\b|n['’]t\b|['’]ll\b/i.test(s.slice(0, at.index + at[0].length)) }
+// "The line was removed", "The heater is off your notes" and "Your notes no longer hold it" can belong to a story or to what stands in a file. "Wide": they count too, because
+// the app knows that a change was wanted and that there was none.
+const GONE = new RegExp(`\\b(?:was|were) ${LITTLE}${DEEDS}\\b|\\b(?:is|are) (?:(?:now|all|both) )*(?:gone|off|out of (?:your|the|my|it)|in place|(?:on|in) (?:your|the|my|it)\\b[^.!?]*\\bnow)\\b|\\bno longer\\b|\\bconsider (?:it|that) done\\b`, 'i')
+const claims = (s, wish = '', wide = false) => { const at = CLAIM.exec(s) || short(s, wish) || (wide && GONE.exec(s)); return !!at && !/\?["'*_)\u201d]*\s*$/.test(s) && !/\b(?:will|shall|would|should|can|could|may|must|to be|let me|let us|once|if|when|before|until|not|never|no(?! longer\b)|nothing|nobody)\b|n['’]t\b|['’]ll\b/i.test(s.slice(0, at.index + at[0].length)) }
 // "Add milk to my notes", and also the yes behind a question: something is to be done.
 const CHANGES = /\b(?:add|append|put|write|jot|note|enter|insert|include|log|remove|delete|erase|drop|cross|strike|take|change|replace|correct|fix|repair|update|set|adjust|swap|raise|lower|increase|decrease|mark|rename|name|call|move|copy|duplicate|clone|back ?up|save|store|create|make|build|sort|merge|split|convert|turn|install|uninstall|start|restart|stop|close|open|empty|clean|clear|undo|restore|send|remember|schedule|cancel|book|commit|push|edit|format|translate)\b/i
 const YES = /^(?:yes|yeah|yep|sure|ok|okay|go ahead|do (?:it|that))\b/i
@@ -209,6 +212,16 @@ function heard(sentence, said) {
 }
 // A step is told with all of its numbers. "Process for twenty minutes" was said, and on the screen the step went on: "or twenty-five minutes for quarts".
 const whole = (s, all) => { const from = all.map((x) => [heard(s, x), x]).sort((a, b) => b[0] - a[0])[0]; return from?.[0] >= 0.7 && [...numbers(from[1])].some((n) => !numbers(s).has(n)) ? from[1] : s }
+// Heard on a real PC: "Wait at least 10 minutes before proceeding if you smell gas." The answer said to leave at once then, and to wait ten minutes before the next try. A
+// condition that the model puts together anew can turn a warning around, so a sentence with one is told as it stands in the answer, or not at all. Its words stay where they
+// come from the row of a table, which cannot be read out, or where the answer needs the sentence before it: "If we do not hear from you by then".
+const BOUND = /\b(?:if|when(?:ever)?|unless|until|before|after|once|while|as long as|in case)\b/i, LEANS = /\bthen\b[,.]|\b(?:otherwise|in that case|we|us|our)\b|\bif (?:so|not|it|this|that|they|these|those)\b/i
+function bound(s, all, answer) {
+  if (!BOUND.test(s)) return s
+  const near = (list) => list.map((x, i) => [heard(s, x) + heard(x, s), x, i]).sort((a, b) => b[0] - a[0])[0] || [0, ''], [much, own, i] = near(all)
+  if (near(answer.split('\n').filter((l) => /^\s*\|/.test(l)))[0] > much || (LEANS.test(own) && heard(s, `${all[i - 1] || ''} ${own}`) >= 0.85)) return s
+  return much >= 1 ? own : ''
+}
 // What somebody has to be warned of, or has to do in time.
 const CARE = /\b(?:never|not|cannot|avoid|careful|caution|warning|danger\w*|risk\w*|harm\w*|injur\w*|poison\w*|toxic|burns?|fire|shock|unplug|turn off|switch off|safe\w*|secure|doctor|medical|emergency|illegal|penalt\w*|unless|make sure)\b|n['\u2019]t\b/i
 // "You can prepay without penalty" is good news, and "If the car won't start, the battery may be too old" is a tip.
@@ -315,7 +328,7 @@ async function missing({ question, answer, said, looked = true, cut = false, nam
     const got = sayable(await ask([{ role: 'system', content: LATER(name, style, call) }, ...MISSED.flatMap(([q, s, a, m]) => [{ role: 'user', content: pair(q, s, a) }, { role: 'assistant', content: m }]), { role: 'user', content: pair(String(question).slice(0, 1200), said || first, text) }], 110)).replace(/^["\u201c]([\s\S]*)["\u201d]$/, '$1').replace(/\n/g, ' ')
     if (/^\W*nothing\b/i.test(got)) return plainly ? tidy(plainly) : none
     // It may use other words than the answer, but not words about something else. What the model knows by itself has to stand there nearly as it is said.
-    more = sentences(checked(got, question, answer, `${name} ${call}`).text).filter((s) => heard(s, said) < 0.7 && !idle(s) && !stale(s, heeds, question) && !(pick && s.includes('?')) && !twice(s) && meant(s, answer) && !/^\p{Ll}+ /u.test(s) && heard(s, answer) >= (looked ? 0.2 : 0.6) && (looked || warns(s))).map((s) => (kind === 'steps' ? whole(s, all) : s)).join(' ')
+    more = sentences(checked(got, question, answer, `${name} ${call}`).text).map((s) => [bound(s, all, answer), s]).filter(([s, t]) => s && heard(s, said) < 0.7 && !idle(s) && !stale(s, heeds, question) && !(pick && s.includes('?')) && !twice(s) && meant(t, answer) && !/^\p{Ll}+ /u.test(s) && heard(s, answer) >= (looked ? 0.2 : 0.6) && (looked || warns(s) || warns(t))).map(([s]) => (kind === 'steps' ? whole(s, all) : s)).join(' ')
     if (count(more) > 30) more = ''
   } catch (e) { if (e.name === 'AbortError') throw e; return kind === 'steps' ? none : tidy(manner.line('more', { style })) }
   return more || plainly ? tidy(more || plainly) : none

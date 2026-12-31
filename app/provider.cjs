@@ -1564,7 +1564,7 @@ class Bridge {
         const claims = require('./claims.cjs')
         const name = mode === 'work' && liveTurn?.unknownName
         upstream = claims.guard(upstream, await settle('claims', () => claims.watch({
-          ask: stepQuestion, messages: body.messages, folder: mode === 'work' ? activeFolder : '',
+          ask: stepQuestion, messages: body.messages, folder: mode === 'work' ? activeFolder : '', kept: mode === 'work' ? require('./file-job.cjs').kept(liveTurn?.truth, body.messages, activeFolder) : '',
           unknown: name ? `I found nothing under the name "${name}". This is only the closest match, and it may be about something else:` : '',
         })), (k) => (this.problems = [...(this.problems || []).slice(-49), 'false ' + k]))
         // People do not write with long dashes everywhere. What stands in a file or was asked for stays as it is.

@@ -244,8 +244,11 @@ function madeUp(sentence, source, ask) {
   return all
 }
 
-// Returns what to watch for in this answer, or null. Null costs nothing.
-function watch({ ask, messages, folder, unknown = '' }) {
+// "The heater note has been removed", "Done": the words of a change, as the voice knows them. "It has already been removed" can say why there was none to make, but "I have
+// already removed it" cannot.
+const changed = (s, ask) => require('./voice/spoken.cjs').claims(s, ask, true) && (!/\balready\b/i.test(s) || /\b(?:i|we)(?:['’]ve| have)? already\b/i.test(s))
+// Returns what to watch for in this answer, or null. Null costs nothing. "Kept": the file in which something was to be changed, as long as nothing has, see app/file-job.cjs.
+function watch({ ask, messages, folder, unknown = '', kept = '' }) {
   const now = ask && steps(messages)
   if (!now) return null
   const rules = [], fixes = []
@@ -296,10 +299,10 @@ function watch({ ask, messages, folder, unknown = '' }) {
       say: 'It did not open in the browser.',
     })
   // Advice how to repair something is not a repair.
-  if (now.list.length && !now.list.some((s) => s.ok && !s.look && onPage(s)))
+  if (kept || (now.list.length && !now.list.some((s) => s.ok && !s.look && onPage(s))))
     rules.push({
-      test: (s, inDraft) => !inDraft && REPAIRED.test(s) && !(/^h/i.test(REPAIRED.exec(s)[0]) && (RELEASED.test(s) || (!repairs(ask) && retold(s)))) && NOT.test(s) === false && !LATER.test(s.slice(0, REPAIRED.exec(s).index)) && !/\?\W*$/.test(s),
-      say: 'I have not changed anything myself.',
+      test: (s, inDraft) => (kept && !inDraft && changed(s, ask)) || !inDraft && REPAIRED.test(s) && !(/^h/i.test(REPAIRED.exec(s)[0]) && (RELEASED.test(s) || (!repairs(ask) && retold(s)))) && NOT.test(s) === false && !LATER.test(s.slice(0, REPAIRED.exec(s).index)) && !/\?\W*$/.test(s),
+      say: kept ? `I have not changed anything in ${kept}.` : 'I have not changed anything myself.',
       // "I have removed the line" is often written first, and the step that does it comes right behind it.
       soon: true,
     })
@@ -360,9 +363,8 @@ async function* guard(stream, found, note) {
     if (!doubt) return ''
     const { own, say, less } = doubt
     doubt = null
-    // A change in a file comes now, so the model only spoke too early. Behind any other tool nobody can tell yet, and a look changes nothing.
-    if (/^(?:edit|write)$/.test(tool)) return own
-    if (tool && !gate.lookupOnly({ function: { name: tool, arguments: '{}' } })) return less
+    // A change in a file comes now, so the model only spoke too early. Behind any other tool nobody can tell yet, and what is said at the end is looked at again.
+    if (tool) return /^(?:edit|write)$/.test(tool) ? own : less
     note?.('claim')
     return say
   }
@@ -482,4 +484,4 @@ function lastProblem(messages) {
   const why = reason(bad.said)
   return why ? 'The last step said: ' + why : ''
 }
-module.exports = { refang, wish, watch, guard, steps, claims, KINDS, lastProblem, reason, near, failedRun }
+module.exports = { refang, wish, watch, guard, steps, claims, changed, KINDS, lastProblem, reason, near, failedRun }
