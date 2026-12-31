@@ -375,7 +375,7 @@ class Bridge {
       if (!res.headersSent) res.setHeader('content-type', 'application/json')
       return res.end(JSON.stringify(answer))
     }
-    const signalEvent = /^\/event\/(approval|complete|error|start|stop)$/.exec(req.url)
+    const signalEvent = /^\/event\/(approval|answered|complete|error|start|stop)$/.exec(req.url)
     if (signalEvent && req.method === 'POST') {
       const sid = req.headers['x-fc-session']
       if (!/^[a-zA-Z0-9_.-]{1,144}$/.test(sid || '')) fail(400, 'Invalid session')
@@ -383,8 +383,10 @@ class Bridge {
       if (type === 'start') {
         if (this.turns.size >= 256) this.turns.delete(this.turns.keys().next().value)
         this.turns.set(sid, Object.assign(require('./tool-safety.cjs').turn(), { onTool: this.onTool, places: this.places }))
-      } else if (type !== 'approval') this.turns.delete(sid)
-      this.onEvent?.(type, sid)
+      } else if (!/^a/.test(type)) this.turns.delete(sid)
+      // The window for a permission is gone. That is no end of the request.
+      if (type === 'answered') this.onAnswered?.(sid)
+      else this.onEvent?.(type, sid)
       res.writeHead(204)
       return res.end()
     }

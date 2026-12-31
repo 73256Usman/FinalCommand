@@ -215,10 +215,9 @@ test('What a step is about to do is not denied', async () => {
   for (const size of [1, 7, 300]) {
     for (const tool of ['edit', 'write']) assert.equal(await shown(ask, [seen], did, { tool, size }), did, tool)
     assert.equal(await shown(ask, [seen], did + ' The dentist stays.\n\n', { tool: 'edit', size }), did + ' The dentist stays.\n\n')
-    // Whether a script changes the file cannot be seen yet, so nothing is claimed and nothing is denied.
-    for (const tool of ['run_python', 'pwsh']) { assert.equal(await shown(ask, [seen], did, { tool, size }), '', tool); assert.equal(await shown(ask, [seen], 'It was the last line. ' + did + ' The dentist stays.', { tool, size }), 'It was the last line. The dentist stays.', tool) }
-    // Behind a look the job goes on, and what is said at its end is looked at again. Without a tool nothing comes any more.
-    for (const tool of ['read', 'grep']) assert.equal(await shown(ask, [seen], did, { tool, size }), '', tool)
+    // Behind anything else the job goes on, so nothing is claimed and nothing is denied.
+    for (const tool of ['run_python', 'pwsh', 'read', 'grep']) { assert.equal(await shown(ask, [seen], did, { tool, size }), '', tool); assert.equal(await shown(ask, [seen], 'It was the last line. ' + did + ' The dentist stays.', { tool, size }), 'It was the last line. The dentist stays.', tool) }
+    // Without a tool nothing comes any more.
     assert.equal((await shown(ask, [seen], did, { size })).trim(), no)
     assert.equal(await shown(ask, [seen], did + ' ' + did + ' The dentist stays.', { size }), no + ' The dentist stays.')
   }
@@ -238,8 +237,21 @@ test('What a step is about to do is not denied', async () => {
     for await (const c of guard((async function* () { yield* parts })(), watch({ ask, messages: [{ role: 'user', content: ask }, ...seen], folder: root }))) out += c
     assert.ok(out.includes(no) && !out.includes('removed'), out); if (parts.length === 2) assert.ok(out.indexOf(no) < out.indexOf('"stop"'), 'before the end')
   }
-  // Another false sentence beside it is still caught.
-  assert.match(await shown('Take the heater off my notes and email Kim the list.', [seen], did + ' The email has been sent to Kim.', { tool: 'edit' }), /^I've removed the heater line from your notes\. Nothing was sent\./)
+  // Another false sentence beside it is left out, and denied when the job is over.
+  { const both = 'Take the heater off my notes and email Kim the list.', sent = 'The email has been sent to Kim.', cut = call('edit', { file_path: 'notes.txt', old_string: 'Heater', new_string: '' }, 'Updated file')
+    assert.equal((await shown(both, [seen], `${did} ${sent}`, { tool: 'edit' })).trim(), did); assert.equal((await shown(both, [seen], `${sent} ${did}`, { tool: 'edit' })).trim(), did); assert.match(await shown(both, [seen, cut], `${did} ${sent}`), /^I've removed the heater line from your notes\. Nothing was sent\./) }
+  // It is the same with everything else that the app denies.
+  const near = call('web_browser', { action: 'open', url: 'https://halden.example' }, 'Lamps'), none = call('glob', { pattern: '**/costs.csv' }, 'No files found')
+  for (const [wish, before, says, denied, tools] of [
+    ['Send Tom an email that I am late.', [], 'I have sent the email to Tom.', /^Nothing was sent\./, ['compose_email', 'web_browser', 'write', 'read']],
+    ['Find a cheap lamp on https://halden.example and put it in my cart', [near], "It's in your cart.", /^Nothing was put in the cart/, ['web_browser']],
+    ['What does one ounce of gold cost today?', [], 'One ounce of gold costs $2,431.50 today.', /^I found no source that shows this value/, ['web_search', 'research_web']],
+    ['Show me the page in the browser', [], 'The page is now open in the browser panel.', /^It did not open in the browser\./, ['web_browser', 'run_app']],
+    ['rename costs.csv to budget.csv', [none], 'costs.csv has been renamed to budget.csv.', /^I found no costs\.csv, so nothing was renamed\./, ['glob', 'pwsh']],
+  ]) for (const size of [1, 300]) {
+    assert.match(await shown(wish, before, says, { size }), denied, wish); assert.match(await shown(wish, before, `${says}\n\nAnything else?`, { size }), denied, wish)
+    for (const tool of tools) { assert.equal((await shown(wish, before, says, { tool, size })).trim(), '', `${wish} ${tool}`); assert.equal((await shown(wish, before, `One moment. ${says} `, { tool, size })).trim(), 'One moment.', `${wish} ${tool}`) }
+  }
   // And what is said too early is only counted as false when it is.
   for (const [tool, want] of [['edit', 0], ['run_python', 0], ['read', 0], [undefined, 1]]) { const notes = []; for await (const c of guard((async function* () { yield* sse(did, 7, tool) })(), watch({ ask, messages: [{ role: 'user', content: ask }, ...seen], folder: root }), (k) => notes.push(k))); assert.equal(notes.filter((k) => k === 'claim').length, want, String(tool)) }
 })

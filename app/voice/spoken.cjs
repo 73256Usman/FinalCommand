@@ -42,7 +42,7 @@ function plain(answer) {
     .trim()
 }
 // Taken as it is, without the marks that only a screen needs. "Tap [your name]" is said without its brackets.
-const sayable = (t) => plain(t).replace(/(?<![\p{L}\p{N}])\[(\p{L}[^\][\n]{1,60})\]/gu, '$1').replace(/\((?:code|picture), on the screen\)/g, '').replace(/^\s*\|.*$/gm, '').replace(/^\s*(?:#+|[-*•]|\d+[.)])\s+/gm, '').replace(/(?<=[\p{L}\p{N}])_+(?=[\p{L}\p{N}])/gu, ' ').replace(/[*_`#~]+/g, '').replace(/\p{Extended_Pictographic}\uFE0F?/gu, '').replace(/[ \t]+/g, ' ').replace(/ ?\n+ ?/g, '\n').trim().replace(/(?<=[\p{L}\p{N})%"'\u201d])\n/gu, '.\n')
+const sayable = (t) => plain(t).replace(/(?<![\p{L}\p{N}])\[(\p{L}[^\][\n]{1,60})\]/gu, '$1').replace(/\((?:code|picture), on the screen\)/g, '').replace(/^\s*\|.*$/gm, '').replace(/^[ \t]*(?:>[ \t]*)+(?=[^\d\s])/gm, '').replace(/^\s*(?:#+|[-*•]|\d+[.)])\s+/gm, '').replace(/(?<=[\p{L}\p{N}])_+(?=[\p{L}\p{N}])/gu, ' ').replace(/[*_`#~]+/g, '').replace(/\p{Extended_Pictographic}\uFE0F?/gu, '').replace(/[ \t]+/g, ' ').replace(/ ?\n+ ?/g, '\n').trim().replace(/(?<=[\p{L}\p{N})%"'\u201d])\n/gu, '.\n')
 // "Mr. Wayne", "3.5", "Dec. 31" and "e.g. this" do not end a sentence, and neither does a full stop with a small letter behind it: "Acme Inc. is".
 function sentences(text) {
   const out = []
@@ -171,7 +171,10 @@ const ACTS = /\b(?:delete|remove|clear|empty|move|rename|overwrite|replace|send|
 // "Below are the steps." only makes sense to somebody who reads.
 const THINGS = '(?:\\w+ ){0,3}(?:steps?|details?|instructions?|list|table|guide|breakdown|overview|procedure|process|method|explanation)'
 const POINTS = new RegExp(`^(?:\\w+, )?(?:(?:to|if|when)\\b[^,.;:!?]{0,90}, )?(?:please )?(?:(?:below|here) (?:is|are) (?:how\\b|(?:the|a|some|your) ${THINGS})|(?:the|all) ${THINGS} (?:is|are|stands?|follows?)(?: \\w+)? (?:below|here|follows)|(?:see|follow|find) (?:the |these )?(?:${THINGS} )?below|follow (?:the|these) ${THINGS})\\b[^,:]*(?:, \\w+)?[.!]*$`, 'i')
-const idle = (s) => POINTS.test(s) || (OFFER.test(s) && (!ACTS.test(s) || /\b(?:any (?:other|further|additional)|anything else|more details?)\b/i.test(s)))
+// "The row for August reads: month,rent,food,gym,power with values 1250,459,45,30,61." A line of a table is for the eyes. Heard on a real PC, behind the one number that was asked for.
+// One long number such as 36,000,000,000,000 is no such line.
+const ROW = /(?<![^\s,;|])(?:[^\s,;|]+[,;|]){4,}[^\s,;|]/, ROUND = /(?<![\d,])\d{1,3}(?:,\d{3})*,000(?![\d,])/g
+const idle = (s) => ROW.test(s.replace(ROUND, '0')) || POINTS.test(s) || (OFFER.test(s) && (!ACTS.test(s) || /\b(?:any (?:other|further|additional)|anything else|more details?)\b/i.test(s)))
 // "Milk has been added to your notes." The model writes that first and does it behind it, and then the window may still ask for permission. "It will be added",
 // "it was not added" and "shall I add it?" claim nothing.
 const DEEDS = '(?:added|appended|put|written|jotted|noted|entered|inserted|included|logged|recorded|removed|deleted|erased|dropped|crossed|struck|taken|changed|replaced|corrected|fixed|repaired|updated|set|adjusted|swapped|raised|lowered|increased|decreased|marked|renamed|moved|copied|duplicated|cloned|backed up|saved|stored|created|made|built|sorted|merged|split|converted|turned|installed|uninstalled|started|restarted|stopped|closed|opened|emptied|cleaned|cleared|undone|restored|sent|scheduled|cancell?ed|booked|committed|pushed|edited|formatted|translated|applied|completed|finished|done)'
@@ -195,12 +198,13 @@ const orders = (text) => { const said = String(text || '').replace(/^(?:\W|\b(?:
 // After "Milk has been added to your notes" neither "Done" nor "The file notes.txt has been updated with the change" is news. "Tea has been added too" is, and so is
 // "The file has been deleted".
 const EMPTY = /^(?:a|an|the|it|its|this|that|these|those|all|both|everything|and|so|too|also|again|already|now|just|i|we|you|your|yours|my|sir|is|s|are|was|were|has|have|had|ve|been|be|to|in|on|at|of|for|as|with|by|into|well|okay|ok|alright|very|certainly|course|care|set|asked|requested|wanted|request|files?|documents?|changes?|updates?|edits?|modifications?|version|updated|changed|edited|modified|saved|stored|written|made|applied|done|finished|completed?|taken|new|latest|successfully|accordingly|end|bottom|top|lines?|rows?|entry|entries|items?|list|column|values?|includes?|contains?|holds?|shows?|reads?|says?|reflects?)$/
-const DEED = new RegExp(`^${DEEDS}$`, 'i'), stem = (w) => w.slice(0, 5)
-// Where it goes has been said by the person, "in my budget", and with one such place there is no doubt which one is meant.
-const PLACE = /\b(?:in|to|into|onto|from|off|on|of) (?:my|our|the|this) ([\p{L}\p{N}]+)/giu
+const DEED = new RegExp(`^${DEEDS}$`, 'i'), stem = (w) => w.replace(/(?<=\w\w)s$/, '').slice(0, 5)
+// Where it goes has been said by the person, "in my budget", and with one such place there is no doubt which one is meant. With one wish all of its words are known:
+// "The second line has been removed", and then "The heater note has been removed from your notes file".
+const ALSO = /\b(?:and|then|also|both|too)\b|[,;]/i, PLACE = /\b(?:in|to|into|onto|from|off|on|of) (?:my|our|the|this) ([\p{L}\p{N}]+)/giu
 const stale = (s, told, question = '') => {
   if (!claims(s, question) || !told.some((t) => claims(t, question))) return false
-  const place = [...question.toLowerCase().matchAll(PLACE)].map((m) => m[1]), his = new Set([...fold(told.join(' ')).split(' '), ...(place.length === 1 ? place : [])].map(stem)), asks = fold(question).split(' ')
+  const asks = fold(question).split(' '), place = [...question.toLowerCase().matchAll(PLACE)].map((m) => m[1]), his = new Set([...fold(told.join(' ')).split(' '), ...(!ALSO.test(question) ? asks : place.length === 1 ? place : [])].map(stem))
   return fold(s.replace(/\b([\w-]+)\.[a-z]\w{1,4}\b/gi, (all, name) => (asks.includes(name.toLowerCase()) ? '' : all))).split(' ').every((w) => !w || EMPTY.test(w) || his.has(stem(w)))
 }
 // Was this told already in the same words? Of a longer sentence a part is enough. "No." is not the "no" in "No mail came".
@@ -296,6 +300,17 @@ function choices(answer) {
     const left = fold(said).includes(fold(stem)) ? joined(parts).replace(/^./u, (c) => c.toUpperCase()) : full
     return parts.length > 5 || count(left) > 50 ? far : left
   } }
+}
+// What the app itself found wrong with an answer stands below it: "> **Not confirmed:** the last command stopped with an error (...), so part of this may not be done." Whoever only
+// listens has heard an answer that does not hold. So this is always told, in the words of the app, and the model is not asked whether it matters. Gives back the answer without
+// it, and "but", which is what to say. "Far": a hint for when it is too long to be listened to. The words of an error can hold a new line, so it goes on to the next empty one.
+// "> **Note:** Take it with food." is the model's own, and nothing is wrong with the answer.
+const REMARK = /^> \*\*(?:Not confirmed|This did not happen|Left unchanged|Look again|Changed in two places|Recalculated|Checked by the app(?:, still open)?):\*\*[ \t]*(\S[^]*?)(?=\n[ \t]*\n|(?![^]))/gm
+const clear = (t) => { for (let was; was !== t; ) { was = t; t = t.replace(/(?<!\s)\s*\([^()]*\)/g, '') } return t }
+function remarks(answer, said = '', far = '') {
+  const found = [], rest = String(answer || '').replace(REMARK, (_, t) => { found.push(t); return '' }).trimEnd(), all = found.flatMap((t) => sentences(sayable(clear(t)))).filter((s) => heard(s, said) < 0.7)
+  const text = all.join(' ').replace(/^(?:The|This|That|These|Those|Every|No|It|In|There)\b/, (w) => w.toLowerCase())
+  return { rest, but: !text ? '' : count(text) > 40 ? far : `But ${text}` }
 }
 const untold = (answer, said) => { const known = fold(said); return sentences(sayable(answer)).filter((s) => !known.includes(fold(s)) && !idle(s)) }
 // The same while the answer is still being written. Nobody has to sit in silence until all of the steps are there.
@@ -509,4 +524,4 @@ function glue(a, b) {
   if (!unfinished(a) && !bare(a) && !ONLY.test(a)) return (a + ' ' + b).trim()
   return (a.replace(/[\s,.!?\u2026-]+$/, '') + ' ' + b.replace(/^(?:To|The|A|An|And|Or|But|How|What|Where|When|Why|Who|If|In|On|At|For|From|With|My|Your|Some|About|It|That|This|Which|Of)\b/, (w) => w.toLowerCase())).trim()
 }
-module.exports = { idle, claims, orders, stale, choices, repeats, points, patience, STYLE, units, system, plain, sayable, sentences, numbers, opened, lead, heard, recital, missing, wantsAll, whether, reads, checked, opening, spoken, aloud, LONG, size, pieces, enough, onward, unfinished, bare, hesitates, nod, bye, echo, person, glue, count }
+module.exports = { idle, claims, orders, stale, remarks, choices, repeats, points, patience, STYLE, units, system, plain, sayable, sentences, numbers, opened, lead, heard, recital, missing, wantsAll, whether, reads, checked, opening, spoken, aloud, LONG, size, pieces, enough, onward, unfinished, bare, hesitates, nod, bye, echo, person, glue, count }

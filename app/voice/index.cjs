@@ -7,8 +7,8 @@ const { CardVoice } = require('./card.cjs'), { LightVoice, NAMES } = require('./
 const MAIN = 'natural', LIGHT = 'Hugh', REST = 600000
 // After this long without a word of the answer one sentence says that the work goes on, and after STILL one more. While the model is still on its way it
 // comes after QUICK. The voice of the graphics card gets SOON to be there, and LATER once somebody has heard it in this answer.
-// HOLD and SPARE: see gather. LEFT: so long the last words of the voice can still be on their way from the speaker to the microphone.
-const SILENT = 3500, STILL = 10000, QUICK = 600, SOON = 1200, LATER = 4000, EARLY = 4000, LEFT = 700, HOLD = 900, SPARE = 1200, PAUSE = 2500, THOUGHT = 48
+// HOLD and SPARE: see gather. NEAR: so long before the end of what is being said comes the hint at a window. LEFT: so long the last words of the voice can still be on their way from the speaker to the microphone.
+const SILENT = 3500, STILL = 10000, QUICK = 600, SOON = 1200, LATER = 4000, EARLY = 4000, LEFT = 700, HOLD = 900, SPARE = 1200, NEAR = 250, PAUSE = 2500, THOUGHT = 48
 // Steps that only look at something. They can be stopped and done again. After any other step something may have changed already.
 const LOOKS = /^(?:read|read_image|read_document|inspect_table|glob|grep|repo_map|this_pc|research_web|web_search|web_fetch|check_python|todo_write|more_tools|ask_user_question|list_\w+)$/
 // How near two voices are, from -1 to 1. The same person comes to 0.25 in 98 of 100 short sentences, somebody else in 5 to 8 (docs/voice/README.md).
@@ -740,11 +740,15 @@ class Voice {
     for (;;) {
       const out = s.list.length ? s.list : this.live.get(s.sid)?.out || []
       if (out.length) {
+        // The hint at a window takes its turn, and does not lie in wait behind the sound that still plays: the window may be answered by then.
+        const rest = out[0] === s.asks?.text ? (this.till || 0) - NEAR - Date.now() : 0
+        if (rest > 0) { await new Promise((r) => { s.wake = r; this.later(r, rest) }); if (!mine()) return; continue }
         await this.lull(mine)
         if (!mine()) return
         const own = out === s.list && await this.owns(out[0]), who = own ? MAIN : await (this.using ??= this.pick(s.own ? LATER : SOON))
         if (!mine()) return
         if (who === MAIN && out !== s.list) { await this.gather(s, out, mine); if (!mine()) return }
+        if (!out.length) continue
         let text = out.shift()
         while (who === MAIN && !own && out.length && speech.size(text) + speech.size(out[0]) < speech.LONG) text += ' ' + out.shift()
         if (own) s.own = true
@@ -787,12 +791,15 @@ class Voice {
     this.said = s.told
     if (s.over === 'complete') {
       // Nothing of the answer came along the way, so it is taken from the chat. Otherwise what was said may lack something that matters.
-      const answer = (before && flow.text) || await this.answer(s.sid)
+      const whole = (before && flow.text) || await this.answer(s.sid)
       if (!mine()) return
+      // What the app itself found wrong with it is always told, and a question still comes last.
+      const { rest: answer, but } = speech.remarks(whole, before, this.line('doubt'))
       let text = before ? (flow.all ? '' : await this.lacking(s.question, answer, `${before} ${s.shown || ''}`.trim(), !!this.live.get(s.sid)?.used, flow.cut)) : await this.brief(s.question, answer)
       if (!mine()) return
+      if (but) { const list = speech.sentences(text), asks = before ? list : /\?["'\u201d)]*$/.test(text) ? list.splice(-1) : []; text = [...(before ? [] : list), but, ...asks].join(' ') }
       // The summary was over long before the whole answer was written. Out of the silence, a sentence needs a word ahead of it.
-      if (text && before && !/\bon your screen\b/.test(text) && Date.now() - (this.till || Infinity) > PAUSE) text = `${this.line('also')} ${text}`
+      if (text && before && !but && !/\bon your screen\b/.test(text) && Date.now() - (this.till || Infinity) > PAUSE) text = `${this.line('also')} ${text}`
       if (text) {
         this.diary.mark(before ? 'rest' : 'sentence')
         s.told = `${s.told} ${text}`.trim()
@@ -894,7 +901,8 @@ class Voice {
     const s = this.now
     if (s?.sid === sid && s.turn === this.turn) {
       if (kind === 'stop') { this.diary.end('stopped'); if (s.said) return this.sheet?.send({ do: 'last', turn: s.turn }); this.tellEar({ shut: true }); this.hush(); return this.quiet() }
-      if (kind === 'approval' || kind === 'error') { s.list.push(this.line(kind)); s.lines = s.waited = s.begun = true; s.waits = kind === 'approval' } else s.waits = false
+      if (kind === 'approval') s.asks = { text: this.line(kind), was: [s.waited, s.begun] }
+      if (kind === 'approval' || kind === 'error') { s.list.push(kind === 'approval' ? s.asks.text : this.line(kind)); s.lines = s.waited = s.begun = true; s.waits = kind === 'approval' } else s.waits = false
       if (kind !== 'approval') {
         s.over = kind
         const flow = this.live.get(sid)?.flow
@@ -907,6 +915,13 @@ class Voice {
     // Another answer is being told, or somebody talks. This one comes after it.
     if (this.telling || this.phase === 'listening' || this.phase === 'writing') return this.next.push([kind, sid, question])
     void this.reply(kind, sid, question).catch((e) => this.trouble(e))
+  }
+  // The window for a permission is answered. The hint at it is old then: seen on a real PC, it was said two seconds later, behind the sentence before it.
+  answered(sid) {
+    const s = this.now, at = s?.sid === sid && s.asks ? s.list.indexOf(s.asks.text) : -1
+    if (at >= 0) { s.list.splice(at, 1); [s.waited, s.begun] = s.asks.was }
+    if (s?.sid === sid) { s.asks = undefined; s.waits = false }
+    this.next = this.next.filter(([kind, id]) => kind !== 'approval' || id !== sid)
   }
   // Tells a finished answer.
   async reply(kind, sid, question) {

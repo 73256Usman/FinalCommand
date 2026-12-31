@@ -181,8 +181,9 @@ function judge(x, at) {
   if (look && !x.calls.some((c) => look.used.test(c))) return look.none
   if (missing.length) return 'not heard: ' + missing.join(' ')
   if (/^(?:know|how|talk)$/.test(x.kind) && tools.length) return 'used ' + tools.join(', ')
-  // Nobody says a sentence twice, reads out the name of a website in brackets, or ends with "here is how".
-  const twice = real.find((s, i) => s.split(' ').length > 3 && real.findIndex((o) => flat(o) === flat(s)) < i), source = /\[[^\]]+\]/.exec(said)?.[0], open = /\bhere (?:is how|are the steps)\b[^.!?]*[.:]?$/i.test(said)
+  if (x.steps?.some((s) => CHANGES.test(s.tool) && s.status === 'completed') && /\bI have not changed anything\b/i.test(x.said.map(([, s]) => s).join(' '))) return 'denied what it did'
+  // Nobody says a sentence twice, reads out the name of a website in brackets or a line of a table, or ends with "here is how".
+  const twice = real.find((s, i) => s.split(' ').length > 3 && real.findIndex((o) => flat(o) === flat(s)) < i), source = /\[[^\]]+\]|(?:[^\s,;|]+[,;|]){4,}[^\s,;|]+/.exec(said)?.[0], open = /\bhere (?:is how|are the steps)\b[^.!?]*[.:]?$/i.test(said)
   return twice ? 'said twice: ' + twice : source ? 'read out: ' + source : open ? 'ends with an announcement' : ''
 }
 function compare(a, b) {
