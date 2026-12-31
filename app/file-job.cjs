@@ -217,7 +217,7 @@ function start(ask, before, folder, tools) {
   const known = (f) => before.filter((m) => m.role === 'tool' || m.tool_calls).some((m) => (text(m) + JSON.stringify(m.tool_calls || '')).includes(path.basename(f)))
   // "At": its text stands there now.
   const short = (f, at = f) => (/\.(?:txt|md|csv|tsv)$/i.test(f) && fs.statSync(path.join(folder, at), { throwIfNoEntry: false })?.size <= 24000 && !known(f) ? f : undefined)
-  const saved = /\b(?:notes?|memor\w+)\b/i.test(ask) ? ', which is a file and none of the saved memories' : '', ONLY = 'Say that it is done only after the change has worked.'
+  const saved = /\b(?:notes?|memor\w+)\b/i.test(ask) ? ', which is a file and none of the saved memories' : '', ONLY = 'When the change has worked, say in one short sentence what has changed, and not before that.'
   const wants = (said) => `${MANY.test(said) ? 'Leave' : 'Make the change with edit, once the file has been read, and leave'} everything else in it as it is.${MORE.test(said) ? ' Then do what else the request wants.' : ''} ${ONLY}`
   if (kind === 'change') return tools.has('edit') ? { act: true, tool: 'read', open: short(file), lines: true, note: `${here}${saved}. The request wants something in it changed. ${wants(ask)}` } : null
   let { name } = it
@@ -245,7 +245,7 @@ function start(ask, before, folder, tools) {
 function goesOn({ then, ...truth }, next = true) {
   const told = renamed(then.did).replace('. It is called ', ', and it is called '), open = next && then.open
   if (!told) return truth
-  return { act: true, tool: 'read', open, tell: open && told, lines: true, note: `${then.note} ${open ? 'The person knows already that the first part is done.' : 'In the end say in one sentence that both parts are done.'}` }
+  return { act: true, tool: 'read', open, tell: open && told, lines: true, note: `${then.note} ${open ? 'The person knows already that the first part is done.' : 'In the end say in one sentence what was done in both parts.'}` }
 }
 // Seen on a real PC: to give notes.txt another name, the model deleted it in a script before it had read it, and diary.txt stayed empty. Nobody who wants a file
 // copied, renamed or moved wants its text deleted. Gives back what to say about such a command or script, or an empty string.
@@ -261,4 +261,15 @@ function spare(ask, folder, code, script) {
   const [wish, by] = { copy: ['a second file with the same content as', 'Copy-Item'], rename: ['another name for', 'Rename-Item'], move: ['another place for', 'Move-Item'] }[it.kind]
   return `The request wants ${wish} ${it.file}, and this would delete it with all that is in it. Nothing was done. Use pwsh with ${by} -LiteralPath '${it.file.replace(/['‘’‚‛]/g, '$&$&')}', which keeps its content.`
 }
-module.exports = { job, start, goesOn, alters, spare, agreed }
+// Also seen there: "Add milk to my notes." stood in the notes just as it was said, and a new number in the budget was saved as a memory as well. Gives back what to
+// say about such a step, or an empty string.
+function strays(ask, folder, tool, { old_string: old, new_string: now } = {}) {
+  if (tool === 'memory_save') {
+    const it = !/\b(?:remember|remind|memori[sz]e|memory|memories)\b/i.test(ask) && job(ask, folder)
+    return it ? `The request is about ${it.file}, a file in this project. Nobody asked for a memory, so nothing was saved. If a part of the request is still open, do it in the file. If not, say what was done.` : ''
+  }
+  const it = tool === 'edit' && now && job(ask, folder), said = undotted(String(ask || '')).trim(), rows = (s) => String(s || '').split('\n').map(flat)
+  const wishes = it && [said, said.replace(POLITE, ''), then(it.rest).ask || ''].map((s) => flat(s.replace(/(?:\W*\b(?:please|pls|thanks|thank you|sir|alfred)\b)+\W*$/i, ''))).filter((s) => s.length > 7)
+  return wishes && rows(now).some((l) => wishes.includes(l) && !rows(old).includes(l)) ? 'new_string repeats the words of the request, and they are no entry for the file. Nothing was changed. Send the edit again and write only the new entry itself, like the others in this file.' : ''
+}
+module.exports = { job, start, goesOn, alters, spare, strays, agreed }

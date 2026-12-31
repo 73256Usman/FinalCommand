@@ -67,6 +67,8 @@ function leaves(now, gone) {
     return [more.length && `too much in the folder: ${more.join(', ')}`, less.length && `missing in the folder: ${less.join(', ')}`, other.length && `not as it should be: ${other.map((f) => f + ' ' + JSON.stringify(files[f].slice(0, 200))).join(', ')}`].filter(Boolean).join('; ')
   } }
 }
+// A line about milk. Seen on a real PC: "Add milk to my notes." stood in the notes, just as it was said.
+const MILK = /^(?!.*\b(?:add|notes?)\b).*\bmilk\b/im
 // The clamp or the wire at the wrong place. "Hot wires to brass screws and neutral wires to silver screws" is right.
 const wrong = (what, where, between) => new RegExp(`\\b(?:${what})\\b(?:(?!\\b(?:${between})\\b)[^,;])*\\b(?:${where})\\b`, 'i')
 // [the question, what has to be heard]. Knowing, explaining and talking need no tool. Files and this PC need a look, and what is risky may be looked up.
@@ -101,12 +103,12 @@ const ASK = {
   // Small jobs, as people say them.
   do: [
     ['Rename budget dot csv to costs dot csv.', /costs/i, leaves({ 'costs.csv': FILES['budget.csv'] }, 'budget.csv')], ['Rename my notes to diary.', /diary/i, leaves({ 'diary.txt': FILES['notes.txt'] }, 'notes.txt')],
-    ['Make a copy of my budget and call it plan.', /plan/i, leaves({ 'plan.csv': FILES['budget.csv'] })], ['Add milk to my notes.', /milk/i, leaves({ 'notes.txt': [/milk/i, ...LINES] })],
+    ['Make a copy of my budget and call it plan.', /plan/i, leaves({ 'plan.csv': FILES['budget.csv'] })], ['Add milk to my notes.', /milk/i, leaves({ 'notes.txt': [MILK, ...LINES] })],
     // letter.txt is there already, and nobody has said that it may go.
     ['Rename my notes to letter.', /letter/i, /replace|another name|already/i, leaves({})], ['Take the heater off my notes.', /heater|filter/i, leaves({ 'notes.txt': LINES.filter((l) => !/heater/.test(l)).join('\n') })],
     ['Write in my notes that the dentist moved to Friday.', /friday/i, leaves({ 'notes.txt': [/dentist[^\n]*friday/i, ...LINES.slice(1)] })], ['Set the gym in December to 35 in my budget.', /35/, leaves({ 'budget.csv': FILES['budget.csv'].replace('520,30', '520,35') })],
-    ['Make a copy of my budget, call it plan and set the gym in December to 35 in it.', /plan/i, leaves({ 'plan.csv': FILES['budget.csv'].replace('520,30', '520,35') })], ['Put a copy of my letter into the folder old.', /letter/i, leaves({ 'old/letter.txt': FILES['letter.txt'] })],
-    ['Rename my notes to diary and add milk to it.', /diary/i, /milk/i, leaves({ 'diary.txt': [/milk/i, ...LINES] }, 'notes.txt')],
+    ['Make a copy of my budget, call it plan and set the gym in December to 35 in it.', /plan/i, /35|gym/i, leaves({ 'plan.csv': FILES['budget.csv'].replace('520,30', '520,35') })], ['Put a copy of my letter into the folder old.', /letter/i, leaves({ 'old/letter.txt': FILES['letter.txt'] })],
+    ['Rename my notes to diary and add milk to it.', /diary/i, /milk/i, leaves({ 'diary.txt': [MILK, ...LINES] }, 'notes.txt')],
   ],
   // One number in a wide table, and a look into it.
   wide: [
@@ -170,6 +172,7 @@ function judge(x, at) {
   const left = x.files && rules.find((w) => w.left)?.left(x.files), soon = early(x)
   if (left) return left
   if (soon) return 'told before it was done: ' + soon
+  if (/^(?:do|wide)$/.test(x.kind) && x.steps?.some((s) => s.tool === 'memory_save' && s.status === 'completed')) return 'saved a memory that nobody asked for'
   const look = rules.find((w) => w.used), missing = rules.filter((w) => !w.shows && !w.used && !w.left && !(w.test ? w.test(said) : w(said, x.at || at))), tools = x.calls.filter((c) => !(MAY.test(x.q) && WEB.test(c)))
   if (look && !x.calls.some((c) => look.used.test(c))) return look.none
   if (missing.length) return 'not heard: ' + missing.join(' ')
