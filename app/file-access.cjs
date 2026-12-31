@@ -284,6 +284,15 @@ function asking(exec) {
   if (open.size > 200) open.clear()
   open.set(id, { ask, steps: new Set([exec]) })
 }
+// "Write connect.py and leave the names like they are": the file was written anew without one look, and its class was gone (issue 316).
+// A code file from before the request is read first. One read is enough for the chat, also of a part or one that fails, or the job could never go on. What the chat wrote itself it knows.
+const CODE = /\.(?:[cm]?[jt]sx?|pyi?|ps1|psm1|rb|php|sh|bash|go|rs|java|kt|cs|cpp|hpp|cc|h|c|swift|sql|html?|css|vue|svelte)$/i
+const known = new Set(), knows = (exec) => exec.agent.session?.id + '|' + require('./harmless.cjs').real(target(exec))
+function unseen(exec) {
+  const file = target(exec), old = exec.name === 'write' && exec.host === undefined && CODE.test(file) && there(file)
+  if (!old || !old.isFile() || !old.size || !(old.birthtimeMs < require('./wish.cjs').since(exec.agent.session?.id)) || known.has(knows(exec))) return ''
+  return `${path.basename(file)} was there before this request and has not been read yet. Nothing was changed. This call replaces the whole file, so its classes, functions and imports would be lost. Call read for it first. Then change it with edit, or send write with everything that has to stay, under the same names.`
+}
 function gate(ctx, exec, base) {
   if (!process.env.FINALCOMMAND_KEY || base.kind !== 'allow' || !exec.agent) return base
   // In a test run nothing may open a window on the screen of the person who works at this computer.
@@ -329,6 +338,8 @@ function gate(ctx, exec, base) {
   }
   const guard = require('./protected.cjs'), stop = guard.refuse(exec.name, exec.arguments, guard.all(exec.agent.session?.id, folderOf(exec)), folderOf(exec))
   if (stop) return { kind: 'deny', reason: stop }
+  const blind = mild(unseen, exec)
+  if (blind) return { kind: 'deny', reason: blind }
   if (writes.has(exec.name)) decisions.set(exec, { full, accepted: false })
   if (full || !needsReview(exec)) return base
   // Looking at the open project and calculating changes nothing, so nobody is asked for it.
@@ -373,6 +384,7 @@ function allow(exec) {
   const grant = decisions.get(exec)
   if (grant) grant.accepted = true
   open.get(exec.agent?.session?.id)?.steps.delete(exec)
+  if (['read', 'write', 'edit'].includes(exec.name) && exec.agent && exec.host === undefined) known.size > 5000 && known.clear(), known.add(knows(exec))
   if (exec.name !== 'write' && exec.name !== 'edit') {
     const calm = require('./harmless.cjs'), a = exec.arguments || {}, cwd = exec.agent?.session?.header?.cwd || ''
     if (!exec.agent || waits.has(exec.name) || calm.silent.has(exec) || calm.quiet(exec.name, a, cwd)) return
