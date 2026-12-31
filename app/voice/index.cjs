@@ -4,11 +4,12 @@
 const os = require('node:os'), path = require('node:path'), fs = require('node:fs'), { fork } = require('node:child_process')
 const { Parts, list: PARTS } = require('./parts.cjs'), words = require('./words.cjs'), speech = require('./spoken.cjs'), manner = require('./manner.cjs'), { Pace } = require('./pace.cjs')
 const { CardVoice } = require('./card.cjs'), { LightVoice, NAMES } = require('./light.cjs'), { Tone } = require('./turn.cjs'), { Flow } = require('./flow.cjs'), { Diary } = require('./diary.cjs'), { Lines } = require('./lines.cjs')
-const MAIN = 'natural', LIGHT = 'Hugh', REST = 600000
+// With less than LOW of the memory free, the parts that only wait for a call are let go. They take up to 2 GB themselves, so they come back when BACK is free. BIG: see sharp.
+const MAIN = 'natural', LIGHT = 'Hugh', REST = 600000, BIG = 11e9, LOW = 3e9, BACK = LOW + 2e9
 // After this long without a word of the answer one sentence says that the work goes on, and after STILL one more. While the model is still on its way it
 // comes after QUICK. The voice of the graphics card gets SOON to be there, and LATER once somebody has heard it in this answer.
-// HOLD and SPARE: see gather. LEFT: so long the last words of the voice can still be on their way from the speaker to the microphone.
-const SILENT = 3500, STILL = 10000, QUICK = 600, SOON = 1200, LATER = 4000, EARLY = 4000, LEFT = 700, HOLD = 900, SPARE = 1200, PAUSE = 2500, THOUGHT = 48
+// HOLD and SPARE: see gather. NEAR: so long before the end of what is being said comes the hint at a window. LEFT: so long the last words of the voice can still be on their way from the speaker to the microphone.
+const SILENT = 3500, STILL = 10000, QUICK = 600, SOON = 1200, LATER = 4000, EARLY = 4000, LEFT = 700, HOLD = 900, SPARE = 1200, NEAR = 250, PAUSE = 2500, THOUGHT = 48
 // Steps that only look at something. They can be stopped and done again. After any other step something may have changed already.
 const LOOKS = /^(?:read|read_image|read_document|inspect_table|glob|grep|repo_map|this_pc|research_web|web_search|web_fetch|check_python|todo_write|more_tools|ask_user_question|list_\w+)$/
 // How near two voices are, from -1 to 1. The same person comes to 0.25 in 98 of 100 short sentences, somebody else in 5 to 8 (docs/voice/README.md).
@@ -76,7 +77,9 @@ class Voice {
     try {
       await this.listen()
       await this.mics()
-      if (this.options.voiceWake && this.sharp()) { void this.writer().catch(() => {}); if (this.parts.ready?.('turn')) void this.tone(Buffer.alloc(3200)) }
+      if (this.same !== same) return
+      this.room()
+      if (this.options.voiceWake && this.sharp()) this.ahead()
       this.warm()
       void this.learn().catch(() => {})
       if (!this.getting && this.parts.size(this.main) && !this.extra) this.extra = this.parts.fetch(this.main).catch(() => {}).finally(() => { setTimeout(() => { this.extra = undefined }, 3600000).unref?.() })
@@ -85,7 +88,7 @@ class Voice {
   }
   // Reads the big file of the natural voice once, so that Windows has it at hand when the first answer comes. That takes no graphics memory.
   warm() {
-    if (!this.main || this.read) return
+    if (!this.main || this.read || this.tight) return
     this.read = true
     const files = ['talker.gguf', 'sounds.gguf'].map((f) => path.join(this.parts.at('main'), f))
     const next = () => { const f = files.shift(); if (f && this.on) fs.createReadStream(f, { highWaterMark: 4194304 }).on('data', () => {}).on('close', next).on('error', () => {}) }
@@ -136,7 +139,7 @@ class Voice {
     }
     this.hears = false
     const up = new Promise((r) => { this.waiting = r })
-    this.tellEar({ name: this.name, wake: !!this.options.voiceWake, also: this.also, hints: this.sharp() }, true)
+    this.tellEar({ name: this.name, wake: !!this.options.voiceWake, also: this.also, hints: os.totalmem() > BIG }, true)
     return up
   }
   // What comes in before the ear is there waits for it, so the first word is not lost.
@@ -170,8 +173,20 @@ class Voice {
     pen.up.catch(() => {})
     return pen.up
   }
-  // Hearing the name with it takes 0.7 GB of memory all the time. A PC with little memory uses the small detector alone.
-  sharp() { return os.totalmem() > 11e9 }
+  // Hearing the name with it takes 0.7 GB of memory all the time. A PC with little memory uses the small detector alone, and so does every other one while its memory is short.
+  sharp() { return os.totalmem() > BIG && !this.tight }
+  // Loads what turns sound into words and what hears the end of a request.
+  ahead() { void this.writer().catch(() => {}); if (this.parts.ready?.('turn')) void this.tone(Buffer.alloc(3200)) }
+  // Other programs can need the memory at any time, so it is looked at every minute. What only waits for a call goes when little is left and nobody has called for a while.
+  room() {
+    clearTimeout(this.roomNext)
+    if (!this.ear || !this.options.voiceWake || os.totalmem() <= BIG) return
+    const free = os.freemem()
+    if (this.tight && free > BACK) { this.tight = false; this.ahead(); this.warm(); void this.learn().catch(() => {}) }
+    else if (!this.tight && free < LOW && this.phase === 'idle' && !this.pen?.open.size && Date.now() - (this.calledAt || 0) > this.rest) { this.tight = true; this.pen?.child.kill(); this.pen = undefined; this.toner?.end() }
+    this.roomNext = setTimeout(() => this.room(), this.rest / 10)
+    this.roomNext.unref?.()
+  }
   async write(sound, who) {
     const pen = await this.writer()
     return new Promise((ok, no) => { pen.open.set(++pen.n, { ok, no }); pen.child.send({ id: pen.n, sound: sound.toString('base64'), ...(who && { who }) }) })
@@ -379,8 +394,8 @@ class Voice {
   }
   // What will be needed loads while the person still talks.
   early() {
-    this.writer().catch(() => {})
-    if (this.parts.ready?.('turn')) void this.tone(Buffer.alloc(3200))
+    this.calledAt = Date.now()
+    this.ahead()
     const big = () => { if (this.main && this.card()) this.big.load().catch(() => {}) }
     big()
     // After ten quiet minutes the model has left the card, and it takes seconds to come back. The natural voice goes there behind it.
@@ -682,20 +697,20 @@ class Voice {
   }
   // "Milk has been added to your notes" is written first, and the step that adds it comes behind it. So such a sentence and what follows it wait until the
   // step is over, and are "due" in the next one if it has worked. Seen in a test: it was heard, and then came the question for permission. A story that is
-  // read to its end goes on.
-  heed(l, list) { for (const s of list) if (!l.sure && (l.held.length || (l.flow.wish && !l.flow.all && speech.claims(s, l.flow.wish)))) { l.held.push(s); l.flow.unsaid([s]) } else l.out.push(s) }
+  // read to its end goes on. "It remains at 30, as it was already set" waits as well: heard on a real PC, and then the app asked once more and the change was made after all.
+  heed(l, list) { for (const s of list) if (!l.sure && (l.held.length || (l.flow.wish && !l.flow.all && (speech.claims(s, l.flow.wish) || speech.stays(s))))) { l.held.push(s); l.flow.unsaid([s]) } else l.out.push(s) }
   word(l, x) {
     if (l.dead) return
     if (x.text) {
       this.diary.mark('word'); l.first ??= Date.now(); this.heed(l, l.flow.push(x.text))
       // More of the answer stands below it, so no step comes any more.
-      if (l.held.length && speech.opened(l.flow.text).over) l.out.push(...l.flow.late(l.held.splice(0), true))
+      if (l.held.length && !l.held.some(speech.stays) && speech.opened(l.flow.text).over) l.out.push(...l.flow.late(l.held.splice(0), true))
     }
     // What stands before a tool is one sentence such as "Let me look". More of it is not worth telling.
-    else if (x.tool) { l.used = l.looks = true; if (!LOOKS.test(x.tool)) l.tool = true; if (!l.called) { l.called = true; this.heed(l, l.flow.end()); l.flow.unsaid(l.out.splice(1)); l.held.splice(1) } }
+    else if (x.tool) { l.used = l.looks = true; if (!LOOKS.test(x.tool)) l.tool = true; if (!l.called) { l.called = true; this.heed(l, l.flow.end()); l.flow.unsaid(l.out.splice(1)); l.held = l.held.filter((s) => !speech.stays(s)).slice(0, 1) } }
     else if (x.end) { if (!l.called) { this.heed(l, l.flow.end()); l.out.push(...l.flow.late(l.held.splice(0), true)) } l.called = false }
     // The step before this one has changed something, or it has not. Where nobody has said so yet, "Done" is news.
-    else if (x.did !== undefined) { if (x.did) { l.flow.news = !l.due.length; l.out.push(...l.flow.late(l.due)) } l.due = [] }
+    else if (x.did !== undefined) { if (x.did) { l.flow.news = !l.due.length; l.out.push(...l.flow.late(x.mend ? l.due.map(x.mend) : l.due)) } l.due = [] }
     // What is said in this step comes from the app itself, which has looked whether it is so.
     else if (x.sure) l.sure = true
     // Somebody may be in danger. True: this is the first they hear of it, so whom to call is said at once. 'out': everybody has to get out before that.
@@ -740,11 +755,15 @@ class Voice {
     for (;;) {
       const out = s.list.length ? s.list : this.live.get(s.sid)?.out || []
       if (out.length) {
+        // The hint at a window takes its turn, and does not lie in wait behind the sound that still plays: the window may be answered by then.
+        const rest = out[0] === s.asks?.text ? (this.till || 0) - NEAR - Date.now() : 0
+        if (rest > 0) { await new Promise((r) => { s.wake = r; this.later(r, rest) }); if (!mine()) return; continue }
         await this.lull(mine)
         if (!mine()) return
         const own = out === s.list && await this.owns(out[0]), who = own ? MAIN : await (this.using ??= this.pick(s.own ? LATER : SOON))
         if (!mine()) return
         if (who === MAIN && out !== s.list) { await this.gather(s, out, mine); if (!mine()) return }
+        if (!out.length) continue
         let text = out.shift()
         while (who === MAIN && !own && out.length && speech.size(text) + speech.size(out[0]) < speech.LONG) text += ' ' + out.shift()
         if (own) s.own = true
@@ -787,12 +806,15 @@ class Voice {
     this.said = s.told
     if (s.over === 'complete') {
       // Nothing of the answer came along the way, so it is taken from the chat. Otherwise what was said may lack something that matters.
-      const answer = (before && flow.text) || await this.answer(s.sid)
+      const whole = (before && flow.text) || await this.answer(s.sid)
       if (!mine()) return
+      // What the app itself found wrong with it is always told, and a question still comes last.
+      const { rest: answer, but } = speech.remarks(whole, before, this.line('doubt'))
       let text = before ? (flow.all ? '' : await this.lacking(s.question, answer, `${before} ${s.shown || ''}`.trim(), !!this.live.get(s.sid)?.used, flow.cut)) : await this.brief(s.question, answer)
       if (!mine()) return
+      if (but) { const list = speech.sentences(text), asks = before ? list : /\?["'\u201d)]*$/.test(text) ? list.splice(-1) : []; text = [...(before ? [] : list), but, ...asks].join(' ') }
       // The summary was over long before the whole answer was written. Out of the silence, a sentence needs a word ahead of it.
-      if (text && before && !/\bon your screen\b/.test(text) && Date.now() - (this.till || Infinity) > PAUSE) text = `${this.line('also')} ${text}`
+      if (text && before && !but && !/\bon your screen\b/.test(text) && Date.now() - (this.till || Infinity) > PAUSE) text = `${this.line('also')} ${text}`
       if (text) {
         this.diary.mark(before ? 'rest' : 'sentence')
         s.told = `${s.told} ${text}`.trim()
@@ -821,7 +843,7 @@ class Voice {
   who() { return { name: this.name, style: this.options.voiceStyle, call: this.call, ask: (m, max) => this.short(m, max) } }
   // A finished answer in a few sentences, or all of it when the person asked for a story.
   async brief(question, answer) { return (speech.wantsAll(question) ? speech.recital(answer) : await speech.spoken({ question, answer, ...this.who() })) || this.line('done') }
-  lacking(question, answer, said, looked, cut) { return speech.missing({ question, answer, said, looked, cut, ...this.who() }) }
+  lacking(question, answer, said, looked, cut) { return speech.missing({ question, answer, said, looked, cut, before: this.last?.before, ...this.who() }) }
   // "Read me all of it." The answer stands in the chat already, so it is read from there, and the model has nothing to do.
   async recite(which) {
     const last = this.last, times = this.diary.x
@@ -870,7 +892,7 @@ class Voice {
         this.diary.mark('start')
         if (this.live.size > 20) this.live.delete(this.live.keys().next().value)
         const asked = this.asked.get(sid), wish = (asked ? asked[0] : this.sends) || ''
-        this.live.set(sid, { flow: new Flow({ all: speech.wantsAll(wish), rest: this.line('more'), wish: speech.orders(wish) ? wish : '' }), out: [], held: [], due: [], tool: false })
+        this.live.set(sid, { flow: new Flow({ all: speech.wantsAll(wish), rest: this.line('more'), wish: speech.orders(wish) ? wish : '', last: this.last?.sid === sid ? this.last.told : '' }), out: [], held: [], due: [], tool: false })
       }
     } else if (kind !== 'approval' && this.ending.delete(sid)) return
     const list = this.asked.get(sid)
@@ -894,11 +916,12 @@ class Voice {
     const s = this.now
     if (s?.sid === sid && s.turn === this.turn) {
       if (kind === 'stop') { this.diary.end('stopped'); if (s.said) return this.sheet?.send({ do: 'last', turn: s.turn }); this.tellEar({ shut: true }); this.hush(); return this.quiet() }
-      if (kind === 'approval' || kind === 'error') { s.list.push(this.line(kind)); s.lines = s.waited = s.begun = true; s.waits = kind === 'approval' } else s.waits = false
+      if (kind === 'approval') s.asks = { text: this.line(kind), was: [s.waited, s.begun] }
+      if (kind === 'approval' || kind === 'error') { s.list.push(kind === 'approval' ? s.asks.text : this.line(kind)); s.lines = s.waited = s.begun = true; s.waits = kind === 'approval' } else s.waits = false
       if (kind !== 'approval') {
         s.over = kind
         const flow = this.live.get(sid)?.flow
-        if (kind === 'complete') this.last = { sid, told: flow?.told.join(' ') || '' }
+        if (kind === 'complete') this.last = { sid, told: flow?.told.join(' ') || '', before: this.last?.sid === sid ? this.last.told : '' }
         this.limit(s.turn, flow?.all ? flow.text : '')
       }
       return s.wake?.()
@@ -907,6 +930,13 @@ class Voice {
     // Another answer is being told, or somebody talks. This one comes after it.
     if (this.telling || this.phase === 'listening' || this.phase === 'writing') return this.next.push([kind, sid, question])
     void this.reply(kind, sid, question).catch((e) => this.trouble(e))
+  }
+  // The window for a permission is answered. The hint at it is old then: seen on a real PC, it was said two seconds later, behind the sentence before it.
+  answered(sid) {
+    const s = this.now, at = s?.sid === sid && s.asks ? s.list.indexOf(s.asks.text) : -1
+    if (at >= 0) { s.list.splice(at, 1); [s.waited, s.begun] = s.asks.was }
+    if (s?.sid === sid) { s.asks = undefined; s.waits = false }
+    this.next = this.next.filter(([kind, id]) => kind !== 'approval' || id !== sid)
   }
   // Tells a finished answer.
   async reply(kind, sid, question) {
@@ -995,7 +1025,7 @@ class Voice {
     this.ear = this.pen = this.small = this.sheet = this.toner = this.teaching = this.learning = this.same = this.using = this.look = this.meter = this.now = this.carried = undefined
     this.telling = this.talking = this.sending = this.person = false
     this.over = ''
-    this.hears = this.read = false
+    this.hears = this.read = this.tight = false
     this.waits = []
     this.crashes = 0
     this.waiting?.()

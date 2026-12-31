@@ -244,7 +244,22 @@ function spares(exec) {
 }
 // "Add milk to my notes" is no entry for the notes, and no memory either.
 function strayed(exec) {
-  return exec.host === undefined && ['edit', 'memory_save'].includes(exec.name) ? require('./file-job.cjs').strays(require('./wish.cjs').load(exec.agent.session?.id).ask || '', folderOf(exec), exec.name, exec.arguments) : ''
+  const { ask = '', on } = require('./wish.cjs').load(exec.agent.session?.id), a = exec.arguments || {}, whole = exec.name === 'write', file = whole && target(exec)
+  if (exec.host !== undefined || !['edit', 'write', 'memory_save'].includes(exec.name)) return ''
+  return require('./file-job.cjs').strays(ask, folderOf(exec), exec.name, whole ? { old_string: there(file)?.size <= 2e6 ? fs.readFileSync(file, 'utf8') : '', new_string: a.content } : a, on)
+}
+// Of the numbers in a row the model changed the one beside the right one. The same edit once more is meant that way.
+const besides = new Map()
+function beside(exec) {
+  const a = exec.arguments || {}, id = exec.agent.session?.id, wish = require('./wish.cjs'), file = target(exec), key = id + '|' + file, since = wish.since(id)
+  if (!['edit', 'write'].includes(exec.name) || exec.host !== undefined || !/\.(?:csv|tsv)$/i.test(file) || !(there(file)?.size <= 2e6)) return ''
+  const flat = (s) => String(s ?? '').replace(/\r\n/g, '\n'), old = flat(fs.readFileSync(file, 'utf8')), from = flat(a.old_string), to = flat(a.new_string)
+  const now = exec.name === 'write' ? flat(a.content) : !from ? old : a.replace_all ? old.replaceAll(from, () => to) : old.replace(from, () => to)
+  const was = besides.get(key)?.since === since ? besides.get(key) : { since, seen: new Set() }, { ask = '', on } = wish.load(id), why = !was.off && require('./other-column.cjs').strayed(ask, path.basename(file), old, now, on?.wish)
+  if (!why) return ''
+  if (was.seen.has(now) || was.seen.size > 1) was.off = true
+  besides.size > 500 && besides.clear(), besides.set(key, was), was.seen.add(now)
+  return was.off ? '' : why
 }
 function tramples(exec, full) {
   const text = ['write', 'edit'].includes(exec.name), pairs = []
@@ -317,7 +332,7 @@ function gate(ctx, exec, base) {
   if (packed) return { kind: 'deny', reason: `${exec.name} works on plain text, not on .${packed[1].toLowerCase()} files. Nothing was changed. ${PACKED[packed[1].toLowerCase().replace('xlsm', 'xlsx')]}` }
   const vain = ['edit', 'write'].includes(exec.name) && exec.host === undefined && futile(exec.name, target(exec), exec.arguments || {}, office, String(require('./wish.cjs').load(exec.agent.session?.id).ask || ''))
   if (vain) return { kind: 'deny', reason: (exec.name === 'edit' && renames(exec)) || vain }
-  const bad = unfit(exec) || mild(original, exec) || mild(spares, exec) || mild(strayed, exec) || tramples(exec, level(ctx, exec.agent.session) === 'full')
+  const bad = unfit(exec) || mild(original, exec) || mild(spares, exec) || mild(strayed, exec) || mild(beside, exec) || tramples(exec, level(ctx, exec.agent.session) === 'full')
   if (bad) return { kind: 'deny', reason: bad }
   const access = level(ctx, exec.agent.session), full = access === 'full'
   // In Ask the app asks before every change. The same question from the model would mean two answers for one step.

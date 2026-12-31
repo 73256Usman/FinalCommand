@@ -452,6 +452,7 @@ if (!app.requestSingleInstanceLock()) {
     }
     bridge = new Bridge(engine, (id) => { const mode = areas.of(id); return { ...options, mode, level: voice?.level(id, mode, options.level) ?? options.level, thought: voice?.thought(id) } }, home, work)
     bridge.follow = (sid) => voice?.follow(sid)
+    bridge.onAnswered = (sid) => voice?.answered(sid)
     bridge.aloud = (sid, messages) => voice?.aloud(sid, messages)
     bridge.listens = () => !!voice?.ready()
     turns.clear()

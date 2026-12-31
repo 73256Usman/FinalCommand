@@ -247,6 +247,19 @@ async function benchmark() {
     await run(proposal(good), { again })
     pass(asked === 1, 'A reply with words or a call is left alone')
   }
+  {
+    // The model has answered, wants the same look once more and is turned down. Its second reply comes behind words that stand on the screen already.
+    const told = 'Your notes list three items: the dentist at 3 p.m., a filter, and Priya by Friday.', warn = '\n\n> **Not confirmed:** the last command stopped with an error.', stopped = 'I stopped here, because the same step came again and again without anything new.'
+    const both = async (first, second, opts) => events((await run(frame({ role: 'assistant' }) + (first ? frame({ content: first }) : '') + frame({ tool_calls: [good] }) + close, { stalled: () => true, retry: async () => second && { choices: [{ finish_reason: 'stop', message: { content: second } }] }, ...opts })).text).map((x) => x.choices?.[0]?.delta?.content || '').join('')
+    for (const [why, first, second, want, opts] of [
+      ['the same answer', told, told, told], ['the same in other type', told, `**${told}**\n`, told], ['the same and more', told, told + '\n\nShall I add one?', told + '\n\nShall I add one?'], ['one more sentence behind it', told, told + ' All of them are open.', told + '\n\nAll of them are open.'],
+      ['only the end of it', 'The first line is short. The second one is long.', 'The second one is long. There is no third.', 'The first line is short. The second one is long.\n\nThere is no third.'], ['other words', told, 'Three things stand in your notes.', told + '\n\nThree things stand in your notes.'],
+      ['a sentence that stands there twice', 'Milk is on it. Bread is on it. Milk is on it.', 'Milk is on it. Bread is on it. Eggs are not.', 'Milk is on it. Bread is on it. Milk is on it.\n\nEggs are not.'],
+      ['a number with a point', 'It is 3.5 percent.', 'It is 3.7 percent.', 'It is 3.5 percent.\n\nIt is 3.7 percent.'], ['a word of it', 'Yes, all of them.', 'All of them.', 'Yes, all of them.\n\nAll of them.'],
+      ['only announced', 'Let me read them once more.', told, 'Let me read them once more. ' + told], ['announced with a list behind it', "I'll read them again:", '- Dentist\n- Priya', "I'll read them again:\n\n- Dentist\n- Priya"], ['an announcement and an answer', 'Let me look. ' + told, 'All of them are open.', 'Let me look. ' + told + '\n\nAll of them are open.'],
+      ['nothing before it', '', told, told], ['what the app adds', told, told, told + warn, { truthVerify: () => warn }], ['no second answer', told, '', told + '\n\n' + stopped, { rescue: async () => ({ text: stopped }) }],
+    ]) { const got = await both(first, second, opts); pass(got === want, 'A second reply behind the first: ' + why + (got === want ? '' : ' | ' + JSON.stringify(got))) }
+  }
   let finished = false
   async function* held() {
     yield frame({ tool_calls: [good] })

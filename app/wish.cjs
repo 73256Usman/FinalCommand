@@ -12,10 +12,12 @@ const totals = (ask) => { const s = String(ask || '').replace(/\b(?:sub|grand )?
 const where = (home, session) => path.join(home, 'temp', 'wish', String(session).replace(/[^\w.-]/g, '_') + '.json')
 // seq: the number of the person's message, so that the same words said twice are two requests.
 // careful: a wrong step in the answer can hurt somebody, or somebody is in danger ('alarm'), so the web search takes only pages of people who answer for them.
-function save(home, session, ask, seq, careful) {
+// on: { file, wish, lines, whole, adds }, for a change in a file: which one it is, the request before it where this one goes on with that and names none ("Take the heater
+// off."), and what is to go and to come, as app/still-about.cjs has found it.
+function save(home, session, ask, seq, careful, on) {
   if (!home || !session) return
   const old = load(session, home), said = String(ask || '').slice(0, 4000)
-  const now = JSON.stringify({ before: old.ask === said ? old.before : [old.before, old.ask].filter(Boolean).join('\n').slice(-20000), seq: seq ?? old.seq, totals: totals(ask), kinds: require('./wanted-kind.cjs').wanted(ask).map((k) => k.ext[0]), ask: said, end: String(ask || '').length > 4000 ? String(ask).slice(-1000) : '', files: /\.(?:xlsx|csv|tsv|docx|pdf|pptx)\b/i.test(ask), careful: careful || undefined }), file = where(home, session)
+  const now = JSON.stringify({ before: old.ask === said ? old.before : [old.before, old.ask].filter(Boolean).join('\n').slice(-20000), seq: seq ?? old.seq, totals: totals(ask), kinds: require('./wanted-kind.cjs').wanted(ask).map((k) => k.ext[0]), ask: said, end: String(ask || '').length > 4000 ? String(ask).slice(-1000) : '', files: /\.(?:xlsx|csv|tsv|docx|pdf|pptx)\b/i.test(ask), careful: careful || undefined, on: on || undefined }), file = where(home, session)
   try { if (fs.readFileSync(file, 'utf8') === now) return } catch {}
   try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, now) } catch {}
 }

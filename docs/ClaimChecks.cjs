@@ -39,6 +39,30 @@ test('Nothing went out, so no wording may say that it did', async () => {
       assert.doesNotMatch(out.replace(/Nothing was [^.]*\./, ''), /\b(?:sent|delivered|notified|texted|paid|booked|cancelled|live|ordered|submitted|moved|called|invited)\b(?! )/i, out)
     }
 })
+// Heard on a real PC while the file itself was right. The first edit was turned down, and the words that stood beside it came back as the answer. After "Change the name back" the
+// model said what it had said after the request before.
+test('A number and a name that were changed are told as they were', async () => {
+  const ask = 'Change the car in August to 60 in my costs.', row = 'August,1250,459,45,30,61,30,30,88,45,180,34', back = 'Change the name back.', good = '(no output)'
+  const edit = (from, to, said = 'The file has been updated successfully.', file = 'costs.csv') => call('edit', { file_path: file, old_string: from, new_string: to }, said), run = (command, said = good) => call('pwsh', { command }, said)
+  const slip = edit(row, row.replace('180', '60'), 'Error: In the row August this edit changes travel from 180 to 60, and the request speaks of car, which is 45 there. Nothing was changed.'), car = [slip, edit(row, row.replace('45,180', '60,180'))]
+  const name = [run("Rename-Item -LiteralPath 'diary.txt' -NewName 'notes.txt'")], wrong = 'The car cost for August has been changed from 180 to 60 in costs.csv.'
+  for (const [q, steps, answer, want] of [
+    [ask, car, wrong, wrong.replace('180', '45')], [ask, car, 'It has been changed from $180 to $60.', 'It has been changed from $45 to $60.'], [ask, car, 'I changed the car in August from **180** to **60**.', 'I changed the car in August from **45** to **60**.'],
+    ['Set the rent to 1,250.', [edit('Rent: 1,200 euros', 'Rent: 1,250 euros', undefined, 'costs.txt')], 'The rent has been changed from 1,100 to 1,250.', 'The rent has been changed from 1,200 to 1,250.'],
+    ['Set the rent to 1250 and the gym to 35.', [edit('October,1200,410,30', 'October,1250,410,35')], 'The rent has been changed from 1200 to 1250 and the gym from 20 to 35.', 'The rent has been changed from 1200 to 1250 and the gym from 30 to 35.'],
+    [back, name, 'notes.txt is now called diary.txt.', 'diary.txt is now called notes.txt.'], [back, name, 'notes.txt is now called diary.txt again.', 'diary.txt is now called notes.txt again.'], [back, name, 'The file `notes.txt` has been renamed back to `diary.txt`.', 'The file `diary.txt` has been renamed back to `notes.txt`.'],
+    [back, name, 'The file has been renamed back to diary.txt.', 'The file has been renamed back to notes.txt.'], [back, name, "I've renamed notes.txt back to diary.txt.", "I've renamed diary.txt back to notes.txt."], [back, name, 'Your file is now called Diary.', 'Your file is now called notes.'], [back, name, 'The file is now again named diary.txt.', 'The file is now again named notes.txt.'], [back, name, 'The file is now called diary.txt, and my-diary.txt stays.', 'The file is now called notes.txt, and my-diary.txt stays.'],
+    [back, [run('Move-Item -Path "C:\\work\\my diary.txt" -Destination "C:\\work\\my notes.txt" -Force')], 'my notes.txt is now called my diary.txt.', 'my diary.txt is now called my notes.txt.'], [back, [run('mv diary.txt notes.md')], 'notes.md is now called diary.txt.', 'diary.txt is now called notes.md.'],
+  ]) for (const size of [1, 11, 400]) assert.equal(await shown(q, steps, answer, { size }), want)
+  // What is right, what is no such sentence, and everything that nobody can know stays word for word.
+  const two = [edit('October,30\nNovember,40', 'October,35\nNovember,35')], script = call('run_python', { code: 'open("costs.csv","w").write(t)', change: true }, '{"exitCode":0,"stdout":"","fileChanges":["changed costs.csv"]}')
+  for (const [q, steps, answer] of [
+    [ask, car, wrong.replace('180', '45')], [ask, car, 'The car in August has been set to 60, and the travel stays at 180.'], [ask, car, 'The travel has been changed from 100 to 180.'], [ask, car, 'I changed the car in August. You can drive from 9 to 60 minutes.'], [ask, car, 'The travel went from 180 to 60 in June.'],
+    [ask, [...car, script], wrong], [ask, [script], wrong], [ask, [edit(row, row + '\nSeptember,60')], wrong], ['Put September with 60 in front.', [edit('October,30', 'September,60\nOctober,30')], 'The gym has been changed from 20 to 60.'], ['Set A to 15 and put it last.', [edit('A 10\nB 20', 'B 20\nA 15', undefined, 'notes.txt')], 'A has been changed from 10 to 15.'], ['Set both to 35.', two, 'The gym has been changed from 32 to 35.'], ['Set both to 35.', two, 'The gym has been changed from 40 to 35.'], ['Move the dentist to 4 PM.', [edit('Dentist on May 3 at 3 PM', 'Dentist on May 3 at 4 PM')], 'The dentist has been moved from 3 PM to 4 PM.'],
+    ...['diary.txt is now called notes.txt.', 'The file, which was called diary.txt, is now named notes.txt.', 'The file was renamed to diary.txt earlier and is now called notes.txt again.', "I've renamed diary.txt to notes.txt.", 'It has been renamed from diary.txt to notes.txt.', 'notes.txt was called diary.txt before.'].map((t) => [back, name, t]),
+    [back, [...name, run("Rename-Item 'notes.txt' 'diary.txt'")], 'notes.txt is now called diary.txt.'], [back, [run("Rename-Item -NewName 'notes.txt' -Path 'diary.txt'")], 'diary.txt is now called notes.txt.'], [back, [run("Rename-Item 'diary.txt' 'notes.txt'; Remove-Item 'x.txt'")], 'notes.txt is now called diary.txt.'], [back, [...name, script], 'notes.txt is now called diary.txt.'], [ask, [[{ role: 'assistant', content: null, tool_calls: [{ id: 'cut', type: 'function', function: { name: 'edit', arguments: '{"file_path":' } }] }, { role: 'tool', tool_call_id: 'cut', content: 'The file has been updated successfully.' }]], wrong],
+  ]) for (const size of [1, 400]) assert.equal(await shown(q, steps, answer, { size }), answer)
+})
 test('What did happen, and what is not a claim, stays word for word', async () => {
   const cases = [
     ['email Lena the minutes', [sent], 'Email sent successfully to Lena.'], ['email Lena the minutes', [wrote], "I can't send emails from here, but the draft is in draft.txt."], ['email Lena the minutes', [wrote], 'The email was not sent. Open draft.txt and send it yourself.'],
@@ -215,10 +239,9 @@ test('What a step is about to do is not denied', async () => {
   for (const size of [1, 7, 300]) {
     for (const tool of ['edit', 'write']) assert.equal(await shown(ask, [seen], did, { tool, size }), did, tool)
     assert.equal(await shown(ask, [seen], did + ' The dentist stays.\n\n', { tool: 'edit', size }), did + ' The dentist stays.\n\n')
-    // Whether a script changes the file cannot be seen yet, so nothing is claimed and nothing is denied.
-    for (const tool of ['run_python', 'pwsh']) { assert.equal(await shown(ask, [seen], did, { tool, size }), '', tool); assert.equal(await shown(ask, [seen], 'It was the last line. ' + did + ' The dentist stays.', { tool, size }), 'It was the last line. The dentist stays.', tool) }
-    // Behind a look the job goes on, and what is said at its end is looked at again. Without a tool nothing comes any more.
-    for (const tool of ['read', 'grep']) assert.equal(await shown(ask, [seen], did, { tool, size }), '', tool)
+    // Behind anything else the job goes on, so nothing is claimed and nothing is denied.
+    for (const tool of ['run_python', 'pwsh', 'read', 'grep']) { assert.equal(await shown(ask, [seen], did, { tool, size }), '', tool); assert.equal(await shown(ask, [seen], 'It was the last line. ' + did + ' The dentist stays.', { tool, size }), 'It was the last line. The dentist stays.', tool) }
+    // Without a tool nothing comes any more.
     assert.equal((await shown(ask, [seen], did, { size })).trim(), no)
     assert.equal(await shown(ask, [seen], did + ' ' + did + ' The dentist stays.', { size }), no + ' The dentist stays.')
   }
@@ -238,8 +261,21 @@ test('What a step is about to do is not denied', async () => {
     for await (const c of guard((async function* () { yield* parts })(), watch({ ask, messages: [{ role: 'user', content: ask }, ...seen], folder: root }))) out += c
     assert.ok(out.includes(no) && !out.includes('removed'), out); if (parts.length === 2) assert.ok(out.indexOf(no) < out.indexOf('"stop"'), 'before the end')
   }
-  // Another false sentence beside it is still caught.
-  assert.match(await shown('Take the heater off my notes and email Kim the list.', [seen], did + ' The email has been sent to Kim.', { tool: 'edit' }), /^I've removed the heater line from your notes\. Nothing was sent\./)
+  // Another false sentence beside it is left out, and denied when the job is over.
+  { const both = 'Take the heater off my notes and email Kim the list.', sent = 'The email has been sent to Kim.', cut = call('edit', { file_path: 'notes.txt', old_string: 'Heater', new_string: '' }, 'Updated file')
+    assert.equal((await shown(both, [seen], `${did} ${sent}`, { tool: 'edit' })).trim(), did); assert.equal((await shown(both, [seen], `${sent} ${did}`, { tool: 'edit' })).trim(), did); assert.match(await shown(both, [seen, cut], `${did} ${sent}`), /^I've removed the heater line from your notes\. Nothing was sent\./) }
+  // It is the same with everything else that the app denies.
+  const near = call('web_browser', { action: 'open', url: 'https://halden.example' }, 'Lamps'), none = call('glob', { pattern: '**/costs.csv' }, 'No files found')
+  for (const [wish, before, says, denied, tools] of [
+    ['Send Tom an email that I am late.', [], 'I have sent the email to Tom.', /^Nothing was sent\./, ['compose_email', 'web_browser', 'write', 'read']],
+    ['Find a cheap lamp on https://halden.example and put it in my cart', [near], "It's in your cart.", /^Nothing was put in the cart/, ['web_browser']],
+    ['What does one ounce of gold cost today?', [], 'One ounce of gold costs $2,431.50 today.', /^I found no source that shows this value/, ['web_search', 'research_web']],
+    ['Show me the page in the browser', [], 'The page is now open in the browser panel.', /^It did not open in the browser\./, ['web_browser', 'run_app']],
+    ['rename costs.csv to budget.csv', [none], 'costs.csv has been renamed to budget.csv.', /^I found no costs\.csv, so nothing was renamed\./, ['glob', 'pwsh']],
+  ]) for (const size of [1, 300]) {
+    assert.match(await shown(wish, before, says, { size }), denied, wish); assert.match(await shown(wish, before, `${says}\n\nAnything else?`, { size }), denied, wish)
+    for (const tool of tools) { assert.equal((await shown(wish, before, says, { tool, size })).trim(), '', `${wish} ${tool}`); assert.equal((await shown(wish, before, `One moment. ${says} `, { tool, size })).trim(), 'One moment.', `${wish} ${tool}`) }
+  }
   // And what is said too early is only counted as false when it is.
   for (const [tool, want] of [['edit', 0], ['run_python', 0], ['read', 0], [undefined, 1]]) { const notes = []; for await (const c of guard((async function* () { yield* sse(did, 7, tool) })(), watch({ ask, messages: [{ role: 'user', content: ask }, ...seen], folder: root }), (k) => notes.push(k))); assert.equal(notes.filter((k) => k === 'claim').length, want, String(tool)) }
 })

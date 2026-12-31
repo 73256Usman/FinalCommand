@@ -247,7 +247,34 @@ function madeUp(sentence, source, ask) {
 // "The heater note has been removed", "Done": the words of a change, as the voice knows them. "It has already been removed" can say why there was none to make, but "I have
 // already removed it" cannot.
 const changed = (s, ask) => require('./voice/spoken.cjs').claims(s, ask, true) && (!/\balready\b/i.test(s) || /\b(?:i|we)(?:['’]ve| have)? already\b/i.test(s))
-// Returns what to watch for in this answer, or null. Null costs nothing. "Kept": the file in which something was to be changed, as long as nothing has, see app/file-job.cjs.
+// What really went and what came instead is on record as well. Heard on a real PC, while the file itself was right: "changed from 180 to 60", where it was 45, because the model had written
+// that beside its first edit, which the app turned down, and "notes.txt is now called diary.txt" behind "Change the name back". Gives a function that puts the right number or name into
+// such a sentence, or nothing. Where a script or a whole new text has changed something, nobody knows what went.
+const FROM = /(\bfrom [^\w\n]{0,4})(\d[\d.,]*\d|\d)(?=[^\d\n.,;:!?]{0,16} to [^\w\n]{0,4}(\d[\d.,]*\d|\d))/gi
+const NAME = `('[^']+'|"[^"]+"|[^\\s'";|&-][^\\s'";|&]*)`, MOVED = new RegExp(`^\\s*(?:rename-item|ren|rni|move-item|mi|mv)\\s+(?:-(?:literal)?path\\s+)?${NAME}\\s+(?:-(?:newname|destination)\\s+)?${NAME}(?:\\s+-\\w+)*\\s*$`, 'i')
+function real(messages, ask, folder) {
+  const { value } = require('./other-column.cjs'), { worked } = require('./asked-enough.cjs'), swaps = [], names = []
+  for (const s of steps(messages)?.list.filter((s) => worked(s, folder)) || []) {
+    let a
+    try { a = JSON.parse(s.args) } catch { return }
+    const moved = MOVED.exec(a.command), nums = (t) => String(t).match(/\.csv$/i.test(a.file_path) ? /\d+(?:\.\d+)?/g : /\d[\d.,]*/g) || [], was = nums(a.old_string), now = nums(a.new_string)
+    if (moved) names.push(moved.slice(1).map((n) => path.win32.basename(n.replace(/['"]/g, ''))))
+    else if (s.name === 'edit' && was.length === now.length) swaps.push(...was.map((n, i) => [n, value(now[i])]).filter(([n, v]) => value(n) !== v))
+    else return
+  }
+  const [old, now] = names.at(-1) || [], turn = new Map(), esc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  // With its ending and without it: "Your notes are now called diary".
+  for (const cut of old ? [(n) => path.parse(n).name, (n) => n] : []) turn.set(cut(old).toLowerCase(), cut(now)).set(cut(now).toLowerCase(), cut(old))
+  const called = (n) => new RegExp(`(?:\\b(?:is|are)(?: \\w+){0,2} (?:called|named)|\\brenamed\\b.*? (?:to|as))\\W+${esc(path.parse(n).name)}(?![\\w-])`, 'i')
+  if (swaps.length || turn.size) return (s) => {
+    if (!changed(s, ask)) return s
+    s = s.replace(FROM, (all, before, from, to) => { const was = new Set(swaps.filter(([, n]) => n === value(to)).map(([n]) => n)); return was.size === 1 && !swaps.some(([n]) => value(n) === value(from)) ? before + [...was][0] : all })
+    if (turn.size && called(old).test(s) && !called(now).test(s)) s = s.replace(new RegExp(`(?<![\\w.-])(?:${[...turn.keys()].sort((a, b) => b.length - a.length).map(esc).join('|')})(?![\\w-])`, 'gi'), (n) => turn.get(n.toLowerCase()))
+    return s
+  }
+}
+// Returns what to watch for in this answer, or null. Null costs nothing. "Soon": a step that follows can still make the sentence true, so what the app says instead waits
+// until it is clear that none does. "Mends": a change in a file does so. "Kept": the file in which something was to be changed, as long as nothing has, see app/file-job.cjs.
 function watch({ ask, messages, folder, unknown = '', kept = '' }) {
   const now = ask && steps(messages)
   if (!now) return null
@@ -263,6 +290,8 @@ function watch({ ask, messages, folder, unknown = '', kept = '' }) {
       return s
     })
   }
+  const right = real(messages, ask, folder)
+  if (right) fixes.push(right)
   const typed = require('./typed-names.cjs')
   if (typed.files(ask).length) fixes.push((s) => typed.repair(s, ask, () => messages.filter((m) => m.role !== 'assistant').map(text).join('\n'), folder))
   let silent = ''
@@ -277,6 +306,7 @@ function watch({ ask, messages, folder, unknown = '', kept = '' }) {
     rules.push({
       test: (s, inDraft) => (!inDraft && /^\W*(?:done|all (?:set|done)|success|completed?|finished)\W*$/i.test(s)) || (claims(s, kind, ask, inDraft) && !reported(s, ask, now.list)),
       say: kind.no + (draft ? ' The draft is open, and you send it yourself.' : tries.length ? ' The attempt ended with an error.' : ' No step in this job did that, and I have no way to do it from here.'),
+      soon: true,
     })
   }
   // The price of today or the time of the next train is read somewhere, or it is not said.
@@ -287,6 +317,7 @@ function watch({ ask, messages, folder, unknown = '', kept = '' }) {
     rules.push({
       test: (s) => facts.unproven(s, (seen ??= facts.evidence(messages)), worked).length > 0,
       say: folder ? 'I found no source that shows this value, so I leave it out.' : 'Chat has no live information, so I cannot give this value. Work can look it up.',
+      soon: true,
     })
   }
   // "Open in the browser panel", although the attempt to open it had failed.
@@ -297,14 +328,14 @@ function watch({ ask, messages, folder, unknown = '', kept = '' }) {
     rules.push({
       test: (s, inDraft) => !inDraft && OPENED.test(s) && !NOT.test(s) && !LATER.test(s.slice(0, OPENED.exec(s).index)) && !/\?\W*$/.test(s),
       say: 'It did not open in the browser.',
+      soon: true,
     })
   // Advice how to repair something is not a repair.
   if (kept || (now.list.length && !now.list.some((s) => s.ok && !s.look && onPage(s))))
     rules.push({
       test: (s, inDraft) => (kept && !inDraft && changed(s, ask)) || !inDraft && REPAIRED.test(s) && !(/^h/i.test(REPAIRED.exec(s)[0]) && (RELEASED.test(s) || (!repairs(ask) && retold(s)))) && NOT.test(s) === false && !LATER.test(s.slice(0, REPAIRED.exec(s).index)) && !/\?\W*$/.test(s),
       say: kept ? `I have not changed anything in ${kept}.` : 'I have not changed anything myself.',
-      // "I have removed the line" is often written first, and the step that does it comes right behind it.
-      soon: true,
+      soon: true, mends: true,
     })
   // What belongs to the person alone is typed on the page, not into a chat that is kept.
   if (now.list.some((s) => s.name === 'web_browser'))
@@ -315,9 +346,9 @@ function watch({ ask, messages, folder, unknown = '', kept = '' }) {
   const gone = absent(ask, now.list, folder)
   if (gone) {
     const did = new RegExp(`\\b(?:${gone.did}|done|completed?|success\\w*|now (?:called|named))\\b|→|->`, 'i')
-    rules.push({ test: (s, inDraft) => !inDraft && did.test(s) && !NOT.test(s) && !LATER.test(s), say: `I found no ${gone.file}, so nothing was ${gone.did}.` })
+    rules.push({ test: (s, inDraft) => !inDraft && did.test(s) && !NOT.test(s) && !LATER.test(s), say: `I found no ${gone.file}, so nothing was ${gone.did}.`, soon: true })
   }
-  return rules.length || unknown || fixes.length ? { rules, unknown, silent, fixes } : null
+  return rules.length || unknown || fixes.length ? { rules, unknown, silent, fixes, whole: !!right } : null
 }
 
 // After a letter the assistant speaks for itself again.
@@ -329,7 +360,7 @@ async function* guard(stream, found, note) {
   if (!found) return yield* stream
   const dec = new StringDecoder('utf8')
   const told = new Set()
-  const light = !found.rules.length && !found.unknown && !found.silent
+  const light = !found.rules.length && !found.unknown && !found.silent && !found.whole
   let before = ''
   const fix = (s) => {
     if (code || !found.fixes) return s
@@ -356,26 +387,28 @@ async function* guard(stream, found, note) {
     return out
   }
   let wait = '', held = '', lead = '', code = false, draft = false, like, first = found.unknown, silent = found.silent
-  // Seen on a real PC: "I have not changed anything myself", and then the line was gone. So these words wait until a tool is called or the answer goes on. "Own": what the
-  // model wrote, "say": what the app says instead, "less": neither of the two.
-  let doubt = null, struck = false
+  // "I have removed the line", "I have sent it": the model often writes that first and calls the tool behind it. Seen on a real PC: "I have not changed anything myself", and
+  // then the line was gone. So the words of the app wait until a tool is called or the answer goes on. "Own": what the model wrote, "say": what the app says instead,
+  // "less": neither of the two, "all": everything since then.
+  let doubt = null, struck = null
   const settle = (tool) => {
     if (!doubt) return ''
     const { own, say, less } = doubt
     doubt = null
-    // A change in a file comes now, so the model only spoke too early. Behind any other tool nobody can tell yet, and what is said at the end is looked at again.
+    // The job goes on, so nothing is denied yet. A change in a file comes now: there the model only spoke too early. What it says at the end is looked at again.
     if (tool) return /^(?:edit|write)$/.test(tool) ? own : less
     note?.('claim')
     return say
   }
   const pass = (s) => {
-    struck = false
+    struck = null
     const mine = fix(judge(s))
     if (!doubt) return mine
-    doubt.own += struck ? fix(s) : mine
+    doubt.own += !struck ? mine : struck.mends ? fix(s) : ''
     doubt.say += mine
     if (!struck) doubt.less += mine
-    return doubt.own.length > 300 || /\n\s*\n\s*\S/.test(doubt.own) ? settle() : ''
+    doubt.all += s
+    return doubt.all.length > 300 || /\n\s*\n\s*\S/.test(doubt.all) ? settle() : ''
   }
   const judge = (s) => {
     if (/^\s*```/.test(s)) code = !code
@@ -385,8 +418,8 @@ async function* guard(stream, found, note) {
     let out = s
     for (const r of found.rules) {
       if (!r.test(s, draft)) continue
-      struck = !!r.soon
-      if (r.soon && !told.has(r)) doubt ??= { own: '', say: '', less: '' }
+      struck = r
+      if (r.soon && !told.has(r)) doubt ??= { own: '', say: '', less: '', all: '' }
       if (!r.soon) note?.('claim')
       const end = /\s*$/.exec(s)[0]
       out = told.has(r) ? '' : r.say + (end || ' ')
@@ -484,4 +517,4 @@ function lastProblem(messages) {
   const why = reason(bad.said)
   return why ? 'The last step said: ' + why : ''
 }
-module.exports = { refang, wish, watch, guard, steps, claims, changed, KINDS, lastProblem, reason, near, failedRun }
+module.exports = { refang, wish, watch, guard, steps, claims, changed, real, KINDS, lastProblem, reason, near, failedRun }

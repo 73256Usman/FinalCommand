@@ -3,30 +3,30 @@
 // opened budget.csv, the model told what stands in it, and no copy was made. For the notes it looked into the saved memories, and notes.txt stayed as it was.
 // So the app finds the one file that such a small job is about. A copy or another name it makes by itself, and for a change it opens the file.
 const fs = require('node:fs'), path = require('node:path'), { every, undotted, renamed } = require('./file-place.cjs')
-const POLITE = /^(?:\W|\b(?:hey|hi|ok|okay|so|now|then|and|also|please|pls|alfred|sir|just|quickly|go ahead and|(?:can|could|will|would) you|i(?:['’]d like| want| need) you to|(?:i|we)(?:['’]d like to| want to| need to| have to)|let['’]?s|help me(?: to)?)\b)*/i
+const POLITE = /^(?:\W|\b(?:hey|hi|ok|okay|so|now|then|and|also|please|pls|alfred|sir|just|quickly|go ahead and|(?:can|could|will|would) you|you (?:can|may|could|should)|i(?:['’]d like| want| need) you to|(?:i|we)(?:['’]d like to| want to| need to| have to)|let['’]?s|help me(?: to)?)\b)*/i
 const COPY = /^(?:(?:make|create|save|put|do|give me|get me|i (?:need|want)|i['’]d like)\s+(?:me\s+)?(?:a|an|one|another|one more)\s+(?:(?:second|new|extra|quick|exact|full)\s+)?(?:copy|duplicate|back-?up|back up)(?:\s+copy)?\s+(?:of|from)|copy|duplicate|clone|back ?up)\s+/i
 const RENAME = /^(?:rename|change the (?:file ?)?name of)\s+/i, MOVE = /^move\s+/i, SAVE = /^save\s+/i
 // What is put into a file, taken out of it or set in it, and the words before its name. "Add the rents in my budget" is a sum, "write an answer to my letter" a
 // new text, and "check the spelling in my letter" changes nothing yet.
 const IN = [
-  [/^(?:add|append)\b(?!\s+(?:up|together)\b)/i, /(?<=\s)(?:(?:on)?to|into|under|(?:at|to) the (?:end|top|bottom|start|beginning) of)\s+/gi],
+  [/^(?:add|append)\b(?!\s+(?:up|together)\b)/i, /(?<=\s)(?:(?:at|to) the (?:very )?(?:end|top|bottom|start|beginning) of|(?:on)?to|into|under)\s+/gi],
   [/^(?:add|append)\s+(?:a|an|another|one)\s/i, /(?<=\s)(?:in|on)\s+/gi],
-  [/^(?:put|write|jot|enter|insert|include|log|(?:make a )?note (?:down|in|on|that|of))\b/i, /(?<=\s)(?:on|onto|in|into|under|(?:at|to) the (?:end|top|bottom|start|beginning) of)\s+/gi],
-  [/^(?:remove|delete|erase|drop|cross|strike|scratch)\b/i, /(?<=\s)(?:from|off|off of|out of|in|on)\s+/gi],
+  [/^(?:put|write|jot|enter|insert|include|log|(?:make a )?note (?:down|in|on|that|of))\b/i, /(?<=\s)(?:on|onto|in|into|under|(?:at|to) the (?:very )?(?:end|top|bottom|start|beginning) of)\s+/gi],
+  [/^(?:remove|delete|erase|get rid of|drop|cross|strike|scratch)\b/i, /(?<=\s)(?:from|off|off of|out of|in|on)\s+/gi],
   [/^(?:take|check|tick)\b(?=.*\boff\b)/i, /(?<=\s)(?:from|off|off of|in|on)\s+/gi],
   [/^(?:change|replace|correct|fix|update|set|adjust|swap|raise|lower|increase|decrease|mark)\b/i, /(?<=\s)(?:in|on)\s+/gi],
   [/^(?:update|edit)\b(?=.*[:,]\s*\S)/i, /(?<=^\w+)\s+/gi],
 ]
-// These only begin like a change. "Update me on my notes", "change nothing in my notes", "cross-check the rent in my budget", "write out the numbers in my budget".
-const SEEMS = /^(?:\w+\s+(?:(?:absolutely|really)\s+)?nothing\b|(?:update|correct|fix|set)\s+(?:me|us)\b|drop\s+(?:me|us)\s+an?\b|cross[\s-]*(?:check|refer|examin|compar|match)|(?:write|set|put|lay)\s+(?:out|up|together|forward)\b|(?:change|replace|correct|fix|update|set|adjust|swap|raise|lower|increase|decrease|mark)\s+(?:in|on|of)\b|set\s+(?:an?|another|the)\s+(?:[\w-]+\s+){0,2}(?:reminder|alarm|timer)\b)/i
+// These only begin like a change. "Update me on my notes", "drop off the letter", "drop Kim a line", "change nothing in my notes", "cross-check the rent in my budget", "write out the numbers in my budget".
+const SEEMS = /^(?:\w+\s+(?:(?:absolutely|really)\s+)?nothing\b|(?:update|correct|fix|set)\s+(?:me|us)\b|drop\s+(?:off\b|(?:\S+\s+){1,3}an?\s+(?:\S+\s+)?(?:line|note|message|mail|e-?mail|text|call|hint)\b)|cross[\s-]*(?:check|refer|examin|compar|match)|(?:write|set|put|lay)\s+(?:out|up|together|forward)\b|(?:change|replace|correct|fix|update|set|adjust|swap|raise|lower|increase|decrease|mark)\s+(?:in|on|of)\b|set\s+(?:an?|another|the)\s+(?:[\w-]+\s+){0,2}(?:reminder|alarm|timer)\b)/i
 // "Write a summary of the numbers in my budget" and "write a quiz on my notes" want a text about it, and "write a short summary in my report" one in there.
 const NEW = /^(?:write|jot(?:\s+down)?|put(?:\s+down)?)\s+(?:[\w-]+\s+){0,5}?(?:texts?|summar(?:y|ies)|poems?|haikus?|songs?|stor(?:y|ies)|essays?|articles?|posts?|speech|reviews?|comments?|opinions?|thoughts|quiz(?:zes)?|e-?mails?|messages?|repl(?:y|ies)|answers?|overviews?|descriptions?|explanations?|analys[ie]s|translations?|reports?)(?:\s+(of|about|on|for|from|with|over|regarding|explaining|describing|comparing|that|which)\b|\s*$)/i
 // "Note down the dates in my letter", "put the numbers in my budget into words": what is written down stands there already, and it goes somewhere else.
 const PUTS = /^(?:put|write|jot|enter|insert|include|log|(?:make a )?note)\b/i, HOLDS = /\b(?:the|all|any|every|each|these|those|which)\s+(?:[\w-]+\s+){0,2}(?:dates?|numbers?|names?|times?|prices?|deadlines?|points?|facts?|figures?|amounts?|tasks?|address(?:es)?|totals?|details?|steps?|words?|ideas?|questions?|appointments?|expenses?|changes?|mistakes?|errors?|things?)\s*$/i
 const ELSEWHERE = /^\s*(?:in|into|on|onto|to)\s+(?:(?:the|my|our|your|a|an|one|this|that)\s+)?(?:new\s+)?(?:[\w-]+\s+)?(?:calendar|answer|chat|reply|e-?mail|message|words|tables?|chart|graph|spreadsheet|sheet|presentation|slides|poem|text|sentences?|list)\b/i
 // "In my notes, change Thursday to Friday."
-const AHEAD = /^(?:in|on|to|from)\s+/i, VERB = /^\W*(?:please\s+)?(?:add|append|put|write|jot|note|enter|insert|remove|delete|cross|strike|take|change|replace|correct|fix|update|set|mark)\b/i
-const OUT = /^(?:remove|delete|erase|cross|strike|drop|scratch|take(?=.*\b(?:off|out|away)\b))\b/i
+const AHEAD = /^(?:in|on|to|from)\s+/i, VERB = /^\W*(?:please\s+)?(?:add|append|put|write|jot|note|enter|insert|remove|delete|get rid of|cross|strike|take|change|replace|correct|fix|update|set|mark)\b/i
+const OUT = /^(?:remove|delete|erase|get rid of|cross|strike|drop|scratch|take(?=.*\b(?:off|out|away)\b))\b/i
 // What edit cannot put into a file, or what only asks about it.
 const OTHER = /\b(?:charts?|graphs?|diagrams?|pictures?|photos?|images?|logos?|watermarks?|signatures?|page numbers?|a password (?:on|to)|what['’]?s|what (?:is|are|was|were|stands)|which|how (?:many|much|to))\b/i
 // Such a copy is no second file of the same kind.
@@ -148,14 +148,15 @@ function one(ask, folder, only) {
     const at = meant(ask.replace({ copy: COPY, rename: RENAME, move: MOVE, save: SAVE }[kind], ''), folder)
     return at && (kind !== 'save' || /^\s*(?:as|under the name)\s/i.test(at.rest)) ? whole(kind === 'save' ? 'copy' : kind, at, only, folder, kind === 'copy' && SAFE.test(COPY.exec(ask)[0])) : null
   }
-  const change = (at) => (at && /\.(?:txt|md|csv|tsv|docx|xls[xm]|pptx)$/i.test(at.file) ? { kind: 'change', file: at.file, named: at.named } : null)
-  if (AHEAD.test(ask)) { const at = meant(ask.replace(AHEAD, ''), folder), does = at && at.rest.replace(/^\W*(?:please\s+)?/i, ''); return at && VERB.test(does) && !SEEMS.test(does) && (!/^from/i.test(ask) || OUT.test(does)) && !OTHER.test(does) ? change(at) : null }
+  // "Does": what is wanted without the name of the file, for app/still-about.cjs.
+  const change = (at, say, by = '', rest = '') => (at && /\.(?:txt|md|csv|tsv|docx|xls[xm]|pptx)$/i.test(at.file) ? { kind: 'change', file: at.file, named: at.named, does: { say: say.trim(), by, rest } } : null)
+  if (AHEAD.test(ask)) { const at = meant(ask.replace(AHEAD, ''), folder), does = at && at.rest.replace(/^\W*(?:please\s+)?/i, ''); return at && VERB.test(does) && !SEEMS.test(does) && (!/^from/i.test(ask) || OUT.test(does)) && !OTHER.test(does) ? change(at, does) : null }
   if (SEEMS.test(ask)) return null
   for (const [verb, before] of IN) if (verb.test(ask)) for (const m of ask.matchAll(before)) {
     const from = m.index + m[0].length, at = !OTHER.test(ask.slice(0, from)) && meant(ask.slice(from), folder)
     if (!at) continue
     const first = ask.slice(0, m.index), fresh = /^(?:in|on)\b/i.test(m[0]) && NEW.exec(first)
-    return (fresh && (fresh[1] || /^on/i.test(m[0]))) || (PUTS.test(ask) && /^in\b/i.test(m[0]) && (ELSEWHERE.test(at.rest) || (HOLDS.test(first) && /^\W*(?:$|(?:and|then|for|so|please|now|sir|alfred)\b)/i.test(at.rest)))) ? null : change(at)
+    return (fresh && (fresh[1] || /^on/i.test(m[0]))) || (PUTS.test(ask) && /^in\b/i.test(m[0]) && (ELSEWHERE.test(at.rest) || (HOLDS.test(first) && /^\W*(?:$|(?:and|then|for|so|please|now|sir|alfred)\b)/i.test(at.rest)))) ? null : change(at, first, m[0].trim() || 'in', at.rest)
   }
   return null
 }
@@ -170,14 +171,14 @@ function job(said, folder) {
   for (const m of ask.matchAll(/[.!;,]\s+/g)) {
     if (/\?|\b(?:how|if|when|whenever|unless|never|don['’]?t|not|before|after|until)\b/i.test(ask.slice(0, m.index))) return null
     const later = one(ask.slice(m.index + m[0].length).replace(POLITE, ''), folder, false)
-    if (later) return later
+    if (later) return later.does ? { ...later, does: { ...later.does, why: ask.slice(0, m.index) } } : later
   }
   return null
 }
 // "Add milk to it and send it to Kim": the change is not all of it.
 const MORE = /\b(?:and|then|also)\s+(?:(?:then|also|please)\s+)*(?:add|append|put|write|insert|remove|delete|take|change|replace|correct|fix|update|set|mark|raise|lower|rename|copy|move|open|send|e-?mail|print|save|tell|show|read|make|create|give|call|tidy|sort)\b/i
 // "Set the gym in December to 35." "In budget.csv, raise the rent by 50." An order to change what stands in a file, however that is named. "Which month changed the most?" is none.
-const ORDER = /^(?:(?:in|on|to|from|at)\s+(?:(?!\b(?:which|what|how|did|does|do|has|have|is|was|were|are|when|why|who)\b)(?:[^.!?\n]|\.(?=\w))){1,60}?[\s,]+)?(?:please\s+)?(?:set|change|append|insert|update|correct|fix|remove|delete|erase|put|enter|raise|lower|increase|decrease|mark|adjust|swap|cross|strike|take(?=.*\b(?:off|out)\b)|add(?!\s+up\b)(?!.*\btogether\b)(?!\s+(?:all\s+)?(?:the|these|those|my)\s+[\w-]+s\s+(?:in|of|from)\b))\b/i
+const ORDER = /^(?:(?:in|on|to|from|at)\s+(?:(?!\b(?:which|what|how|did|does|do|has|have|is|was|were|are|when|why|who)\b)(?:[^.!?\n]|\.(?=\w))){1,60}?[\s,]+)?(?:please\s+)?(?:set|change|append|insert|update|correct|fix|remove|delete|erase|get rid of|put|enter|raise|lower|increase|decrease|mark|adjust|swap|cross|strike|take(?=.*\b(?:off|out)\b)|add(?!\s+up\b)(?!.*\btogether\b)(?!\s+(?:all\s+)?(?:the|these|those|my)\s+[\w-]+s\s+(?:in|of|from)\b))\b/i
 const alters = (ask) => String(ask || '').split(/[.!;,]\s+|\b(?:and|then|also)\s+/i).some((x, n, all) => ORDER.test(x.trim().replace(POLITE, '')) || (n < all.length - 1 && ORDER.test(`${x}, ${all[n + 1]}`.trim().replace(POLITE, ''))))
 // What touches many lines at once is no work for edit.
 const MANY = /\b(?:every(?:thing)?|each|all|rows|columns?|totals?|sums?|averages?|percent|formulas?|sort\w*)\b|%/i
@@ -221,7 +222,9 @@ function start(ask, before, folder, tools) {
     // "Costs.": it is only written like the beginning of a sentence.
     else if (other && END.test(other.rest)) it = as(/^$|[.!?]\s*$/.test(lead) && /^\p{Ll}/u.test(path.basename(was.file)) ? other.name[0].toLowerCase() + other.name.slice(1) : other.name)
   }
-  it ||= job(ask, folder)
+  // "Take the heater off and put it on my list.": the heater stands in the file that the talk is about.
+  const { onward, plainly } = require('./still-about.cjs'), on = it || (before.length && / (?:and|then) /i.test(ask) ? onward(ask, before, folder) : undefined)
+  it ||= on?.apart ? on : job(ask, folder) || (on === undefined ? onward(ask, before, folder) : on)
   // What was named with its ending goes the way it always went, unless one step is all of it, or a change behind that step.
   if (!it || (it.named && !it.all && !it.rest)) return null
   const { kind, file, all, place } = it, source = path.join(folder, file), ext = path.extname(file), here = `${file} in this project is meant`
@@ -229,8 +232,15 @@ function start(ask, before, folder, tools) {
   // "At": its text stands there now.
   const short = (f, at = f) => (/\.(?:txt|md|csv|tsv)$/i.test(f) && fs.statSync(path.join(folder, at), { throwIfNoEntry: false })?.size <= 24000 && !known(f) ? f : undefined)
   const saved = /\b(?:notes?|memor\w+)\b/i.test(ask) ? ', which is a file and none of the saved memories' : '', ONLY = 'When the change has worked, say in one short sentence what has changed, and not before that.'
-  const wants = (said) => `${MANY.test(said) ? 'Leave' : 'Make the change with edit, once the file has been read, and leave'} everything else in it as it is.${MORE.test(said) ? ' Then do what else the request wants.' : ''} ${ONLY}`
-  if (kind === 'change') return tools.has('edit') ? { act: true, tool: 'read', open: short(file), lines: true, ...watched(file, folder), wish: ask, note: `${here}${saved}. The request wants something in it changed. ${wants(ask)}` } : null
+  const wants = (said, { tells, later } = {}) => `${MANY.test(said) ? 'Leave' : 'Make the change with edit, once the file has been read, and leave'} everything else in it as it is.${later ? ` Then do what else the request wants: ${later}.` : MORE.test(said) && !tells ? ' Then do what else the request wants.' : ''} ${ONLY}`
+  // What was read before the last change is not what stands there now, so a file that nobody has named is opened once more.
+  // Seen with the model of the setup: "Take the heater off." took the place of the line about the heater. So the model hears that something is to go. "On": for the tools.
+  const goes = it.on && `The request goes on with the last one, which was "${it.on.replaceAll('"', "'")}", so ${file} in this project is meant`
+  if (kind === 'change') {
+    if (!tools.has('edit')) return null
+    if (!it.on) it = { ...it, ...plainly(it, folder) }
+    return { act: true, tool: 'read', open: it.on ? file : short(file), lines: true, ...watched(file, folder), on: (it.on || it.lines || it.adds) && { file, wish: it.on, lines: it.lines, whole: it.whole, adds: it.adds }, wish: ask, note: `${goes || here}${saved}. ${it.tells || `The request wants something in it ${it.out ? 'taken out' : 'changed'}. `}${wants(ask, it)}` }
+  }
   let { name } = it
   // A copy without a name of its own is called like the file, with the first number that is free.
   if (kind === 'copy' && !name && !place && (all || it.rest !== undefined)) name = free(path.join(folder, home(it)), path.parse(file).name + ' copy', ext)
@@ -275,7 +285,9 @@ function again(truth, messages) {
   const list = (s) => String(s).toLowerCase().match(/[\p{L}\p{N}]+/gu) || [], stem = (w) => w.replace(/(?<=...)s$/, '').slice(0, 5), own = new Set(list(path.parse(truth.file).name).map(stem))
   const seen = (require('./claims.cjs').steps(messages)?.list || []).filter((s) => s.look && s.ok).map((s) => s.said).join('\n'), there = new Set(list(seen).map(stem)), said = truth.wish.replace(POLITE, '')
   const named = list(said).filter((w) => (w.length > 2 || /\d/.test(w)) && !PLAIN.test(w) && !own.has(stem(w))), found = named.filter((w) => there.has(stem(w)))
-  if (seen && named.length && (ADDS.test(said) ? found.length === named.length : !found.length)) return ''
+  // "Set it to 35": what "it" is stood in the talk before, and the new value cannot be in the file yet. Seen on a real PC: then nobody asked for the step once more.
+  const talked = /^\w+ (?:it|that|this|them)(?: \w+)? (?:to|by)\b/i.test(said)
+  if (seen && named.length && !talked && (ADDS.test(said) ? found.length === named.length : !found.length)) return ''
   return `Your answer was not shown, because the request is not done yet: no step has written to ${truth.file}. Make that change now with ${MANY.test(truth.wish) ? 'a tool call' : 'edit'}, and leave everything else in it as it is.`
 }
 // Seen on a real PC: to give notes.txt another name, the model deleted it in a script before it had read it, and diary.txt stayed empty. Nobody who wants a file
@@ -293,14 +305,51 @@ function spare(ask, folder, code, script) {
   return `The request wants ${wish} ${it.file}, and this would delete it with all that is in it. Nothing was done. Use pwsh with ${by} -LiteralPath '${it.file.replace(/['‘’‚‛]/g, '$&$&')}', which keeps its content.`
 }
 // Also seen there: "Add milk to my notes." stood in the notes just as it was said, and a new number in the budget was saved as a memory as well. Gives back what to
-// say about such a step, or an empty string.
-function strays(ask, folder, tool, { old_string: old, new_string: now } = {}) {
+// say about such a step, or an empty string. "On": the file of the last request, where this one goes on with it, and the lines in it that are to go. When such an edit was
+// turned down, the model wrote the whole file anew, with the same words in it.
+function strays(ask, folder, tool, { old_string: old, new_string: now } = {}, on) {
+  const about = () => job(ask, folder) || on
   if (tool === 'memory_save') {
-    const it = !/\b(?:remember|remind|memori[sz]e|memory|memories)\b/i.test(ask) && job(ask, folder)
+    const it = !/\b(?:remember|remind|memori[sz]e|memory|memories)\b/i.test(ask) && about()
     return it ? `The request is about ${it.file}, a file in this project. Nobody asked for a memory, so nothing was saved. If a part of the request is still open, do it in the file. If not, say what was done.` : ''
   }
-  const it = tool === 'edit' && now && job(ask, folder), said = undotted(String(ask || '')).trim(), rows = (s) => String(s || '').split('\n').map(flat)
-  const wishes = it && [said, said.replace(POLITE, ''), then(it.rest).ask || ''].map((s) => flat(s.replace(/(?:\W*\b(?:please|pls|thanks|thank you|sir|alfred)\b)+\W*$/i, ''))).filter((s) => s.length > 7)
-  return wishes && rows(now).some((l) => wishes.includes(l) && !rows(old).includes(l)) ? 'new_string repeats the words of the request, and they are no entry for the file. Nothing was changed. Send the edit again and write only the new entry itself, like the others in this file.' : ''
+  const it = /^(?:edit|write)$/.test(tool) && now && about(), said = undotted(String(ask || '')).trim(), rows = (s) => String(s || '').split('\n').map(flat)
+  const { bare, parts, STARTS } = require('./still-about.cjs'), wishes = it && [said, ...[said.replace(POLITE, ''), bare(said), ...parts(bare(said).replace(POLITE, '')), ...(it.does ? [it.does.say, `${it.does.say} ${it.does.by}`] : []), then(it.rest).ask || ''].filter((s) => STARTS.test(s))].map((s) => flat(s.replace(/(?:\W*\b(?:please|pls|thanks|thank you|sir|alfred)\b)+\W*$/i, ''))).filter((s) => s.length > 4)
+  const had = rows(old), copied = wishes && String(now).split('\n').find((l) => wishes.includes(flat(l)) && !had.includes(flat(l)))
+  // Seen with the model of the setup: told only that these words are no entry, it sent the same edit again.
+  return copied ? `Nothing was changed. "${copied.trim()}" is what the person has said to you, and no text for the file. ${on?.lines ? `${on.whole ? 'Delete' : 'What is to go stands in'} ${on.lines[1] ? 'these lines' : 'this line'}: ${on.lines.map((l) => `"${l}"`).join(' and ')}.` : 'What is to go is deleted.'} ${on?.adds ? `What is to be added is only this: ${on.adds.join(', and ')}. Write it` : 'Of what is new only the entry itself is written,'} like the others in this file.` : ''
 }
-module.exports = { job, start, goesOn, kept, again, alters, spare, strays, agreed }
+// Seen on a real PC: to take "Buy a new filter for the heater." off the notes, the model empties that line, alone or in the middle of an edit over all three lines, and an
+// empty line stayed there, 11 times in 155. In a table that is a broken row. Where an edit takes out whole lines of a list or a table, their line break goes with them, and
+// the sign of the list in front of them. Around a paragraph there are two empty lines, and one of them is enough. Not where the request speaks of an empty line.
+const SIGN = /^[ \t]*(?:(?:[-*+•]|\d+[.)])[ \t]+)?(?:\[[ xX]?\][ \t]*)?$/
+function wholeLines(call, folder, ask) {
+  if (call?.function?.name !== 'edit' || /\b(?:empty|blank|gap|space)\b/i.test(ask || '')) return
+  let a
+  try { a = JSON.parse(call.function.arguments) } catch { return }
+  if (typeof a?.file_path !== 'string' || typeof a.old_string !== 'string' || typeof a.new_string !== 'string' || a.replace_all || !/\.(?:txt|md|csv|tsv)$/i.test(a.file_path)) return
+  const at = path.resolve(folder || '.', a.file_path), size = fs.statSync(at, { throwIfNoEntry: false })?.size
+  if (!(size <= 2e6)) return
+  // The tool reads it without the mark of the file and without the line ends of Windows.
+  const lf = (s) => s.replace(/\r\n/g, '\n'), all = lf(fs.readFileSync(at, 'utf8').replace(/^\ufeff/, '')), old = lf(a.old_string), spot = all.indexOf(old), end = spot + old.length
+  if (spot < 0 || all.indexOf(old, spot + 1) >= 0) return
+  // The lines that the edit leaves as they are, in front and at the end. In the place of the others it has nothing, or only empty lines.
+  const was = old.split('\n'), now = lf(a.new_string).split('\n'), most = Math.min(was.length, now.length)
+  let i = 0, j = 0
+  while (i < most && was[i] === now[i]) i++
+  while (j < most - i && was.at(-1 - j) === now.at(-1 - j)) j++
+  const gone = was.slice(i, was.length - j).join('\n')
+  if (!gone.trim() || !now.slice(i, now.length - j).every((l) => SIGN.test(l))) return
+  let from = spot + was.slice(0, i).join('\n').length + (i ? 1 : 0), to = from + gone.length
+  const head = all.lastIndexOf('\n', from - 1) + 1
+  if (from && SIGN.test(all.slice(head, from))) from = head
+  while (/[ \t]/.test(all[to] || '')) to++
+  if ((from && all[from - 1] !== '\n') || !(to === all.length || all[to] === '\n')) return
+  all[to] === '\n' ? to++ : from && from--
+  const before = all.slice(0, from), alone = !before || /\n[ \t]*\n$/.test(before)
+  if (alone && all[to] === '\n') to++
+  else if (to === all.length && /\n\n$/.test(before)) from--
+  const first = Math.min(from, spot), last = Math.max(to, end), left = all.slice(first, from) + all.slice(to, last)
+  if (all.slice(first, spot) + a.new_string + all.slice(end, last) !== left) call.function.arguments = JSON.stringify({ ...a, old_string: all.slice(first, last), new_string: left })
+}
+module.exports = { WORDS: { POLITE, SEEMS, OTHER, NEW, HERE, TOOLING }, meant, job, start, goesOn, kept, again, alters, spare, strays, wholeLines, agreed }

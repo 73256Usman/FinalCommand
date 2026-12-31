@@ -375,7 +375,7 @@ class Bridge {
       if (!res.headersSent) res.setHeader('content-type', 'application/json')
       return res.end(JSON.stringify(answer))
     }
-    const signalEvent = /^\/event\/(approval|complete|error|start|stop)$/.exec(req.url)
+    const signalEvent = /^\/event\/(approval|answered|complete|error|start|stop)$/.exec(req.url)
     if (signalEvent && req.method === 'POST') {
       const sid = req.headers['x-fc-session']
       if (!/^[a-zA-Z0-9_.-]{1,144}$/.test(sid || '')) fail(400, 'Invalid session')
@@ -383,8 +383,10 @@ class Bridge {
       if (type === 'start') {
         if (this.turns.size >= 256) this.turns.delete(this.turns.keys().next().value)
         this.turns.set(sid, Object.assign(require('./tool-safety.cjs').turn(), { onTool: this.onTool, places: this.places }))
-      } else if (type !== 'approval') this.turns.delete(sid)
-      this.onEvent?.(type, sid)
+      } else if (!/^a/.test(type)) this.turns.delete(sid)
+      // The window for a permission is gone. That is no end of the request.
+      if (type === 'answered') this.onAnswered?.(sid)
+      else this.onEvent?.(type, sid)
       res.writeHead(204)
       return res.end()
     }
@@ -976,7 +978,9 @@ class Bridge {
       // Whoever listens hears that something is done when the step for it has worked, and not before that.
       if (follow) {
         const worked = await settle('done', () => require('./asked-enough.cjs').did(body.messages, activeFolder))
-        if (worked !== undefined) follow({ did: worked })
+        // What the model wrote beside a step can name a number or a name that the step has not changed.
+        const mend = worked && (await settle('claims', () => require('./claims.cjs').real(body.messages, stepQuestion, activeFolder)))
+        if (worked !== undefined) follow(mend ? { did: worked, mend } : { did: worked })
       }
       // Somebody may be in danger: they hear whom to call before the look at the web begins, and later every step.
       if (follow && liveTurn?.careful === 'alarm' && !liveTurn.alarmed) (liveTurn.alarmed = true), follow({ alarm: liveTurn.truth?.alarm || false })
@@ -1111,7 +1115,7 @@ class Bridge {
       // that step would count as one from before the request, and the next script would get another name beside it.
       const noted = () => {
         if (mode !== 'work' || lookup || compress || !session || !activeFolder) return
-        require('./wish.cjs').save(this.home, session, stepQuestion, frame?.seq, liveTurn?.careful)
+        require('./wish.cjs').save(this.home, session, stepQuestion, frame?.seq, liveTurn?.careful, liveTurn?.truth?.on)
         const guard = require('./protected.cjs')
         guard.save(this.home, session, guard.guarded(body.messages, activeFolder, liveTurn))
       }
@@ -1546,6 +1550,7 @@ class Bridge {
             require('./typed-names.cjs').correct(call, stepQuestion, JSON.stringify(body.messages.filter((m) => m.role !== 'assistant')), activeFolder)
             feedback.locate(call, activeFolder)
             if (mode === 'work') require('./page-script.cjs').before(call, activeFolder, liveTurn)
+            if (mode === 'work') require('./file-job.cjs').wholeLines(call, activeFolder, stepQuestion)
           },
           retry: !lookup && body.tools?.length && boundary.correction(eng, sent, liveTurn, signal, current, capacity - used - cap),
           record: (k, why) => {

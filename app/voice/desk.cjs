@@ -131,6 +131,7 @@ function desk(host) {
     // What the engine asks before it uses the memory of the card.
     guest: { held: () => !!voice?.held(), speaking: () => !!voice?.speaking(), leave: async () => { await voice?.leave() } },
     event: (kind, sid) => voice?.event(kind, sid),
+    answered: (sid) => voice?.answered(sid),
     follow: (sid) => voice?.follow(sid),
     aloud: (sid, messages) => voice?.aloud(sid, messages),
     level: (sid, mode, level) => voice?.level(sid, mode, level),
