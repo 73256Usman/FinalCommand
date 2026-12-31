@@ -1,7 +1,7 @@
 'use strict'
 // What does somebody hear who asks the app something aloud, and how long do they wait for it? The questions go through the real engine, tools and model
 // and through the voice itself, only without a microphone, a speaker and a window. An answer is judged by the words that are spoken, never by another model.
-//   runtime/harness/node.exe docs/voice/Answers.cjs [--runs 2] [--only "flat tire"] [--save name]
+//   runtime/harness/node.exe docs/voice/Answers.cjs [--runs 2] [--only "flat tire"] [--style friendly] [--save name]
 //   runtime/harness/node.exe docs/voice/Answers.cjs --compare before after
 // Results go to logs/bench/voice-<name>.json. It works in a folder of its own and touches no chat, no file and no setting of the app.
 // The model sees the tools for networks and for security, but in here they only say that they are not available: no router and no other device is asked.
@@ -134,12 +134,12 @@ function compare(a, b) {
 async function main() {
   const args = process.argv.slice(2), take = (flag, other) => { const i = args.indexOf(flag); return i < 0 ? other : args.splice(i, 2)[1] }
   if (args[0] === '--compare') return compare(args[1], args[2])
-  const runs = Number(take('--runs', 1)), only = take('--only'), save = take('--save', 'last')
+  const runs = Number(take('--runs', 1)), only = take('--only'), save = take('--save', 'last'), style = take('--style', 'butler')
   const list = Object.entries(ASK).flatMap(([kind, all]) => all.map(([q, ...want]) => ({ kind, q, want }))).filter((x) => !only || new RegExp(only, 'i').test(x.q) || x.kind === only)
   if (!list.length) throw Error('No question fits.')
   const { Engine } = use('engine.cjs'), { Bridge } = use('provider.cjs'), { Voice } = use('voice/index.cjs'), truth = use('truth.cjs')
   const own = path.join(ROOT, 'data', 'device.json'), start = use('start-options.cjs')(), saved = fs.existsSync(own) ? JSON.parse(fs.readFileSync(own, 'utf8')) : start
-  const opts = { ...start, ...saved, mode: 'work', backend: 'auto', fullAccess: true, voice: true, voiceKind: 'natural', voiceStyle: 'butler', voiceCall: 'sir', voiceName: 'Alfred' }
+  const opts = { ...start, ...saved, mode: 'work', backend: 'auto', fullAccess: true, voice: true, voiceKind: 'natural', voiceStyle: style, voiceCall: 'sir', voiceName: 'Alfred' }
   const base = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'fc-voice-bench-')), cwd = path.join(base, 'workspace', 'Projects', 'General'), rows = []
   const places = Object.fromEntries(['Home', 'Desktop', 'Documents', 'Downloads'].map((k) => [k, path.join(base, 'user', k === 'Home' ? '' : k)]))
   // Every question finds the same files. What the one before it has written is gone.

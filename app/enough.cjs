@@ -17,7 +17,7 @@ function checked(messages) {
 // "How many bones does an adult human have?" was answered, and then the model saved the number as a note and told that as its last word. Seen on a real PC.
 // A note is for what the person says about themselves or their work, and for what was found. So behind an answer that the model gave out of its own head to a
 // question about the world, saving is left out. "Can you remember" and "where did I put" are no such questions.
-const WORLD = /^\W*(?:(?:and|so|ok(?:ay)?|hey|hi|please|now|then)\W+)*(?:what|who|whose|whom|when|where|why|which|how|is|are|was|were|do|does|did|can|could|has|have|had|will|would|should|was|wer|wem|wen|wann|wo|woher|wohin|warum|wieso|weshalb|wie|welche[rsmn]?|ist|sind|war|waren|hat|haben|gibt|kann)\b/i
+const WORLD = /^\W*(?:(?:and|so|ok(?:ay)?|hey|hi|please|now|then)\W+)*(?:what|who|whose|whom|when|where|why|which|how|is|are|was|were|do|does|did|can|could|has|have|had|will|would|should|wer|wem|wen|wann|wo|woher|wohin|warum|wieso|weshalb|wie|welche[rsmn]?|ist|sind|war|waren|hat|haben|gibt|kann)\b/i
 const KEEP = /(?<!\p{L})(?:i|me|my|mine|myself|we|our|ours|ourselves|ich|mir|mich|mein\p{L}*|wir|uns|unser\p{L}*)(?!\p{L})|\b(?:remember|remind|memor|sav(?:e|ing)|stor(?:e|ing)|not(?:e|ing)|keep|learn|forget|recall|write|writing|log|record|merk|notier|speicher|behalt|erinner)/iu
 function noted(messages, calls, said) {
   if (!calls.every((c) => c?.function?.name === 'memory_save') || !/[.!?\u2026]["'*_)\u201d]*\s*$/.test(said)) return false

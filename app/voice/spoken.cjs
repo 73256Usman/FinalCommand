@@ -319,6 +319,14 @@ function pieces(text, most = 0) {
 const TEXTS = "story|stories|tale|fairy ?tale|joke|poem|poetry|limerick|haiku|riddle|rhyme|song|lyrics|lullaby|tongue twister|verse|psalm|prayer"
 const EVERY = new RegExp(`\\b(?:tell|give|write|make up|sing|recite|read|say|do|got|know|hear|want)\\b[^.?!]{0,30}\\b(?:a|an|any|another|one more|some|the|your|that|this)\\b[^.?!]{0,30}\\b(?:${TEXTS})s?\\b|\\b(?:recite|sing) |\\bread (?:me|us)\\b|\\bread(?:(?! and )[^.?!]){1,60}\\b(?:to (?:me|us)|out loud|aloud)\\b|\\bread (?:it |that |this )?out\\b|\\b(?:word for word|every (?:single )?word|out loud|don't (?:shorten|summari[sz]e)|without (?:shortening|summari[sz]ing|leaving))\\b`, 'i')
 const wantsAll = (text) => EVERY.test(text) && !/\b(?:summar\w+|important|gist|in short|brief(?:ly)?|(?:main|key) (?:points?|parts?|things?)|what matters|quick(?:ly)?)\b/i.test(text)
+// "Is my new rent more than 1,250 dollars?", "check if my drive is full", "Rome was cheaper, right?": asks whether something is so. "Can you open it?" wants
+// something done, "Monday or Tuesday?" is a choice, and "how do I know if it is safe" asks for a way.
+const START = /^\W*(?:(?:hey|hi|hello|ok|okay|so|and|but|well|now|then|also|please|um|uh|alfred|sir|by the way|quick question)\b[\s,.:!]*)*/i
+const WHETHER = [/^(?:is|are|am|was|were|do|does|did|has|have|had|will|would|can|could|should|may|might|must)(?:n['\u2019]t)?\s+(?!you (?:know|have)\b)/i, /\b(?:tell me|let me know|know|check|see|look|find out|figure out|wonder|sure|remember) (?:if|whether)\b/i, /,\s*(?:right|correct|is(?:n['\u2019]t)? (?:it|that)|was(?:n['\u2019]t)? it|does(?:n['\u2019]t)? it|did(?:n['\u2019]t)? it)\s*\?\s*$/i]
+const whether = (text) => String(text).split(/(?<=[.!?])\s+/).some((l) => {
+  const s = l.replace(START, '')
+  return !/^(?:what|how|when|where|who|whose|which|why)\b/i.test(s) && !/^(?:can|could|will|would) you\b(?!.*\b(?:if|whether)\b)/i.test(s) && !/\bor\b(?! not\b)/i.test(s) && WHETHER.some((r) => r.test(s))
+})
 // "Read me all of it", said about the answer that was just told. "rest": only what was not said yet. The chat has it already, so nothing is sent.
 const AGAIN = /^(?:(?:please|okay|ok|and|now|yes|yeah|sure|no|well|so|can you|could you|would you|will you|i want you to|i'd like you to|go ahead and|just|then)[\s,.]+)*(?:read|tell|give|say)(?: (?:me|us|it))?(?: out)?(?: loud| aloud)?(?: to (?:me|us))? ?(?:(all(?: of)?(?: (?:it|that|this))?|(?:the |your )?(?:whole|full|entire|complete)(?: (?:thing|answer|text|reply|response|story|version))?|everything|in full|completely|word for word|from the (?:beginning|start|top))|(the (?:rest|remainder)|(?:some )?more of it|on))(?: of (?:it|that|this|the (?:answer|text)))?(?:[\s,.]+(?:out loud|aloud|out|loud|to me|please|again|word for word|in full|now|then|that(?:'s| is) on (?:my|the) screen|on (?:my|the) screen))*\W*$/i
 const READ = /^(?:(?:please|okay|ok|and|now|yes|can you|could you|would you|will you|just)[\s,.]+)*read (?:it|that|this|(?:the|your) (?:answer|text|reply|response))(?: (?:out|loud|aloud|out loud|to me|for me|please|again|all|completely))*\W*$/i
@@ -443,4 +451,4 @@ function glue(a, b) {
   if (!unfinished(a) && !bare(a) && !ONLY.test(a)) return (a + ' ' + b).trim()
   return (a.replace(/[\s,.!?\u2026-]+$/, '') + ' ' + b.replace(/^(?:To|The|A|An|And|Or|But|How|What|Where|When|Why|Who|If|In|On|At|For|From|With|My|Your|Some|About|It|That|This|Which|Of)\b/, (w) => w.toLowerCase())).trim()
 }
-module.exports = { idle, choices, repeats, points, patience, STYLE, units, system, plain, sayable, sentences, numbers, opened, lead, heard, recital, missing, wantsAll, reads, checked, opening, spoken, aloud, LONG, size, pieces, enough, onward, unfinished, bare, hesitates, nod, bye, echo, person, glue, count }
+module.exports = { idle, choices, repeats, points, patience, STYLE, units, system, plain, sayable, sentences, numbers, opened, lead, heard, recital, missing, wantsAll, whether, reads, checked, opening, spoken, aloud, LONG, size, pieces, enough, onward, unfinished, bare, hesitates, nod, bye, echo, person, glue, count }
