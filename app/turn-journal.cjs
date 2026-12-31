@@ -313,28 +313,6 @@ function route(body, turn, i, selected) {
   body.messages[0].content += '\n' + untrusted + ' Answer once supported. Only request a new source if a specific fact is missing. An overview contains the root paths and README.'
   return true
 }
-// Do not push a complete multi-thousand-token table through the model to write
-// software against it. Retain the header, whole rows at either edge, the source
-// and the original range. The model still has to compute from the actual file.
-function tablePreview(call, m, q) {
-  if (m.isError || !call || typeof m.content !== 'string' || m.content.length < 4800) return
-  let a
-  try { a=typeof call.arguments === 'string' ? JSON.parse(call.arguments) : call.arguments } catch { return }
-  const file=a?.file_path
-  if (typeof file !== 'string' || !/\.(?:csv|tsv|ndjson|jsonl)$/i.test(file) ||
-      (a.limit>0 && a.limit<=100) || a.offset>1 ||
-      /\b(?:verbatim|exact(?:ly)?|unchanged|quote|raw|full (?:file|text|content)|every (?:row|line|record)|specific (?:row|line)|(?:row|line)s? \d+|dump|copy|reproduce|print the file|replace|extract all)\b/i.test(q)) return
-  const src=m.content
-  if (/^\s*(?:error|failed|denied|permission|rejected|cancelled|\[stderr\])/i.test(src)) return
-  const lines=src.split(/\r?\n/)
-  if (lines.length<70 || lines.some(x=>x.length>480)) return
-  const intro=lines.slice(0,3).some(x=>x.startsWith('<path>')) ? 3:0
-  const end=lines.at(-1).trim()==='</content>'?3:0
-  const left=lines.slice(0,intro+5).join('\n')
-  const right=lines.slice(-7-end).join('\n')
-  if (left.length+right.length>2400) return
-  return '[Partial data preview. Middle lines omitted from this prompt. A sample cannot verify totals. Use code on the actual file for calculations, or read specific ranges with offset and limit. Do not repeat this whole-file read.]\n'+left+'\n[... omitted ...]\n'+right
-}
 function spillText(text, label) {
   try {
     const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto')
@@ -360,7 +338,7 @@ function budget(body, turn, ctxHint = 0) {
   const thresh = compact ? 3000 : 8000
   const headLen = compact ? 1000 : 2500
   const tailLen = compact ? 600 : 1500
-  const calls = new Map(), ms = body.messages
+  const calls = new Map(), ms = body.messages, { MANY, links, local } = require('./web-way.cjs')
   let current = -1, saved = 0
   for (const [idx, m] of ms.entries()) {
     if (m.role === 'user' && !/^\s*</.test(raw(m))) current = idx
@@ -373,11 +351,14 @@ function budget(body, turn, ctxHint = 0) {
     if (m.isError || typeof m.content !== 'string' || m.content.length < thresh) continue
     if (m.content.includes('Full formatted result stored at:') || m.content.includes('Full output saved at:')) continue
     const fn = calls.get(m.tool_call_id), name = fn?.name || 'tool'
-    const spillPath = spillText(m.content, name)
     const head = m.content.slice(0, headLen)
     const tail = m.content.slice(-tailLen)
     const lines = m.content.split(/\r?\n/).length
-    const pointer = spillPath ? ' Full output saved at: ' + spillPath + ' (use read with offset/limit or run_python to inspect).' : ''
+    // The browser shows its page once more by itself. It still has all rows of a list, of which a file would only hold the part that was handed over, and compares them for the new question.
+    // A page of this computer may have another address after the next start.
+    const at = name === 'web_browser' && body.tools?.some((t) => t.function?.name === name) && /^(https?:\/\/\S+?)(?: \(shortened\))?$/m.exec(head)?.[1], page = at && links(at).some((u) => !local(u)) && at
+    const spillPath = page ? '' : spillText(m.content, name)
+    const pointer = page ? ` To see them, or to compare the rows for another question, call web_browser with action "read"${MANY.test(m.content) ? `, url "${page}" and all true` : ` and url "${page}"`}.` : spillPath ? ' Full output saved at: ' + spillPath + ' (use read with offset/limit or run_python to inspect).' : ''
     const preview =
       head +
       '\n\n[... ' + (m.content.length - headLen - tailLen) + ' chars omitted (' + lines + ' total lines).' + pointer + ' ...]\n\n' +
