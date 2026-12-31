@@ -360,7 +360,7 @@ const THEIRS = /^\W*(?:who|whos|whose|which (?:user|person|employee|colleague|de
 const HOST = /^(?:DESKTOP|LAPTOP|WIN|PC|NB|LT|WS|SRV|VM)[-_]|^\p{L}+[-_]\p{L}+[-_]/iu, USED = /^\W*(?:who|whose|which (?:user|person|employee|colleague|department|team|account))\b[^]*\b(?:owns?|uses?|using|(?:logged|signed) (?:in|on)(?: (?:on|to|at))?|(?:computer|laptop|pc) is) $/i, TICKET = /\b(?:tickets?|cases?|incidents?) $/i
 const inner = (ask) => (ask.match(OWN) || []).find((w) => !PUBLIC.test(w) && (INNER.test(w) || (MACHINE.test(w) && ((before) => THEIRS.test(before) || TICKET.test(before) || (HOST.test(w) && USED.test(before)))(ask.slice(0, ask.indexOf(w)))))) || ''
 // The files of the project that hold one of these words, each with the word as it stands there. Case does not count.
-const rg = (args, signal, whole) => new Promise((done) => require('node:child_process').execFile(require('./platform-env.cjs').rgBin(path.join(__dirname, '..')), ['--no-ignore', '--no-messages', '--max-filesize', '50M', '-g', '!node_modules', ...args], { windowsHide: true, timeout: 2000, signal }, (e, out) => done(whole && e?.killed ? '' : String(out || ''))))
+const rg = (args, signal, whole) => new Promise((done) => require('node:child_process').execFile(require('./platform-env.cjs').rgBin(path.join(__dirname, '..')), ['--no-ignore', '--no-messages', '--max-filesize', '50M', '-g', '!node_modules', ...args], { windowsHide: true, timeout: 2000, signal }, (e, out) => done(whole && e?.killed && !signal?.aborted ? null : String(out || ''))))
 async function stands(words, folder, signal) {
   const said = await rg(['-iwFoNH0', '-m1', ...words.flatMap((w) => ['-e', w]), folder], signal)
   return said.split(/\r?\n/).filter((l) => l.includes('\0')).map((l) => l.split('\0')).map(([file, word]) => ({ file: path.relative(folder, file), word }))
@@ -397,11 +397,14 @@ function peek(file) {
     try { const n = fs.readSync(at, b, 0, 2001, 0), lines = b.toString('utf8', 0, n).split(/\r?\n/).filter(Boolean); return { head: (lines[0] || '').toLowerCase(), short: n < 2001 && lines.length < 17 } } finally { fs.closeSync(at) }
   } catch { return { head: '' } }
 }
+// In a folder with very many files the search takes too long. Nobody waits for that with every question.
+const slow = new Map()
 async function seek(ask, folder, signal) {
-  if (!folder || ask.length > 200 || /\n/.test(ask.trim()) || !ASKS.test(ask) || NAMES.test(ask) || ask.match(FILE)) return {}
+  if (!folder || slow.get(folder) > Date.now() || ask.length > 200 || /\n/.test(ask.trim()) || !ASKS.test(ask) || NAMES.test(ask) || ask.match(FILE)) return {}
   const words = [...new Set((ask.toLowerCase().replace(/['’]s\b|n['’]t\b/g, '').match(/\p{L}{3,}/gu) || []).filter((w) => !LITTLE.has(w)))].slice(0, 6)
   if (!words.length) return {}
   const [said, papers] = await Promise.all([rg(['-ioHn0', '-m31', ...words.flatMap((w) => ['-e', form(w)]), folder], signal, true), rg(['--files', '-g', '*.{pdf,docx,docm,xlsx,xlsm,pptx,pptm}', folder], signal, true)])
+  if (said === null || papers === null) { slow.set(folder, Date.now() + 600000); return {} }
   const hits = said.split(/\r?\n/).map((l) => /^(.+)\0(\d+):(.+)$/.exec(l)).filter(Boolean).map(([, file, line, x]) => ({ file, line: +line, x: x.toLowerCase() })), documents = papers.split('\n').filter(Boolean).length
   // A word that stands nearly everywhere shows nothing, and its lines would only fill the chat. What no text file holds can still stand in a document.
   const found = words.map((w) => ({ w, at: hits.filter((h) => h.x.startsWith(stem(w))) })).filter((x) => new Set(x.at.map((h) => h.file)).size < 9).sort((a, b) => a.at.length - b.at.length)
@@ -674,7 +677,7 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
         const query = turn.truth.tool && (alone || !LEANS.test(ask.replace(/\bis it\b|\bthere(?: is|['’]s| are)\b/gi, ' '))) && n.topic(ask)
         if (query) turn.truth.page = { tool: turn.truth.tool, input: { action: 'web_search', query } }
       }
-      else if ((need === 'web' || (!need && sorted?.K < 0.5)) && !lookup.covered(ask, before, missingWords) && (at = await find()).own?.length) turn.truth = { act: true, note: ours(at.own), ...begin(at) }
+      else if ((need === 'web' || (!need && sorted?.K < 0.5)) && !WORLD.test(ask) && !lookup.covered(ask, before, missingWords) && (at = await find()).own?.length) turn.truth = { act: true, note: ours(at.own), ...begin(at) }
       // Two generations side by side, such as "USB4 vs Thunderbolt 4 specs", are looked up also where the model sorted them as known.
       else if ((need === 'web' || (!need && lookup.specs(ask) && factual(ask))) && web && !lookup.story(ask) && !past(ask) && !lookup.covered(ask, before, missingWords)) turn.truth = await outside(lookup.chained(ask) ? lookup.CHAIN : lookup.WEB)
       else if (need === 'look' && fresh) turn.truth = { act: true, note: LOOK + ((at = await find()).table ? ` The words of the question stand together in ${at.own[0]}.` : ''), home: !!inner(ask), ...begin(at) }
