@@ -221,6 +221,22 @@ const CHECKS = {
     assert.equal(await s.js(`said.textContent`), 'Done')
     assert(!/SECRET/.test(await s.all()), 'raw results stay on the PC')
   },
+  async 'A growing answer pushes the lines up softly, and at once where the iPhone asks for less movement'() {
+    const { pc, s } = await world({ chats: few })
+    const most = async (ask) => {
+      pc.chats.pace = 30
+      pc.chats.reply = () => [[WORDS + '\n\n' + WORDS]]
+      await s.send(ask)
+      await s.until(`document.querySelector('#flow .say:last-child')?.innerText.includes('word30')`, 'the first words')
+      return s.js(`return new Promise((ok) => { const n = document.querySelector('#flow .say:last-child'), until = performance.now() + 2000, look = (was, most) => { const y = n.getBoundingClientRect().top; most = Math.max(most, was - y); performance.now() < until ? requestAnimationFrame(() => look(y, most)) : ok(most) }; look(n.getBoundingClientRect().top, 0) })`)
+    }
+    await s.chat('Plan for the week', 'Can you plan')
+    const soft = await most('Go on')
+    assert(soft > 0 && soft < 20, 'the lines jump by ' + soft)
+    await s.until(`document.querySelector('#flow .say:last-child .copy')`, 'the end of the answer')
+    await s.cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+    assert(await most('And on') > 20, 'the lines still glide')
+  },
   async 'Nothing moves away under a finger, and what came in meanwhile is there afterwards'() {
     const { pc, s } = await world({ chats: few })
     await s.chat('Plan for the week', 'Can you plan')

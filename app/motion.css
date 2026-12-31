@@ -19,12 +19,32 @@
   }
   /* Dialogs rise over the living page, the page behind them dims. */
   ._7dXmda_dialog,
+  .VOzbGW_panel,
   dialog[open] {
     animation: fcDialogIn var(--fc-smooth) var(--fc-in);
   }
   ._7dXmda_mask::after,
+  .VOzbGW_mask,
   dialog[open]::backdrop {
     animation: fcFadeIn var(--fc-smooth) var(--fc-in);
+  }
+  .VOzbGW_overlay.fc-leaving,
+  ._7dXmda_root.fc-leaving {
+    animation: fcFadeOut var(--fc-quick) var(--fc-out) forwards;
+    pointer-events: none;
+  }
+  .fc-leaving * {
+    animation: none !important;
+  }
+  /* A page of the app, such as Plugins, and a chat that has just been read from the disk. */
+  .X_2TxG_page,
+  .X_2TxG_installedPanel,
+  .EvIC1a_column:not([data-loading]) {
+    animation: fcFadeIn var(--fc-smooth) var(--fc-in);
+  }
+  /* Most chats are there before anybody could read that they are being loaded. */
+  .EvIC1a_column[data-loading] > .EvIC1a_hint {
+    animation: fcFadeIn var(--fc-smooth) var(--fc-slow) var(--fc-in) backwards;
   }
   /* Everything that can be pressed gives a little, at once. */
   :where(button:not(:disabled)) {
@@ -57,6 +77,11 @@
 }
 @keyframes fcFadeIn {
   from {
+    opacity: 0;
+  }
+}
+@keyframes fcFadeOut {
+  to {
     opacity: 0;
   }
 }

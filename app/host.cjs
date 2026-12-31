@@ -638,7 +638,12 @@ if (!app.requestSingleInstanceLock()) {
     await ready
     mark('chat')
     if (closed || id !== bootId || last) return
-    show = online = true
+    // The page needs a moment for its first picture. Until then the opening stays, or the window would be empty in between.
+    show = true
+    size()
+    await Promise.race([wc.executeJavaScript('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))').catch(() => {}), new Promise((r) => setTimeout(r, 150))])
+    if (closed || id !== bootId || last) return
+    online = true
     if (!marks.open) {
       mark('open')
       if (marks.model) require('./logger.cjs').logEvent('app_start', marks)

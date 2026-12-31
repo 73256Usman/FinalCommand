@@ -14,6 +14,7 @@ ipcRenderer.on('project', () => {
   }
 })
 window.addEventListener('DOMContentLoaded', () => {
+  let waited = false, timer
   const ready = () => {
     if (
       !document.querySelector(
@@ -21,6 +22,12 @@ window.addEventListener('DOMContentLoaded', () => {
       )
     )
       return
+    // The page stands before its chats and the project are in. Shown then, every part would change once more in front of the person.
+    if (!waited && !document.querySelector('.uV2eYG_input[contenteditable=true], [role=dialog]:not([data-shortcut-modal=sidebar])')) {
+      timer ??= setTimeout(() => { waited = true; ready() }, 1200)
+      return
+    }
+    clearTimeout(timer)
     observer.disconnect()
     ipcRenderer.send('workspace-ready')
     // When the page breaks as a whole, nothing of it is left. The app then offers to open it again.
@@ -35,7 +42,7 @@ window.addEventListener('DOMContentLoaded', () => {
     childList: true,
     subtree: true,
     attributes: true,
-    attributeFilter: ['data-fc-session'],
+    attributeFilter: ['data-fc-session', 'contenteditable'],
   })
   ready()
 })
@@ -198,11 +205,24 @@ function voiceLine() {
     n.append(button('fc-stop', 'Stop', 'Stop', () => ipcRenderer.send('fc-voice', 'stop')))
     document.body.append(n)
   }
+  const [, label, words] = n.children, was = n.isConnected && label.textContent ? n.offsetWidth : 0
   n.dataset.phase = voice.phase
-  n.children[1].textContent = text
-  n.children[2].textContent = voice.words || ''
+  const other = was && label.textContent !== text
+  label.textContent = text
+  words.textContent = voice.words || ''
   voicePlace()
+  if (!was || calm()) return
+  // It grows with the words and does not jump from one width to the next.
+  voiceGrows?.cancel()
+  const to = n.offsetWidth
+  n.classList.toggle('grows', to !== was)
+  if (to !== was) {
+    voiceGrows = n.animate({ width: [was + 'px', to + 'px'] }, { duration: 240, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' })
+    voiceGrows.onfinish = () => n.classList.remove('grows')
+  }
+  if (other) label.animate({ opacity: [0, 1] }, 240)
 }
+let voiceGrows
 function voicePlace() {
   const n = $('#fc-voice'), card = n && $('.uV2eYG_card')?.getBoundingClientRect()
   if (!card?.width) return
@@ -776,6 +796,14 @@ function refresh() {
     if (visibleSid && !blank && current) lastIn[current.work.includes(visibleSid) ? 'work' : 'chat'] = visibleSid
     ipcRenderer.send('fc-visible', visibleSid, blank)
   }
+  // Sections of the side panel can be moved when there are two or more. A style rule that counts them is slow: it made
+  // the whole page work out its look again with every new word of an answer.
+  const lists = new Map()
+  for (const part of document.querySelectorAll('._4AvF3W_section')) {
+    const more = part.offsetHeight && part.querySelector(':scope > ._4AvF3W_head > ._4AvF3W_grip') ? 1 : 0
+    lists.set(part.parentElement, (lists.get(part.parentElement) || 0) + more)
+  }
+  for (const [list, n] of lists) if (list.hasAttribute('data-fc-many') !== n > 1) list.toggleAttribute('data-fc-many', n > 1)
   // The light lies behind the message box, so it needs places of its own. workspace.css draws it.
   const boxes = document.querySelectorAll('.uV2eYG_card:not(:has(> .fc-halo))')
   for (const card of boxes) {
@@ -1234,7 +1262,29 @@ window.addEventListener('DOMContentLoaded', () => {
       card.dataset.fcCode = flat(asked).includes(command) ? 'twice' : 'once'
     }
   }
-  new MutationObserver(permission).observe(document.body, { childList: true, subtree: true })
+  // A window goes as softly as it came. The page has let go of it by then, so nothing in it can be used any more.
+  const leaves = (changes) => {
+    if (calm()) return
+    for (const { removedNodes } of changes)
+      for (const gone of removedNodes) {
+        if (!gone.matches?.(':is(.VOzbGW_overlay, ._7dXmda_root):not(.fc-leaving)') || gone.isConnected) continue
+        for (const el of gone.querySelectorAll('[role], [id], [data-shortcut-modal]')) for (const name of ['role', 'id', 'data-shortcut-modal']) el.removeAttribute(name)
+        gone.inert = true
+        gone.classList.add('fc-leaving')
+        document.body.append(gone)
+        for (const [el, top] of rolled) if (gone.contains(el)) el.scrollTop = top
+        rolled.clear()
+        setTimeout(() => gone.remove(), 160)
+      }
+  }
+  // How far something in a window was scrolled is lost when the page lets go of it.
+  const rolled = new Map()
+  document.addEventListener('scroll', (e) => !calm() && e.target.closest?.('.VOzbGW_overlay, ._7dXmda_root') && rolled.set(e.target, e.target.scrollTop), { capture: true, passive: true })
+  new MutationObserver((changes) => {
+    permission()
+    asks()
+    leaves(changes)
+  }).observe(document.body, { childList: true, subtree: true })
   new MutationObserver(boxMoved).observe(document.body, { subtree: true, attributeFilter: ['data-phase'], attributeOldValue: true })
   const watcher = new MutationObserver(enqueue)
   watcher.observe(document.body, {
@@ -1411,7 +1461,11 @@ function integrations() {
   }
 }
 // The chat rises while the opening screen makes room for it.
-ipcRenderer.on('fc-enter', () => requestAnimationFrame(() => document.documentElement.classList.add('fc-in')))
+ipcRenderer.on('fc-enter', () => {
+  requestAnimationFrame(() => document.documentElement.classList.add('fc-in'))
+  // The letters of the answers are ready before the first chat is opened. Otherwise it would stand there without words for a moment.
+  for (const kind of ['', 'italic ']) void document.fonts.load(kind + "16px 'Atkinson Hyperlegible Next'").catch(() => {})
+})
 ipcRenderer.on('fc-redraw', () => {
   requestAnimationFrame(() => {
     window.dispatchEvent(new Event('resize'))
@@ -1437,6 +1491,75 @@ window.addEventListener('focus', () => {
   if ($('.fc-github')) checkGithub($('.fc-github'))
 })
 
+let noMotion = false
+const calm = () => noMotion || matchMedia('(prefers-reduced-motion: reduce)').matches
+// A question takes the place of the message box. Several often follow each other within a blink, and in between the box
+// must not flash up. So the answered card stays for that moment and fades: into the next card or into the box. The room
+// that the card took closes softly too, or the whole chat would hop.
+const asks = (() => {
+  const size = new ResizeObserver(() => card && (high = seat.offsetHeight))
+  let card = null,
+    seat = null,
+    high = 0,
+    left = null,
+    timers = []
+  const over = () => {
+    timers.forEach(clearTimeout)
+    timers = []
+    left?.remove()
+    left = null
+    seat?.style.removeProperty('min-height')
+    seat?.removeAttribute('data-fc-asked')
+  }
+  const later = (run, ms) => timers.push(setTimeout(run, ms))
+  return () => {
+    const box = $('[data-chain-overlay-fallback="conversation.composer"]')
+    const now = (box?.style.display === 'none' && box.nextElementSibling?.firstElementChild) || null
+    if (now === card) return
+    const before = card,
+      chat = seat
+    card = now
+    if (now) {
+      const next = left
+      seat = now.closest('[data-composer-seat]')
+      if (next && chat === seat) {
+        timers.forEach(clearTimeout)
+        timers = []
+        seat.style.removeProperty('min-height')
+        seat.dataset.fcAsked = 'next'
+        next.dataset.fcLeft = 'now'
+        later(over, 420)
+      } else {
+        over()
+        if (!calm() && seat) seat.dataset.fcAsked = 'first'
+      }
+      high = seat?.offsetHeight || 0
+      size.disconnect()
+      if (seat) size.observe(seat)
+      return
+    }
+    size.disconnect()
+    over()
+    if (!chat?.isConnected || calm() || !before) return
+    const low = chat.offsetHeight
+    left = before.cloneNode(true)
+    left.inert = true
+    left.ariaHidden = 'true'
+    left.dataset.fcLeft = 'soon'
+    for (const el of [left, ...left.querySelectorAll('[id],[data-approval-key]')]) {
+      el.removeAttribute('id')
+      el.removeAttribute('data-approval-key')
+    }
+    chat.append(left)
+    chat.style.minHeight = high + 'px'
+    chat.dataset.fcAsked = 'done'
+    later(() => {
+      if (chat.isConnected) chat.dataset.fcAsked = 'over'
+      chat.style.minHeight = low + 'px'
+    }, 110)
+    later(over, 640)
+  }
+})()
 // Live arrivals only. Keep message text, scroll anchoring, selection, and the
 // workspace's own expand/collapse transitions entirely under its control.
 const resumeTurn = (() => {
@@ -1449,14 +1572,16 @@ const resumeTurn = (() => {
   const nameOf = ({ dataset: d }) =>
     [d.chatTurn || '', d.chatFlowKey || 'running', d.chatFlowKind === 'assistant-step' ? d.chatGroupPart : d.chatFlowKind].join('|')
   const newest = () => [...document.querySelectorAll('[data-chat-group-part="response"]')].at(-1)
-  let active = null,
-    still = false
+  let active = null
   function stop() {
     if (!active) return
     active.observer.disconnect()
     typeAll(active)
     cancelAnimationFrame(active.beat)
     cancelAnimationFrame(active.frame)
+    cancelAnimationFrame(active.line.beat)
+    active.line.grown.disconnect()
+    if (active.line.of) active.line.of.style.transform = ''
     clearTimeout(active.until)
     for (const id of active.timers) clearTimeout(id)
     for (const n of active.live) delete n.dataset.fcArrive
@@ -1562,6 +1687,38 @@ const resumeTurn = (() => {
       if (!later && el.matches('table,.md-code-block')) pulse(s, el, 'block')
     }
   }
+  // The line below an answer goes down softly when the answer gets longer. New text comes out from under it. Once the
+  // page scrolls, the line stands still and the page glides instead (see glide in dsh-client-ui-chat).
+  function follow(s, now) {
+    const line = $('[data-chat-running]:not([data-holding])'),
+      f = s.line,
+      y = line && line.getBoundingClientRect().top - (f.of === line ? f.off : 0)
+    if (line && f.of === line && $('[data-chat-following-tail]')) {
+      // Steps that open and close are moved by the workspace itself, a little in each frame.
+      const by = y - f.y
+      if (Math.abs(by) > 12 && Math.abs(by) < 400 && !$('[data-chat-motion]')) f.off -= by
+    } else {
+      f.off = f.speed = 0
+      if (f.of) f.of.style.transform = ''
+    }
+    f.of = line
+    f.y = y
+    if (now && f.off) {
+      for (let gone = Math.min(34, now - f.last) / 1000; gone > 0; gone -= 0.008) {
+        const part = Math.min(gone, 0.008),
+          pull = 11 + Math.abs(f.off) * 0.1
+        f.speed += (-pull * pull * f.off - 2 * pull * f.speed) * part
+        f.off += f.speed * part
+      }
+      if (Math.abs(f.off) < 0.5 && Math.abs(f.speed) < 20) f.off = f.speed = 0
+    }
+    if (now) {
+      f.last = now
+      f.beat = requestAnimationFrame((next) => active === s && follow(s, next))
+    }
+    // The workspace's own movements use translate.
+    if (line && (f.off || line.style.transform)) line.style.transform = f.off ? `translateY(${f.off}px)` : ''
+  }
   // The last letters are still being typed when an answer is complete.
   function finish() {
     if (active.typing && active.typing.typed < active.typing.total) active.until = setTimeout(finish, 100)
@@ -1629,7 +1786,7 @@ const resumeTurn = (() => {
   function start(sid) {
     if (active && active.sid === sid) return clearTimeout(active.until)
     stop()
-    if (!sid || document.hidden || still || reduce.matches || $('[data-fc-session]')?.dataset.fcSession !== sid) return
+    if (!sid || document.hidden || noMotion || reduce.matches || $('[data-fc-session]')?.dataset.fcSession !== sid) return
     const s = {
       sid,
       prior: new Set(),
@@ -1645,6 +1802,7 @@ const resumeTurn = (() => {
       beat: 0,
       frame: 0,
       until: 0,
+      line: { of: null, y: 0, off: 0, speed: 0, last: 0, beat: 0, column: null, grown: new ResizeObserver(() => active === s && follow(s)) },
     }
     for (const row of document.querySelectorAll(activeRow))
       if (!row.hasAttribute('data-chat-running')) s.prior.add(nameOf(row))
@@ -1690,6 +1848,12 @@ const resumeTurn = (() => {
             for (const row of node.querySelectorAll(activeRow)) s.rows.add(row)
         }
       }
+      // The column of the chat is new after the first message.
+      const column = $('[data-chat-running]')?.closest('.EvIC1a_column')
+      if (column && column !== s.line.column) {
+        s.line.grown.disconnect()
+        s.line.grown.observe((s.line.column = column))
+      }
       // Here and not in the next frame, or new text would show for a moment before it is typed.
       if (s.rows.has(s.typing?.row)) grown = true
       if (grown) read(s)
@@ -1701,8 +1865,10 @@ const resumeTurn = (() => {
         if (row === newest()) begin(s, row, 0)
       }
       if (!s.frame && (s.rows.size || s.extra.size)) s.frame = requestAnimationFrame((t) => paint(s, t))
+      if (changes.some((m) => m.type === 'childList')) follow(s)
     })
     active = s
+    s.line.beat = requestAnimationFrame((now) => follow(s, now))
     s.observer.observe(document.body, {
       childList: true,
       subtree: true,
@@ -1736,7 +1902,7 @@ const resumeTurn = (() => {
   reduce.addEventListener('change', stop)
   // Movement is off in Personalize.
   ipcRenderer.on('fc-still', (_, on) => {
-    still = on
+    noMotion = on
     if (on) stop()
   })
 

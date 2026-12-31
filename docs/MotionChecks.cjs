@@ -74,3 +74,31 @@ const box = cut(bar, 'function toolbox()', '\n}\n'), groups = Object.values(Func
 const tools = [...cut(box, 'for (const [title, subtitle', '\n  ])').matchAll(/\[\s*'([^']+)',\s*'[^']+',/g)].map((m) => m[1])
 assert.equal(tools.length, 16); assert.deepEqual([...tools].sort(), [...groups].sort(), 'a tool without a group, or a group with a tool that is gone')
 pass('the settings are one list, and every tool is in a group')
+// The page after a growing answer. A line more every 400 ms, one frame every 16: it goes in small steps, arrives, and never goes back.
+const engine = path.join(app, '../runtime/harness/node_modules/@deepseek-ai'), client = (name) => fs.readFileSync(path.join(engine, name, 'lib/client.js'), 'utf8')
+const chat = client('dsh-client-ui-chat'), from = chat.indexOf('function scrollMetrics(element)'), to = chat.indexOf('function useScrollFollow', from)
+const follows = (reduced) => {
+  let now = 0, frame, tall = 2000
+  const row = { getBoundingClientRect: () => ({ top: 300 - el.scrollTop }) }, steps = []
+  const el = { clientHeight: 600, top: 1400, get scrollHeight() { return tall }, get scrollTop() { return this.top }, set scrollTop(y) { this.top = Math.min(Math.max(0, y), tall - 600) }, scrollTo({ top }) { this.scrollTop = top }, isConnected: true, querySelectorAll: () => [row], querySelector: () => row }
+  const world = { performance: { now: () => now }, requestAnimationFrame: (f) => ((frame = f), 1), cancelAnimationFrame: () => (frame = null), matchMedia: () => ({ matches: reduced }), getComputedStyle: () => ({ getPropertyValue: () => '' }), document: {} }
+  const { ScrollFollow, scrollMetrics } = Function(...Object.keys(world), chat.slice(from, to) + ';return{ScrollFollow,scrollMetrics}')(...Object.values(world))
+  const page = new ScrollFollow(true, 24)
+  page.sample(scrollMetrics(el))
+  for (; now < 4000; now += 16) {
+    const was = el.scrollTop, due = frame
+    if (now % 400 === 0 && now < 3000) { tall += 28; page.toBottom(el, scrollMetrics(el), 'instant') }
+    if (due) { frame = null; due(now) }
+    steps.push(el.scrollTop - was)
+  }
+  assert.equal(el.scrollTop, tall - 600, 'the newest line is not in sight')
+  assert.ok(steps.every((x) => x >= 0), 'the page goes back')
+  return Math.max(...steps)
+}
+const most = follows(false)
+assert.ok(most > 0 && most < 8, `the page jumps by ${most} px`)
+assert.equal(follows(true), 28, 'without movement the line is in sight at once')
+pass('the page glides after a growing answer, and stands still where Windows says so')
+// Such a rule is worked out again for every part of the page with every new word. It made long chats falter.
+for (const name of fs.readdirSync(engine).filter((x) => x.startsWith('dsh-client-ui-') && fs.existsSync(path.join(engine, x, 'lib/client.js')))) assert.ok(!/:nth-child\(n\+\d of [^{};]*:has\(/.test(client(name)), name + ' counts parts of the page in a style rule')
+pass('no style rule counts parts of the page while an answer is written')

@@ -331,6 +331,19 @@
 .EvIC1a_runningContent {
   gap: 8px !important;
 }
+/* While the page glides after a growing answer, this line keeps its place above the message box. New text comes out from under it. */
+[data-chat-following-tail] .EvIC1a_running:not([data-holding]) {
+  position: sticky;
+  z-index: 1;
+  bottom: calc(var(--dsh-composer-height) - 20px);
+}
+[data-chat-following-tail] .EvIC1a_running:not([data-holding])::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: -4px -32px -52px;
+  background: var(--c-gray-22);
+}
 @media (prefers-reduced-motion: no-preference) {
   .fc-command-pulse {
     animation: fcActivity 1.7s ease-in-out infinite;
@@ -622,6 +635,9 @@ body:not([data-ds-dark-theme]) :is(.hHd-Xa_root, .wSkVaW_root, .pI_x6G_mainPanel
 }
 body:not([data-ds-dark-theme]) .hHd-Xa_root {
   --dsw-specific-sidebar-fill: var(--c-gray-246b);
+}
+body:not([data-ds-dark-theme]) .EvIC1a_running::before {
+  background: var(--c-gray-246b) !important;
 }
 body:not([data-ds-dark-theme]) .wSkVaW_composerSeat {
   --dsw-alias-bg-base: var(--c-gray-246b);
@@ -922,7 +938,7 @@ body:not([data-ds-dark-theme]) .fc-reason[data-maximum='true'] span {
   text-overflow: ellipsis;
 }
 
-/* Motion follows the active reply. No animated heights or scripted scrolling. */
+/* Motion follows the active reply. No animated heights. The page after a growing answer is moved by ScrollFollow in dsh-client-ui-chat. */
 @media (prefers-reduced-motion: no-preference) {
   [data-fc-arrive] {
     animation: fcStepIn var(--fc-quick) var(--fc-in) backwards;
@@ -961,6 +977,55 @@ body:not([data-ds-dark-theme]) .fc-reason[data-maximum='true'] span {
   }
   ::highlight(fc-ink-3) {
     color: color-mix(in srgb, var(--dsw-alias-label-tertiary) 96%, transparent);
+  }
+}
+/* A question takes the place of the message box and gives it back, see asks in workspace-preload.cjs. */
+[data-fc-left] {
+  position: absolute;
+  inset: auto 0 0;
+  pointer-events: none;
+}
+[data-fc-asked='done'],
+[data-fc-asked='over'] {
+  justify-content: flex-end;
+}
+[data-fc-asked='done'] .uV2eYG_root {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-fc-asked='first'] [data-chain-overlay-fallback] ~ * > * {
+    animation: fcAsk var(--fc-smooth) var(--fc-in) backwards;
+  }
+  [data-fc-asked='next'] [data-chain-overlay-fallback] ~ * > * {
+    animation: fcAskNext var(--fc-quick) linear backwards;
+  }
+  [data-fc-asked='over'] {
+    transition: min-height var(--fc-smooth) var(--fc-in);
+  }
+  [data-fc-asked='over'] .uV2eYG_root {
+    animation: fcAskNext var(--fc-smooth) var(--fc-instant) var(--fc-in) backwards;
+  }
+  [data-fc-asked='over'] [data-fc-left] {
+    animation: fcAskLeft var(--fc-instant) linear forwards;
+  }
+  [data-fc-left='now'] {
+    animation: fcAskLeft var(--fc-quick) linear forwards;
+  }
+}
+@keyframes fcAsk {
+  from {
+    opacity: 0;
+    translate: 0 10px;
+  }
+}
+@keyframes fcAskNext {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes fcAskLeft {
+  to {
+    opacity: 0;
   }
 }
 @keyframes fcStepIn {
@@ -1032,6 +1097,9 @@ html.fc-in .hHd-Xa_root {
 html.fc-in .pXSMma_titleGroup {
   animation: fcFromBelow 0.62s 0.16s cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
+html.fc-in .wSkVaW_heroWorkspaceRow {
+  animation: fcFromBelow 0.66s 0.2s cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
 /* The holder moves, not the box: a box that moves is a layer of its own, and the light would lie on its face. */
 html.fc-in .uV2eYG_root.uV2eYG_hero {
   animation: fcFromBelow 0.7s 0.24s cubic-bezier(0.16, 1, 0.3, 1) backwards;
@@ -1073,7 +1141,7 @@ html.fc-in .uV2eYG_root.uV2eYG_hero {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  html.fc-in :is(body, .hHd-Xa_root, .pXSMma_titleGroup, .uV2eYG_root.uV2eYG_root, .fc-word) {
+  html.fc-in :is(body, .hHd-Xa_root, .pXSMma_titleGroup, .wSkVaW_heroWorkspaceRow, .uV2eYG_root.uV2eYG_root, .fc-word) {
     animation: none;
   }
 }
@@ -1480,6 +1548,9 @@ body:not([data-ds-dark-theme]) #fc-install .fc-stop {
   unicode-bidi: plaintext;
   text-overflow: ellipsis;
   line-height: 1.4;
+}
+#fc-voice.grows span {
+  text-overflow: clip;
 }
 #fc-voice span:empty {
   display: none;
