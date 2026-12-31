@@ -380,7 +380,7 @@ const PAGES = {
     ['We sent a code to +49 151 23', '6-digit code'], ['Enter the 6-digit code sent to your phone', '123456'], ['Enter the code from your app', 'Code'], ['A code was sent to a***@example.org', 'Enter code'], ['PIN?', 'Your answer'], ['What is your password?', 'Your answer']].map(([a, b]) => `<div style="margin:0 0 30px"><p>${a}</p><input placeholder="${b}"></div>`).join('')}<label>How long should a password be? <input></label>`,
   // On a slow computer the suggestions come after Enter, and the answer later still: under a new address, in the same place, or only after a click on the button.
   '/reels': `<title>Clips</title><style>#box{position:absolute;background:#fff;border:1px solid}#m{margin-top:9em}</style><input id=q role=combobox aria-controls=tips aria-expanded=false aria-label="Search clips"><button aria-label=Search onclick="if(k==='?button')go()">Go</button><div id=box hidden><ul id=tips role=listbox></ul><button>Report these words</button></div><div id=m><h2>Search to get started</h2><p>Watch something, and this page fills up.</p></div><script>
-    const k=location.search;let late=0;const open=(on)=>{box.hidden=!on;q.setAttribute('aria-expanded',on)},go=()=>{if(k==='?address')history.pushState({},'','/reels/results?q='+encodeURIComponent(q.value));setTimeout(()=>{open(false);m.innerHTML='<h2>Bread in one hour</h2><p>12K views</p>'},1500)}
+    const k=location.search.split('&')[0];let late=0;const open=(on)=>{box.hidden=!on;q.setAttribute('aria-expanded',on)},go=()=>{if(k==='?address')history.pushState({},'','/reels/results?q='+encodeURIComponent(q.value));setTimeout(()=>{open(false);m.innerHTML='<h2>Bread in one hour</h2><p>12K views</p>'},1500)}
     q.oninput=()=>{clearTimeout(late);late=setTimeout(()=>{tips.innerHTML=['','easy','without yeast'].map((x)=>'<li role=option>'+q.value+' '+x).join('');open(true)},1400)};q.onkeydown=(e)=>{if(e.key==='Enter'&&k!=='?button')go()}</script>`,
   '/sealed': `<title>Sealed</title><button onclick="document.title='Sealed off'">Order</button><div style="position:fixed;inset:0;background:#0008">Terms <button>I agree</button></div>`,
   '/spells': `<title>Spells</title><style>.s{display:inline-block;margin:10px}.i{width:56px;height:56px;background:#356}#tip{position:fixed;background:#111;color:#fff}[data-tip]:hover::after{content:attr(data-tip);position:absolute}</style><h1>Vex</h1><p>Win rate 51.8%</p><div id=l>${['Misty Step', 'Night Bloom'].map((x) => `<div class=s><div class=i></div><span>${x}</span></div>`).join('')}</div><p><b data-tip="Cooldown 9 seconds">Dark Ray</b></p><div onmouseenter="wide.style.display='block'" onmouseleave="wide.style.display='none'"><a href=/tab>Shop</a><ul id=wide style="display:none">${Array.from({ length: 20 }, (_, i) => `<li>Hats ${i + 1}</li>`).join('')}</ul></div><script>[...l.children].forEach((d,i)=>{let w;d.addEventListener('mouseenter',()=>{w=setTimeout(()=>{const x=document.createElement('div');x.id='tip';x.textContent='Mana cost: '+[40,100][i];document.body.append(x)},400)});d.addEventListener('mouseleave',()=>{clearTimeout(w);document.querySelector('#tip')?.remove()})})</script>`,
@@ -437,6 +437,25 @@ const PAGES = {
     const draw=()=>{const next=p<3,of=[1,2,3];l.innerHTML=all.slice(way==='more'?0:p*5-5,p*5).map(card).join('');
       m.innerHTML={stock:'<p>Page '+p+' of 3</p>'+(next?a(p+1,'next'):''),sign:of.map((k)=>k===p?'<b>'+k+'</b>':a(k,k)).join(' ')+(next?' '+a(p+1,'&gt;'):''),lines:'<ul>'+of.map((k)=>'<li>'+(k===p?k:a(k,k))+'</li>').join('')+(next?'<li>'+a(p+1,'»')+'</li>':'')+'</ul>',first:next?a(q.get('p')?p+1:1,'Next'):'',count:'<p>12 results - showing '+(p*5-4)+' to '+Math.min(12,p*5)+'</p>'+(next?a(p+1,'Next page'):''),said:next?'<button>Next</button>':'',more:next?'<a style="cursor:pointer">More</a>':''}[way];
       const x=m.querySelector('button,a:not([href])');if(x)x.onclick=()=>{p++;if(way==='said'){history.pushState(0,'',to(p));s.textContent=document.title}draw()}};draw()</script>`,
+  // Goods on several pages, with the price over every name. way: how the pages are turned, p: the page to begin with.
+  '/wares': `<title>Wares</title><style>.c{border:1px solid;margin:6px;padding:4px;width:260px}h3{margin:2px}a.c{display:block}.active{font-weight:bold}</style><h1>Wares</h1><div id=l></div><div id=m></div><p id=o></p><script>
+    const all=[['Lantern',24],['Rope',9],['Anchor',61],['Compass',35],['Kettle',18],['Blanket',42],['Whistle',3],['Paddle',27],['Bucket',7],['Hammock',55],['Flask',14],['Tarpaulin',31],['Stove',88],['Candle',2]],q=new URLSearchParams(location.search),way=q.get('way'),n=way==='slow'?3:4,end=Math.ceil(all.length/n),of=[...Array(end).keys()].map((k)=>k+1),to=(k)=>'?way='+way+'&p='+k;let p=+q.get('p')||1;
+    const keep=(x)=>{o.textContent='Kept '+x},turn=async(k)=>{if(way==='slow')await fetch('/awhile?ms=700');p=k;draw()},b=(k,t)=>k<1||k>end?'':'<button onclick="turn('+k+')">'+t+'</button> ',a=(k,t)=>'<li'+(k===p?' class=active':'')+'><a href="#" onclick="turn('+k+');return false">'+t+'</a></li>';
+    const card=([x,c])=>way==='whole'?'<a class=c href="/tab?'+x+'"><div>'+c+' €</div><h3>'+x+'</h3><div>Ready to send</div></a>':'<div class=c><div>'+c+' €</div><h3>'+x+'</h3><div>Ready to send</div><button onclick="keep(\\''+x+'\\')">Keep</button></div>';
+    const draw=()=>{l.innerHTML=all.slice(way==='load'?0:p*n-n,p*n).map(card).join('');m.innerHTML={drawn:b(p-1,'Previous')+b(p+1,'Next'),slow:b(p-1,'Previous page')+'Page '+p+' of '+end+' '+b(p+1,'Next page'),load:'<p>'+Math.min(all.length,p*n)+' of '+all.length+' shown</p>'+b(p+1,'Load more'),painted:'<ul class=pagination>'+(p>1?a(p-1,'Previous'):'')+of.map((k)=>a(k,k)).join('')+(p<end?a(p+1,'Next'):'')+'</ul>'}[way]||of.map((k)=>k===p?'<b>'+k+'</b>':'<a href="'+to(k)+'">'+k+'</a>').join(' ')+(p<end?' <a href="'+to(p+1)+'">Next</a>':'')};draw()</script>`,
+  // A list with six firms on each page. ?end is one page that draws the names of its columns once more when somebody scrolls.
+  '/firms': `<title>Firms</title><style>td,th{padding:9px 14px;text-align:left}#top{position:fixed;top:0;background:#fff}</style><h1>Firms</h1><table id=t></table><p id=m></p><div id=d></div><script>
+    const names=['Kiruna','Fjord','Nordair','Skylet','Bergen','Vesper','Narvik','Lofoten','Hamar','Molde','Senja','Alta','Bodo','Oslo','Tromso','Voss','Moss','Kielwerk'],worth=[512,431,388,275,260,214,190,177,163,150,141,120,98,87,61,54,33,12],day=[1.2,-0.4,3.1,-2.2,0.8,-0.1,2.7,-5.3,0.3,1.9,-1.1,4.6,-0.7,2.2,-3.4,7.8,-0.9,0.6],one=location.search==='?end',p=+new URLSearchParams(location.search).get('p')||1,head='<tr><th>#<th>Firm<th>Worth<th>Today</tr>',from=one?0:p*6-6;
+    t.innerHTML=head+names.slice(from,one?18:from+6).map((n,i)=>'<tr><td>'+(from+i+1)+'<td>'+n+'<td>$'+worth[from+i]+' M<td>'+day[from+i]+' %').join('');
+    if(one){document.body.insertAdjacentHTML('beforeend','<div style="height:900px"></div>');onscroll=()=>{d.innerHTML=scrollY>99?'<table id=top>'+head+'</table>':''}}else m.innerHTML=(p>1?'<a href="?p='+(p-1)+'">❮Previous 6</a> ':'')+(p<3?'<a href="?p='+(p+1)+'">Next 6❯</a>':'')</script>`,
+  // Every number of the last column rose or fell, which only a drawn sign tells: by its name, its shape, its color or a character of the style. The arrows of the list to open and of the column mean something else.
+  '/movers': `<title>Movers</title><style>td,th{padding:4px 12px;text-align:left}svg{width:12px;height:12px}.down-red{color:#a00}.sunk::before{content:"\\25BC"}.i{display:inline-block;width:10px;height:10px}</style><h1>Movers</h1><p>Rows <button aria-haspopup=listbox>25 <i class="i fa-caret-down"></i></button></p><table><tr><th>Coin<th>Price<th>1h <i class="i caret-down"></i><th>24h</tr>${[
+    ['Kite', 12.4, 0.31, 1, '<svg data-testid=ArrowDropUpIcon viewBox="0 0 12 12"><path d="M0 0h9"/></svg>2.36%'], ['Birch', 3.07, 0.12, 1, '<svg viewBox="0 0 12 12"><path d="M10 4H2l4 4 4-4z"/></svg>3.46%'], ['Slate', 88.1, 1.75, 0, '<span class=down-red>6.35%</span>'],
+    ['Alto', 0.52, 0.2, 0, '<i class="i icon-trending-up"></i>5.90%'], ['Suri', 41, 0.66, 1, '<span class=sunk>0.75%</span>'], ['Pell', 7.3, 0.09, 0, '<svg viewBox="0 0 12 12"><path d="M10 8H2l4-4 4 4z"/></svg>1.48%']].map(([n, c, h, up, d]) => `<tr><td>${n}<td>$${c}<td><i class="i caret-${up ? 'up' : 'down'}"></i>${h}%<td>${d}</tr>`).join('')}</table>`,
+  // A high box that is full of goods, two in each row, with the colors of one of them in a row of its own.
+  '/larder': `<title>Larder</title><style>.r{display:flex;gap:9px;height:340px}.c{width:200px;border:1px solid}.k{display:flex;gap:4px}</style><h1>Larder</h1><div id=g></div><p id=s></p><button id=m>Show more</button><script>
+    const all=[['Shelf',49],['Box',12],['Basket',19],['Jar',5],['Rack',38],['Tin',4],['Crate',23],['Hook',2],['Tray',11],['Bin',27],['Ladder',64],['Broom',9]];let n=8;
+    const card=([x,c])=>'<div class=c><h3>'+x+'</h3><p>$'+c+'</p>'+(x==='Basket'?'<div class=k>'+['Red','Blue','Green','White','Black','Brown','Grey'].map((k)=>'<span>'+k+'</span>').join('')+'</div>':'')+'<p style="margin-top:9em">For every kitchen</p></div>',draw=()=>{let h='';for(let i=0;i<n;i+=2)h+='<div class=r>'+all.slice(i,i+2).map(card).join('')+'</div>';g.innerHTML=h;g.style.minHeight=n*170+'px';s.textContent='Showing '+n+' of 12 goods';m.hidden=n>11};m.onclick=()=>{n+=4;draw()};draw()</script>`,
   // Numbers as boxes in the middle of a line, beside names that are only read out loud.
   '/match': `<title>Match</title><style>body{font:11px sans-serif}.f{display:flex;align-items:center;gap:4px}.f .f{border-left:1px solid;padding-left:4px}.o{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}.p{display:grid;grid-template-columns:90px 420px;gap:8px;align-items:center;border-bottom:1px solid}.g{display:grid}i{width:12px;height:12px;background:#888}</style><h3>Live match</h3>${[['Kite', 96, 'Gold', 12, 57, 388, '2.63', '6.4 + 7', '5.1', 'Yara', 75, 8, '3.10', '7.9 + 5.1', '4.2'], ['Moss', 310, 'Silver', 70, 54, 971, '2.81', '5.9 + 8.7', '5.2', 'Orin', 63, 214, '3.45', '7.2 + 6.6', '4']].map(([who, level, rank, points, w1, g1, s1, a1, d1, hero, w2, g2, s2, a2, d2]) => `<div class=p><div class=g><a href=#${who}>${who}</a><span>Level ${level}</span></div><div class=g><span class=f><img width=12 height=12 alt="${rank}"><span>${rank} (${points} points)</span></span>${[['Season', w1, g1, s1, a1, d1], [hero, w2, g2, s2, a2, d2]].map(([n, w, g, s, a, d]) => `<span class=f><i></i><span><span class=o>${n} win rate </span><strong>${w}%</strong><span aria-hidden=true> (${g})</span><span class=o> (${g} games)</span></span><span class=f><span class=o>${n} score </span><div>${s}:1</div><span class=o> (on average (${a}) / ${d})</span></span></span>`).join('')}</div></div>`).join('')}<h3>Sums</h3><a class=f href=#w><div>Wins</div><div>12</div></a><div class=f><div>Losses</div><div>7</div></div><div class=f><div class=o>Draws </div><div>3</div></div><span class=f style="flex-direction:column;align-items:start"><div>Above</div><div>Below</div></span><h3>Cards</h3><span class=f>${['Ann', 'Bo'].map((x) => `<div><p>${x}</p><p>Two goals</p></div>`).join('')}</span>`,
   '/cells': `<title>Stock</title><table><tr><th>Article<th>Pieces<tr><td>Lamp<td ondblclick=edit(this)>12<tr><td>Chair<td ondblclick=edit(this)>7</table><button id=k>Like</button><p id=o></p><script>let c=0;k.onclick=()=>o.textContent=++c+' likes';const edit=(d)=>{const i=document.createElement('input');i.value=d.textContent;i.setAttribute('aria-label','Pieces of '+d.previousElementSibling.textContent);d.textContent='';d.append(i);i.focus();i.select();i.onkeydown=(e)=>{if(e.key==='Enter'){d.textContent=i.value;fetch('/act',{method:'POST',body:i.value})}}}</script>`,
@@ -794,11 +813,22 @@ app.whenReady().then(async () => {
       const t = await go('/depot?' + how), first = crates(t).at(-1); assert.match(t, new RegExp(`\\(These are rows 1 to ${first} of about 200\\. The page only draws the rows in view`), how); assert.match(t, /End of the page/)
       // Nothing is left out on the way, and what is still there can be pressed.
       const down = crates(await act({ action: 'scroll' })); assert.deepEqual(down, row(first + 1, down.at(-1)), how); assert(down.length > 30, how)
-      const far = await act({ action: 'find', text: 'crate 173' }); assert.match(far, /1 place with "crate 173", counting only the rows that are drawn now/, how); if (/^(?:rows|page)$/.test(how)) { assert.doesNotMatch(await act({ action: 'click', ref: ref(far, 'Crate 173') }), /No longer on the page/, how); assert.match(b.current.view.webContents.getURL(), /#173$/, how) }
+      const far = await act({ action: 'find', text: 'crate 173' }); assert.match(far, /1 place with "crate 173", counting only the rows that are drawn now/, how); const said = await act({ action: 'click', ref: ref(far, 'Crate 173') }); assert.match(b.current.view.webContents.getURL(), /#173$/, how + '\n' + said)
       assert.match(await act({ action: 'find', text: 'Crate 900' }), /"Crate 900" is not on this page/, how)
       const all = await act({ action: 'read', all: true }); assert.match(all, /This is the whole list, 200 lines, read from its first row to its last/, how); const more = /Part 1 of (\d)/.exec(all)?.[1] || 1, parts = [all]; for (let i = 2; i <= more; i++) parts.push(await act({ action: 'read', part: i })); assert.deepEqual(crates(parts.join('\n')), row(1, 200), how)
     }
     assert.match(await act({ action: 'find', text: 'Nobody' }), /the app went through the whole long list on it as well, so scrolling does not help/)
+  })
+  await check('A row that the list draws anew right before a click, and while it comes into view, is still pressed', async () => {
+    const run = b.run
+    for (const how of ['', 'size', 'margins', 'rows', 'page']) {
+      const far = (await go('/depot?' + how), await act({ action: 'find', text: 'crate 60' })), n = ref(far, 'Crate 60')
+      let once = 0
+      // The row now stands just above what is in view, as one of those that such a list draws in advance.
+      b.run = async (t, code, ...rest) => { if (code.startsWith(`fcPage.at(${n}`) && !once++) await js((how === 'page' ? 'scrollTo(0,b.offsetTop+61*H)' : 'b.scrollTop=61*H') + ',new Promise((r)=>setTimeout(r,60))'); return run.call(b, t, code, ...rest) }
+      const said = await act({ action: 'click', ref: n }).finally(() => { delete b.run })
+      assert.equal(once > 0, true, how); assert.match(b.current.view.webContents.getURL(), /#60$/, how + '\n' + said)
+    }
   })
   await check('A choice far down in a long list that hangs open is found', async () => { const t = await go('/coats'); assert.doesNotMatch(t, /private/); assert.match(await act({ action: 'choose', ref: ref(t, 'Size'), text: 'Size 77' }), /Chose "Size 77"/); assert.equal(await b.inPage(b.current, 'v.textContent'), 'Size 77') })
   await check('The words of a button that sorts a table are the name of its column', async () => {
@@ -878,7 +908,7 @@ Play`)
     for (const n of [3, 2]) {
       const t = (await go('/tentrows?' + n, { want: 'Put the cheapest tent in the basket' })).replace(/\[\d+\]/g, '#')
       // What the parcel costs is no price of a tent, and one that is crossed out no longer counts.
-      assert.match(t, /over 12 rows\. Use this[^\n]*\n- price, lowest: \$99\.00: Kiruna 1, \$99\.00 \(its button: # "Add"\)\n- price, highest: \$549\.00: Vardo 6, /, String(n))
+      assert.match(t, /over 12 rows\. Use this[^\n]*\n- price, lowest: \$99\.00: Kiruna 1, New, \$99\.00 \(its button: # "Add"\)\n- price, highest: \$549\.00: Vardo 6, /, String(n))
       assert.match(t, /\nFjord 2\n\$199\.00\n# button "Add" for "Fjord 2 \$199\.00"\nOslo 3\n\$249\.00 \(crossed out\) \$139\.00\n# button "Add" for "Oslo 3 /, String(n))
     }
   })
@@ -1015,7 +1045,7 @@ Family $29`)
     for (const way of ways) {
       const t = await go('/tentcards?way=' + way, o); assert.match(t, /The list goes on/, way); assert.doesNotMatch(t, /Compared by the app/, way)
       const all = await act({ action: 'read', all: true }, o)
-      assert.match(all, /put together from 3 pages/, way); assert.match(all, /over 12 rows\. Use this[^\n]*\n- review, lowest: 1 reviews: \(picture: item\), #### \$99\.00, #### Kiruna 1, [^\n]*\n- review, highest: 21 reviews: \(picture: item\), #### \$74\.00, #### Vesper 1, /, way)
+      assert.match(all, /put together from 3 pages/, way); assert.match(all, /over 12 rows\. Use this[^\n]*\n- review, lowest: 1 reviews: Kiruna 1, [^\n]*\n- review, highest: 21 reviews: Vesper 1, /, way)
       // No card is there twice, and nothing of the way to the next page is left between them.
       const list = all.slice(all.indexOf('# Tents')).replace(/\[\d+\]/g, ''); assert.equal(list.match(/^#### [A-Z].*/gm).join().replaceAll('#### ', ''), 'Fjord 2,Oslo 3,Alta 2,Bergen 4,Kiruna 1,Narvik 2,Bodo 3,Senja 5,Molde 2,Lofoten 3,Vesper 1,Hamar 2', way)
       assert.doesNotMatch(list, /^(?:- )?(?:[\d >]+|Tent cards|next(?: page)?|more)$|^page \d|^12 results/im, way)
@@ -1023,18 +1053,53 @@ Family $29`)
   }
   await check('The cards of three pages stay whole, whichever link leads to the next one', () => shelves('stock', 'sign', 'lines', 'first'))
   await check('The cards of three pages stay whole, also when the page draws the next ones itself', () => shelves('count', 'said', 'more'))
+  // Each way: how the pages are turned, the page to begin with, how many there are, and what is pressed afterwards, with the page on which it stands.
+  const wares = async (...ways) => {
+    const o = { want: 'which is the cheapest?' }, all = ['Lantern', 'Rope', 'Anchor', 'Compass', 'Kettle', 'Blanket', 'Whistle', 'Paddle', 'Bucket', 'Hammock', 'Flask', 'Tarpaulin', 'Stove', 'Candle']
+    for (const [way, from, pages, ...press] of ways) {
+      const t = await go(`/wares?way=${way}&p=${from}`, o); assert.match(t, /The list goes on/, way); assert.doesNotMatch(t, /Compared by the app/, way)
+      const said = await act({ action: 'read', all: true }, o), rows = said.slice(said.indexOf('# Wares')).split('\n')
+      assert.match(said, new RegExp(`This is the whole list, put together from ${pages} pages\\.${way === 'load' ? '' : ' Its numbers can be used as they are\\.'}\\n`), way); assert.match(said, /over 14 rows, by price, lowest first\. Use this[^\n]*\n1\. 2 €: Candle/, way)
+      assert.deepEqual(rows.flatMap((l) => all.filter((n) => l === '### ' + n || (way === 'whole' && l.includes(n)))), all, way)
+      for (const [name, k] of press) {
+        const n = way === 'whole' ? /\[(\d+)\]/.exec(rows.find((l) => l.includes(name)))?.[1] : new RegExp(`\\[(\\d+)\\] button "Keep" for "[^"]*${name}`).exec(said)?.[1], did = await act({ action: 'click', ref: n }, o)
+        assert.match(did, k ? new RegExp(`^The app went back to page ${k} of the list for it\\.`) : /^(?!The app went back)/, way + ' ' + name); assert.equal(way === 'whole' ? (await js('location.search')).slice(1) : (await js('o.textContent')).slice(5), name, way)
+      }
+    }
+  }
+  await check('A list on several pages is read from its first page on, and what stands on an earlier one can be pressed', () => wares(['links', 3, 4, ['Rope', 1], ['Paddle', 2]]))
+  await check('The same with cards that are links', () => wares(['whole', 1, 4, ['Compass', 1]]))
+  await check('The same where the page draws its parts itself, without numbers', () => wares(['drawn', 1, 4, ['Rope', 1], ['Candle', 4]]))
+  await check('The same where the number of the page in view is only painted', () => wares(['painted', 3, 4, ['Blanket', 2]]))
+  await check('Every page of a slow list is waited for', () => wares(['slow', 1, 5]))
+  await check('"Load more" with a count is pressed until nothing more comes', () => wares(['load', 1, 4, ['Rope', 0]]))
+  await check('"Next 6" leads to a further page, and names of columns that are drawn once more are none', async () => {
+    const o = { want: 'which firm gained the most today?' }, t = await go('/firms', o); assert.match(t, /The list goes on/); assert.doesNotMatch(t, /Compared by the app/)
+    const all = await act({ action: 'read', all: true }, o); assert.match(all, /This is the whole list, put together from 3 pages\./); assert.match(all, /over 18 rows\. Use this[^\n]*\n- Today, lowest: -5\.3 %: 8 \| Lofoten[^\n]*\n- Today, highest: 7\.8 %: 16 \| Voss/)
+    const one = await go('/firms?end', o); assert.match(one, /over 18 rows/); const down = await act({ action: 'read', all: true }, o); assert.doesNotMatch(down, /put together|page of the list/); assert.match(down, /over 18 rows\. Use this[^]*- Today, highest: 7\.8 %: 16 \| Voss/)
+  })
+  await check('A drawn arrow beside a number tells whether it rose or fell', async () => {
+    const o = { want: 'which coin fell the most in the last 24 hours?' }, t = await go('/movers', o)
+    assert.match(t, /Kite \| \$12\.4 \| ▲ 0\.31% \| ▲ 2\.36% \|\nBirch \| \$3\.07 \| ▲ 0\.12% \| ▼ 3\.46% \|\nSlate \| \$88\.1 \| ▼ 1\.75% \| ▼ 6\.35% \|\nAlto \| \$0\.52 \| ▼ 0\.2% \| ▲ 5\.90% \|\nSuri \| \$41 \| ▲ 0\.66% \| ▼ 0\.75% \|\nPell \| \$7\.3 \| ▼ 0\.09% \| ▲ 1\.48%/)
+    assert.doesNotMatch(t, /[▲▼] ?(?:25|1h|24h)|(?:25|1h) ?[▲▼]/); assert.match(t, /by 24h, [^\n]*\n1\. [^\n]*6\.35 ?%: Slate/)
+    assert.match(await go('/movers?up', { want: 'which coin gained the most in the last hour?' }), /by 1h, highest first[^\n]*\n1\. [^\n]*0\.66 ?%: Suri/)
+  })
+  await check('A high box full of goods is no list with rows that are not drawn', async () => {
+    const o = { want: 'which one is the cheapest?' }, t = await go('/larder', o); assert.doesNotMatch(t, /only draws the rows in view/); assert.match(t, /Shelf[^]*Hook/); assert.match(t, /The list goes on/)
+    const all = await act({ action: 'read', all: true }, o); assert.match(all, /This is the whole list, put together from 2 pages\./); assert.match(all, /over 12 rows, by price, lowest first\. Use this[^\n]*\n1\. \$2: Hook, For every kitchen\n2\. \$4: Tin, For every kitchen\n[^]*\n4\. \$9: Broom, /)
+  })
   await check('What comes in place of the next page of a list is no part of it, and the list is not called a whole one', async () => {
     const o = { want: 'which tent costs the most?' }
     for (const [how, says] of [['error', /The next one cannot be read: the server answered with error 401\. Say so\./], ['robot', /cannot be read: the site first checks whether a person is there\. Say so\./], ['login', /cannot be read: the site asks for a sign-in\. Say so\./], ['window', /A window came up over the page in place of the next one\. Close it and read all once more, or say so\./]]) {
       await go(`/walled?how=${how}&of=2`, o)
       const all = await act({ action: 'read', all: true }, o)
       assert.match(all, /These are the first 2 pages of the list, put together\. /, how); assert.match(all, says, how); assert.doesNotMatch(all, /whole list|goes on|Sign in first|One more step|Welcome back|Members see more/, how)
-      assert.match(all, /over 10 rows[^]*highest: \$228: Tent 2-4/, how); assert.match(all, /Tent 1-4 \| \$128 \|\nTent 2-0 \| \$200 \|/, how)
+      assert.match(all, /over the 10 rows read so far[^]*highest: \$228: Tent 2-4/, how); assert.match(all, /Tent 1-4 \| \$128 \|\nTent 2-0 \| \$200 \|/, how)
     }
     // Already in place of the second one.
     await go('/walled?how=error&of=1', o)
     const all = await act({ action: 'read', all: true }, o)
-    assert.match(all, /This is only the first page of the list\. The next one cannot be read: the server answered with error 401\. Say so\./); assert.match(all, /over 5 rows[^]*highest: \$128: Tent 1-4/); assert.doesNotMatch(all, /goes on/)
+    assert.match(all, /This is only the first page of the list\. The next one cannot be read: the server answered with error 401\. Say so\./); assert.match(all, /over the 5 rows read so far[^]*highest: \$128: Tent 1-4/); assert.doesNotMatch(all, /goes on/)
     // What the page shows now is the wall, and not the list any more.
     assert.match(await act({ action: 'read' }, o), /Sign in first/)
     assert.match(await act({ action: 'back' }, o), /Tent 1-4/)
@@ -2238,6 +2303,14 @@ Two goals`)
   await check('Neither are they where the field is filled in and sent by hand', async () => {
     const n = ref(await go('/reels?place'), 'Search clips'); assert.match(await act({ action: 'type', ref: n, text: 'bread', enter: true }), /Bread in one hour\n[^]*12K views/)
     const m = ref(await go('/reels?address'), 'Search clips'); await act({ action: 'type', ref: m, text: 'bread' }); assert.match(await act({ action: 'press', key: 'Enter' }), /Bread in one hour\n[^]*12K views/)
+  })
+  await check('An answer that comes in the moment between the look and the waiting is told as well', async () => {
+    const m = ref(await go('/reels?address&gap'), 'Search clips'), run = b.run
+    await act({ action: 'type', ref: m, text: 'bread' })
+    let late = 0
+    b.run = async (t, code, ...rest) => { if (/^fcPage\.stirs/.test(code) && !late++) await new Promise((r) => setTimeout(r, 2200)); return run.call(b, t, code, ...rest) }
+    const said = await act({ action: 'press', key: 'Enter' }).finally(() => { delete b.run })
+    assert.equal(late > 0, true); assert.match(said, /Bread in one hour\n[^]*12K views/); assert.doesNotMatch(said, /nothing new yet/)
   })
   await check('Small letters beside a price are no cents, and a word in two boxes is one word', async () => {
     const t = await go('/leaflet')

@@ -42,8 +42,8 @@ function years(list) {
 // The hour behind a date, as a part of the day.
 const hour = (v) => { const m = /\d(?:,|\s|T)\s*(?:at\s+|um\s+)?(\d{1,2}):(\d{2})(?::\d{2})?\s*([ap])?/i.exec(v); return m ? (((+m[1] % (m[3] ? 12 : 24)) + (/p/i.test(m[3] || '') ? 12 : 0)) * 60 + +m[2]) / 1440 : 0 }
 const NUM = String.raw`-?\d{1,3}(?:[ ,.'’\u00a0]\d{3})+(?!\d)(?:[.,]\d{1,2})?|-?\d+(?:[.,]\d+)?`
-const SIGN = String.raw`(?:US|A|C|NZ)?\$|€|£|¥|₹|USD|EUR|GBP|CHF|CAD|AUD`
-const PRICE = new RegExp(String.raw`(?:(?<![\w%)]\s?)-)?(?:${SIGN})\s?(${NUM})(?![\d])|(${NUM})\s?(?:euros?\b|dollars?\b|pounds?\b(?! of)|kr\b|zł|(?:${SIGN})(?!\d)(?!\s\d[\d.,'’]*(?![\d.,'’])(?:(?<=,)|\s*(?:$|[|(;]))))`, 'i')
+const COINS = '$€£¥₹₽₺₩₫฿₱₪₴', SIGN = String.raw`(?:US|HK|NZ|MX|[ACRS])?\$|[€£¥₹₽₺₩₫฿₱₪₴]|(?<![A-Za-z])(?:USD|EUR|GBP|CHF|CAD|AUD|INR|JPY|CNY|NZD|SGD|HKD|NOK|DKK|PLN|CZK|HUF|BRL|MXN|ZAR|KRW|THB|AED|SAR|Rs\.|Rs(?=\s?\d{1,3}(?:,\d{2,3})+))(?![A-Za-z])`
+const PRICE = new RegExp(String.raw`(?:(?<![\w%)]\s?)-)?(?:${SIGN})\s?(${NUM})(?![\d])|(${NUM})\s?(?:euros?\b|dollars?\b|pounds?\b(?! of)|kr\b|zł|Kč|(?:${SIGN})(?!\d)(?!\s\d[\d.,'’]*(?![\d.,'’])(?:(?<=,)|\s*(?:$|[|(;]))))`, 'i')
 // What costs nothing has no number.
 const FREE = /^(?:free|gratis|kostenlos)$/i
 // Such words stand where the others have their number, and never over a column.
@@ -75,8 +75,16 @@ const WORDS = String.raw`(?:thousand|million|billion|mio|mln|mrd|tsd|bn)(?!\p{L}
 const OLD = new RegExp(String.raw`(?:(?:${SIGN})\s?)?(?:${NUM})\s?(?:${SIGN}|%|\p{L}{1,12})?\s?\(crossed out\)`, 'giu')
 // The same in words, and what is only taken off the price or added to it.
 const WAS = new RegExp(String.raw`(?:\b(?:was|before|instead of|rrp|msrp|uvp|statt|list price|regular(?: price)?|originally|save|you save)\b:?\s*(?:${SIGN})?\s?(?:${NUM})\s?(?:${SIGN})?|(?:${SIGN})\s?(?:${NUM})\s?(?:off|discount|cheaper|saved|rabatt|coupon|cashback)\b)`, 'giu')
+const BEFORE = new RegExp(String.raw`\b(?:previous(?:ly)?|normal(?:ly)?|usual(?:ly)?|old|original(?:ly)?|compare at)(?: price)?:?\s*(?:(?:${SIGN})\s?(?:${NUM})|(?:${NUM})\s?(?:${SIGN}))|(?:${SIGN})\s?(?:${NUM})\s(?:normally|originally|usually)\b`, 'giu')
+// "-20% $8.99 $7.19": the share tells which of the two was the price before.
+const ALL = new RegExp(PRICE.source, 'gi')
+function reduced(s) {
+  const off = [...s.matchAll(/(?<![\d.,])(\d{1,2})\s?%/g)].map((m) => +m[1]), all = off.length ? [...s.matchAll(ALL)].map((m) => [m[0], amount(m[1] || m[2], false)]) : []
+  for (const p of off) for (const [t, a] of all) if (p && all.some(([, b]) => b < a && Math.abs(a * (1 - p / 100) - b) <= a * 0.008 + 0.05)) return s.replace(new RegExp(`${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![.,]?\\d)`, 'g'), ' ; ')
+  return s
+}
 // A minus as it is printed, "−7 °C", also in front of the money. Between two numbers it stands for "to".
-const MINUS = /(?<![\d\p{L}%°)$€£¥₹]\s?)(?:−\s?|–)(?=[$€£¥₹]?\s?\d)/gu
+const MINUS = new RegExp(String.raw`(?<![\d\p{L}%°)${COINS}]\s?)(?:−\s?|–)(?=[${COINS}]?\s?\d)`, 'gu')
 // "1h 55m" and "45 min" in minutes.
 const HOURS = String.raw`(?:h|hrs?|hours?|std|stunden?)(?!\p{L})\.?`, MINUTES = String.raw`(?:m|mins?|minutes?|minuten?)(?!\p{L})\.?`
 const DAYS = String.raw`(?:d|days?|tage?)(?!\p{L})\.?`
@@ -120,6 +128,12 @@ const INWORDS = [
   [/\d\s*\p{L}+\s+ago$/iu, /^(?:(just now|now|(?:a few )?moments? ago|today)|(yesterday)|(?:an?|one)\s+(\p{L}+)\s+ago|last (week|month|year))$/iu, (m) => (m[1] ? '0 minutes ago' : `1 ${m[2] ? 'day' : m[3] || m[4]} ago`)],
 ]
 function inWords(rows) {
+  // On a card such a time stands on a line of its own: "Just now", "Posted yesterday".
+  const cards = rows.filter((r) => !cellsOf(r.text)), aged = cards.filter((r) => /\d\s*\p{L}+\s+ago(?!\p{L})/iu.test(r.text))
+  if (aged.length < cards.length && aged.length > cards.length / 2) for (const r of cards) {
+    const m = !aged.includes(r) && clean(r.text).split(', ').map((x) => INWORDS[1][1].exec(x.replace(/^(?:posted|added|updated|listed|published|active)\s+/i, ''))).find(Boolean)
+    if (m) r.v.push(...units(INWORDS[1][2](m).replace(/ ago$/, '')))
+  }
   const at = new Map()
   for (const r of rows) for (const [k, v, i] of r.v) if (i) at.set(i, { k, all: [...(at.get(i)?.all || []), v] })
   for (const [i, { k, all }] of at) for (const [usual, word, say] of INWORDS) {
@@ -166,9 +180,9 @@ function units(s) {
   s = s.replace(SHARE, '$1').replace(/(\d(?:[.,]\d+)?)\s*(?:\/|out of|von)\s*(?:5|10)\s*(stars?|sterne?)(?!\p{L})/giu, '$1 $2')
   if (FREE.test(s.trim())) return [['price', s.trim()]]
   // "Was $120 now $60" and "$20 off, now $89" have one price, and "Save $20" alone has none.
-  const now = s.replace(WAS, ' ; ')
-  if (now !== s && PRICE.test(now)) s = now
-  else if (now !== s && !/\d/.test(now)) return [[/\b(?:save|off|discount|cheaper|saved|rabatt|coupon|cashback)\b/i.test(s) ? 'discount' : 'price before', PRICE.exec(s)?.[0] || s]]
+  const left = reduced(s).replace(BEFORE, ' ; ').replace(WAS, ' ; ')
+  if (left !== s && PRICE.test(left)) s = left
+  else if (left !== s && !/\d/.test(left)) return [[/\b(?:save|off|discount|cheaper|saved|rabatt|coupon|cashback)\b/i.test(s) ? 'discount' : 'price before', PRICE.exec(s)?.[0] || s]]
   // "$41.62/mo. or $999": the whole price is the one to compare.
   s = s.replace(new RegExp(`(?:${SIGN})\\s?(?:${NUM})${PER.source}[\\s.,]*(?:or|oder)\\s+(?=(?:${SIGN})\\s?\\d)`, 'iu'), '')
   const p = PRICE.exec(s)
@@ -186,8 +200,11 @@ function units(s) {
   const dated = new RegExp(`\\b(?:\\d{4}-\\d{2}-\\d{2}|\\d{1,2}[/.]\\d{1,2}[/.]\\d{4}|\\d{1,2}[/.]\\d{4}|(?:\\d{1,2}(?:st|nd|rd|th)?\\.?\\s+)?${MONTH}\\s*(?:\\d{1,2}(?:st|nd|rd|th)?,?\\s+)?\\d{4})\\b`, 'i').exec(rest)
   if (dated) out.push(['date', dated[0]])
   let more = dated ? rest.replace(dated[0], ' ; ') : rest
+  // "★ 4.8", "4.8 ★", "Rated 4.8 out of 5" and "Rating: 4.8".
+  const stars = /[★⭐]\uFE0F?\s?(\d{1,2}(?:[.,]\d{1,2})?)(?![\d%]|[.,]\d|\s?(?:[km](?!\p{L})|stars?|sterne?))|(?<![\p{L}\d.,$€£])(\d{1,2}(?:[.,]\d{1,2})?)\s?(?:[★⭐]|(?:out of|von)\s(?:5|10)(?![\d.,]*\d|\s(?!based|stars?|sterne)\p{L}))|(?<!\p{L})(?:rated|rating|bewertung):?\s(\d{1,2}(?:[.,]\d{1,2})?)(?![\d%]|[.,]\d|\s?(?:stars?|sterne?))/iu.exec(more), best = stars && (stars[1] || stars[2] || stars[3]), five = best && amount(best) <= 10
+  if (five) { const votes = /^\uFE0F?\s?\((\d[\d.,'’]*\s?[KMk]?)(?:\s\p{L}+)?\)/u.exec(more.slice(stars.index + stars[0].length)); out.push(['rating', best]); if (votes) out.push(['review', votes[1] + ' reviews']); more = more.replace(stars[0] + (votes?.[0] || ''), ' ; ') }
   // "4.5 (1,204)" and "4.8/5".
-  const rated = /(?<![\p{L}\d.,$€£])(\d[.,]\d{1,2})\s?\((\d[\d.,'’]*\s?[KMk]?)(?:\s(?:reviews?|ratings?|votes?))?\)|(?<![\p{L}\d.,/])(\d{1,2}(?:[.,]\d{1,2})?)\s?\/\s?(5|10)(?![\d/]|[.,]\d)/u.exec(more)
+  const rated = !five && /(?<![\p{L}\d.,$€£])(\d[.,]\d{1,2})\s?\((\d[\d.,'’]*\s?[KMk]?)(?:\s(?:reviews?|ratings?|votes?))?\)|(?<![\p{L}\d.,/])(\d{1,2}(?:[.,]\d{1,2})?)\s?\/\s?(5|10)(?![\d/]|[.,]\d)/u.exec(more)
   if (rated && !(amount(rated[3] || '0') > +rated[4])) { out.push(['rating', rated[1] || rated[3]]); if (rated[2]) out.push(['review', rated[2] + ' reviews']); more = more.replace(rated[0], ' ; ') }
   for (const m of more.matchAll(new RegExp(`(?<![\\p{L}\\d.,-]|\\d:)(${NUM})(\\s?(?:[KMBk](?!\\p{L})\\+?|${WORDS})(?=\\s\\p{L}{3}))?\\s?(%|°[CF]?|[\\p{L}][\\p{L}/²³]{0,11})(?![\\p{L}])(\\s(?:today|(?:this|last) (?:week|month|year|season))(?!\\p{L}))?`, 'gu'))) {
     // "2,631 stars today" are not all the stars.
@@ -240,7 +257,7 @@ function numbers(list, k = '') {
   const three = list.some((v) => /\d,\d{3}\.\d/.test(v)) ? [] : list.filter((v) => /\d\.\d{3}(?!\d)/.test(v)), money = list.every((v) => PRICE.test(v))
   const dots = three.length > 0 && (money || list.some((v) => /\d,\d{1,2}(?!\d)|\d(?:\.\d{3}){2}/.test(v)))
   if (three.length && !dots && (three.length < list.length || !list.some((v) => /(?<!\d)0\./.test(v)))) return null
-  const unit = (t) => t.replace(/(?<!\p{L})(?:ago|vor|about|ca|left|away|old|today|(?:this|last) (?:week|month|year|season))(?!\p{L})/giu, '').replace(/[^\p{L}%°$€£¥₹]/gu, '').toLowerCase().replace(/s$/, '')
+  const unit = (t) => t.replace(/(?<!\p{L})(?:ago|vor|about|ca|left|away|old|today|(?:this|last) (?:week|month|year|season))(?!\p{L})/giu, '').replace(new RegExp(`[^\\p{L}%°${COINS}]`, 'gu'), '').toLowerCase().replace(/s$/, '')
   const part = list.map((v) => {
     const all = v.match(new RegExp(NUM, 'g'))
     if (all?.length !== 1) return null
@@ -258,4 +275,4 @@ function numbers(list, k = '') {
   const power = big && part.map((x) => MANY[x.many.toLowerCase()] || 1)
   return { is: 'number', n: part.map((x, i) => x.n * (big ? power[i] : 1)), ...(big ? { power } : {}) }
 }
-module.exports = { MONTHS, MONTH, MONTH_NAME, month, amount, day, yearless, NUM, SIGN, PRICE, FREE, INSTEAD, PER, MANY, MINUS, HOURS, MINUTES, DAYS, lasts, SAME, family, clean, cellsOf, values, plain, split, settle, even, units, numbers }
+module.exports = { COINS, MONTHS, MONTH, MONTH_NAME, month, amount, day, yearless, NUM, SIGN, PRICE, FREE, INSTEAD, PER, MANY, MINUS, HOURS, MINUTES, DAYS, lasts, SAME, family, clean, cellsOf, values, plain, split, settle, even, units, numbers }
