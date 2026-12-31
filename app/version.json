@@ -1,11 +1,9 @@
 {
-  "version": "0.9.19",
+  "version": "0.9.20",
   "notes": [
-    "The AI finds its way on websites much faster: it searches a site in one step and reads pages before every advert has loaded.",
-    "The voice begins to speak sooner after your question.",
-    "A long chat is no longer read again from the start when the first picture comes in.",
-    "PDF: keep or remove single pages at the first try. Tables: sums are worked out by a script more often.",
-    "Fact questions are looked up on the web more reliably, and notes for the AI stay out of its answers.",
-    "The same script no longer runs again and again when nothing has changed."
+    "On websites the AI can now hover, double click, right click and drag, for example to move a card on a board.",
+    "Entries in a web calendar can be dragged to the right day.",
+    "A click inside a frame on a website no longer happens twice.",
+    "It asks you before it drags something to a place that deletes, sends or pays."
   ]
 }
