@@ -237,6 +237,11 @@ function original(exec) {
 }
 // A guard that fails must never stop the work itself.
 const mild = (guard, exec) => { try { return guard(exec) } catch { return '' } }
+// "Rename my notes to diary": the model deleted notes.txt, and then there was nothing left to put into diary.txt.
+function spares(exec) {
+  const a = exec.arguments || {}, script = exec.name === 'run_python'
+  return exec.host === undefined && (script || commands.has(exec.name)) ? require('./file-job.cjs').spare(require('./wish.cjs').load(exec.agent.session?.id).ask || '', folderOf(exec), String((script ? a.code || a.script || a.source : a.command) ?? ''), script) : ''
+}
 function tramples(exec, full) {
   const text = ['write', 'edit'].includes(exec.name), pairs = []
   if (!(text || (full && commands.has(exec.name))) || exec.host !== undefined) return ''
@@ -254,7 +259,7 @@ function tramples(exec, full) {
   for (const [src, to] of pairs) {
     if (!src) continue
     const file = path.resolve(from, to), old = there(file), name = path.basename(file), { name: stem, ext } = path.parse(file), key = id + '|copy|' + file
-    if (!old || !old.isFile() || !(old.birthtimeMs < since) || new RegExp('(?<![\\w.-])' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\w-])', 'i').test(ask) || told.get(key) === since) continue
+    if (!old || !old.isFile() || !(old.birthtimeMs < since) || new RegExp('(?<![\\w.-])' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\w-])', 'i').test(ask) || told.get(key) === since || require('./file-job.cjs').agreed(wish.load(id), from, file)) continue
     told.size > 500 && told.clear(), told.set(key, since)
     let n = 2
     while (fs.existsSync(path.join(path.dirname(file), `${stem}_${n}${ext}`))) n++
@@ -299,7 +304,7 @@ function gate(ctx, exec, base) {
   if (packed) return { kind: 'deny', reason: `${exec.name} works on plain text, not on .${packed[1].toLowerCase()} files. Nothing was changed. ${PACKED[packed[1].toLowerCase().replace('xlsm', 'xlsx')]}` }
   const vain = ['edit', 'write'].includes(exec.name) && exec.host === undefined && futile(exec.name, target(exec), exec.arguments || {}, office, String(require('./wish.cjs').load(exec.agent.session?.id).ask || ''))
   if (vain) return { kind: 'deny', reason: (exec.name === 'edit' && renames(exec)) || vain }
-  const bad = unfit(exec) || mild(original, exec) || tramples(exec, level(ctx, exec.agent.session) === 'full')
+  const bad = unfit(exec) || mild(original, exec) || mild(spares, exec) || tramples(exec, level(ctx, exec.agent.session) === 'full')
   if (bad) return { kind: 'deny', reason: bad }
   const access = level(ctx, exec.agent.session), full = access === 'full'
   // In Ask the app asks before every change. The same question from the model would mean two answers for one step.

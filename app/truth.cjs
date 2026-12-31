@@ -539,6 +539,8 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
       // "Rename budget.csv to costs.csv" says all there is to do, so nothing is opened for it.
       const files = require('./file-place.cjs'), as = !turn.truth && tools.has('pwsh') && files.renaming(ask, folder, before.filter((m) => m.role === 'user' && !/^\s*</.test(text(m))).map(text).at(-1))
       if (as) turn.truth = { act: true, tool: 'pwsh', page: { tool: 'pwsh', input: { description: `Rename ${as.from} to ${as.to}`, command: require('./file-access.cjs').moves(as.from, as.file, folder) }, did: as } }
+      // "Make a copy of my budget and call it plan", "Add milk to my notes": the file is named without its ending, and the step for it is known.
+      turn.truth ||= require('./file-job.cjs').start(ask, before, folder, tools)
       turn.truth ||= unopened(ask, before, folder, tools, turn)
     }
     // Setting something up starts with the setup list, never with opening the address that was given.
@@ -568,7 +570,7 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     const script = !kinds.length && mode === 'work' && !turn.truth && tools.has('write') ? require('./wanted-kind.cjs').script(ask) : ''
     if (script) turn.truth = { act: true, note: script }
     // "Using the numbers here", and they stand in a file that nobody has opened.
-    const given = mode === 'work' && tools.has('read') && !turn.truth?.tool ? require('./given-data.cjs').implied(ask, folder, before.map((m) => text(m) + JSON.stringify(m.tool_calls || '')).join('\n'), before.some((m) => m.role === 'assistant')) : null
+    const given = mode === 'work' && tools.has('read') && !turn.truth?.tool && !turn.truth?.say ? require('./given-data.cjs').implied(ask, folder, before.map((m) => text(m) + JSON.stringify(m.tool_calls || '')).join('\n'), before.some((m) => m.role === 'assistant')) : null
     if (given) turn.truth = { ...(turn.truth || {}), act: true, tool: given.files.every((f) => /\.(?:jsonl?|ndjson|csv|tsv|txt|md|ya?ml|xml)$/i.test(f)) ? 'read' : undefined, open: given.open, note: [given.note, turn.truth?.note].filter(Boolean).join('\n') }
     // "As of December 2023" is only the day of the clues where one thing in the world is looked for.
     const later = mode === 'work' && tools.size && !(lookup.chained(ask) && factual(ask)) ? onward(ask) : ''

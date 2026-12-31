@@ -672,6 +672,32 @@ t.close()`, tarball])
       }
       reply = 'The model.'; letter = 'L'; for (const more of [[], [note('<system-reminder>\nTime sampled while preparing turn 1, step 2: now\n</system-reminder>')]]) assert.deepEqual(await goes(true, ...more), ['budget.csv is now called costs.csv.'])
       assert.equal(await goes(false), 'The model.'); assert.equal(await goes(true, note('<added-by-person>\nAnd add a total.\n</added-by-person>')), 'The model.'); reply = code; letter = 'K' }
+    // The same for a copy, and for a file that is named without its ending. Where the name is taken, the app asks, and nothing happens beside its question.
+    { const desk = path.join(dir, 'desk'), at = (f) => path.join(desk, f), fn = (name, ...keys) => ({ type: 'function', function: { name, description: name, parameters: { type: 'object', properties: Object.fromEntries(keys.map((k) => [k, { type: 'string' }])) } } }), shelf = [...tools, fn('pwsh', 'command'), fn('edit', 'file_path', 'old_string', 'new_string')]
+      const files = { 'budget.csv': 'month,rent\nMay,1200\n', 'costs.csv': 'old\n', 'notes.txt': 'Dentist on Thursday.\n' }, fresh = () => { fs.rmSync(desk, { recursive: true, force: true }); fs.mkdirSync(desk); for (const f in files) fs.writeFileSync(at(f), files[f]) }
+      const user = (content) => ({ role: 'user', content }), done = (content, c) => [{ role: 'assistant', content: '', tool_calls: [{ id: 'q1', type: 'function', function: { name: 'pwsh', arguments: JSON.stringify(c) } }] }, { role: 'tool', tool_call_id: 'q1', content }]
+      const step = async (sid, number, before, question, ...more) => {
+        const from = sent.length, out = await post('/v1/chat/completions', sid, JSON.stringify({ model: 'local', stream: true, tools: shelf, messages: [{ role: 'system', content: 'You help.' }, ...before, user(question), ...more], fc_session: { turn: before.length ? 2 : 1, step: number, question, access: 'ask', cwd: desk } })), list = out.split('\n').filter((l) => l.startsWith('data: {')).map((l) => JSON.parse(l.slice(6)).choices?.[0]).filter(Boolean)
+        const calls = list.flatMap((c) => c.delta?.tool_calls || []); return { said: list.map((c) => c.delta?.content || '').join(''), name: calls[0]?.function?.name, args: calls.length ? JSON.parse(calls.map((c) => c.function?.arguments || '').join('') || '{}') : undefined, end: list.map((c) => c.finish_reason).filter(Boolean).join(), model: sent.slice(from) }
+      }
+      const begin = async (question, before = []) => { const sid = 'k' + ++n; await post('/event/start', sid); return { sid, ...(await step(sid, 1, before, question)) } }
+      reply = 'The model.'; letter = 'L'
+      for (const loud of [true, false]) {
+        aloud = loud; fresh(); const copy = 'Make a copy of my budget and call it plan.', a = await begin(copy); assert.deepEqual([a.model.length, a.name, a.args.command], [0, 'pwsh', "Copy-Item -LiteralPath 'budget.csv' 'plan.csv'"])
+        fs.copyFileSync(at('budget.csv'), at('plan.csv')); const b = await step(a.sid, 2, [], copy, ...done('(no output)', a.args)); assert.deepEqual([b.model.length, b.said, b.end], [0, 'I made a copy of budget.csv. It is called plan.csv.', 'stop'])
+        // The name is taken: one question, no step, and the model is not asked at all. The answer to it is one step again.
+        const wish = 'Rename my budget to costs.', c = await begin(wish), question = 'There is a file called costs.csv already. Shall I replace it, or would you like another name?'; assert.deepEqual([c.model.length, c.said, c.name, c.end], [0, question, undefined, 'stop']); assert.equal(fs.readFileSync(at('costs.csv'), 'utf8'), 'old\n')
+        const past = [user(wish), { role: 'assistant', content: question }], yes = await begin('Yes, replace it.', past); assert.deepEqual([yes.model.length, yes.name, yes.args.command], [0, 'pwsh', "Move-Item -LiteralPath 'budget.csv' 'costs.csv' -Force"])
+        fs.renameSync(at('budget.csv'), at('costs.csv')); assert.equal((await step(yes.sid, 2, past, 'Yes, replace it.', ...done('(no output)', yes.args))).said, 'budget.csv is now called costs.csv.'); fresh()
+        assert.equal((await begin('Call it costs 2.', past)).args.command, "Rename-Item -LiteralPath 'budget.csv' -NewName 'costs 2.csv'"); const no = await begin('Leave it.', past); assert.deepEqual([no.model.length, no.name, no.said, no.end], [0, undefined, 'All right. Both files stay as they are.', 'stop'])
+        // For a change the app opens the file, and the model is told that this file is meant and none of the saved memories.
+        const change = 'Add milk to my notes.', d = await begin(change); assert.deepEqual([d.model.length, d.name, path.basename(d.args.file_path)], [0, 'read', 'notes.txt'])
+        const e2 = await step(d.sid, 2, [], change, { role: 'assistant', content: '', tool_calls: [{ id: 'r1', type: 'function', function: { name: 'read', arguments: JSON.stringify(d.args) } }] }, { role: 'tool', tool_call_id: 'r1', content: '1: Dentist on Thursday.' }); assert.ok(e2.model.length > 0); assert.match(e2.model[0].messages.map(text).join('\n'), /notes\.txt in this project is meant, which is a file and none of the saved memories/)
+        // Seen on a real PC: the model asked whether it may replace the file, and replaced it in the same step.
+        const edit = { index: 0, id: 'e1', type: 'function', function: { name: 'edit', arguments: JSON.stringify({ file_path: 'costs.csv', old_string: 'old', new_string: 'new' }) } }, look = [{ role: 'assistant', content: '', tool_calls: [{ id: 'r2', type: 'function', function: { name: 'read', arguments: '{"file_path":"costs.csv"}' } }] }, { role: 'tool', tool_call_id: 'r2', content: '1: old' }], tidy = 'Tidy up costs.csv.'
+        for (const [said, held] of [['Shall I replace what is in costs.csv, or keep both files?', true], ['I replace the old line now.', false]]) { reply = [said, edit]; const f = await begin(tidy), g = await step(f.sid, 2, [], tidy, ...look); assert.deepEqual([g.said, g.name, g.end], held ? [said, undefined, 'stop'] : [said, 'edit', 'tool_calls'], said); reply = 'The model.' }
+      }
+      aloud = true; reply = code; letter = 'K' }
     // A model that begins a call with several signs, as others do: there it stays as it was.
     sign = [1, 2]; e.state.model = 'another'; assert.equal(await free('How do people verify a signature?'), true); assert.ok(demands > 0)
     await bridge.close?.(); server.close() }

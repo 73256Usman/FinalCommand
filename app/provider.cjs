@@ -1139,6 +1139,12 @@ class Bridge {
         this.stats = { ...this.stats, status: 200, webNotice: true }
         return res.end(require('./structured-write.cjs').text(brief.notice))
       }
+      // Where the app has to ask something first, it asks that itself, and the model cannot do anything beside it.
+      if (liveTurn?.truth?.say && mode === 'work' && body.stream && this.turns.get(session) === liveTurn && this.opts(session).mode === 'work') {
+        this.stats = { ...this.stats, status: 200, receipt: true }
+        res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' })
+        return res.end(require('./structured-write.cjs').text(liveTurn.truth.say))
+      }
       // A question about one short file: opening it needs no thought.
       // The same for the one web page that a request is about.
       if (liveTurn?.truth?.page && mode === 'work' && body.stream && body.tool_choice === 'required' && this.turns.get(session) === liveTurn && this.opts(session).mode === 'work') {
@@ -1392,7 +1398,7 @@ class Bridge {
         upstream = boundary.gate(incoming, {
           stuck: require('./replies.cjs').enabled(body.messages, true) && require('./replies.cjs').stuck,
           enough: mode === 'work' && !lookup ? (calls, said) => require('./enough.cjs').enough(body.messages, calls, said) : undefined,
-          inWords: spoken && mode === 'work' ? (calls, said) => require('./asked-enough.cjs').inWords(calls, said, require('./wish.cjs').load(session, this.home)) : undefined,
+          inWords: mode === 'work' && !lookup ? (calls, said) => { const asked = require('./asked-enough.cjs'); return asked.waits(calls, said, activeFolder) ? '' : spoken ? asked.inWords(calls, said, require('./wish.cjs').load(session, this.home)) : undefined } : undefined,
           expand: mode === 'work' ? (call) => require('./script-change.cjs').expand(call, body.messages, (this.small ||= new Map())) : undefined,
           // A tool that exists but is not on the short list may still be called by name.
           tools: mode === 'work' && body.tools?.length ? [...body.tools, ...(liveTurn?.hiddenTools || [])] : [],

@@ -82,4 +82,19 @@ function inWords(calls, said, wish) {
   }).filter(Boolean)
   return (said?.trim() && words.length ? '\n\n' : '') + words.join(words.some((w) => w.includes('\n')) ? '\n\n' : ' ')
 }
-module.exports = { stop, onlyWords, settled, whole, unseen, inWords }
+// "costs.csv is there already. Shall I: 1. Replace it, or 2. Keep both files?" Seen on a real PC: in the same step the model wrote over that file, and its old text
+// was gone before the person could answer. So a step that asks whether something may be replaced or deleted changes nothing. The question ends the reply.
+const LOSES = /\b(?:replac\w*|overwrit\w*|delet\w*|remov\w*|eras\w*|discard\w*|keep (?:both|the old|the existing))\b/i, MAY = /\b(?:shall|should|may|can) (?:i|we)\b|\b(?:would|do) you (?:like|want|prefer|rather)\b|\bwhich (?:one|option|of (?:these|them|the two))\b|\bis (?:that|this|it) (?:ok|okay|fine|all right)\b/i
+function waits(calls, said, folder) {
+  const all = String(said || '').trim(), at = all.lastIndexOf('?'), from = Math.max(0, all.search(MAY)), asks = all.slice(from, at)
+  // "Shall I remove anything else?" comes behind the work, which goes on.
+  if (at < 0 || !MAY.test(all.slice(0, at)) || !LOSES.test(all.slice(from)) || /\b(?:anything|to know)\b/i.test(asks)) return false
+  // "Should I replace it? Yes, the request says so." is no question to the person. Behind one there is nothing, "(yes/no)" or a list of choices.
+  if (!all.slice(at + 1).replace(/^\s*\([^()\n]{1,30}\)/, '').split('\n').every((l) => !/[^\s"'*_)\u201d]/.test(l) || /^\s*(?:[-*\u2022]|\(?(?:\d+|[a-d])[.)])\s/i.test(l))) return false
+  const calm = require('./harmless.cjs')
+  return calls.some((c) => {
+    const name = c.function?.name, a = (() => { try { return JSON.parse(c.function.arguments) } catch { return {} } })()
+    return /^(?:edit|write)$/.test(name) || (/^(?:pwsh|bash)$/.test(name) && !calm.quiet(name, a, folder)) || (name === 'run_python' && (!!a.change || calm.kind(a, folder) !== 'harmless'))
+  })
+}
+module.exports = { stop, onlyWords, settled, whole, unseen, inWords, waits }

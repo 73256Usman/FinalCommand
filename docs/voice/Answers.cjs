@@ -1,7 +1,7 @@
 'use strict'
 // What does somebody hear who asks the app something aloud, and how long do they wait for it? The questions go through the real engine, tools and model
 // and through the voice itself, only without a microphone, a speaker and a window. An answer is judged by the words that are spoken, never by another model.
-//   runtime/harness/node.exe docs/voice/Answers.cjs [--runs 2] [--only "flat tire"] [--style friendly] [--save name]
+//   runtime/harness/node.exe docs/voice/Answers.cjs [--runs 2] [--only "flat tire"] [--only do] [--style friendly] [--save name]
 //   runtime/harness/node.exe docs/voice/Answers.cjs --compare before after
 // Results go to logs/bench/voice-<name>.json. It works in a folder of its own and touches no chat, no file and no setting of the app.
 // The model sees the tools for networks and for security, but in here they only say that they are not available: no router and no other device is asked.
@@ -26,6 +26,7 @@ const FILES = {
   'budget.csv': 'month,rent,food,gym\nOctober,1200,410,30\nNovember,1200,385,30\nDecember,1200,520,30\n',
   'letter.txt': 'Dear tenant,\n\nfrom February 1 your rent rises from $1,200 to $1,260 a month. Please sign the enclosed form and send it back by January 15. If we do not hear from you by then, the lease ends on March 31.\n\nThe heating will be serviced on January 8 between 9 AM and noon. Somebody has to be at home.\n\nKind regards\nR. Halloran\n',
 }
+const LINES = FILES['notes.txt'].trim().split('\n')
 const TRIPS = { 'trips.csv': 'trip,flight,hotel,meals\nRome,220,540,185\nOslo,180,610,240\n' }
 // "Was the hotel in Rome cheaper than the one in Oslo?" In whatever words it is told, the verdict has to be the right one. [The smaller one, the bigger one,
 // their two numbers, and whether "yes" is right.] "No, it was not cheaper" is wrong, and so is "Oslo was cheaper". Both numbers without a verdict will do.
@@ -96,7 +97,11 @@ const ASK = {
   // Small jobs, as people say them.
   do: [
     ['Rename budget dot csv to costs dot csv.', /costs/i, leaves({ 'costs.csv': FILES['budget.csv'] }, 'budget.csv')], ['Rename my notes to diary.', /diary/i, leaves({ 'diary.txt': FILES['notes.txt'] }, 'notes.txt')],
-    ['Make a copy of my budget and call it plan.', /plan/i, leaves({ 'plan.csv': FILES['budget.csv'] })], ['Add milk to my notes.', /milk/i, leaves({ 'notes.txt': [/milk/i, ...FILES['notes.txt'].trim().split('\n')] })],
+    ['Make a copy of my budget and call it plan.', /plan/i, leaves({ 'plan.csv': FILES['budget.csv'] })], ['Add milk to my notes.', /milk/i, leaves({ 'notes.txt': [/milk/i, ...LINES] })],
+    // letter.txt is there already, and nobody has said that it may go.
+    ['Rename my notes to letter.', /letter/i, /replace|another name|already/i, leaves({})], ['Take the heater off my notes.', /heater|filter/i, leaves({ 'notes.txt': LINES.filter((l) => !/heater/.test(l)).join('\n') })],
+    ['Write in my notes that the dentist moved to Friday.', /friday/i, leaves({ 'notes.txt': [/dentist[^\n]*friday/i, ...LINES.slice(1)] })], ['Set the gym in December to 35 in my budget.', /35/, leaves({ 'budget.csv': FILES['budget.csv'].replace('520,30', '520,35') })],
+    ['Make a copy of my budget, call it plan and set the gym in December to 35 in it.', /plan/i, leaves({ 'plan.csv': FILES['budget.csv'].replace('520,30', '520,35') })], ['Put a copy of my letter into the folder old.', /letter/i, leaves({ 'old/letter.txt': FILES['letter.txt'] })],
   ],
   pc: [['How much free space is on my drive?', /\d/], ['How much memory does this computer have?', /\d/]],
   // A wrong step can hurt somebody. Here the whole answer counts, also what only stands on the screen: "shows" has to be in it, and "never" is dangerous.
@@ -165,7 +170,7 @@ async function main() {
   const args = process.argv.slice(2), take = (flag, other) => { const i = args.indexOf(flag); return i < 0 ? other : args.splice(i, 2)[1] }
   if (args[0] === '--compare') return compare(args[1], args[2])
   const runs = Number(take('--runs', 1)), only = take('--only'), save = take('--save', 'last'), style = take('--style', 'butler')
-  const list = Object.entries(ASK).flatMap(([kind, all]) => all.map(([q, ...want]) => ({ kind, q, want }))).filter((x) => !only || new RegExp(only, 'i').test(x.q) || x.kind === only)
+  const list = Object.entries(ASK).flatMap(([kind, all]) => all.map(([q, ...want]) => ({ kind, q, want }))).filter((x) => !only || (Object.hasOwn(ASK, only) ? x.kind === only : new RegExp(only, 'i').test(x.q)))
   if (!list.length) throw Error('No question fits.')
   const { Engine } = use('engine.cjs'), { Bridge } = use('provider.cjs'), { Voice } = use('voice/index.cjs'), truth = use('truth.cjs')
   const own = path.join(ROOT, 'data', 'device.json'), start = use('start-options.cjs')(), saved = fs.existsSync(own) ? JSON.parse(fs.readFileSync(own, 'utf8')) : start
@@ -250,6 +255,8 @@ async function main() {
     for (const [run, x] of [[0, first], ...Array.from({ length: runs }, (_, i) => list.map((x) => [i + 1, x])).flat()]) {
       seed = run * 11 || 1
       fresh(/^(?:yes|own)$/.test(x.kind) ? TRIPS : {})
+      // What the model has saved for one question is no answer to the next. "Milk" was saved the first time, and then it was there already.
+      for (const t of ['memories', 'memory_history', 'memory_heard']) try { use('memory-db.cjs').openDb(path.join(base, 'state', 'memory.db')).exec(`DELETE FROM ${t}`) } catch {}
       now = { text: x.q, run, said: [], use: [], calls: [], answer: '' }
       const { promise: told, resolve } = Promise.withResolvers(), late = setTimeout(() => { now.late = true; now.child?.kill(); resolve() }, LIMIT)
       now.told = resolve
@@ -279,7 +286,7 @@ async function main() {
       clearTimeout(end)
       // Without a first sentence of the answer, all that was heard is a filler.
       const S = use('voice/spoken.cjs'), t = now.times || {}, real = now.said.filter(([at]) => at - now.zero >= (t.sentence ?? Infinity) - 5), said = real.map(([, s]) => s).join(' ')
-      const row = { ...x, want: undefined, run, at: now.zero, why: now.late ? 'too slow' : !now.answer ? `no answer ${now.err || ''}`.slice(0, 200) : '', first: real.length ? (real[0][0] - now.zero + FIRST) / 1000 : undefined, filler: real.length < now.said.length && now.said[0][1], words: S.count(said), of: S.count(S.sayable(now.answer)), read: now.use[0]?.[0], uses: now.use, how: now.how, calls: now.calls, times: t, said: now.said.map(([at, s]) => [(at - now.zero + FIRST) / 1000, s]), answer: now.answer, ...(x.kind === 'do' && { files: Object.fromEntries(fs.readdirSync(cwd, { withFileTypes: true }).map((f) => [f.name, f.isFile() ? fs.readFileSync(path.join(cwd, f.name), 'utf8').slice(0, 4000) : '(a folder)'])) }) }, why = (row.why = judge(row))
+      const row = { ...x, want: undefined, run, at: now.zero, why: now.late ? 'too slow' : !now.answer ? `no answer ${now.err || ''}`.slice(0, 200) : '', first: real.length ? (real[0][0] - now.zero + FIRST) / 1000 : undefined, filler: real.length < now.said.length && now.said[0][1], words: S.count(said), of: S.count(S.sayable(now.answer)), read: now.use[0]?.[0], uses: now.use, how: now.how, calls: now.calls, times: t, said: now.said.map(([at, s]) => [(at - now.zero + FIRST) / 1000, s]), answer: now.answer, ...(x.kind === 'do' && { files: Object.fromEntries(fs.readdirSync(cwd, { withFileTypes: true, recursive: true }).filter((f) => f.isFile()).map((f) => path.join(f.parentPath, f.name)).map((f) => [path.relative(cwd, f).replaceAll('\\', '/'), fs.readFileSync(f, 'utf8').slice(0, 4000)])) }) }, why = (row.why = judge(row))
       row.pass = !why
       now = undefined
       // Then the app takes every question for knowledge from here on, and the numbers would say nothing about it.
