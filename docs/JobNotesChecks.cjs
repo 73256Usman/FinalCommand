@@ -75,6 +75,13 @@ async function run() {
   const lies = await compact([user(request), ...did('glob', { pattern: 'reports/*' }, 'reports/1.md\nreports/2.md\nreports/3.md'), ...did('read', { file_path: 'reports/1.md' }, 'FACT 1 owner Ana')], { request, capacity: 8192, ask: async () => '- reports/1.md: owner Ana\n- reports/2.md: owner Bill Stone\n- reports/3.md: owner Carla, 12 days' })
   check(lies.includes('owner Ana') && !/Bill|Carla/.test(lies), 'Only what was really read is remembered')
   check(/Listed but not read yet: reports\/2\.md \| reports\/3\.md/.test(lies), 'Files that still have to be read are named')
+  // Seen on a real PC: a part that held nothing for the request was noted as a change in notes.txt, a file from the notes so far that nobody had touched.
+  { const { take } = require('../app/job-notes.cjs'), before = '- notes.txt: milk was added at the end\n- budget.csv: rent 1200', read = 'Tool read harbour-3.txt\nResult: Boats come and go. The rent of 1200 is missing. The roof was repaired and the door replaced on May 3.'
+    const noted = async (note, material = read, about = 'What do these texts say?') => (await take(material, about, before, async () => note, 300)).join('\n')
+    for (const note of ['- notes.txt: updated with "nothing" added after harbour-3.txt note due to missing content.', '- notes.txt was updated.', '- Milk was removed from notes.txt.', '- budget.csv: rent changed to 1200']) check(await noted(note) === '', 'Nobody has touched that file: ' + note)
+    for (const note of ['- harbour-3.txt: roof repaired, door replaced on May 3', '- The roof was repaired and the door replaced on May 3.', '- budget.csv: the rent of 1200 is missing in harbour-3.txt']) check(await noted(note) === note, 'What was read stays: ' + note)
+    const edit = 'Tool edit {"file_path":"C:\\\\w\\\\Notes.txt","new_string":"Milk"}\nResult: The file has been updated.'
+    for (const [note, ...rest] of [['- notes.txt: milk added at the end', edit], ['- "notes.txt": milk added at the end', edit], ['- Notes.txt: milk added', edit.toLowerCase()], ['- notes.txt: milk added', 'The assistant said: I have added milk to notes.txt.'], ['- letter.docx: the rent was changed to 1200', read, 'Change the rent in letter.docx to 1200.']]) check(await noted(note, ...rest) === note, 'And so does a change that happened: ' + note) }
   // The model has to know that the notes belong to the request it is working on.
   const { route, focus } = require('../app/routing.cjs')
   const view = (memory, ask) => {
