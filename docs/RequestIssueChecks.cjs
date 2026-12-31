@@ -1749,10 +1749,29 @@ async function unnamedTarget() {
   put('march_memo.docx', 'x')
   check(!before && open(memo), '292: a memo in the project is not the text file that was named', [before, open(memo)])
 }
+// 308: a csv that a program reads or makes, and one that is turned into something else, is no file that has to be handed in.
+async function readByCode() {
+  const { wanted } = app('wanted-kind.cjs'), kinds = (s) => wanted(s).map((k) => k.ext[0]).join()
+  const report = 'theres a small program in solution.py that should turn a csv into json but the actual code is missing. can u write it like the text in the file says and check that it works'
+  for (const [s, k] of [
+    [report, ''], ['finish converter.py so it turns a pdf into markdown', ''], ['turn a csv into json', ''], ['convert this new csv with the orders into json', ''], ['write a program that turns json into a csv', ''], ['write a program to convert json into a csv', ''], ['finish export.py so that it saves a csv', ''], ['i need a tool that takes a csv and makes a pdf', ''],
+    ['turn orders.json into a csv', '.csv'], ['turn a csv into an excel sheet', '.xlsx'], ['convert a pdf to a word document', '.docx'], ['convert a csv to pdf', '.pdf'], ['convert an excel file to csv', '.csv'], ['please turn a spreadsheet into a pdf', '.pdf'], ['turn a word document into a pdf and a csv', '.pdf,.csv'],
+    ['run solution.py and make a csv of the results', '.csv'], ['use solution.py to create a csv', '.csv'], ['use the app to make a csv', '.csv'], ['fix solution.py, then make a csv of the results', '.csv'], ['write solution.py and create a pdf that explains it', '.pdf'], ['i have a program that reads json, can you turn its output into an excel file', '.xlsx'],
+    ['convert these numbers, i need a csv to send to my boss', '.csv'], ['turn this in a csv to upload to my shop', '.csv'], ['make a training program in excel', '.xlsx'], ['make a workout program to take to the gym as a pdf', '.pdf'],
+    ['create a training program that takes 6 weeks as a pdf', '.pdf'], ['create a training program that takes a month as a pdf', '.pdf'], ['make a loyalty program that takes customers from a to b as a word document', '.docx'], ['make me a budget tool that can save time as a spreadsheet', '.xlsx'], ['make a training program that turns beginners into runners as a pdf', '.pdf'],
+    ['write a program that reads json and saves a csv', ''], ['write a program that turns my orders into a csv', ''], ['write a python app that turns a pdf into slides', ''],
+  ]) check(kinds(s) === k, '308: ' + s, kinds(s))
+  // The whole request: the code is written, and nothing is said to be missing.
+  put('solution.py', '# read a csv, give back json\ndef convert(text):\n    pass\n')
+  const steps = [...step('read', { file_path: 'solution.py' }, '1: def convert(text):'), ...step('write', { file_path: 'solution.py', content: 'x' }, 'Updated file'), ...step('run_python', { code: 'import solution' }, 'ok')]
+  const first = await whole(report), end = await whole(report, [], { session: first.session, step: 4, steps, said: 'The code in solution.py is written now and it works.' })
+  check(!/CSV file was not made/.test(end.text + end.asked.join()), '308: the answer has no word about a CSV file', [end.text, end.asked])
+}
+
 async function main() {
   if (Number.isNaN(mine)) return shares()
   await open()
-  const all = [quoted, noteKept, lookedOnce, ownStep, beside, places, parts, restOfFile, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook, rowsKept, lastTries, shownWrong, finished, savedPages, longPage, chartPicture, firstPlace, unnamedTarget]
+  const all = [quoted, noteKept, lookedOnce, ownStep, beside, places, parts, restOfFile, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook, rowsKept, lastTries, shownWrong, finished, savedPages, longPage, chartPicture, firstPlace, unnamedTarget, readByCode]
   for (const part of all.filter((_, i) => i % SHARES === mine)) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)
