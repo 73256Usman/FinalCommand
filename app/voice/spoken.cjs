@@ -304,7 +304,8 @@ function choices(answer) {
 // What the app itself found wrong with an answer stands below it: "> **Not confirmed:** the last command stopped with an error (...), so part of this may not be done." Whoever only
 // listens has heard an answer that does not hold. So this is always told, in the words of the app, and the model is not asked whether it matters. Gives back the answer without
 // it, and "but", which is what to say. "Far": a hint for when it is too long to be listened to. The words of an error can hold a new line, so it goes on to the next empty one.
-const REMARK = /^> \*\*[A-Z][^*\n:]{2,40}:\*\*[ \t]*(\S[^]*?)(?=\n[ \t]*\n|(?![^]))/gm
+// "> **Note:** Take it with food." is the model's own, and nothing is wrong with the answer.
+const REMARK = /^> \*\*(?:Not confirmed|This did not happen|Left unchanged|Look again|Changed in two places|Recalculated|Checked by the app(?:, still open)?):\*\*[ \t]*(\S[^]*?)(?=\n[ \t]*\n|(?![^]))/gm
 const clear = (t) => { for (let was; was !== t; ) { was = t; t = t.replace(/(?<!\s)\s*\([^()]*\)/g, '') } return t }
 function remarks(answer, said = '', far = '') {
   const found = [], rest = String(answer || '').replace(REMARK, (_, t) => { found.push(t); return '' }).trimEnd(), all = found.flatMap((t) => sentences(sayable(clear(t)))).filter((s) => heard(s, said) < 0.7)
