@@ -71,15 +71,15 @@ function inWords(calls, said, wish) {
   if (steps.length) return steps.map((c, index) => ({ ...c, index }))
   const list = calls.flatMap((c) => { try { const { questions: q } = JSON.parse(c.function.arguments); return typeof q === 'string' ? JSON.parse(q) : q } catch { return [] } }).filter((q) => String(q?.question ?? '').trim())
   if (!list.length || require('./wish.cjs').answered(list, wish) || require('./wish.cjs').needless(list, wish) || confirms(list)) return
+  // "I shall rename it. What would you like it called?" and then the same question as a call: it is asked once, and only choices that nobody heard yet are added.
+  const asked = list.length === 1 && /\?["'*_)\u201d]*\s*$/.test(said || '')
   const words = list.map(({ question, options }) => {
     const ask = String(question).replace(/\s+/g, ' ').trim(), names = (Array.isArray(options) ? options : []).map((o) => String(o?.label ?? o ?? '').replace(/\s*\((?:recommended|default)\)\s*$/i, '').trim()).filter(Boolean)
     // "Red or blue?" holds its choices already, and nobody has to hear "yes or no".
-    if (names.length < 2 || names.every((n) => /^(?:yes|no|other)\b/i.test(n) || ask.toLowerCase().includes(n.toLowerCase()))) return ask
-    if (names.length < 5 && names.join('').length <= 90) return `${ask.replace(/[\s?.:]+$/, '')}: ${names.slice(0, -1).join(', ')} or ${names.at(-1)}?`
-    // Below an answer the voice looks at the last sentence, so there the question comes last.
-    const all = '- ' + names.join('\n- ')
-    return said?.trim() ? `${all}\n\n${ask}` : `${ask}\n\n${all}`
-  })
-  return (said?.trim() ? '\n\n' : '') + words.join(words.some((w) => w.includes('\n')) ? '\n\n' : ' ')
+    if (names.length < 2 || names.every((n) => /^(?:yes|no|other)\b/i.test(n) || (asked ? said : ask).toLowerCase().includes(n.toLowerCase()))) return asked ? '' : ask
+    if (names.length < 5 && names.join('').length <= 90) return `${asked ? '' : ask.replace(/[\s?.:]+$/, '') + ': '}${names.slice(0, -1).join(', ')} or ${names.at(-1)}?`
+    return `${asked ? '' : ask + '\n\n'}- ${names.join('\n- ')}`
+  }).filter(Boolean)
+  return (said?.trim() && words.length ? '\n\n' : '') + words.join(words.some((w) => w.includes('\n')) ? '\n\n' : ' ')
 }
 module.exports = { stop, onlyWords, settled, whole, unseen, inWords }
