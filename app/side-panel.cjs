@@ -2,7 +2,10 @@
 // Where the browser stands in the window, and what the panel around it shows.
 const fs = require('node:fs'), path = require('node:path')
 const { Browser } = require('./browser.cjs')
-const TOP = 46, HEAD = 80, CODE = 44, FILE = 36, IN = 240, OUT = 160, EDGE = 6
+const TOP = 46, HEAD = 80, CODE = 44, FILE = 36, IN = 420, OUT = 240, EDGE = 6
+// The curves --fc-in and --fc-out of motion.css, so the chat gives way exactly as the panel comes and goes.
+const curve = (x1, y1, x2, y2) => (x) => { const at = (a, b, t) => 3 * a * t * (1 - t) ** 2 + 3 * b * t * t * (1 - t) + t ** 3; let lo = 0, hi = 1; for (let i = 0; i < 20; i++) { const t = (lo + hi) / 2; if (at(x1, x2, t) < x) lo = t; else hi = t } return at(y1, y2, lo) }
+const COMES = curve(0.2, 0.8, 0.2, 1), GOES = curve(0.4, 0, 1, 1)
 class Side {
   // paper(address): the document of this PC that stands there, or ''. start(file): opens it in its own program and says what went wrong.
   constructor({ win, View, partition, own, downloads, askDownload, options, save, relayout, outside, serve, paper = () => '', start }) {
@@ -10,6 +13,7 @@ class Side {
     this.copies = []
     this.open = false
     this.ready = false
+    this.part = 1
     this.code = null
     this.browser = new Browser({ View, partition, own, downloads, askDownload, serve, changed: () => this.tell() })
     this.browser.gone = (view) => { try { win.contentView.removeChildView(view) } catch {} }
@@ -36,13 +40,26 @@ class Side {
       }
       if (t.shown !== show) t.view.setVisible((t.shown = show))
     }
-    return room
+    return room === width ? room : Math.round(room * this.part)
+  }
+  // Without this the chat jumps to its new width, and then the panel moves over an empty place.
+  async slide(to, ms) {
+    const { motion } = this.options, turn = (this.turn = {}), from = this.part, began = Date.now(), long = motion === 'off' ? 0 : ms * (motion === 'calm' ? 1.4 : 1)
+    for (;;) {
+      const t = long ? Math.min(1, (Date.now() - began) / long) : 1
+      this.part = from + (to - from) * (to ? COMES : GOES)(t)
+      if (t === 1) this.part = to
+      this.relayout()
+      if (t === 1) return true
+      await new Promise((r) => setTimeout(r, 12))
+      if (turn !== this.turn || this.win.isDestroyed()) return false
+    }
   }
   state() {
     const [width] = this.win.getContentSize(), s = this.browser.state(), room = this.open ? this.room(width) : this.last || Math.round(width * 0.46)
     this.last = room
     const fresh = this.fresh(), file = this.open && this.paper(this.browser.current?.url)
-    return { ...s, paper: file ? { app: require('./doc-page.cjs').program(file) } : null, open: this.open, width: room, alone: room >= width, code: this.code, working: !!this.browser.working, files: fresh.map(({ name, state, part }) => ({ name, state, part, fresh: true })) }
+    return { ...s, paper: file ? { app: require('./doc-page.cjs').program(file) } : null, open: this.open && !this.leaving, width: room, alone: room >= width, code: this.code, working: !!this.browser.working, files: fresh.map(({ name, state, part }) => ({ name, state, part, fresh: true })) }
   }
   // Many small changes in a row become one message.
   tell() {
@@ -57,24 +74,29 @@ class Side {
     }, 16)
   }
   async show() {
-    if (this.open) return
+    if (this.open && !this.leaving) return
+    // Whoever changes their mind while it goes gets it back from where it is.
+    if (!this.leaving) this.part = 0
+    this.leaving = false
     this.open = true
-    if (!this.browser.tabs.length) this.browser.open()
     this.tell()
-    this.relayout()
-    await new Promise((r) => setTimeout(r, IN))
+    if (!(await this.slide(1, IN))) return
     this.ready = true
+    // A first tab takes a moment to start, and the panel would stand still for it.
+    if (!this.browser.tabs.length) { this.browser.open(); this.tell() }
     this.relayout()
   }
   async hide() {
-    if (!this.open) return
+    if (!this.open || this.leaving) return
+    this.leaving = true
     const [width] = this.win.getContentSize()
     this.last = this.room(width)
     this.ready = false
     this.relayout()
     this.win.webContents.send('fc-browser', { ...this.state(), open: false })
-    await new Promise((r) => setTimeout(r, OUT))
-    this.open = false
+    if (!(await this.slide(0, OUT))) return
+    this.open = this.leaving = false
+    this.part = 1
     this.tell()
     this.relayout()
   }

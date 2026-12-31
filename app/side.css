@@ -13,14 +13,14 @@
   transform: translateX(102%);
   visibility: hidden;
   transition:
-    transform var(--fc-quick) var(--fc-out),
-    visibility 0s var(--fc-quick);
+    transform var(--fc-smooth) var(--fc-out),
+    visibility 0s var(--fc-smooth);
   font-size: 13px;
 }
 #side.open {
   transform: none;
   visibility: visible;
-  transition: transform var(--fc-smooth) var(--fc-in);
+  transition: transform var(--fc-slow) var(--fc-in);
 }
 #side.alone {
   border-left: 0;

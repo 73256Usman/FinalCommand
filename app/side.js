@@ -76,7 +76,7 @@
       side.inert = !shown
       side.classList.toggle('open', shown)
       open.classList.toggle('on', shown)
-      if (shown && !tab()?.url) setTimeout(() => { if (shown && !tab()?.url) input.focus() }, 260)
+      if (shown && !tab()?.url) setTimeout(() => { if (shown && !tab()?.url) input.focus() }, 440)
     }
     side.style.width = s.width + 'px'
     side.classList.toggle('alone', !!s.alone)
