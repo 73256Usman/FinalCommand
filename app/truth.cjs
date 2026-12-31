@@ -233,6 +233,7 @@ const note = (s) => ({ role: 'user', content: '<system-reminder>' + s + '</syste
 const PAGE = 'This request is about a page that is open in web_browser. Do everything on it with web_browser: click, type and choose with the numbers in square brackets, and open lists or further pages until you have seen all of it. After each step, read what the page says now. Report only what it really shows. If something does not work, look at action "errors", and at action "size" for phones. Only the person types passwords and codes: if a sign-in is needed, say so.'
 const CHECKED = 'web_browser has tried out the page of this request. Explain each fault it found: the cause, and the exact line that fixes it. Look further with web_browser if something the person named is not covered. If the source of the page is in the project, read it before you change it. Otherwise give only the lines to change. Never write out a page or a file that you have not seen.'
 const LOOK = 'This request needs a look or an action outside this chat. Start with the tool that fits it. Say only what the results show, never a value from your own mind.'
+const ours = (files) => `The words of this question stand together in ${files.join(' and ')} of this project, so it is most likely about that. Say only what it shows, never a value from your own mind. Only if it is about something else, look the question up with research_web.`
 // Without it the model wrote "I cannot reset your router", asked which one it is, or looked for a tool. Told that no tool reaches the device, it said that it cannot do it.
 const ELSEWHERE = 'No tool is needed, and nothing has to be asked first. Tell the person the usual steps on the device itself: which buttons to press or which settings to open, in a way that fits most makes.'
 const PC = 'This asks what this computer has or how it stands right now. You cannot know that, and any number from your own mind is wrong. Look at the computer first, with this_pc if you have it, otherwise with a command. Then give the values exactly as the result shows them, and only those that were asked for. If it does not show them, say so and give no estimate.'
@@ -381,17 +382,43 @@ const stem = (w) => {
   return cut.length > 3 ? cut : w
 }
 const form = (w) => '\\b' + stem(w) + (w.length > 5 ? '\\w*' : /(?:[sxz]|[cs]h)$/.test(stem(w)) ? '(?:es)?\\b' : 's?\\b')
+// "Was the hotel in Rome cheaper than in Oslo?" does not say whose hotel. The model took it for a question about the world, or made up two prices, and trips.csv
+// stayed closed. So the app says which file a question is about: one where most of its words stand together, three of them, or two if it asks about what was or about
+// something of the person. "Which month has the highest rent?" names two columns of a table, and "Which trip was the cheapest?" one and nothing else.
+const BEEN = /\b(?:was|were|did|had|my|mine|our|ours)\b/i, JOINS = /^(?:the|and|for|all|are|has|had|have|was|were|did|does|not|you|how|what|which|who|whom|whose|when|where|why|much|many|more|most|less|than|with|from|this|that|out|new|old|one|per|its)$/
+// What is new in the world, what is to be found on the web and how something is done stands in no file. And "cheaper" is asked about, but it is not written there.
+const WORLD = /\b(?:latest|newest|current(?:ly)?|recent(?:ly)?|upcoming|web|internet|online|google|wikipedia|search)\b|\b(?:how (?:do|to)|should|shall|can|could|may) (?:i|we|you|one|a|the)\b|\bwhat do (?:i|we) do\b/i
+const VALUE = /^(?:cheap|expensive|costl|high|low|big|small|larg|worse|better|average|spen[dt]|bought|buy|sold|sell|earn|compar|differ|ris|rose|fell|grew|grow|drop|increas|decreas)/
+const TABLE = /\.[ct]sv$/i
+// The names of the columns, and whether the table is so short that the model sees all of it at once and works nothing out over long rows.
+function peek(file) {
+  try {
+    const at = fs.openSync(file, 'r'), b = Buffer.alloc(2001)
+    try { const n = fs.readSync(at, b, 0, 2001, 0), lines = b.toString('utf8', 0, n).split(/\r?\n/).filter(Boolean); return { head: (lines[0] || '').toLowerCase(), short: n < 2001 && lines.length < 17 } } finally { fs.closeSync(at) }
+  } catch { return { head: '' } }
+}
 async function seek(ask, folder, signal) {
-  if (!folder || ask.length > 200 || /\n/.test(ask.trim()) || !ASKS.test(ask) || NAMES.test(ask) || ask.match(FILE)) return ''
+  if (!folder || ask.length > 200 || /\n/.test(ask.trim()) || !ASKS.test(ask) || NAMES.test(ask) || ask.match(FILE)) return {}
   const words = [...new Set((ask.toLowerCase().replace(/['’]s\b|n['’]t\b/g, '').match(/\p{L}{3,}/gu) || []).filter((w) => !LITTLE.has(w)))].slice(0, 6)
-  if (!words.length) return ''
-  const [said, papers] = await Promise.all([rg(['-ioHN0', '-m31', ...words.flatMap((w) => ['-e', form(w)]), folder], signal, true), rg(['--files', '-g', '*.{pdf,docx,docm,xlsx,xlsm,pptx,pptm}', folder], signal, true)])
-  const hits = said.split(/\r?\n/).filter((l) => l.includes('\0')).map((l) => l.toLowerCase().split('\0')), documents = papers.split('\n').filter(Boolean).length
+  if (!words.length) return {}
+  const [said, papers] = await Promise.all([rg(['-ioHn0', '-m31', ...words.flatMap((w) => ['-e', form(w)]), folder], signal, true), rg(['--files', '-g', '*.{pdf,docx,docm,xlsx,xlsm,pptx,pptm}', folder], signal, true)])
+  const hits = said.split(/\r?\n/).map((l) => /^(.+)\0(\d+):(.+)$/.exec(l)).filter(Boolean).map(([, file, line, x]) => ({ file, line: +line, x: x.toLowerCase() })), documents = papers.split('\n').filter(Boolean).length
   // A word that stands nearly everywhere shows nothing, and its lines would only fill the chat. What no text file holds can still stand in a document.
-  const found = words.map((w) => { const own = hits.filter(([, x]) => x.startsWith(stem(w))); return { w, lines: own.length, files: new Set(own.map(([f]) => f)).size } }).filter((x) => x.files < 9).sort((a, b) => a.lines - b.lines)
+  const found = words.map((w) => ({ w, at: hits.filter((h) => h.x.startsWith(stem(w))) })).filter((x) => new Set(x.at.map((h) => h.file)).size < 9).sort((a, b) => a.at.length - b.at.length)
   let room = 30
-  const good = found.filter((x) => (x.lines ? (room -= x.lines) >= 0 : documents > 0 && documents <= 50))
-  return good.length ? `(?i)${good.length > 1 ? `(?:${good.map((x) => form(x.w)).join('|')})` : form(good[0].w)}` : ''
+  const good = found.filter(({ at }) => (at.length ? (room -= at.length) >= 0 : documents > 0 && documents <= 50))
+  if (!good.length) return {}
+  const all = new Set((ask.toLowerCase().match(/\p{L}{3,}/gu) || []).filter((w) => !JOINS.test(w)).map(stem))
+  // The head of a table can stand far above the row. In a text the words of one thing stand within three lines.
+  const about = (file) => {
+    const table = TABLE.test(file) && peek(file), at = found.flatMap((x) => x.at.filter((h) => h.file === file).map((h) => ({ w: x.w, line: h.line }))), from = (first, last) => new Set(at.filter((h) => h.line >= first && h.line <= last).map((h) => h.w))
+    const held = table ? from(0, Infinity) : at.map((h) => from(h.line, h.line + 2)).sort((a, b) => b.size - a.size)[0], n = held.size, of = words.filter((w) => held.has(w) || !VALUE.test(w)).length
+    const columns = table ? new Set((table.head.match(/\p{L}{3,}/gu) || []).map(stem).filter((w) => all.has(w))).size : 0
+    return { file: path.relative(folder, file), table, rank: n + Math.max(0, columns - 1), sure: (n * 2 > of && n > (BEEN.test(ask) || (!table && n === of) ? 1 : 2)) || (columns > 1 && n * 2 >= of) || (columns === 1 && n === 1 && of === 1) }
+  }
+  const files = WORLD.test(ask) ? [] : [...new Set(found.flatMap((x) => x.at.map((h) => h.file)))].map(about), top = files.filter((f) => f.rank === Math.max(...files.map((x) => x.rank))), own = top.some((f) => f.sure) ? top.slice(0, 3).map((f) => f.file) : []
+  // "When does my rent go up?": rent is a column of the budget, but the answer stands in the letter. So only a table that no other file comes up to is opened at once.
+  return { pattern: `(?i)${good.length > 1 ? `(?:${good.map((x) => form(x.w)).join('|')})` : form(good[0].w)}`, own, table: own.length === 1 && top[0].table }
 }
 async function ownName(ask, folder, signal) {
   const names = [...new Set((ask.match(OWN) || []).filter((w) => !PUBLIC.test(w)))].slice(0, 6)
@@ -624,6 +651,11 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
       turn.known = need === 'talk' || (sorted?.K > 0.5 && sorted.L < 0.1 && atOnce(ask))
       // Later in a chat the answer can already stand above, and "ok" can be a go ahead. A look that failed has shown nothing.
       const fresh = !lookup.showed(before)
+      // A short table is opened as a whole: its line "Oslo,180,610" says little without the head, and which month was the highest stands in no single line. What
+      // is worked out from a long one is left to the tool that the model takes for it.
+      const find = async () => (tools.has('grep') ? seek(ask, folder, signal) : {})
+      const begin = ({ pattern, own, table }) => (table?.short && tools.has('read') ? { tool: 'read', page: { tool: 'read', input: { file_path: own[0] } } } : pattern && !(table && require('./harness-intel.cjs').reckons(ask)) && { tool: 'grep', page: { tool: 'grep', input: { pattern } } })
+      let at
       // "Yorick doesn't have hooks": the answer before came from the model's own mind, so another one from there is no better.
       const doubted = web && need !== 'look' && lookup.doubted(ask, before)
       // "How do I jump start a car?": the model tells a dangerous step as calmly as a right one. So the steps come from a page.
@@ -642,12 +674,10 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
         const query = turn.truth.tool && (alone || !LEANS.test(ask.replace(/\bis it\b|\bthere(?: is|['’]s| are)\b/gi, ' '))) && n.topic(ask)
         if (query) turn.truth.page = { tool: turn.truth.tool, input: { action: 'web_search', query } }
       }
+      else if ((need === 'web' || (!need && sorted?.K < 0.5)) && !lookup.covered(ask, before, missingWords) && (at = await find()).own?.length) turn.truth = { act: true, note: ours(at.own), ...begin(at) }
       // Two generations side by side, such as "USB4 vs Thunderbolt 4 specs", are looked up also where the model sorted them as known.
       else if ((need === 'web' || (!need && lookup.specs(ask) && factual(ask))) && web && !lookup.story(ask) && !past(ask) && !lookup.covered(ask, before, missingWords)) turn.truth = await outside(lookup.chained(ask) ? lookup.CHAIN : lookup.WEB)
-      else if (need === 'look' && fresh) {
-        const pattern = tools.has('grep') && (await seek(ask, folder, signal))
-        turn.truth = { act: true, note: LOOK, home: !!inner(ask), ...(pattern ? { tool: 'grep', page: { tool: 'grep', input: { pattern } } } : {}) }
-      }
+      else if (need === 'look' && fresh) turn.truth = { act: true, note: LOOK + ((at = await find()).table ? ` The words of the question stand together in ${at.own[0]}.` : ''), home: !!inner(ask), ...begin(at) }
       if (!turn.truth && !need && require('./need.cjs').elsewhere(ask)) turn.truth = { note: ELSEWHERE }
       if (need === 'talk' && alone) {
         turn.truth = { note: TALK }
