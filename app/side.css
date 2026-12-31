@@ -161,6 +161,27 @@
   color: var(--text);
   white-space: nowrap;
 }
+/* The ad blocker: a tick in the shield, or a line through it where it is off. */
+#side .sd-ads {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+/* Its room is always there, so the address does not move while the number grows. */
+.sd-ads b {
+  min-width: 3ch;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+}
+.sd-ads :is(.sd-yes, .sd-no) {
+  stroke-dasharray: 1 2;
+  transition: stroke-dashoffset var(--fc-smooth) var(--fc-in);
+}
+.sd-ads[aria-checked='true'] .sd-no,
+.sd-ads[aria-checked='false'] .sd-yes {
+  stroke-dashoffset: 1.2;
+}
 .sd-bar input {
   width: 100%;
   height: 30px;

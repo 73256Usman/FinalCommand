@@ -12,6 +12,7 @@ const fs = require('node:fs'), path = require('node:path')
 const ADS = /^https?:\/\/(?:[\w-]+\.)*(?:doubleclick\.net|googlesyndication\.com|googleadservices\.com|google-analytics\.com|googletag(?:manager|services)\.com|adservice\.google\.\w+|amazon-adsystem\.com|adnxs\.com|criteo\.(?:com|net)|taboola\.com|outbrain\.com|pubmatic\.com|rubiconproject\.com|openx\.net|casalemedia\.com|indexww\.com|adsrvr\.org|smartadserver\.com|sharethrough\.com|teads\.tv|33across\.com|media\.net|moatads\.com|adsafeprotected\.com|doubleverify\.com|scorecardresearch\.com|quantserve\.com|chartbeat\.(?:com|net)|hotjar\.com|clarity\.ms|bat\.bing\.com|ads-twitter\.com|adform\.net|bidswitch\.net|3lift\.com|gumgum\.com|connatix\.com|primis\.tech|nitropay\.com|segment\.(?:com|io)|mixpanel\.com|amplitude\.com|nr-data\.net|sentry\.io|id5-sync\.com|crwdcntrl\.net|hadronid\.net|ad\.gt|rlcdn\.com|liadm\.com|seedtag\.com|kargo\.com|dotomi\.com|aditude\.io|permutive\.(?:app|com)|mparticle\.com|carbonads\.net|rybbit\.com|lijit\.com|sonobi\.com|yieldmo\.com|contextweb\.com|mathtag\.com|bidr\.io|btloader\.com|pub\.network|cloudflareinsights\.com|browser-intake-datadoghq\.com|fullstory\.com|heapanalytics\.com|plausible\.io|bugsnag\.com)(?:[:/]|$)|^https?:\/\/(?:ads?\d*|adserv\w*|pixel|telemetry|metrics|analytics)\./i
 // A page that is itself at such an address, such as the counter of somebody's own site, is what they want to see.
 const extra = (u, page) => ADS.test(u) && !ADS.test(page || '')
+const WALL = /(?:disabl|deactivat|paus|turn\w* off|switch\w* off|allow|whitelist|remov)[^.!?\n]{0,60}\bad-? ?block|\bad-? ?block[^.!?\n]{0,60}(?:detected|disabl|deactivat|paus|turn\w* (?:it )?off|whitelist)/i
 // The buttons of a question about cookies: what turns it down, what opens its settings, and what saves them.
 const COOKIE = {
   no: /^(?:(?:use |allow |accept )?(?:only )?(?:strictly )?(?:necessary|essential|required)(?: cookies)?(?: only)?|(?:reject|decline|refuse|deny)(?: all| optional| non-essential| cookies| all cookies)?|continue without (?:accepting|agreeing)|(?:alle )?ablehnen|nur notwendige(?: cookies)?|tout refuser|rechazar(?: todo)?)$/i,
@@ -293,9 +294,9 @@ const behind = (r, so = '') => `${r.say} is behind something else: "${r.covered}
 const figures = (l) => l.replace(/\d+/g, '0'), SAME = /\n\nNothing (?:else )?on the page changed\.$/
 class Browser {
   // own(): addresses of FinalCommand itself, which no page and no model may open.
-  constructor({ View, partition, changed = () => {}, own = () => [], downloads, askDownload = async () => true, note = () => {}, serve }) {
-    // serve(file, folder, rest): shows a file of this PC and gives its address.
-    Object.assign(this, { View, partition, changed, own, downloads, askDownload, note, serve })
+  constructor({ View, partition, changed = () => {}, own = () => [], downloads, askDownload = async () => true, note = () => {}, serve, ads }) {
+    // serve(file, folder, rest): shows a file of this PC and gives its address. ads: see ads.cjs.
+    Object.assign(this, { View, partition, changed, own, downloads, askDownload, note, serve, ads })
     this.tabs = []
     this.active = null
     this.count = 0
@@ -329,7 +330,7 @@ class Browser {
     const from = (d) => this.tabs.find((x) => x.view.webContents?.id === d.webContentsId), writes = (d) => /^https?:/i.test(d.url) && !/^(?:GET|HEAD|OPTIONS)$/i.test(d.method)
     // What a page tells a counting service says nothing about its form, and neither does a beacon, for which it never waits.
     const own = (d) => writes(d) && d.resourceType !== 'ping' && from(d) && family(d.url) === family(from(d).url)
-    session.webRequest.onBeforeRequest((d, done) => {
+    const through = (d, done) => {
       const t = writes(d) && from(d), x = from(d)
       if (d.resourceType === 'xhr' && x && !extra(d.url, x.view.webContents.getURL())) this.asked(x, d)
       if (own(d)) t.wrote = (t.wrote || 0) + 1
@@ -338,6 +339,15 @@ class Browser {
       // While a page is tried out, nothing that it wants to send or delete leaves it.
       if (t?.held) { t.held.push(`${d.method} ${short(d.url, 160)}`); return done({ cancel: true }) }
       done({ cancel: /^(?:https?|wss?):/i.test(d.url) ? this.blocked(d.url.replace(/^ws/i, 'http')) : /^file:/i.test(d.url) })
+    }
+    // An advert that is turned away is nothing that a step would wait for, so nothing else hears of it.
+    session.webRequest.onBeforeRequest(async (d, done) => {
+      if (!(await this.ads?.blocks(d).catch(() => false))) return through(d, done)
+      const t = from(d)
+      // A frame without its advert is an empty box.
+      if (t && d.resourceType === 'subFrame') void t.view.webContents.insertCSS(`iframe[src$=${JSON.stringify(d.url.replace(/^\w+:/, ''))}]{display:none!important}`, { cssOrigin: 'user' }).catch(() => {})
+      if (t) { t.ads++; this.counted ??= setTimeout(() => { this.counted = null; this.changed() }, 250) }
+      done({ cancel: true })
     })
     const failed = (d, why) => {
       const t = from(d)
@@ -406,15 +416,19 @@ class Browser {
   open(url = HOME, { show = true, by } = {}) {
     const view = new this.View({
       // The model opens pages while the person writes in the chat. No page takes the keys away from there.
-      webPreferences: { partition: this.place(), sandbox: true, backgroundThrottling: false, contextIsolation: true, nodeIntegration: false, spellcheck: true, devTools: false, plugins: true, focusOnNavigation: false },
+      webPreferences: { partition: this.place(), sandbox: true, backgroundThrottling: false, contextIsolation: true, nodeIntegration: false, spellcheck: true, devTools: false, plugins: true, focusOnNavigation: false, ...(this.ads && { preload: path.join(__dirname, 'ads-page.cjs') }) },
     })
     view.setBackgroundColor('#161617')
-    const wc = view.webContents, t = { id: ++this.count, view, title: 'New tab', url: '', loading: false, error: '', trouble: [], lines: [], asks: new Map(), open: new Set(), ready: 0, step: 0, own: this.working ? 0 : Date.now(), by }
+    const wc = view.webContents, t = { id: ++this.count, view, title: 'New tab', url: '', loading: false, error: '', trouble: [], lines: [], asks: new Map(), open: new Set(), ready: 0, step: 0, ads: 0, own: this.working ? 0 : Date.now(), by }
     this.prepare(wc.session)
     // The first tab was made before its session lost the name of the app.
     wc.setUserAgent(wc.session.getUserAgent())
     this.tabs.push(t)
     const tell = () => this.changed()
+    if (this.ads) {
+      wc.on('did-navigate', () => { t.ads = 0; void this.ads.hide(wc) })
+      wc.ipc.on('fc-ads', (_e, seen) => void this.ads.hide(wc, seen || {}))
+    }
     wc.on('page-title-updated', (_e, title) => { t.title = title; tell() })
     // ready: when the text of the page was there. Its pictures, films and adverts can take much longer.
     wc.on('did-start-loading', () => { t.loading = true; if (wc.isLoadingMainFrame()) t.ready = 0; tell() })
@@ -467,7 +481,8 @@ class Browser {
     wc.debugger.on('detach', () => (t.catches = false))
     // Some pages close themselves when they are done, such as the last one of a sign-in. Their tab goes with them, and nobody waits for an answer of it.
     wc.once('destroyed', () => { t.shut = true; for (const off of t.open) off(); this.close(t.id) })
-    wc.on('console-message', (e) => e.level === 'error' && this.trouble(t, 'Script: ' + short(String(e.message), 240) + (e.lineNumber && e.sourceId ? ` (line ${e.lineNumber} of ${short(e.sourceId.replace(/^https?:\/\/[^/]+/, '') || '/', 90)})` : '')))
+    // What was turned away is no error of the page. What its site did not answer comes from the session, with its address.
+    wc.on('console-message', (e) => e.level === 'error' && !(t.ads && /ERR_BLOCKED_BY_CLIENT|Failed to fetch/.test(e.message)) && this.trouble(t, 'Script: ' + short(String(e.message), 240) + (e.lineNumber && e.sourceId ? ` (line ${e.lineNumber} of ${short(e.sourceId.replace(/^https?:\/\/[^/]+/, '') || '/', 90)})` : '')))
     wc.on('will-navigate', (e, to) => { const u = to || e.url; if (!/^(?:https?:|about:blank|blob:)/i.test(u) || this.blocked(u)) e.preventDefault() })
     // A new window becomes a new tab. Sign-in windows need their link to the page that opened them.
     wc.setWindowOpenHandler(({ url: u, disposition }) => {
@@ -584,6 +599,7 @@ class Browser {
       active: this.active,
       tabs: this.tabs.map((t) => ({
         id: t.id, title: t.title, url: t.url, loading: t.loading, error: t.error, icon: t.icon || '',
+        ads: this.ads?.site(t.url) ? { site: this.ads.site(t.url), on: this.ads.on(t.url), count: t.ads } : null,
         back: !!t.view.webContents?.navigationHistory.canGoBack(), forward: !!t.view.webContents?.navigationHistory.canGoForward(),
       })),
       files: this.files.slice(-6).map(({ name, state, part }) => ({ name, state, part })),
@@ -1357,8 +1373,10 @@ class Browser {
     t.long = !!p.long?.length
     // Some sites let nobody in before a person has shown to be one. Trying it again changes nothing.
     const gate = !p.over && gated(p.title, p.lines) ? '\nThis site first checks whether a person is there, or keeps this browser out. Do not try to get around that and do not load it again. Only the person can answer such a check, in the browser panel: say so, then use action "wait". Or get the information from another site.' : ''
+    // Some sites show nothing to somebody who blocks adverts. An article about it is longer.
+    const wall = !gate && (p.over || p.lines.join('').length < 1500) && this.ads?.on(p.url) && WALL.test(p.lines.join('\n')) ? `\nThis page wants no ad blocker, and the one of this browser is on for ${this.ads.site(p.url)}. Only the person can turn it off there, with the shield beside the address: say so, then use action "wait". Or get the information from another site.` : ''
     const more = !gate && t.view.webContents.isLoadingMainFrame() && p.lines.join('').length < 600 ? '\nParts of the page are still loading. Action "wait" shows what else arrives.' : ''
-    const head = `${p.title || 'Page without a title'}\n${this.brief(p.url)}${gate}${more}${t.status ? `\nThe server answered with error ${t.status}.${t.twice ? ' The app asked a second time after a moment, and it was still so.' : ''}` : ''}${p.over ? '\nA window lies over the page. Only it is shown here.' : ''}${cookies}${broken(false)}`
+    const head = `${p.title || 'Page without a title'}\n${this.brief(p.url)}${gate}${wall}${more}${t.status ? `\nThe server answered with error ${t.status}.${t.twice ? ' The app asked a second time after a moment, and it was still so.' : ''}` : ''}${p.over ? '\nA window lies over the page. Only it is shown here.' : ''}${cookies}${broken(false)}`
     // A list that was read to its end stays readable part by part until something else happens.
     let list = ''
     if (all && !p.over && !(this.doing === 'read' && this.keeps(t))) {

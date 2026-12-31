@@ -7,7 +7,7 @@ app.setPath('userData', path.join(dir, 'user'))
 // A name that is not this PC, for what only counts on the web.
 app.commandLine.appendSwitch('host-resolver-rules', 'MAP *.example 127.0.0.1')
 const { Browser, address, typed, ownOnly } = require(path.join(CODE, 'browser.cjs'))
-const { GITHUB } = require(path.join(CODE, 'side-panel.cjs'))
+const { GITHUB } = require(path.join(CODE, 'side-panel.cjs')), { Ads } = require(path.join(CODE, 'ads.cjs'))
 const sent = [], hits = []
 // A small PDF with one line on each page.
 const PDF = (lines) => {
@@ -63,6 +63,15 @@ const PAGES = {
   '/faulty': `<title>Faulty</title><button onclick="openPanel()">Panel</button><button onclick="document.body.append('More text')">Good</button><button>Delete all</button><a href="#gone">Prices</a><div class=band style="width:1200px">Band</div><script>function openPanel(){document.getElementById('pannel').hidden=false}</script>`,
   '/popup': `<title>Main</title><button onclick="w=window.open('/child','x','width=400,height=300')">Sign in with X</button><p id=r></p><script>onmessage=e=>r.textContent='Back: '+e.data</script>`,
   '/child': `<title>Child</title><script>opener.postMessage('token ok','*');setTimeout(close,200)</script>`,
+  // A shop with adverts beside its goods, a counter, a frame of an advert, and rows that only sound like adverts.
+  '/ads/shop': `<title>Lamps</title><h1>Lamps</h1><div class="ad-wrapper"><p>Buy our watches</p></div><ul><li>Oak lamp 49.00, 4.5 stars</li><li>Elm lamp 39.00, 4.1 stars</li></ul><p class=address>Added to the shop today</p><script>
+    const at = (h, p) => 'http://' + h + '.example:' + location.port + p
+    document.write('<script src="' + at('static', '/ads/footer.js') + '"><\\/script><script src="' + at('static', '/goods.js') + '"><\\/script><iframe width=300 height=60 src="' + at('static', '/ads/300.html') + '"></iframe>')
+    setTimeout(() => document.body.insertAdjacentHTML('beforeend', '<div id="ad-slot" class="late"><p>Late watches</p></div>'), 150)</script>`,
+  '/goods.js': `document.write('<p>Fir lamp 29.00</p>')`,
+  '/ads/footer.js': `document.write('<p>Watches from the script</p>')`,
+  '/ads/300.html': `<p>Watches from the frame</p>`,
+  '/wall': `<title>News</title><h1>Ad blocker detected</h1><p>Please turn off your ad blocker to read on.</p>`,
   // The parts of the chat page that the typing looks at.
   '/answer': `<title>Answer</title><div id=chat data-fc-session=s1 data-chat-following-tail><div data-chat-flow id=flow></div></div><script>
     const add = (key) => { flow.insertAdjacentHTML('beforeend', '<div data-chat-flow-kind=assistant-step data-chat-group-part=response data-chat-turn=1 data-chat-flow-key=' + key + '><div data-streaming><p> </p></div></div>'); flow.lastChild.querySelector('p').firstChild.data = '' }
@@ -577,6 +586,7 @@ if(off)k.remove();done.push(off?w+' is gone':w+' to '+(q.anew?to:k.closest('.c')
 }
 const server = http.createServer((q, r) => {
   const p = q.url.split('?')[0]
+  if (/^\/(?:ads\/|goods)/.test(p)) hits.push(p)
   if (p === '/act') { sent.push(q.method + ' /act'); return r.end('ok') }
   // Answers with an error so many times, then as usual: /shaky/503/1/name
   const shaky = /^\/shaky\/(\d+)\/(\d+)\/(\w+)/.exec(p)
@@ -624,6 +634,7 @@ const server = http.createServer((q, r) => {
   if (p === '/slow') return void setTimeout(() => r.end('<title>Slow</title>slow page'), 2500)
   if (p === '/hang') { r.setHeader('content-type', 'text/html'); r.write('<title>Hang</title><p>First part</p>'); return }
   if (!PAGES[p]) { r.statusCode = 404; return r.end('nothing here') }
+  if (p.endsWith('.js')) { r.setHeader('content-type', 'text/javascript'); return r.end(PAGES[p]) }
   if (p.endsWith('.xml')) { r.setHeader('content-type', 'application/opensearchdescription+xml'); return r.end(PAGES[p]) }
   r.setHeader('content-type', 'text/html; charset=utf-8')
   r.end('<!doctype html>' + PAGES[p])
@@ -640,8 +651,9 @@ app.whenReady().then(async () => {
   const down = path.join(dir, 'down'), project = path.join(dir, 'project')
   fs.mkdirSync(down); fs.mkdirSync(project)
   let asks = [], answer = true
+  let adsOff = []
   const b = new Browser({
-    View: WebContentsView, partition: 'persist:test', own: () => [own], downloads: () => down, askDownload: async (x) => { asks.push('download ' + x.name); return answer },
+    View: WebContentsView, partition: 'persist:test', ads: new Ads({ folder: dir, off: () => adsOff, fresh: () => false }), own: () => [own], downloads: () => down, askDownload: async (x) => { asks.push('download ' + x.name); return answer },
     changed: () => { for (const t of b.tabs) { if (!t.placed) { win.contentView.addChildView(t.view); t.placed = true } t.view.setBounds({ x: 0, y: 0, width: 1000, height: 760 }); t.view.setVisible(t.id === b.active) } },
   })
   const act = (args, more = {}) => b.act(args, { sid: 's', full: true, folder: project, ask: async (t) => { asks.push(t); if (!answer) throw Error('Cancelled') }, ...more })
@@ -2267,6 +2279,33 @@ Two goals`)
       const name = await wc.executeJavaScript('navigator.userAgent'); assert.match(name, /Chrome\//); assert.doesNotMatch(name, /Electron|FinalCommand/i)
       fresh.close(t.id)
     }
+  })
+  const until = async (is) => { for (const end = Date.now() + 8000; !(await is()) && Date.now() < end; ) await new Promise((r) => setTimeout(r, 50)) }
+  const shop = (site) => base.replace('127.0.0.1', site + '.example') + '/ads/shop'
+  await check('Adverts are blocked and their places hidden, and the goods beside them stay', async () => {
+    hits.length = 0; await act({ action: 'open', url: shop('lamps') }); await until(async () => b.state().tabs.find((t) => t.id === b.active).ads.count > 1 && !/watches/i.test(await js('document.body.innerText')))
+    const said = await act({ action: 'read' }); assert.match(said, /Oak lamp 49\.00, 4\.5 stars[^]*Elm lamp 39\.00[^]*Added to the shop today[^]*Fir lamp 29\.00/); assert.doesNotMatch(said, /watches|ERR_BLOCKED/i)
+    const { ads } = b.state().tabs.find((t) => t.id === b.active); assert.equal(ads.site, 'lamps.example'); assert(ads.on); assert(hits.includes('/goods.js')); assert(!hits.some((h) => /footer|300/.test(h)), hits.join())
+  })
+  await check('Where the person has switched the ad blocker off, everything of the site is there, and other sites keep it', async () => {
+    adsOff = ['lamps.example']
+    try {
+      assert.match(await act({ action: 'open', url: shop('www.lamps') }), /Buy our watches[^]*Watches from the script/); assert.deepEqual(b.state().tabs.find((t) => t.id === b.active).ads, { site: 'lamps.example', on: false, count: 0 })
+      assert.doesNotMatch(await act({ action: 'open', url: shop('kites') }), /from the script/)
+    } finally { adsOff = [] }
+  })
+  await check('Pages of this PC are never blocked and have no switch', async () => {
+    assert.match(await go('/ads/shop'), /Buy our watches/); assert.equal(b.state().tabs.find((t) => t.id === b.active).ads, null)
+  })
+  await check('A page that wants no ad blocker is told as one, and only where the ad blocker is on', async () => {
+    const url = shop('news').replace('/ads/shop', '/wall'), told = /the one of this browser is on for news\.example\. Only the person can turn it off there, with the shield/
+    assert.match(await act({ action: 'open', url }), told); adsOff = ['news.example']; try { assert.doesNotMatch(await act({ action: 'read' }), told) } finally { adsOff = [] }
+  })
+  await check('The shield beside the address says for which site the ad blocker is on, and turns it off there', async () => {
+    await go('/bar'); const paint = (ads) => js(`api.paint({open:true,width:600,active:1,files:[],tabs:[{id:1,url:'https://news.example/',title:'a',ads:${JSON.stringify(ads)}}]});(()=>{const g=document.querySelector('.sd-ads');return [g.hidden,g.getAttribute('aria-checked'),g.innerText.trim(),g.title].join('|')})()`)
+    assert.equal(await paint({ site: 'news.example', on: true, count: 12 }), 'false|true|12|Ad blocker is on for news.example, 12 blocked on this page. Click to turn it off here.')
+    assert.equal(await paint({ site: 'news.example', on: false, count: 0 }), 'false|false|Off|Ad blocker is off for news.example. Click to turn it on.'); assert.match(await paint(null), /^true\|/)
+    assert.equal(await js(`document.querySelector('.sd-ads').click();sent.join()`), 'ads ')
   })
   await check('A document in the panel can be copied and opened in its own program, and a web page as before', async () => {
     await go('/bar')

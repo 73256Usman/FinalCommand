@@ -8,14 +8,14 @@ const curve = (x1, y1, x2, y2) => (x) => { const at = (a, b, t) => 3 * a * t * (
 const COMES = curve(0.2, 0.8, 0.2, 1), GOES = curve(0.4, 0, 1, 1)
 class Side {
   // paper(address): the document of this PC that stands there, or ''. start(file): opens it in its own program and says what went wrong.
-  constructor({ win, View, partition, own, downloads, askDownload, options, save, relayout, outside, serve, paper = () => '', start }) {
+  constructor({ win, View, partition, own, downloads, askDownload, options, save, relayout, outside, serve, paper = () => '', start, ads }) {
     Object.assign(this, { win, options, save, relayout, outside, paper, start })
     this.copies = []
     this.open = false
     this.ready = false
     this.part = 1
     this.code = null
-    this.browser = new Browser({ View, partition, own, downloads, askDownload, serve, changed: () => this.tell() })
+    this.browser = new Browser({ View, partition, own, downloads, askDownload, serve, ads, changed: () => this.tell() })
     this.browser.gone = (view) => { try { win.contentView.removeChildView(view) } catch {} }
     this.browser.keys = (wc) => win.isFocused() && wc.focus()
   }
@@ -115,6 +115,11 @@ class Side {
       else if (/^https?:/i.test(u)) await this.outside(u)
     }
     else if (op === 'press') b.press(value)
+    // Adverts on or off for the site that is open. The page is loaded again, because what was turned away is missing on it.
+    else if (op === 'ads') {
+      const site = b.ads.site(b.current?.url), off = this.options.adsOff
+      if (site) { this.options.adsOff = off.includes(site) ? off.filter((s) => s !== site) : [...off, site]; this.save(); b.press('reload') }
+    }
     else if (op === 'drag') { this.dragging = !!value; if (!value) this.save() }
     else if (op === 'width') this.options.sideWidth = Math.min(Math.max(Math.round(+value) || 0, 400), 3000)
     else if (op !== 'state') throw Error('Unknown browser action.')
