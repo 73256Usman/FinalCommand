@@ -750,7 +750,12 @@ class Bridge {
       const things = mode === 'work' && body.stream && liveTurn && !liveTurn.userDenied && !liveTurn.integrationIntent?.setup && require('./open-thing.cjs')
       const typedAsk = things ? require('./places.cjs').typed(stepQuestion || '') : ''
       const opens = things && !liveTurn.opensThing && body.messages.at(-1)?.role === 'user' && !body.messages.some((m, n) => n > lastUserMsgIdx && m.role === 'tool') && body.tools?.some((t) => t.function?.name === 'desktop_ide') && (await things.sure(typedAsk, { cwd: activeFolder, places: this.places, signal }))
-      const openedNow = things && liveTurn.opensThing && body.messages.at(-1)?.role === 'tool' && things.said(body.messages.at(-1).content)
+      // A file that the app has renamed by itself: that is all that was asked for, so it is said at once. It counts only right behind that step, and
+      // whatever the person has added meanwhile goes to the model.
+      const did = mode === 'work' && body.stream && body.tools?.length && liveTurn?.did
+      if (did) liveTurn.did = undefined
+      const renamedNow = did && !liveTurn.userDenied && body.messages.findLast((m) => m.role !== 'user' || !/^\s*<system-reminder>/i.test(typeof m.content === 'string' ? m.content : m.content?.[0]?.text || ''))?.role === 'tool' && require('./file-place.cjs').renamed(did)
+      const openedNow = renamedNow || (things && liveTurn.opensThing && body.messages.at(-1)?.role === 'tool' && things.said(body.messages.at(-1).content))
       const heading = mode === 'chat' && require('./passages.cjs').firstHeading(liveTurn?.chatQuery)
       const closing = mode === 'work' && body.stream && !!liveTurn?.userDenied && require('./tool-safety.cjs').answerable(body.messages, require('./places.cjs').typed(stepQuestion))
       if (closing) {
@@ -1137,8 +1142,9 @@ class Bridge {
       // A question about one short file: opening it needs no thought.
       // The same for the one web page that a request is about.
       if (liveTurn?.truth?.page && mode === 'work' && body.stream && body.tool_choice === 'required' && this.turns.get(session) === liveTurn && this.opts(session).mode === 'work') {
-        const { tool, input } = liveTurn.truth.page
+        const { tool, input, did } = liveTurn.truth.page
         liveTurn.truth.page = undefined
+        liveTurn.did = did
         this.stats = { ...this.stats, status: 200 }
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' })
         return res.end(require('./structured-write.cjs').call(tool, input, { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }))

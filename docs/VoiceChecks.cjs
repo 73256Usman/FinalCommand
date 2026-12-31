@@ -661,6 +661,17 @@ t.close()`, tarball])
       // An answer that the model knew by itself is no note, and one that the person wants kept is.
       const bones = ['An adult human has 206 bones, sir.', call('memory_save', { content: 'An adult human has 206 bones.' })]; assert.deepEqual(await turn('How many bones does an adult human have?', [], bones), [bones[0], false, 'stop']); assert.equal((await turn('Remember that an adult human has 206 bones.', [], bones))[1], true)
       aloud = false; assert.deepEqual(await whole(ask(which)), ['', true, 'tool_calls'], 'typed: the window asks, as before'); aloud = true; letter = 'K'; reply = code }
+    // A file that the app has renamed by itself: that is told at once and without the model, but only when the folder shows it, and only when nothing was added.
+    { const was = path.join(work, 'budget.csv'), is = path.join(work, 'costs.csv'), question = 'Rename budget.csv to costs.csv.', shelf = [...tools, { type: 'function', function: { name: 'pwsh', description: 'p', parameters: { type: 'object', properties: { command: { type: 'string' } } } } }], note = (content) => ({ role: 'user', content })
+      const goes = async (works, ...more) => {
+        const sid = 'k' + ++n, ask = (step, ...m) => post('/v1/chat/completions', sid, JSON.stringify({ model: 'local', stream: true, tools: shelf, messages: [{ role: 'system', content: 'You help.' }, { role: 'user', content: question }, ...m], fc_session: { turn: 1, step, question, access: 'ask', cwd: work } })), told = (out) => out.split('\n').filter((l) => l.startsWith('data: {')).map((l) => JSON.parse(l.slice(6)).choices?.[0]?.delta?.content || '').join('')
+        fs.rmSync(is, { force: true }); fs.writeFileSync(was, 'month,rent\n'); await post('/event/start', sid); let from = sent.length; const first = await ask(1); assert.equal(sent.length, from); assert.match(first, /Rename-Item -LiteralPath 'budget\.csv' -NewName 'costs\.csv'/)
+        if (works) fs.renameSync(was, is)
+        const step = [{ role: 'assistant', content: '', tool_calls: [{ id: 'p1', type: 'function', function: { name: 'pwsh', arguments: '{"command":"Rename-Item"}' } }] }, { role: 'tool', tool_call_id: 'p1', content: '(no output)' }, ...more]
+        from = sent.length; const out = told(await ask(2, ...step)); if (sent.length > from) return out; const again = sent.length; await ask(3, ...step); assert.ok(sent.length > again, 'said once, and not behind every later step'); return [out]
+      }
+      reply = 'The model.'; letter = 'L'; for (const more of [[], [note('<system-reminder>\nTime sampled while preparing turn 1, step 2: now\n</system-reminder>')]]) assert.deepEqual(await goes(true, ...more), ['budget.csv is now called costs.csv.'])
+      assert.equal(await goes(false), 'The model.'); assert.equal(await goes(true, note('<added-by-person>\nAnd add a total.\n</added-by-person>')), 'The model.'); reply = code; letter = 'K' }
     // A model that begins a call with several signs, as others do: there it stays as it was.
     sign = [1, 2]; e.state.model = 'another'; assert.equal(await free('How do people verify a signature?'), true); assert.ok(demands > 0)
     await bridge.close?.(); server.close() }
