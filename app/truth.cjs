@@ -233,7 +233,7 @@ const note = (s) => ({ role: 'user', content: '<system-reminder>' + s + '</syste
 const PAGE = 'This request is about a page that is open in web_browser. Do everything on it with web_browser: click, type and choose with the numbers in square brackets, and open lists or further pages until you have seen all of it. After each step, read what the page says now. Report only what it really shows. If something does not work, look at action "errors", and at action "size" for phones. Only the person types passwords and codes: if a sign-in is needed, say so.'
 const CHECKED = 'web_browser has tried out the page of this request. Explain each fault it found: the cause, and the exact line that fixes it. Look further with web_browser if something the person named is not covered. If the source of the page is in the project, read it before you change it. Otherwise give only the lines to change. Never write out a page or a file that you have not seen.'
 const LOOK = 'This request needs a look or an action outside this chat. Start with the tool that fits it. Say only what the results show, never a value from your own mind.'
-const ours = (files) => `The words of this question stand together in ${files.join(' and ')} of this project, so it is most likely about that. Say only what it shows, never a value from your own mind. Only if it is about something else, look the question up with research_web.`
+const ours = (files) => `The words of this question stand together in ${files.join(' and ')} of this project, so it is most likely about that. Say only what it shows, never a value from your own mind. If it does not hold the answer, do not guess one: open the group web with more_tools and look the question up there.`
 // Without it the model wrote "I cannot reset your router", asked which one it is, or looked for a tool. Told that no tool reaches the device, it said that it cannot do it.
 const ELSEWHERE = 'No tool is needed, and nothing has to be asked first. Tell the person the usual steps on the device itself: which buttons to press or which settings to open, in a way that fits most makes.'
 const PC = 'This asks what this computer has or how it stands right now. You cannot know that, and any number from your own mind is wrong. Look at the computer first, with this_pc if you have it, otherwise with a command. Then give the values exactly as the result shows them, and only those that were asked for. If it does not show them, say so and give no estimate.'
@@ -383,8 +383,9 @@ const stem = (w) => {
 }
 const form = (w) => '\\b' + stem(w) + (w.length > 5 ? '\\w*' : /(?:[sxz]|[cs]h)$/.test(stem(w)) ? '(?:es)?\\b' : 's?\\b')
 // "Was the hotel in Rome cheaper than in Oslo?" does not say whose hotel. The model took it for a question about the world, or made up two prices, and trips.csv
-// stayed closed. So the app says which file a question is about: one where most of its words stand together, three of them, or two if it asks about what was or about
-// something of the person. "Which month has the highest rent?" names two columns of a table, and "Which trip was the cheapest?" one and nothing else.
+// stayed closed. So the app says which file a question is about: one where most of its words stand together, two if it asks about what was or about something of the
+// person, and three with a word such as "cheaper". "How long is the flight from Rome to Oslo?" is none, although the table has all three words. "Which month has the
+// highest rent?" names two columns of a table, and "Which trip was the cheapest?" one and nothing else.
 const BEEN = /\b(?:was|were|did|had|my|mine|our|ours)\b/i, JOINS = /^(?:the|and|for|all|are|has|had|have|was|were|did|does|not|you|how|what|which|who|whom|whose|when|where|why|much|many|more|most|less|than|with|from|this|that|out|new|old|one|per|its)$/
 // What is new in the world, what is to be found on the web and how something is done stands in no file. And "cheaper" is asked about, but it is not written there.
 const WORLD = /\b(?:latest|newest|current(?:ly)?|recent(?:ly)?|upcoming|web|internet|online|google|wikipedia|search)\b|\b(?:how (?:do|to)|should|shall|can|could|may) (?:i|we|you|one|a|the)\b|\bwhat do (?:i|we) do\b/i
@@ -417,7 +418,7 @@ async function seek(ask, folder, signal) {
     const table = TABLE.test(file) && peek(file), at = found.flatMap((x) => x.at.filter((h) => h.file === file).map((h) => ({ w: x.w, line: h.line }))), from = (first, last) => new Set(at.filter((h) => h.line >= first && h.line <= last).map((h) => h.w))
     const held = table ? from(0, Infinity) : at.map((h) => from(h.line, h.line + 2)).sort((a, b) => b.size - a.size)[0], n = held.size, of = words.filter((w) => held.has(w) || !VALUE.test(w)).length
     const columns = table ? new Set((table.head.match(/\p{L}{3,}/gu) || []).map(stem).filter((w) => all.has(w))).size : 0
-    return { file: path.relative(folder, file), table, rank: n + Math.max(0, columns - 1), sure: (n * 2 > of && n > (BEEN.test(ask) || (!table && n === of) ? 1 : 2)) || (columns > 1 && n * 2 >= of) || (columns === 1 && n === 1 && of === 1) }
+    return { file: path.relative(folder, file), table, rank: n + Math.max(0, columns - 1), sure: (n * 2 > of && n > 1 && (BEEN.test(ask) || (!table && n === of) || (n > 2 && words.some((w) => VALUE.test(w))))) || (columns > 1 && n * 2 >= of) || (columns === 1 && n === 1 && of === 1) }
   }
   const files = WORLD.test(ask) ? [] : [...new Set(found.flatMap((x) => x.at.map((h) => h.file)))].map(about), top = files.filter((f) => f.rank === Math.max(...files.map((x) => x.rank))), own = top.some((f) => f.sure) ? top.slice(0, 3).map((f) => f.file) : []
   // "When does my rent go up?": rent is a column of the budget, but the answer stands in the letter. So only a table that no other file comes up to is opened at once.
