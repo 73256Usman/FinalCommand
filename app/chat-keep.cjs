@@ -87,8 +87,9 @@ class Keep {
     const began = Date.now(), e = this.engine
     try {
       // Another model must never get it: it would take the other one's thoughts for its own.
-      if (whose(e.state) !== pack.of) return
+      if (whose(e.state) !== pack.of || pack.main.deleted) return
       const r = await e.json('/slots/0?action=restore', { filename: pack.name }, AbortSignal.timeout(60000))
+      if (pack.main.deleted) return void (await e.json('/slots/0?action=erase', {}, AbortSignal.timeout(5000)))
       this.hold(pack.main.body, r.n_restored, pack.main.session)
       this.back = true // The points that the engine can go back to came along, the one behind the rules too.
       require('./logger.cjs').logEvent('chat_unpacked', { tokens: r.n_restored, ms: Date.now() - began })

@@ -61,10 +61,12 @@ function standIn(limit) {
       if (q.url === '/health') return say({ status: 'ok' })
       if (!q.headers.authorization) return r.writeHead(401).end()
       if (!body) return say({ data: [{ meta: { n_ctx_train: 262144 } }] })
-      const d = JSON.parse(body), move = /action=(save|restore)/.exec(q.url)?.[1]
+      const d = JSON.parse(body), move = /action=(save|restore|erase)/.exec(q.url)?.[1]
       if (move) {
-        const file = path.join(of('--slot-save-path'), d.filename)
         seen.moved.push(move)
+        seen.during?.(move)
+        if (move === 'erase') { places[0].has = []; return say({ n_erased: 1 }) }
+        const file = path.join(of('--slot-save-path'), d.filename)
         if (move === 'save') { if (seen.slow) return; fs.writeFileSync(file, JSON.stringify(places[0].has)); return say({ n_saved: size(places[0].has), n_written: 1 }) }
         if (seen.broken) return r.writeHead(400, { 'content-type': 'application/json' }).end('{"error":{"message":"No room"}}')
         places[0].has = JSON.parse(fs.readFileSync(file, 'utf8'))
@@ -202,6 +204,13 @@ async function pictures() {
     check(r.known === 0 && !seen.moved.length, '289: one that was deleted before it never gets there', seen.moved)
     r = await run('Deleted just then', { ...now, between: async (e) => { const done = e.rest(); e.forget(['s']); await done; seenAt.push(!!e.state.loaded, fs.readdirSync(folder()).length); await rest(e) } })
     check(String(seenAt.slice(-5)) === 'true,0,Idle,false,0' && String(seen.moved) === 'save', '289: one that is deleted at that very moment does not stay behind', [seenAt, seen.moved])
+    // Its question was still open. Closing it let the job go on for a moment, and that woke the engine.
+    r = await run('Deleted while the engine starts', { ...now, between: async (e) => { await rest(e); const up = e.load(o); e.forget(['s']); await up } })
+    check(r.starts === 1 && r.known === 0 && String(seen.moved) === 'save' && !r.left.length, '318: a chat that is deleted while the engine starts with it is left behind', [r, seen.moved])
+    r = await run('Deleted on its way back', { ...now, between: async (e) => { await rest(e); seen.during = (move) => move === 'restore' && e.forget(['s']); await e.load(o); seen.during = undefined } })
+    check(r.starts === 1 && r.known === 0 && String(seen.moved) === 'save,restore,erase' && !r.left.length, '318: also when it is being read back at that moment', [r, seen.moved])
+    r = await run('Another one deleted while the engine starts', { ...now, between: async (e) => { await rest(e); const up = e.load(o); e.forget(['other']); await up } })
+    check(r.starts === 1 && r.known > 0.5, '318: another chat that is deleted then takes nothing from it', r)
     r = await run('Another one deleted', { ...now, between: async (e) => { await rest(e); e.forget(['other']) } })
     check(r.starts === 1 && r.known > 0.5, '289: another chat that is deleted takes nothing from it', r)
     const { sha256 } = models[0]

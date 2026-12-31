@@ -518,11 +518,12 @@ class Engine {
       this.slept = pack
     })().finally(() => (this.resting = null)))
   }
-  // A chat was deleted, or the app closes: nothing of it stays on the drive.
+  // A chat was deleted, or the app closes: nothing of it stays on the drive. One whose question was still open went on for a moment when it was closed
+  // and woke the engine, so it is on its way back right now. Then the engine starts without it.
   forget(ids) {
-    const theirs = (m) => !ids || ids.includes(m?.session)
-    if (theirs(this.keep.main)) this.keep.clear()
-    if (theirs(this.slept?.main)) { this.slept = null; this.keep.sweep() }
+    for (const m of [this.keep.main, this.slept?.main, this.moving?.main]) if (m && (!ids || ids.includes(m.session))) m.deleted = true
+    if (this.keep.main?.deleted) this.keep.clear()
+    if (!ids || this.slept?.main.deleted) { this.slept = null; this.keep.sweep() }
   }
   async load(o) {
     const turn = (this.turn = {})
@@ -581,6 +582,7 @@ class Engine {
     }
     if (this.slept) o = { pack: this.slept, ...o }
     this.slept = null
+    this.moving = o.pack
     const v = ++this.ver
     this.loading = this.start(v, o)
       .catch((err) => {
@@ -592,7 +594,7 @@ class Engine {
       })
       .finally(() => {
         if (v !== this.ver) return
-        this.loading = null
+        this.loading = this.moving = null
         this.keep.sweep()
       })
     return this.loading
