@@ -142,10 +142,10 @@ async function pictures() {
   const { seen, end } = standIn(9000), file = require.resolve('../app/engine.cjs'), before = require.cache[file], state = process.env.FINALCOMMAND_STATE
   process.env.FINALCOMMAND_STATE = path.join(empty, 'state')
   delete require.cache[file]
-  const { active: library } = app('model-library.cjs'), vision = app('vision.cjs'), old = { present: library.present, exists: vision.exists, eyesOf: vision.eyesOf, freemem: os.freemem }
+  const { active: library } = app('model-library.cjs'), vision = app('vision.cjs'), old = { present: library.present, exists: vision.exists, eyesOf: vision.eyesOf, cannot: vision.cannot, freemem: os.freemem }
   const models = [{ id: 'Q4_K_M', name: 'none.gguf', size: 5977979776, sha256: 'a289c02933eed000fbb233abefb22345c89a6b9d4888f054b16997553c33de4c' }, { id: 'Q6_K', name: 'none6.gguf', size: 7930641280, sha256: '33f60b03529e2f58238bb90b288b5ff74432d9e87bee17035bdc9cbc7c68faf2' }]
   const had = library.models.splice(0, Infinity, ...models)
-  Object.assign(library, { present: () => true }); Object.assign(vision, { exists: () => true, eyesOf: () => 'eyes.gguf' }); os.freemem = () => 20e9
+  Object.assign(library, { present: () => true }); Object.assign(vision, { exists: () => true, eyesOf: () => 'eyes.gguf', cannot: () => '' }); os.freemem = () => 20e9
   try {
     const { Engine } = require(file), { folder } = app('chat-keep.cjs'), o = { autoContext: true, backend: 'auto', quant: 'Q4_K_M', ctx: 32768 }
     const long = 'A sentence about the work. '.repeat(1500), tools = list(['read', 'read_image'])
@@ -240,11 +240,35 @@ async function pictures() {
     const look = async (e) => { const n = seen.asked.length; await ahead.look(); looked.push(seen.asked.length - n) }
     r = await run('Read ahead', { between: async (e, ask) => { ahead = new Ahead({ engine: e, home: empty, abort: new AbortController(), listens: () => true }); await look(e); await ask(); await rest(e) }, then: async (e) => { await e.load(o); await look(e) } })
     check(looked[0] > 0 && looked[1] === 0 && r.known > 0.5, '289: reading ahead does not push out the chat that came back', [looked, r])
+    // A photo is put into the message box. The part that looks at it is loaded then, and the question starts nothing any more.
+    let early, by
+    const box = async (e, photo = true) => { ahead = new Ahead({ engine: e, home: empty, turns: new Map(), abort: new AbortController(), opts: () => o, ...by }); ahead.photo = photo; const n = seen.args.length; await ahead.look(); early = seen.args.length - n }
+    r = await run('Photo in the box', { between: (e) => box(e), then: see })
+    check(early === 1 && r.starts === 1 && r.vision && r.known > 0.5 && !r.left.length, '289: a photo in the message box loads the part for pictures before the question', [early, r])
+    r = await run('No photo', { between: (e) => box(e, false), then: () => {} })
+    check(!early && !r.vision && !/--mmproj/.test(r.args), '289: a chat without a photo keeps its room', [early, r])
+    by = { active: 1 }
+    r = await run('Photo during a job', { between: (e) => box(e), then: () => {} })
+    check(!early && !r.vision, '289: a photo does not stop a job that is running', [early, r])
+    by = {}
+    r = await run('Question just then', { between: async (e) => { seen.during = () => { e.busy = true }; await box(e); seen.during = undefined; e.busy = false }, then: () => {} })
+    check(!early && !r.vision && r.known > 0.5 && !r.left.length, '289: a question that comes in while the chat is put aside keeps its engine', [early, r])
+    const woken = (photo) => async (e) => { await rest(e); ahead = new Ahead({ engine: e, opts: () => o }); ahead.photo = photo; await ahead.wake() }
+    r = await run('Asleep without one', { between: woken(false), then: () => {} })
+    check(r.starts === 1 && !r.vision && r.known > 0.5, '289: a model that rests wakes up without it for a chat that has no photo', r)
+    r = await run('Asleep', { between: woken(true), then: see })
+    check(r.starts === 1 && r.vision && r.known > 0.5, '289: a model that rests wakes up with it at once', r)
+    r = await run('No room for it', { between: async (e) => { const { start } = e; e.start = (v, x) => (x.vision ? Promise.reject(Error('No room')) : start.call(e, v, x)); await box(e) }, then: async (e) => { await ahead.look() } })
+    check(early === 1 && r.starts === 1 && !r.vision, '289: where it does not start, the model comes back without it and it is not tried again', [early, r])
+    vision.cannot = () => 'the model in use cannot look at pictures'
+    r = await run('Model without eyes', { between: (e) => box(e), then: () => {} })
+    vision.cannot = () => ''
+    check(!early && !r.starts, '289: a model that cannot look at pictures is left alone', [early, r])
     // Two chats that want to see a picture at the same moment start it once.
     r = await run('Two at once', { then: (e) => Promise.all([see(e), see(e)]) })
     check(r.starts === 1 && r.known > 0.5, '289: two pictures at once start it once', r)
   } finally {
-    end(); library.models.splice(0, Infinity, ...had); library.present = old.present; Object.assign(vision, { exists: old.exists, eyesOf: old.eyesOf }); os.freemem = old.freemem
+    end(); library.models.splice(0, Infinity, ...had); library.present = old.present; Object.assign(vision, { exists: old.exists, eyesOf: old.eyesOf, cannot: old.cannot }); os.freemem = old.freemem
     if (state === undefined) delete process.env.FINALCOMMAND_STATE; else process.env.FINALCOMMAND_STATE = state
     require.cache[file] = before; if (!before) delete require.cache[file]
   }
