@@ -35,23 +35,28 @@ function near(ask, all, most = 5) {
 // ---- A search that carries what was told ----
 const WEB = /^(?:research_web|web_fetch|web_search)$/, FAILED = /^\s*(?:<[a-z_-]+>\s*)?(?:Error\b|\{\s*"error"|the user rejected|approval for tool)/i
 const real = (m) => m.role === 'user' && !/^\s*</.test(text(m))
-// "Look her up" (a number still counts as private there) and a yes to "May I search for Runa Falkenrath?" are the wish of the person.
-const HER = /\b(?:google|look up|look|search(?: for)?|find)\s+(?:for\s+)?(?:him|her|them)\b/i, YES = /^\W*(?:yes|yeah|yep|sure|ok|okay|go ahead|do it|please do|ja|oui|s[ií])(?!\p{L})/iu
+// A yes to "May I search for Runa Falkenrath?" is the wish of the person.
+const YES = /^\W*(?:yes|yeah|yep|sure|ok|okay|go ahead|do it|please do|ja|oui|s[ií])(?!\p{L})/iu
 // "1,240" and "1240" are the same amount.
 const bare = (s) => String(s).normalize('NFC').toLowerCase().replace(/(?<=\d)[.,](?=\d)/g, '')
 const tokens = (s) => new Set((bare(s).match(/[\p{L}\p{N}]+/gu) || []).filter((w) => (w.length > 2 || /\d/.test(w)) && !LITTLE.has(w)))
-// The words of a search that only stand in what the person told earlier, and the pieces they come from. What the message of now names, what a page has shown
-// and what was searched for before is out already.
+// ---- A search that carries what stands in a file ----
+// What a tool of this computer has shown (a file, a table, a mail, a saved memory) and what attached files say. A page is no secret, also when its long
+// text was put aside in a file, see harmless.cjs. The name of that file tells the tool.
+const PAGE = '(?:research_web|web_\\w+|browse_page|search_sources|compare_sources|market_facts|repo_search)', PAGES = new RegExp(`^${PAGE}$`), ASIDE = new RegExp(`spill[\\\\/]+${PAGE}-[\\da-f]{12}\\.txt|[\\\\/][\\da-f]{12}-${PAGE}`)
+const cut = (s) => s.split(/\n|\\n/).map((l) => l.replace(/^\s*\d+: /, '').replace(/\s+/g, ' ').trim()).filter(Boolean).flatMap((l) => l.match(/.{1,300}(?:\s|$)|.{1,300}/gu))
+const shown = (messages, calls) => messages.flatMap((m) => (m.role === 'tool' ? (PAGES.test(calls.get(m.tool_call_id)?.name) || ASIDE.test(calls.get(m.tool_call_id)?.arguments) ? [] : cut(text(m))) : m.role === 'user' ? cut(require('./places.cjs').quoted(text(m))) : []))
+// The words of a search that only stand in what the person told earlier (chat) or in files (file), and the pieces they come from. What the message of now
+// names, what a page has shown and what was searched for before is out already.
 function carried(messages, query) {
-  const start = messages.findLastIndex(real), now = messages.slice(Math.max(start, 0)).filter((m) => m.role === 'user' && (real(m) || /^\s*<added-by-person>/.test(text(m)))).map(text).join('\n')
-  if (start < 1) return { words: [], told: [] }
-  const all = lines(messages, start, true), told = new Set(all.flatMap((l) => [...tokens(l)])), sent = [...tokens(query)].filter((w) => told.has(w))
-  if (!sent.length) return { words: [], told: [] }
+  const own = (m) => require('./places.cjs').typed(text(m)), start = messages.findLastIndex(real), before = messages.slice(0, Math.max(start, 0)), ask = messages.slice(Math.max(start, 0)).filter((m) => m.role === 'user' && (real(m) || /^\s*<added-by-person>/.test(text(m)))).map(own).join('\n')
   const calls = new Map(messages.flatMap((m) => m.tool_calls || []).map((c) => [c.id, c.function])), web = messages.filter((m) => m.role === 'tool' && WEB.test(calls.get(m.tool_call_id)?.name) && !FAILED.test(text(m)))
   // A yes counts for what was offered or asked, not for all that the answer said.
-  const last = now.length < 80 && YES.test(now) ? (text(messages.slice(0, start).findLast((m) => m.role === 'assistant')).match(/[^.!?\n]*(?:\?|\bsearch[^.!?\n]*)/gi) || []).join('\n') : ''
-  const known = tokens([now, last, ...web.map((m) => text(m) + ' ' + calls.get(m.tool_call_id).arguments)].join('\n')), words = sent.filter((w) => !known.has(w) && (/\d/.test(w) || !HER.test(now)))
-  return { words, told: words.length ? near(words.join(' '), all, 4) : [] }
+  const last = ask.length < 80 && YES.test(ask) ? (text(before.findLast((m) => m.role === 'assistant')).match(/[^.!?\n]*(?:\?|\bsearch[^.!?\n]*)/gi) || []).join('\n') : ''
+  const known = tokens([ask, last, ...web.map((m) => text(m) + ' ' + calls.get(m.tool_call_id).arguments)].join('\n')), rest = new Set([...tokens(query)].filter((w) => !known.has(w)))
+  const from = (all) => { const there = new Set(all.flatMap((l) => [...tokens(l)])), words = [...rest].filter((w) => there.has(w) && rest.delete(w)); return { words, told: words.length ? near(words.join(' '), all, 4) : [] } }
+  const chat = from(lines(before, before.length, true)), asked = before.findLast(real)
+  return { chat, file: from(rest.size ? shown(messages, calls) : []), ask, before: asked ? own(asked) : '' }
 }
 // A number, or a word that is written large somewhere in what was told.
 const marked = (words, told) => { const large = new Set(told.flatMap((l) => l.match(/\p{Lu}[\p{L}\p{N}]*/gu) || []).map(bare)); return words.filter((w) => /\d/.test(w) || large.has(w)) }
@@ -65,16 +70,23 @@ const wanted = (call) => {
 async function held(engine, messages, calls, signal) {
   const out = []
   for (const query of new Set((calls || []).map(wanted).filter(Boolean))) {
-    const { words, told } = carried(messages, query)
-    if (!words.length) continue
-    const gives = await require('./need.cjs').gives(engine, query, told, signal), some = marked(words, told)
-    if (gives || (gives === undefined && some.length)) out.push({ query, words: some.length ? some : words, ...(gives ? {} : { ask: true }) })
+    const { chat, file, ask, before } = carried(messages, query), need = require('./need.cjs')
+    for (const part of [chat, file]) {
+      const { words, told } = part
+      if (!words.length) continue
+      const gives = await need.gives(engine, query, told, signal, ...(part === file ? [0.45, 0.3] : [])), some = marked(words, told)
+      if (gives === false || (gives === undefined && !some.length)) continue
+      const wished = await need.wished(engine, query, ask, before, signal)
+      // A wish for a name is no wish to send a date or an amount with it, so there the person decides too.
+      if (!wished || [...chat.words, ...file.words].some((w) => /\d/.test(w))) out.push({ query, words: some.length ? some : words, ...(part === file && { file: true }), ...(gives && wished === false ? {} : { ask: true }) })
+      break
+    }
   }
   return out
 }
 const same = (a, b) => String(a).replace(/\s+/g, ' ').trim() === String(b).replace(/\s+/g, ' ').trim()
 const find = (list, query) => (list || []).find((h) => same(h.query, query))
-const refusal = ({ words }) => `Nothing was sent. This search holds what the person told you in this chat (${words.slice(0, 6).join(', ')}), and that is private. If the answer stands in this chat, give it now and do not search. If a part of the question is about the world outside, search for that part alone, without these words. Only the person can decide to send them: then ask first and name them.`
+const refusal = ({ words, file }) => `Nothing was sent. This search holds ${file ? 'what stands in a file of the person' : 'what the person told you in this chat'} (${words.slice(0, 6).join(', ')}), and that is private. If the answer stands ${file ? 'there' : 'in this chat'}, give it now and do not search. If a part of the question is about the world outside, search for that part alone, without these words. Only the person can decide to send them: then ask first and name them.`
 
 // ---- A question that the chat itself answers ----
 const FEW = 2500, NOTE = 'The person asks about something that was said earlier in this chat: '
