@@ -691,7 +691,7 @@ class Voice {
       if (l.held.length && speech.opened(l.flow.text).over) l.out.push(...l.flow.late(l.held.splice(0), true))
     }
     // What stands before a tool is one sentence such as "Let me look". More of it is not worth telling.
-    else if (x.tool) { l.used = l.looks = true; if (!LOOKS.test(x.tool)) l.tool = true; if (!l.called) { l.called = true; this.heed(l, l.flow.end()); l.flow.unsaid(l.out.splice(1)); l.held.splice(LOOKS.test(x.tool) ? 0 : 1) } }
+    else if (x.tool) { l.used = l.looks = true; if (!LOOKS.test(x.tool)) l.tool = true; if (!l.called) { l.called = true; this.heed(l, l.flow.end()); l.flow.unsaid(l.out.splice(1)); l.held.splice(1) } }
     else if (x.end) { if (!l.called) { this.heed(l, l.flow.end()); l.out.push(...l.flow.late(l.held.splice(0), true)) } l.called = false }
     // The step before this one has changed something, or it has not.
     else if (x.did !== undefined) { if (x.did) l.out.push(...l.flow.late(l.due)); l.due = [] }
