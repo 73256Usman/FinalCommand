@@ -16,6 +16,20 @@ test('The two wrong answers of the real model, each with the line that was wante
     'In the row August of costs.csv this edit changes travel from 180 to 60, and the request speaks of car, which is 45 there. Nothing was changed. This edit does it: old_string "August,1250,459,45,30,61,30,30,88,45,180,34" and new_string "August,1250,459,45,30,61,30,30,88,60,180,34". Only if the request wants travel changed, send the same edit again.')
   assert.match(edit('Set the travel in February to 90 in my costs.', '45,60,32', '45,60,90'), /changes other from 32 to 90, and the request speaks of travel, which is 60 there\. .* new_string "February,1200,417,45,30,73,30,30,88,45,90,32"\. Only if the request wants other changed/)
 })
+test('A finished line is only given for the row that the request names', () => {
+  const given = (...x) => { const said = edit(...x); assert.match(said, /^In the row .* Nothing was changed\. (?:This edit does it|The columns are)/, x[0]); return /This edit does it/.test(said) }, days = 'day,car,gym\n2026-08-03,45,30\n2026-08-04,50,31\n', dates = 'day,car,gym\nMay 3,45,4\nMay 4,50,31\n'
+  const weeks = 'name,week,car,gym\nOmar,12,45,30\nOmar,13,50,31\nLena,13,55,32\n', two = 'client,car,gym\nPriya Shah,45,30\nPriya Rao,50,31\n', flats = 'flat,car,gym\n12,45,30\n13,50,31\n'
+  for (const [ask, from, to, table, want] of [
+    // The model took August for June, or nobody has said which row it is.
+    ['Set the car in June to 50 in my costs.', '45,180,34', '45,50,34', YEAR, false], ['Set the car to 50 in my costs.', '45,180,34', '45,50,34', YEAR, false], ['Set the car in August to 50.', '45,180,34', '45,50,34', YEAR, true], ['And the car in Aug to 50.', '45,180,34', '45,50,34', YEAR, true],
+    // The names of these rows have a part in common.
+    ['Set the car on August 4 to 60.', '50,31', '50,60', days, true], ['Set the car on August 4 to 60.', '45,30', '45,60', days, false], ['Set the car on 2026-08-04 to 60.', '45,30', '45,60', days, false], ['Set the car on May 4 to 60.', '50,31', '50,60', dates, true], ['Set the car on May 4 to 60.', '45,4', '45,60', dates, false],
+    ["Set Omar's car in week 13 to 60.", '50,31', '50,60', weeks, true], ["Set Omar's car in week 13 to 60.", '45,30', '45,60', weeks, false], ["Set Omar's car in week 13 to 60.", '55,32', '55,60', weeks, false], ["Set Priya's car to 60.", '50,31', '50,60', two, false],
+    // The new number is no name of a row.
+    ['Set the car of flat 12 to 13.', '45,30', '45,13', flats, true],
+    // There is only this one.
+    ['Set the car to 60.', '45,30', '45,60', 'month,car,gym\nMay,45,30\n', true]]) assert.equal(given(ask, from, to, table), want, ask + ' ' + to)
+})
 test('The right edit passes, in whatever words it is asked for', () => {
   for (const ask of ['Change the car in August to 60 in my costs.', 'My car was 60 in August.', 'Correct the car in August from 45 to 60.', 'August, car: 60', 'Set the cars in August to 60.0']) fine(ask, '88,45,180', '88,60,180')
   fine('Raise the car in August by 15.', '88,45,180', '88,60,180')
@@ -81,6 +95,8 @@ test('What the request speaks of in other words is no slip', () => {
   fine('Set the TV in May to 30.', '45,20,\n', '45,30,\n', extra)
   fine('Set the car in May to 60.', '45,20,\n', '60,20,was 45\n', extra)
   fine('Set the gym in May to 35.', '30,430', '35,435', cash)
+  // "S" is a size, and no short word for "set" or "shirt".
+  assert.match(edit('Set the price of the shirt to 20.', 'shirt,4', 'shirt,20', 'item,S,M,price\nshirt,4,7,15\n'), /changes S from 4 to 20, and the request speaks of price, which is 15 there\. .* new_string "shirt,4,7,20"/)
   // The total was worked out from the wrong column, so no line is given.
   assert.match(edit('Set the gym in May to 35.', '400,30,430', '35,30,65', cash), /changes food from 400 to 35, .* The columns are month, food, gym, total\./)
   // The gym has its number already, and now the coach gets the same.

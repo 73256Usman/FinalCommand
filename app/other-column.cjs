@@ -44,7 +44,7 @@ function strayed(ask, name, before, after) {
   if (!any.size) return ''
   const follows = (c) => FOLLOWS.test(bare(head[c]).replace(/_/g, ' '))
   // Nobody speaks of this column, also not in other letters: "mon" for Monday.
-  const silent = (c) => !any.has(c) && !follows(c) && !words(head[c]).some((w) => w.length > 2 && said.some((s) => s.startsWith(w) || w.startsWith(s)))
+  const spoken = (w) => w.length > 2 && said.some((s) => s.startsWith(w) || w.startsWith(s)), silent = (c) => !any.has(c) && !follows(c) && !words(head[c]).some(spoken)
   // One number beside those in the name of the row, and nothing else to do: then every other number that changes is a slip.
   const asked = numbers(low), alone = (row) => !/\b(?:and|also|then|but|too|both|each|every|all)\b/.test(low) && asked.filter((v) => !numbers(row).includes(v)).length === 1
   const wish = (row) => (numbers(row).some((v) => asked.includes(v)) ? new Map([...wanted(ask, head, row)].filter(([c]) => any.has(c))) : any)
@@ -64,8 +64,10 @@ function strayed(ask, name, before, after) {
   }
   if (!bad.length) return ''
   const { i, line, a, b, c, cols, right: [to, ...more] } = bad[0], here = bad.filter((x) => x.i === i), wrong = [...new Set(bad.map((x) => bare(head[x.c])))].join(' and ')
-  // The line as the request wants it.
-  const fixed = a.map((v, n) => (n === to ? (cols.includes(n) ? b[n] : b[c]) : v)).join(mark), sure = rows.length === 1 && !more.length && !cols.some(follows) && !line.includes('"') && old.filter((l) => l === line).length === 1
-  return `In the row ${bare(a[0]) || i + 1} of ${name} this edit changes ${here.map((x) => `${bare(head[x.c])} from ${bare(a[x.c]) || 'nothing'} to ${bare(b[x.c])}`).join(' and ')}, and the request speaks of ${[to, ...more].map((n) => bare(head[n])).join(' and ')}, which is ${[to, ...more].map((n) => bare(a[n]) || 'empty').join(' and ')} there. Nothing was changed. ${sure ? `This edit does it: old_string "${line}" and new_string "${fixed}".` : `The columns are ${head.map(bare).join(', ')}.`} Only if the request wants ${wrong} changed, send the same edit again.`
+  // The line as the request wants it. For "the car in June" the model may have taken August, and then this line would make that row wrong as well. So it is only given for the
+  // one row whose name stands in the request more than any other: "May 3" more than May 5.
+  const fixed = a.map((v, n) => (n === to ? (cols.includes(n) ? b[n] : b[c]) : v)), named = (cells) => cells.flatMap((x, n) => (!n || label(n) || !NUMBER.test(bare(x)) ? words(x) : [])).filter((w) => spoken(w) || (/^\d/.test(w) && value(w) !== value(fixed[to]) && asked.includes(value(w)))).length, own = named(a)
+  const sure = rows.length === 1 && !more.length && !cols.some(follows) && !line.includes('"') && all.filter((r) => named(r) >= own).length === 1
+  return `In the row ${bare(a[0]) || i + 1} of ${name} this edit changes ${here.map((x) => `${bare(head[x.c])} from ${bare(a[x.c]) || 'nothing'} to ${bare(b[x.c])}`).join(' and ')}, and the request speaks of ${[to, ...more].map((n) => bare(head[n])).join(' and ')}, which is ${[to, ...more].map((n) => bare(a[n]) || 'empty').join(' and ')} there. Nothing was changed. ${sure ? `This edit does it: old_string "${line}" and new_string "${fixed.join(mark)}".` : `The columns are ${head.map(bare).join(', ')}.`} Only if the request wants ${wrong} changed, send the same edit again.`
 }
 module.exports = { strayed, wanted }
