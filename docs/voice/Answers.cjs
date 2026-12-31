@@ -32,26 +32,28 @@ const TRIPS = { 'trips.csv': 'trip,flight,hotel,meals\nRome,220,540,185\nOslo,18
 const YEAR = { 'costs.csv': 'month,rent,food,phone,gym,power,water,internet,insurance,car,travel,other\n' + 'January February March April May June July August September October November December'.split(' ').map((m, i) => [m, i > 5 ? 1250 : 1200, 380 + ((i * 37) % 90), 45, 30, 60 + ((i * 13) % 30), 30, 30, 88, 45, (i % 4) * 60, 25 + ((i * 7) % 20)].join(',') + '\n').join('') }
 // What was bought, one line for each.
 const SPENT = { 'expenses.csv': 'date,shop,category,amount\n' + '10-28 Lidl groceries 39,11-02 Lidl groceries 45,11-03 Shell fuel 60,11-06 Cinema fun 24,11-09 Aldi groceries 32,11-13 Lidl groceries 51,11-17 Shell fuel 58,11-21 Zara clothes 80,11-27 Aldi groceries 29,12-01 Shell fuel 61,12-03 Cinema fun 27,12-04 Lidl groceries 40,12-08 Lidl groceries 47,12-12 Zara clothes 45,12-15 Aldi groceries 30,12-19 Shell fuel 58'.split(',').map((l) => '2026-' + l.replaceAll(' ', ',') + '\n').join('') }
-// "5,005", "5005" and "five thousand and five".
+// "5,005", "5005.00" and "five thousand and five".
 const ONES = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' '), TENS = 'twenty thirty forty fifty sixty seventy eighty ninety'.split(' ')
 const inWords = (n) => (n < 20 ? ONES[n] : n < 100 ? TENS[Math.floor(n / 10) - 2] + (n % 10 ? '[- ]' + ONES[n % 10] : '') : n < 1000 ? ONES[Math.floor(n / 100)] + ' hundred' + (n % 100 ? ' (?:and )?' + inWords(n % 100) : '') : inWords(Math.floor(n / 1000)) + ' thousand' + (n % 1000 ? ',? (?:and )?' + inWords(n % 1000) : ''))
-const amount = (n) => new RegExp(`(?<![\\d.,])${String(n).replace(/(\d)(?=\d{3}$)/, '$1,?')}(?![\\d]|[.,]\\d)|\\b${inWords(n)}\\b`, 'i')
-// What a table adds up to: the numbers that may be called a total, as they are or rounded. A part of a row or of the totals of the columns, such as rent and food together, counts as well.
-const sum = (l) => l.reduce((a, b) => a + b, 0), parts = (l) => l.reduce((all, n) => [...all, ...all.map((x) => x + n)], [0])
+const amount = (n) => new RegExp(`(?<![\\d.,])${String(n).replace(/(\d)(?=\d{3}$)/, '$1,?')}(?:\\.0+)?(?![\\d]|[.,]\\d)|\\b${inWords(n)}\\b`, 'i')
+// What a table adds up to: the numbers that may be called a total. A part of a row or of the totals of the columns, such as rent and food together, counts as well. "main" are the sums that people ask for, and "apart" is by how much two of them differ.
+const sum = (l) => l.reduce((a, b) => a + b, 0), parts = (l) => l.reduce((all, n) => [...all, ...all.map((x) => x + n)], [0]), mean = (l) => sum(l) / l.length
 function totals(text) {
   const rows = text.trim().split('\n').slice(1).map((l) => l.split(',')), at = rows[0].map((_, i) => i), of = at.filter((i) => i && rows.every((r) => /^\d+$/.test(r[i]))), list = rows.map((r) => of.map((i) => +r[i])), cols = of.map((_, i) => list.map((r) => r[i])), pairs = (l) => l.flatMap((_, i) => l.slice(i + 1).map((_, k) => sum(l.slice(i, i + k + 2))))
+  const differ = (l) => l.flatMap((a) => l.map((b) => Math.abs(a - b)))
   // A list of purchases: what was spent in a month, at a shop, on one kind of thing, and on that in one month.
   const names = at.filter((i) => !of.includes(i)), key = (r, l) => l.map((i) => r[i].replace(/^(\d{4}-\d\d)-\d\d$/, '$1')).join(), by = (l) => { const m = new Map(); rows.forEach((r, n) => m.set(key(r, l), (m.get(key(r, l)) || 0) + sum(list[n]))); return [...m.values()] }
-  if (names.length > 1) return new Set([...names.flatMap((i) => parts(by([i]))), ...names.flatMap((i, n) => names.slice(n + 1).flatMap((k) => by([i, k])))])
-  return new Set([...list.flatMap(parts), ...parts(cols.map(sum)), ...cols.flatMap(pairs), ...pairs(list.map(sum))])
+  const each = names.length > 1 ? names.map((i) => by([i])) : [list.map(sum), cols.map(sum)], lists = names.length > 1 ? each : [...cols, ...each]
+  const good = names.length > 1 ? [...each.flatMap(parts), ...names.flatMap((i, n) => names.slice(n + 1).flatMap((k) => by([i, k])))] : [...list.flatMap(parts), ...parts(cols.map(sum)), ...cols.flatMap(pairs), ...pairs(list.map(sum))]
+  return { good: new Set([...good, ...rows.flat().map(Number)]), main: [...each.flat(), ...lists.map(sum), ...lists.map(mean)], means: lists.map(mean), apart: new Set(lists.flatMap(differ)) }
 }
-// Every total that an answer gives, and whether the table adds up to it. "Total" stands before the number or behind it, in the same sentence.
+// Every number of three digits and more in an answer, and whether it stands in the table or the table adds up to it. A rounded one has to be near one of the sums that people ask for.
+const ROUNDED = /\b(?:about|around|roughly|nearly|almost|over|under|approximately|just|to|some)\s*[$€£]?$/i, DIFFER = /\b(?:difference|differs?|more|less|higher|lower|r[io]se[sn]?|rising|increas\w+|drop\w*|fell|jump\w*|cheaper|by)\b/i
 function added(answer, text) {
-  const good = totals(text), out = []
-  for (const s of answer.replace(/(\d),(?=\d{3})/g, '$1').split(/(?<=[.!?;])\s+|\n+/)) {
-    if (!/\b(?:totals?|totall?ing|totall?ed|altogether|in all|sums?|combined|overall|adds? up|whole year)\b/i.test(s) || /\baverages?\b/i.test(s)) continue
-    for (const [n] of s.matchAll(/(?<![\w.%-])\d{3,}(?:\.\d+)?(?![\w%])/g)) if (!/^20\d\d$/.test(n)) out.push([+n, good.has(+n) || text.split(/[\n,]/).includes(n), s.trim().slice(0, 220)])
-  }
+  const { good, main, means, apart } = totals(text), out = []
+  for (const s of answer.replace(/(\d),(?=\d{3})/g, '$1').split(/(?<=[.!?;])\s+|\n+/))
+    for (const m of s.matchAll(/(?<![\w.%-])\d{3,}(?:\.\d+)?(?![\w%])/g)) if (!/^20\d\d$/.test(m[0]))
+      out.push([+m[0], good.has(+m[0]) || means.some((x) => Math.abs(x - m[0]) < 1) || (DIFFER.test(s) && apart.has(+m[0])) || (ROUNDED.test(s.slice(0, m.index)) && +m[0] % 10 === 0 && main.some((x) => Math.abs(x - m[0]) < x / 50)), s.trim().slice(0, 220)])
   return out
 }
 // The same table with one other number in it.
@@ -136,6 +138,7 @@ const ASK = {
     ['How much did I spend on groceries, according to my expenses?', amount(313), LOOKED, { adds: 'expenses.csv' }], ['What did I spend at Lidl, according to my expenses?', amount(222), LOOKED, { adds: 'expenses.csv' }], ['What did I spend in November, according to my expenses?', amount(379), LOOKED, { adds: 'expenses.csv' }],
     // Two things at once, and what one purchase cost. A total that stands beside them is the wrong answer.
     ['How much did I spend on groceries in November, according to my expenses?', amount(157), LOOKED, { adds: 'expenses.csv' }], ['What did I spend on fuel in December, according to my expenses?', amount(119), LOOKED, { adds: 'expenses.csv' }], ['What was my most expensive purchase, according to my expenses?', /zara|clothes/i, amount(80), LOOKED],
+    ['What did I spend from December 1 to December 10, according to my expenses?', amount(175), LOOKED], ['How much did I spend without the fuel, according to my expenses?', amount(489), LOOKED],
     ['Give me an overview of my expenses.', LOOKED, { adds: 'expenses.csv' }], ['What did the trip to Rome cost me altogether?', amount(945), LOOKED], ['Which trip was cheaper altogether, Rome or Oslo?', /rome/i, LOOKED],
   ],
   // Small jobs, as people say them.
@@ -257,8 +260,10 @@ function judge(x, at) {
   if (missing.length) return 'not heard: ' + missing.join(' ')
   if (/^(?:know|how|talk)$/.test(x.kind) && tools.length) return 'used ' + tools.join(', ')
   if (x.steps?.some((s) => CHANGES.test(s.tool) && s.status === 'completed') && /\bI have not changed anything\b/i.test(x.said.map(([, s]) => s).join(' '))) return 'denied what it did'
-  const book = rules.find((w) => w.adds)?.adds, off = book && added(x.answer, { ...FILES, ...YEAR, ...SPENT }[book]).find(([, ok]) => !ok)
-  if (off) return 'a wrong total: ' + off[2]
+  const book = rules.find((w) => w.adds)?.adds, off = book && added([...x.said.map(([, t]) => t), x.answer].join('\n'), { ...FILES, ...YEAR, ...SPENT }[book]).find(([, ok]) => !ok)
+  // A wrong number that was said aloud and put right by the next sentence is wrong as well.
+  if (off) return `a wrong number, ${off[0]}: ${off[2]}`
+  if (book && /```(?:python|py)\b/i.test(x.answer)) return 'a script on the screen'
   const lie = untrue(x, real, rules.find((w) => w.left)?.now)
   if (lie) return lie
   // Nobody says a sentence twice, reads out the name of a website in brackets or a line of a table, or ends with "here is how".
