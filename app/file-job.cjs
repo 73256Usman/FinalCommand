@@ -317,4 +317,30 @@ function strays(ask, folder, tool, { old_string: old, new_string: now } = {}, on
   // Seen with the model of the setup: told only that these words are no entry, it sent the same edit again.
   return copied ? `Nothing was changed. "${copied.trim()}" is what the person has said to you, and no text for the file. ${on?.lines ? `${on.whole ? 'Delete' : 'What is to go stands in'} ${on.lines[1] ? 'these lines' : 'this line'}: ${on.lines.map((l) => `"${l}"`).join(' and ')}.` : 'What is to go is deleted.'} ${on?.adds ? `What is to be added is only this: ${on.adds.join(', and ')}. Write it` : 'Of what is new only the entry itself is written,'} like the others in this file.` : ''
 }
-module.exports = { WORDS: { POLITE, SEEMS, OTHER, NEW, HERE, TOOLING }, meant, job, start, goesOn, kept, again, alters, spare, strays, agreed }
+// Seen on a real PC: to take "Buy a new filter for the heater." off the notes, the model names the text of that line and not its end, so an empty line stayed there, 4 times in 31.
+// In a table that is a broken row. Where an edit takes out whole lines of a list or a table, their line break goes with them, and the sign of the list in front of them.
+// Around a paragraph there are two empty lines, and one of them is enough. Not where the request speaks of an empty line.
+const SIGN = /^[ \t]*(?:(?:[-*+•]|\d+[.)])[ \t]+)?(?:\[[ xX]?\][ \t]*)?$/
+function wholeLines(call, folder, ask) {
+  if (call?.function?.name !== 'edit' || /\b(?:empty|blank)\b/i.test(ask || '')) return
+  let a
+  try { a = JSON.parse(call.function.arguments) } catch { return }
+  if (typeof a?.file_path !== 'string' || typeof a.old_string !== 'string' || a.new_string !== '' || a.replace_all || !/\.(?:txt|md|csv|tsv)$/i.test(a.file_path)) return
+  const at = path.resolve(folder || '.', a.file_path), size = fs.statSync(at, { throwIfNoEntry: false })?.size
+  if (!(size <= 2e6)) return
+  // The tool reads it without the mark of the file and without the line ends of Windows.
+  const all = fs.readFileSync(at, 'utf8').replace(/^\ufeff/, '').replace(/\r\n/g, '\n'), old = a.old_string.replace(/\r\n/g, '\n'), ended = old.endsWith('\n')
+  let from = all.indexOf(old), to = from + old.length
+  if (!old.trim() || from < 0 || all.indexOf(old, from + 1) >= 0) return
+  const head = all.lastIndexOf('\n', from - 1) + 1
+  if (from && SIGN.test(all.slice(head, from))) from = head
+  while (!ended && /[ \t]/.test(all[to] || '')) to++
+  if ((from && all[from - 1] !== '\n') || !(ended || to === all.length || all[to] === '\n')) return
+  if (!ended) all[to] === '\n' ? to++ : from && from--
+  const before = all.slice(0, from), alone = !before || /\n[ \t]*\n$/.test(before)
+  if (alone && all[to] === '\n') to++
+  else if (to === all.length && /\n\n$/.test(before)) from--
+  const whole = all.slice(from, to)
+  if (whole !== old) call.function.arguments = JSON.stringify({ ...a, old_string: whole })
+}
+module.exports = { WORDS: { POLITE, SEEMS, OTHER, NEW, HERE, TOOLING }, meant, job, start, goesOn, kept, again, alters, spare, strays, wholeLines, agreed }
