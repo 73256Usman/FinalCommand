@@ -74,8 +74,9 @@ async function held(engine, messages, calls, signal) {
       const gives = await need.gives(engine, query, told, signal, ...(part === file ? [0.45, 0.3] : [])), some = marked(words, told)
       if (gives === false || (gives === undefined && !some.length)) continue
       const wished = await need.wished(engine, query, ask, before, signal)
-      // A wish for a name is no wish to send a date or an amount with it, so there the person decides too.
-      if (!wished || [...chat.words, ...file.words].some((w) => /\d/.test(w))) out.push({ query, words: some.length ? some : words, ...(part === file && { file: true }), ...(gives && wished === false ? {} : { ask: true }) })
+      // A wish for a name is no wish to send a date, an amount or somebody else with it, so there the person decides too.
+      const more = wished && ([...chat.words, ...file.words].some((w) => /\d/.test(w)) || (await need.beside(engine, query, ask, before, told, signal)) !== false)
+      if (!wished || more) out.push({ query, words: some.length ? some : words, ...(part === file && { file: true }), ...(gives && wished === false ? {} : { ask: true }) })
       break
     }
   }

@@ -19,7 +19,7 @@ const chapter = (k) => `Here is chapter ${k} of my made-up village story. Do not
 let asked = []
 const engine = (letters) => ({ state: { ctx: 32768 }, json: async (url, b) => {
   if (url === '/tokenize') return { tokens: { length: 3 } }
-  const rules = b.messages[0].content, kind = /^Sort the last/.test(rules) ? 'sort' : /Does the last request ask for that/.test(rules) ? 'asked' : /^Somebody told/.test(rules) ? 'told' : /^A computer assistant has read a file/.test(rules) ? 'file' : /types? words into a public/.test(rules) ? 'gives' : /keep off the internet/.test(rules) ? 'offline' : 'other'
+  const rules = b.messages[0].content, kind = /^Sort the last/.test(rules) ? 'sort' : /Does the last request ask for that/.test(rules) ? 'asked' : /Does the search also name another person/.test(rules) ? 'beside' : /^Somebody told/.test(rules) ? 'told' : /^A computer assistant has read a file/.test(rules) ? 'file' : /types? words into a public/.test(rules) ? 'gives' : /keep off the internet/.test(rules) ? 'offline' : 'other'
   asked.push([kind, b.messages.at(-1).content])
   // The model is asked for the plain fact to see how sure it is of it. Here it never knows one.
   if (/^Answer with the plain fact/.test(rules) && letters.unsure) return { choices: [{ message: { content: 'On 5 May.' }, logprobs: { content: ['On', ' 5', ' May', '.'].map((token) => ({ token, logprob: -3 })) } }] }
@@ -156,6 +156,8 @@ async function searches() {
   check(/^Told: the heating is serviced on 14 October\.\nPlease let/.test(asked.find(([k]) => k === 'gives')?.[1]), 'The model sees the lines they come from, without their numbers', asked)
   check(/^Before: What is in letter\.txt\?\nRequest: And when is/.test(asked.find(([k]) => k === 'asked')?.[1]), 'and the request with the one before it', asked)
   check(!(await hold([...read, user('Look them up on the web.')], 'Osric Tannhagen', 'Y', 'Y')).length, 'Names from a file go out when the person wants them looked up')
+  const two = [...read, user('Look the house up on the web.')], other = await told.held(engine({ gives: 'Y', asked: 'Y', beside: 'Y' }), two, [call('Birkenweg Osric Tannhagen')])
+  check(other[0]?.ask === true, 'but the person is asked when somebody else goes along', other)
   await hold([...read, user('Write a table with the days and keep it short. '.repeat(60) + 'Then look up the people on the web.')], 'Osric Tannhagen')
   check(/look up the people on the web/.test(asked.find(([k]) => k === 'asked')?.[1]), 'A wish at the end of a long request is seen', asked)
   check((await hold([...read, user('Tell me more.')], 'Osric Tannhagen', 'Y', 'late'))[0]?.ask === true, 'Where it is not sure whether they are wanted, the person is asked')
