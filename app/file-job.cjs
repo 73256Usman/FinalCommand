@@ -1,0 +1,187 @@
+'use strict'
+// "Make a copy of my budget and call it plan." "Add milk to my notes." People say a file without its ending, above all aloud. Seen on a real PC: the app
+// opened budget.csv, the model told what stands in it, and no copy was made. For the notes it looked into the saved memories, and notes.txt stayed as it was.
+// So the app finds the one file that such a small job is about. A copy or another name it makes by itself, and for a change it opens the file.
+const fs = require('node:fs'), path = require('node:path'), { every, undotted } = require('./file-place.cjs')
+const POLITE = /^(?:\W|\b(?:hey|hi|ok|okay|so|now|then|and|also|please|pls|alfred|sir|just|quickly|go ahead and|(?:can|could|will|would) you|i(?:['’]d like| want| need) you to|(?:i|we)(?:['’]d like to| want to| need to| have to)|let['’]?s|help me(?: to)?)\b)*/i
+const COPY = /^(?:(?:make|create|save|put|do|give me|get me|i (?:need|want)|i['’]d like)\s+(?:me\s+)?(?:a|an|one|another|one more)\s+(?:(?:second|new|extra|quick|exact|full)\s+)?(?:copy|duplicate|back-?up|back up)(?:\s+copy)?\s+(?:of|from)|copy|duplicate|clone|back ?up)\s+/i
+const RENAME = /^(?:rename|change the (?:file ?)?name of)\s+/i, MOVE = /^move\s+/i, SAVE = /^save\s+/i
+// What is put into a file, taken out of it or set in it, and the words before its name. "Add the rents in my budget" is a sum, "write an answer to my letter" a
+// new text, and "check the spelling in my letter" changes nothing yet.
+const IN = [
+  [/^(?:add|append)\b(?!\s+(?:up|together)\b)/i, /(?<=\s)(?:(?:on)?to|into|under|(?:at|to) the (?:end|top|bottom|start|beginning) of)\s+/gi],
+  [/^(?:add|append)\s+(?:a|an|another|one)\s/i, /(?<=\s)(?:in|on)\s+/gi],
+  [/^(?:put|write|jot|enter|insert|include|log|(?:make a )?note (?:down|in|on|that|of))\b/i, /(?<=\s)(?:on|onto|in|into|under|(?:at|to) the (?:end|top|bottom|start|beginning) of)\s+/gi],
+  [/^(?:remove|delete|erase|drop|cross|strike|scratch)\b/i, /(?<=\s)(?:from|off|off of|out of|in|on)\s+/gi],
+  [/^(?:take|check|tick)\b(?=.*\boff\b)/i, /(?<=\s)(?:from|off|off of|in|on)\s+/gi],
+  [/^(?:change|replace|correct|fix|update|set|adjust|swap|raise|lower|increase|decrease|mark)\b/i, /(?<=\s)(?:in|on)\s+/gi],
+  [/^(?:update|edit)\b(?=.*[:,]\s*\S)/i, /(?<=^\w+)\s+/gi],
+]
+// "In my notes, change Thursday to Friday."
+const AHEAD = /^(?:in|on|to|from)\s+/i, VERB = /^\W*(?:please\s+)?(?:add|append|put|write|jot|note|enter|insert|remove|delete|cross|strike|take|change|replace|correct|fix|update|set|mark)\b/i
+// What edit cannot put into a file, or what only asks about it.
+const OTHER = /\b(?:charts?|graphs?|diagrams?|pictures?|photos?|images?|logos?|watermarks?|signatures?|page numbers?|a password (?:on|to)|what['’]?s|what (?:is|are|was|were|stands)|which|how (?:many|much|to))\b/i
+// Such a copy is no second file of the same kind.
+const KIND = /\b(?:pdf|word|docx?|excel|xlsx?|powerpoint|pptx?|html|markdown|clipboard|e-?mails?|chat|printer|paper|phone|cloud)\b/i
+const TOOLING = /^(?:readme|license|changelog|package(?:-lock)?|tsconfig|requirements|manifest|claude|agents|desktop)\b|^[._~]/i
+// A year, a date or a version in the name of a file is hardly ever said.
+const LATEST = /^(?:\d{1,4}[\s_.-]+)+|(?:[\s_.-]*\(\d+\)|[\s_.-]+(?:\d{1,8}|v\d+|final|new|current|latest))+$/gi
+const FOLLOWS = /^\s*(?:$|[.!?](?!\w)|[,;:)]|(?:and|or|but|to|as|into|in|on|at|from|for|about|with|without|that|so|then|please|now|again|today|tomorrow|too|also|because|before|after|if|when|by|under|called|named|instead|saying|first|sir|alfred|thanks?)\b)/i
+const END = /^\W*(?:(?:please|pls|for me|now|right away|instead|sir|alfred|thanks|thank you)\b\W*)*$/i
+const flat = (s) => s.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
+// A plural is easily lost on the way from the mouth into the text.
+const same = (a, b) => a === b || (a.length > 3 && b.length > 3 && (a + 's' === b || a === b + 's'))
+// The one file that these words begin with, and what is said behind it. Null where there is none, or where it could be another one as well.
+function meant(said, folder) {
+  const lead = /^(?:(?:my|the|our|this|that|these|those)\s+)?(?:(?:file|document|spreadsheet|table)\s+(?:(?:called|named)\s+)?)?["'“‘]?/i.exec(said)[0], text = said.slice(lead.length)
+  const files = every(folder).filter((f) => !TOOLING.test(path.basename(f))).map((file) => { const { name, ext } = path.parse(file); return { file, ext: ext.toLowerCase(), key: flat(name), core: flat(name.replace(LATEST, '')) } })
+  const hits = []
+  let all = '', bare = ''
+  // Word by word: "to-do list" is todo-list.md, and "budget for 2027" is budget_2027.csv.
+  for (const m of [...text.matchAll(/[\p{L}\p{N}]+(?:['’]\p{L}+)?/gu)].slice(0, 10)) {
+    const word = flat(m[0]), behind = text.slice(m.index + m[0].length)
+    all += word
+    if (!/^(?:for|of|from|the|in)$/.test(word)) bare += word
+    for (const f of files) {
+      const named = f.key === all && behind.toLowerCase().startsWith(f.ext) && !/^\w/.test(behind.slice(f.ext.length))
+      const rest = (named ? behind.slice(f.ext.length) : behind).replace(/^["'”’]/, '').replace(/^\s+(?:file|document|spreadsheet|table|list)\b/i, '')
+      const fits = named ? 3 : all.length < (lead ? 2 : 4) || !FOLLOWS.test(rest) ? 0 : same(f.key, all) || same(f.key, bare) ? 2 : f.core.length > 3 && (same(f.core, all) || same(f.core, bare)) ? 1 : 0
+      if (fits) hits.push({ ...f, rest, fits, size: m.index, deep: f.file.includes('/') ? 1 : 0 })
+    }
+  }
+  const [best, next] = hits.sort((a, b) => (b.fits === 3) - (a.fits === 3) || b.size - a.size || b.fits - a.fits || a.deep - b.deep)
+  if (!best || (next && next.file !== best.file && ['fits', 'size', 'deep'].every((k) => next[k] === best[k])) || !fs.statSync(path.join(folder, best.file), { throwIfNoEntry: false })?.isFile()) return null
+  // "My budget for next year", and there are budget.csv and budget_2027.csv: which one it is stays open.
+  const more = best.fits < 3 && /^\s+(?:(for|of)|from|in)\b/i.exec(best.rest)
+  if (more && files.some((f) => f.file !== best.file && f.key.includes(best.core || best.key) && !(more[1] && f.key === best.key))) return null
+  return { file: best.file, rest: best.rest, named: best.fits === 3 }
+}
+const PLACE = /^\W*(?:(?:and|then)\s+(?:put|save|store|place)\s+(?:it|that|this|the copy)\s+)?(?:to|on|onto|into|in|inside)\s+(?:(?:the|my|our|a|an|another|this|that)\s+)?(?:[\w-]+\s+){0,2}?(?:desktop|documents|downloads|pictures|folder|directory|drive|usb|stick|onedrive|dropbox)\b/i
+const CALLED = /^\W*(?:(?:and|then)\s+)*(?:(?:call|name|title)\s+(?:it|that|this|the (?:copy|new one|second one|duplicate))|called|named|titled|with the name|under the name)\s+/i, TO = /^\s*(?:to|as|into)\s+/i
+// "Plan", "rent letter", "diary.txt". Whatever could be more than a name is left to the model.
+const NAME = /^["'“‘]?([\p{L}\p{N}][\p{L}\p{N}_-]*(?:\s+(?!(?:and|then|but|or|so|because|if|when|since|which|that|before|after|unless|until|please|pls|now|right away|instead|sir|alfred|thanks?|for (?:me|us)|with|using|where|while|in|on|at|from|into|to)\b)[\p{L}\p{N}][\p{L}\p{N}_-]*){0,4})(\.\w{1,5})?["'”’]?(?=\s*(?:$|[.!?](?!\w)|[,;]|\b(?:and|then|but|please|pls|now|right away|instead|sir|alfred|thanks?|for me)\b))/iu
+const ANY = /^["'“‘]?(?:the|my|our|your|a|an|another|this|that|it|its|his|her|their|some|something|someone|each|every|all|both)\b/i
+// A second file with the same content, another name or another place. "only": nothing else was said before it. "all": and nothing behind it either.
+function whole(kind, at, only) {
+  const { file, rest, named } = at, ext = path.extname(file), it = { kind, file, named }
+  if (kind !== 'rename' && PLACE.test(rest)) return { ...it, place: true }
+  if (kind === 'move' || KIND.test(rest) || (kind === 'rename' && /\b(?:keep|cop(?:y|ies)|both|back-?up)\b/i.test(rest))) return null
+  if (kind === 'copy' && END.test(rest)) return { ...it, all: only }
+  const strong = CALLED.exec(rest), lead = strong || TO.exec(rest)
+  if (!lead) return kind === 'copy' && !/^\s*(?:and|or|from|in|on)\b/i.test(rest) ? it : null
+  const to = rest.slice(lead[0].length), plain = called(to, ext)
+  // "Copy my notes into the letter" is about the text of the notes.
+  if (!plain) return plain === null || (!strong && kind === 'copy' && ANY.test(to)) ? null : it
+  return { ...it, name: plain.name, bare: !strong && plain.bare, all: only && END.test(plain.rest) }
+}
+// The new name in front of what is said: { name, rest }. Undefined where it is none, and null where it belongs to another kind of file.
+function called(said, ext) {
+  const m = !ANY.test(said) && NAME.exec(said)
+  if (!m) return
+  return m[2] && m[2].toLowerCase() !== ext.toLowerCase() ? null : { name: m[1] + ext, bare: !m[2] && m[1], rest: said.slice(m[0].length) }
+}
+function one(ask, folder, only) {
+  const kind = COPY.test(ask) ? 'copy' : RENAME.test(ask) ? 'rename' : MOVE.test(ask) ? 'move' : SAVE.test(ask) ? 'save' : ''
+  if (kind) {
+    const at = meant(ask.replace({ copy: COPY, rename: RENAME, move: MOVE, save: SAVE }[kind], ''), folder)
+    return at && (kind !== 'save' || /^\s*(?:as|under the name)\s/i.test(at.rest)) ? whole(kind === 'save' ? 'copy' : kind, at, only) : null
+  }
+  const change = (at) => (at && /\.(?:txt|md|csv|tsv|docx|xls[xm]|pptx)$/i.test(at.file) ? { kind: 'change', file: at.file, named: at.named } : null)
+  if (AHEAD.test(ask)) { const at = meant(ask.replace(AHEAD, ''), folder); return at && VERB.test(at.rest) && !OTHER.test(at.rest) ? change(at) : null }
+  for (const [verb, before] of IN) if (verb.test(ask)) for (const m of ask.matchAll(before)) {
+    const from = m.index + m[0].length, at = !OTHER.test(ask.slice(0, from)) && meant(ask.slice(from), folder)
+    if (at) return change(at)
+  }
+  return null
+}
+/** { kind: 'copy' | 'rename' | 'move' | 'change', file, name, place, all, named } for a small job on one file of the project, or null. "named": with its ending. */
+function job(said, folder) {
+  const ask = undotted(String(said || '')).trim()
+  if (!folder || !ask || ask.length > 240 || ask.includes('\n')) return null
+  const it = one(ask.replace(POLITE, ''), folder, true)
+  if (it) return it
+  // "We are out of milk. Add it to my shopping list."
+  for (const m of ask.matchAll(/[.!;,]\s+/g)) {
+    if (/\?|\b(?:how|if|when|whenever|unless|never|don['’]?t|not|before|after|until)\b/i.test(ask.slice(0, m.index))) return null
+    const later = one(ask.slice(m.index + m[0].length).replace(POLITE, ''), folder, false)
+    if (later) return later
+  }
+  return null
+}
+// What touches many lines at once is no work for edit.
+const MANY = /\b(?:every(?:thing)?|each|all|rows|columns?|totals?|sums?|averages?|percent|formulas?|sort\w*)\b|%/i
+const text = (m) => (typeof m.content === 'string' ? m.content : (m.content || []).map((p) => p.text || '').join('\n'))
+// Where the new name is taken, the app asks by itself. Seen on a real PC: the model asked, and replaced the text of the other file in the same step.
+const taken = (name) => `There is a file called ${name} already. Shall I replace it, or would you like another name?`
+const TAKEN = /^There is a file called (.+) already\. Shall I replace it, or would you like another name\?/
+const YES = /^(?:\W|\b(?:yes|yeah|yep|sure|ok|okay|of course|please|pls|go ahead|do (?:it|that|so)|just|and|then|now|sir|alfred|(?:you )?(?:can|may)|replace|overwrite|it|that|this|the (?:old|other|existing) (?:one|file)|thanks|thank you)\b)+$/i, AGREES = /\b(?:yes|yeah|yep|sure|ok|okay|of course|go ahead|do (?:it|that|so)|replace|overwrite)\b/i
+// "Leave it", "never mind": the app asked, so it also understands a no. "Keep both" is how Windows calls the next free number.
+const NO = /^(?:\W|\b(?:no|nope|nah|never ?mind|leave|keep|(?:it|them|that|both|everything|the (?:old|other|existing) (?:one|file)|(?:both|the) files)(?: (?:as (?:it is|they are)|alone|be))?|don['’]?t|do (?:it|that)|do nothing|not|cancel|stop|forget|about|replace|overwrite|nothing|neither|just|then|please|pls|thanks|thank you|sir|alfred)\b)+$/i, REFUSES = /\b(?:no|nope|nah|never ?mind|leave|don['’]?t|do nothing|not|cancel|stop|forget|nothing|neither)\b/i, BOTH = /\bkeep (?:them |the )?both\b/i
+// "Delete the old one first" is no name either.
+const NONE = /\b(?:leave|never|mind|cancel|stop|forget|nothing|none|neither|keep|don['’]?t|wait|skip|abort|delete|remove|thanks?|thank|first|later|what|why|which|who|how|when|where)\b/i
+const OTHERWISE = /^(?:\W|\b(?:no|nope|yes|ok|okay|sure|please|then|just|so|rather|instead|better|sir|alfred|another name|a different name|(?:i(?:['’]d like|['’]d prefer| want| would like| would prefer)|let['’]?s|how about|what about|maybe|make|use|take|try|do)|(?:call|name|rename|title) (?:it|that|this)|(?:to|as|the name))\b)*/i
+/** "Yes, please." behind that question means this very file. { ask, before } is what app/wish.cjs keeps of the requests. */
+function agreed({ ask, before } = {}, folder, file) {
+  const was = AGREES.test(ask || '') && YES.test(ask) && job(String(before || '').split('\n').at(-1), folder)
+  return !!was?.name && path.resolve(folder, path.dirname(was.file), was.name).toLowerCase() === path.resolve(folder, file).toLowerCase()
+}
+// "budget copy.csv", "budget copy 2.csv": the first of them that is free.
+function free(dir, name, ext, n = 1) {
+  for (; ; n++) { const file = `${name}${n > 1 ? ' ' + n : ''}${ext}`; if (!fs.existsSync(path.join(dir, file))) return file }
+}
+/** The first step for such a request, as app/truth.cjs hands it on, or null. "say": the app answers this by itself, and no file is touched. */
+function start(ask, before, folder, tools) {
+  const shell = ['pwsh', 'bash'].find((t) => tools.has(t))
+  if (!shell || !tools.has('read') || !folder) return null
+  // "There is a file called costs.csv already. Shall I replace it ...?" "Yes, please." "Call it costs 2."
+  const last = before.findLastIndex((m) => m.role === 'assistant' && text(m).trim()), held = last >= 0 && TAKEN.exec(text(before[last]))
+  const first = held && before.slice(0, last).findLast((m) => m.role === 'user' && !/^\s*</.test(text(m))), was = first && job(require('./places.cjs').typed(text(first)), folder), said = undotted(String(ask || '')).trim()
+  let it, over = false
+  if (was && was.kind !== 'change' && said.length <= 120) {
+    if (NO.test(said) && REFUSES.test(said)) return { say: 'All right. Both files stay as they are.' }
+    const bare = said.replace(/(?:\W*\b(?:please|pls|thanks|thank you|sir|alfred)\b)+\W*$/i, ''), lead = OTHERWISE.exec(bare)[0], other = !NONE.test(bare) && called(bare.slice(lead.length), path.extname(was.file))
+    if (AGREES.test(said) && YES.test(said)) it = { ...was, name: held[1], bare: '', all: true }, over = true
+    else if (NO.test(said) && BOTH.test(said)) it = { ...was, name: free(path.dirname(path.join(folder, was.file)), path.parse(held[1]).name, path.extname(held[1]), 2), bare: '', all: true }
+    // "Costs.": it is only written like the beginning of a sentence.
+    else if (other && END.test(other.rest)) it = { ...was, name: /^$|[.!?]\s*$/.test(lead) && /^\p{Ll}/u.test(path.basename(was.file)) ? other.name[0].toLowerCase() + other.name.slice(1) : other.name, bare: '', all: true }
+  }
+  it ||= job(ask, folder)
+  // What was named with its ending goes the way it always went, unless one step is all of it.
+  if (!it || (it.named && !it.all)) return null
+  const { kind, file, all } = it, source = path.join(folder, file), dir = path.dirname(source), ext = path.extname(file), here = `${file} in this project is meant`
+  if (kind === 'change') {
+    if (!tools.has('edit')) return null
+    const known = before.filter((m) => m.role === 'tool' || m.tool_calls).some((m) => (text(m) + JSON.stringify(m.tool_calls || '')).includes(path.basename(file)))
+    const short = /\.(?:txt|md|csv|tsv)$/i.test(file) && fs.statSync(source, { throwIfNoEntry: false })?.size <= 24000
+    return { act: true, tool: 'read', open: short && !known ? file : undefined, note: `${here}${/\b(?:notes?|memor\w+)\b/i.test(ask) ? ', which is a file and none of the saved memories' : ''}. The request wants something in it changed. ${MANY.test(ask) ? 'Leave' : 'Make the change with edit, once the file has been read, and leave'} everything else in it as it is. Say that it is done only after the change has worked.` }
+  }
+  let { name, place } = it
+  // "Copy the script to backup", and that is a folder here.
+  if (kind === 'copy' && it.bare && fs.statSync(path.join(folder, it.bare), { throwIfNoEntry: false })?.isDirectory()) (name = ''), (place = true)
+  // A copy without a name of its own is called like the file, with the first number that is free.
+  if (kind === 'copy' && !name && !place && all) name = free(dir, path.parse(file).name + ' copy', ext)
+  const pw = shell === 'pwsh', q = (s) => (pw ? `'${s.replace(/['‘’‚‛]/g, '$&$&')}'` : `'${s.replaceAll("'", "'\\''")}'`), target = name && path.join(dir, name), near = target && q(path.relative(folder, target).replaceAll('\\', '/'))
+  const other = target && target.toLowerCase() !== source.toLowerCase()
+  if (other && !over && fs.existsSync(target)) return { say: taken(name) }
+  const by = pw ? { copy: 'Copy-Item -LiteralPath', rename: over ? 'Move-Item -LiteralPath' : 'Rename-Item -LiteralPath', move: 'Move-Item -LiteralPath' }[kind] : `${kind === 'copy' ? 'cp' : 'mv'} -${over ? 'f' : 'n'}`
+  const command = other && `${by} ${q(file)} ${kind === 'rename' && pw && !over ? `-NewName ${q(name)}` : near}${pw && over ? ' -Force' : ''}`
+  // Nothing else is asked, so the app takes this step by itself, and tells it when the folder shows that it has worked.
+  if (all && command) return { act: true, tool: shell, page: { tool: shell, input: { description: `${kind === 'copy' ? 'Copy' : 'Rename'} ${file} to ${name}`, command }, did: { from: file, to: name, file: target, old: source, copy: kind === 'copy' } } }
+  const wish = { copy: 'The request wants a second file with the same content', rename: 'The file itself is to get another name', move: 'The file itself is to go to another place' }[kind]
+  return { act: true, tool: shell, note: `${here}. ${wish}, so nothing has to be opened for that. Do it with ${shell}${command ? `: ${command}. Then do the rest of the request.` : ` and ${by} ${q(file)}, ${place ? 'to the place that the request names' : `with the name that fits the request and ${ext} at its end`}.`}` }
+}
+// Seen on a real PC: to give notes.txt another name, the model deleted it in a script before it had read it, and diary.txt stayed empty. Nobody who wants a file
+// copied, renamed or moved wants its text deleted. Gives back what to say about such a command or script, or an empty string.
+const DELETES = /(?<![\w.-])(?:remove-item|ri|rm|del|erase|clear-content|clc)(?![\w.-])/i, UNLINKS = /\bos\.(?:remove|unlink)\s*\(|\.unlink\s*\(|\brmtree\s*\(/
+function spare(ask, folder, code, script) {
+  const steps = script ? (UNLINKS.test(code) ? [code] : []) : String(code || '').split(/[;\n|]|&&/).filter((x) => DELETES.test(x))
+  const it = steps.length && !/\b(?:delet\w*|remov\w*|eras\w*|get rid|clean|clear)\b/i.test(ask) && job(ask, folder), name = it && it.kind !== 'change' && path.basename(it.file)
+  if (!name || !steps.some((x) => x.toLowerCase().includes(name.toLowerCase()))) return ''
+  // Its text is in another file already, so nothing gets lost.
+  const text = fs.readFileSync(path.join(folder, it.file))
+  const dir = path.dirname(it.file), near = fs.readdirSync(path.join(folder, dir)).map((f) => path.posix.join(dir.replaceAll('\\', '/'), f))
+  if (it.kind !== 'copy' && text.length && [...near, ...every(folder)].some((f) => { try { return f !== it.file && fs.statSync(path.join(folder, f)).size === text.length && fs.readFileSync(path.join(folder, f)).equals(text) } catch { return false } })) return ''
+  const [wish, by] = { copy: ['a second file with the same content as', 'Copy-Item'], rename: ['another name for', 'Rename-Item'], move: ['another place for', 'Move-Item'] }[it.kind]
+  return `The request wants ${wish} ${it.file}, and this would delete it with all that is in it. Nothing was done. Use pwsh with ${by} -LiteralPath '${it.file.replace(/['‘’‚‛]/g, '$&$&')}', which keeps its content.`
+}
+module.exports = { job, start, spare, agreed }

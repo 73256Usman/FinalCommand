@@ -248,6 +248,18 @@ async function askMode({ world, call }) {
   check(copy('Copy-Item offer_copy.docx offer.docx').kind === 'allow', 'A backup may take its place again')
   wish.save(process.env.DSH_HOME, 'access-checks', 'Copy offer.docx over offer_copy.docx')
   check(copy("Copy-Item offer.docx offer_copy.docx").kind === 'allow', 'A file that the request names may be written over')
+  // The app has asked whether plan.csv may be replaced, and "Yes, please." is the answer to that and to nothing else.
+  for (const [f, text] of [['rents.csv', 'May,1200\n'], ['plan.csv', 'old\n'], ['notes.txt', 'Dentist\n']]) fs.writeFileSync(path.join(temp, f), text)
+  await new Promise((r) => setTimeout(r, 30))
+  for (const [ask, kind] of [['Make a copy of my rents and call it plan.', 'deny'], ['Yes, please.', 'allow'], ['Which file is the biggest?', 'deny'], ['Yes, please.', 'deny']]) {
+    await new Promise((r) => setTimeout(r, 5)); wish.save(process.env.DSH_HOME, 'access-checks', ask); const now = copy("Copy-Item -LiteralPath 'rents.csv' 'plan.csv' -Force")
+    check(now.kind === kind, `A yes counts for the file that was asked about: ${ask} ${JSON.stringify(now)}`)
+  }
+  // Seen on a real PC: to give notes.txt another name it was deleted before it had been read, and diary.txt stayed empty.
+  wish.save(process.env.DSH_HOME, 'access-checks', 'Rename my notes to diary.')
+  const script = (code) => access.gate({ get: () => ({ current: () => 'full-files' }) }, { name: 'run_python', arguments: { code }, agent: { session: { id: 'access-checks', header: { cwd: temp } } } }, { kind: 'allow' })
+  for (const now of [copy('Remove-Item notes.txt'), copy('New-Item diary.txt; del notes.txt'), script('import os\nos.remove("notes.txt")\nopen("diary.txt", "w").write("")')]) check(now.kind === 'deny' && /another name for notes\.txt, and this would delete it.*Rename-Item -LiteralPath 'notes\.txt'/.test(now.reason), 'A file that gets another name is not deleted: ' + JSON.stringify(now))
+  check(copy("Rename-Item -LiteralPath 'notes.txt' -NewName 'diary.txt'").kind === 'allow', 'Its new name is the way')
   wish.save(process.env.DSH_HOME, 'access-checks', '')
   const over = await call('write', { file_path: 'plan.xlsx.txt', content: 'x' })
   fs.writeFileSync(path.join(temp, 'there.txt'), 'x')

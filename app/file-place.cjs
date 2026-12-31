@@ -32,6 +32,8 @@ function place(folder, file, since = 0) {
 const there = (folder, file, since) => fs.existsSync(place(folder, file, since))
 // Every file of that name in the project.
 const all = (folder, name) => (names(folder).get(name.toLowerCase()) || []).filter((f) => { try { return fs.statSync(f).isFile() } catch { return false } })
+// Every file of the project, as a path from its folder. Hidden folders and those of tools are left out.
+const every = (folder) => [...names(folder).values()].flat().map((f) => path.relative(folder, f).replaceAll('\\', '/')).filter((f) => /\.\w{1,5}$/.test(f) && !/(?:^|\/)[._]/.test(f))
 // Files whose name shares a word with a missing one: "report-final.html" and "Final report v2.docx". A Mac may save ü as u and two dots.
 function alike(folder, name) {
   const parts = (s) => new Set(s.normalize('NFC').toLowerCase().replace(/\.[a-z]\w{1,4}$/, '').match(/\p{L}{3,}|\d{2,}/gu) || []), want = parts(name), rows = []
@@ -122,7 +124,13 @@ function renaming(said, folder, last = '') {
   return path.extname(to).toLowerCase() === ext.toLowerCase() && !fs.existsSync(file) ? { from: path.relative(folder, there[0]).replaceAll('\\', '/'), to: name, file, old: there[0] } : null
 }
 // Whether it worked shows in the folder. Seen on a real PC: the model that was to say so went on with the old name, and spoke of a file that has to be restored.
-const renamed = (did) => { try { return fs.statSync(did.file).isFile() && !fs.existsSync(did.old) ? `${path.basename(did.old)} is now called ${path.basename(did.file)}.` : '' } catch { return '' } }
+function renamed(did) {
+  try {
+    const now = fs.statSync(did.file), old = fs.statSync(did.old, { throwIfNoEntry: false }), [was, is] = [did.old, did.file].map((f) => path.basename(f))
+    if (!now.isFile()) return ''
+    return did.copy ? (old?.size === now.size ? `I made a copy of ${was}. It is called ${is}.` : '') : old ? '' : `${was} is now called ${is}.`
+  } catch { return '' }
+}
 // A file that gets another name or place needs no program for that.
 const unopened = (ask) => MOVES.test(undotted(String(ask || ''))) && !/(?<!\p{L})(?:open\p{L}*|show|view|look|see|start|launch|run|play|bring up|pull up|öffne\p{L}*|zeig\p{L}*|starte?)(?!\p{L})/iu.test(ask)
-module.exports = { place, there, all, alike, named, copyOf, movedFrom, renaming, renamed, unopened }
+module.exports = { place, there, all, every, undotted, alike, named, copyOf, movedFrom, renaming, renamed, unopened }
