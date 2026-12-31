@@ -3,8 +3,9 @@
 // The model then added the numbers up in its head. This says beforehand how such a file is written, and nothing about an ordinary one.
 const MARKS = [[';', '";"'], ['\t', 'a tab'], ['|', '"|"']]
 const EURO = /^\s*[-+]?(?:[$€£¥]|EUR|USD)?\s?-?(?:\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+,\d{1,2}|\d+,\d{4,})\s?(?:[$€£¥%]|EUR|USD)?\s*$/i, SURE = /\.\d{3},\d|^[^.,]*\d,\d{1,2}\D*$/
-// A line as cells. Quotes hold a mark that belongs to the text.
-const cells = (line, mark) => (line.match(new RegExp(`(?:"(?:[^"]|"")*"|[^${mark === '|' || mark === '\\' ? '\\' + mark : mark}"])+|(?<=^|[${mark}])(?=[${mark}]|$)`, 'g')) || []).map((c) => c.trim().replace(/^"|"$/g, ''))
+// A line as cells, just as they stand there. Quotes hold a mark that belongs to the text.
+const pieces = (line, mark) => line.match(new RegExp(`(?:"(?:[^"]|"")*"|[^${mark === '|' || mark === '\\' ? '\\' + mark : mark}"])+|(?<=^|[${mark}])(?=[${mark}]|$)`, 'g')) || []
+const cells = (line, mark) => pieces(line, mark).map((c) => c.trim().replace(/^"|"$/g, ''))
 function parted(lines) {
   const count = (mark) => { const n = lines.map((l) => cells(l, mark).length); return n[0] > 1 && n.every((x) => x === n[0]) ? n[0] : 0 }
   const best = [',', ...MARKS.map(([m]) => m)].map((m) => [m, count(m)]).sort((a, b) => b[1] - a[1])[0]
@@ -26,4 +27,4 @@ function shape(text) {
   if (sample) says.push(`the comma is the decimal point: ${sample} means ${sample.replace(/[^\d.,-]/g, '').replaceAll('.', '').replace(',', '.')}, ${/[^\d.,-]/.test(sample.trim()) ? 'so use float(re.sub(r"[^0-9,-]", "", x).replace(",", "."))' : 'so use float(x.replace(".", "").replace(",", "."))'}`)
   return says.join('; ')
 }
-module.exports = { shape }
+module.exports = { shape, parted, pieces }

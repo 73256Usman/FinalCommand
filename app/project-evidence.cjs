@@ -74,9 +74,10 @@ function bind(body, turn, folder, calls, q) {
 }
 // Preserve the exact row/value relationship on the wire. Only plain, rectangular
 // tables with distinct headers are eligible. No guesses for quoted/multiline CSV.
+// Of a part of a table the first line may be any row, and that the table goes on has to stay in sight.
 function table(doc) {
   const sep = /\.csv$/i.test(doc.file) ? ',' : /\.tsv$/i.test(doc.file) ? '\t' : null
-  if (!sep || doc.rows.length < 2 || doc.rows.length > 41 || doc.rows.some(r=>r.includes('"'))) return
+  if (!sep || doc.partial || doc.rows.length < 2 || doc.rows.length > 41 || doc.rows.some(r=>r.includes('"'))) return
   const header = doc.rows[0].replace(/^\uFEFF/,'').split(sep).map(x=>x.trim())
   if (header.length < 2 || header.length > 12 || new Set(header.map(x=>x.toLowerCase())).size !== header.length ||
       header.some(h=>!h || h.length>64 || /^(?:__proto__|constructor|prototype)$/.test(h))) return
