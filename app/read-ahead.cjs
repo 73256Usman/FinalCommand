@@ -83,10 +83,29 @@ class Ahead {
     await this.read({ ...system, content: same }, { ...head, first: undefined }, signal)
     this.last = now
   }
+  // Starts the model. With a photo in the message box it starts with the part that looks at pictures: loading that part takes a new start of the
+  // engine, and behind the question the person would wait for it.
+  async wake() {
+    const b = this.bridge, e = b.engine, o = b.opts(), eyes = this.photo && !require('./vision.cjs').cannot(e)
+    if (e.state.loaded && (!eyes || e.state.vision)) return false
+    try {
+      await e.load(eyes ? { ...o, vision: true, early: true, needs: e.keep?.main?.tokens } : o)
+    } catch (x) {
+      if (!eyes || x.message === 'Stopped') throw x
+      this.photo = false // The question itself tries it once more and says what is wrong.
+      await e.load(o)
+    }
+    return true
+  }
   async look() {
     const b = this.bridge, e = b.engine, key = this.key()
     // A long chat that the engine had to drop took the rules and tools with it. The next chat needs them.
-    if (!key || (key === this.done && !e.keep?.dropped) || this.now || b.active || b.learning || e.busy || Date.now() < this.rests || this.working()) return false
+    if (!key || this.now || b.active || b.learning || e.busy || Date.now() < this.rests || this.working()) return false
+    if (this.photo && !e.guest?.speaking()) {
+      this.now = new AbortController()
+      try { if (await this.wake()) return true } catch { return false } finally { this.now = null }
+    }
+    if (key === this.done && !e.keep?.dropped) return false
     const back = e.keep?.back && !e.keep.dropped
     if (e.keep) e.keep.dropped = false
     const head = pick(b.home, e.state.ctx)

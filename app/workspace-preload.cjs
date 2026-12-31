@@ -752,7 +752,7 @@ function pointAt(e) {
   CSS.highlights.set('fc-file-on', new Highlight(p.range))
 }
 let visibleSid = null
-let lastTheme = ''
+let lastTheme = '', photo
 function refresh() {
   scheduled = false
   const theme = document.body.hasAttribute('data-ds-dark-theme') ? 'dark' : 'light'
@@ -776,6 +776,8 @@ function refresh() {
     if (visibleSid && !blank && current) lastIn[current.work.includes(visibleSid) ? 'work' : 'chat'] = visibleSid
     ipcRenderer.send('fc-visible', visibleSid, blank)
   }
+  // A photo in the message box. The part of the model that looks at it is loaded now, so the first answer does not wait for it.
+  if (photo !== (photo = !!$('.uV2eYG_card img[src^="blob:"]'))) ipcRenderer.send('fc-photo', photo)
   // The light lies behind the message box, so it needs places of its own. workspace.css draws it.
   const boxes = document.querySelectorAll('.uV2eYG_card:not(:has(> .fc-halo))')
   for (const card of boxes) {
