@@ -1,6 +1,7 @@
 'use strict'
 // The rows of a page: its tables, the lists whose entries stand on one line, and those whose entries stand on several lines. Each row has its text, its first and last line and its values.
-const { SIGN, INSTEAD, clean, cellsOf, values, plain, split, settle, even, numbers } = require('./list-values.cjs')
+const { COINS, SIGN, INSTEAD, MONTH, clean, cellsOf, values, plain, split, settle, even, numbers } = require('./list-values.cjs')
+const { TIME, DATE } = require('./list-request.cjs')
 // The last row of a table adds up the others and is none of them. "Total Recall" is a film.
 const TOTAL = /^\W*(?:(?:grand|sub|overall)[ -]?)?(?:totals?|sum|average|avg|mean|gesamt|insgesamt|summe)(?: (?:costs?|amount|price|spent|spending|expenses?|sales|revenue))?\W*$/i
 // "All" over the entries of a list adds them up as well.
@@ -54,9 +55,13 @@ const edge = (l = '') => { const s = l.replace(/\s*\[\d+\]/g, '').replace(AMOUNT
 const talks = (l) => /\p{L}{2,}[.!?]\s+\p{Lu}/u.test(l) || (/\p{L}[.!?]$/u.test(l) && (l.match(/\p{L}+/gu) || []).length > 5)
 // A button, a field: what can be used in the row above it.
 const usable = (l) => /^\[\d+\] (?!link)/.test(l || '')
+// An arrow in front of a number, or in the place before it.
+const FALLS = /[▼▾↓⬇🔻🔽]/u, RISES = /[▲▴↑⬆🔺🔼]/u, [FALLING, RISING] = [FALLS, RISES].map((re) => new RegExp(String.raw`${re.source}\uFE0F?\s*(\|\s*)?(?=[${COINS}]?\s?\d)`, 'gu'))
+// "24h", "7d %", "52-week high": the name of a column, unless what stands below it is as long as that.
+const SPAN = /^\(?(?:last\s+|past\s+)?\d{1,3}[\s-]?(?:h|hrs?|hours?|d|days?|w|wks?|weeks?|m|mos?|months?|y|yrs?|years?)(?!\p{L})/iu
 // "Power | 0 to 100 | Range": a line of names can have a number in it as well, where the rows have numbers under the names that have none.
 function names2(h, body) {
-  const number = (c) => /^[^\p{L}\d]*\d/u.test(c || ''), at = h.map((c, i) => (body.filter((x) => number(x.c[i])).length < body.length * 0.7 ? 0 : number(c) ? -1 : /\p{L}/u.test(c) && !INSTEAD.test(c) && !body.some((x) => x.c[i] === c) ? 1 : 0)), n = at.filter((x) => x > 0).length
+  const own = (c, i) => SPAN.test(c || '') && !body.some((x) => SPAN.test(x.c[i] || '')), numeric = (c) => /^[^\p{L}\d]*\d/u.test(c || ''), number = (c, i) => numeric(c) && !own(c, i), at = h.map((c, i) => (body.filter((x) => numeric(x.c[i])).length < body.length * 0.7 ? 0 : number(c, i) ? -1 : /\p{L}/u.test(c) && !INSTEAD.test(c) && !body.some((x) => x.c[i] === c) ? 1 : 0)), n = at.filter((x) => x > 0).length
   return n > 1 && n > at.filter((x) => x < 0).length
 }
 // On some pages an entry has two rows, and only the first one has its place: "1. | Kite on Windows |", "| 502 points | 212 comments |".
@@ -127,15 +132,15 @@ function tables(lines, asks = '') {
     const every = [body, ...blocks].map((b) => [b, whole(b.map((x) => x.l))]).filter(([, w]) => w).map(([b, { name, at }]) => ({ name, line: b[at].i, text: b[at].l, rows: at ? [] : b.map((x) => x.i), sure: true })).filter((x, i, l) => l.findIndex((y) => y.line === x.line) === i)
     sums.push(...every)
     if (few) continue
-    // Where one stock has an arrow up and the other one down in front of its number, the arrow is its sign.
-    const falls = /[▼▾↓⬇🔻🔽]\uFE0F?\s*(\|\s*)?(?=[$€£¥₹]?\s?\d)/gu, rises = /[▲▴↑⬆🔺🔼]\uFE0F?\s*(?:\|\s*)?(?=[$€£¥₹]?\s?\d)/u
-    const both = body.some((x) => x.l.search(falls) >= 0) && body.some((x) => rises.test(x.l)) && !body.some((x) => rises.test(x.l) && x.l.search(falls) >= 0)
+    // Where one stock has an arrow up and the other one down in front of its number, the arrow is its sign. With both of them around one number, people vote.
+    const lone = (re, l) => [...l.matchAll(re)].filter(({ index: i }) => { const c = l.slice(l.lastIndexOf('|', i) + 1, l.indexOf('|', i) < 0 ? l.length : l.indexOf('|', i)); return !(c.search(FALLS) >= 0 && c.search(RISES) >= 0) }), minus = (l) => lone(FALLING, l).reduceRight((s, m) => s.slice(0, m.index) + (m[1] ? ' ' + m[1] : '') + '-' + s.slice(m.index + m[0].length), l)
+    const both = body.some((x) => lone(FALLING, x.l).length) && body.some((x) => lone(RISING, x.l).length)
     // In a bill, what it costs to send the things stands among them.
     const extra = body.filter((x) => aside(called(x), asks)), some = extra.length > 0 && extra.length < body.length / 2
     let over = all[0].i - 1
     while (over >= 0 && over > all[0].i - 12 && !/^#/.test(lines[over])) over--
     const off = new Set(some && own.length && BILL.test(`${isHead ? h.join(' ') : ''} ${lines[over] || ''}`) ? extra : [])
-    const rows = even(body.filter((x) => !off.has(x) && (body.length < 4 || !every.some((s) => s.line === x.i))).map((x) => ({ text: x.l, i: x.i, to: x.to ?? x.i, v: values(both ? x.l.replace(falls, (_m, bar) => (bar ? ' ' + bar : '') + '-') : x.l, isHead ? h : null, open) })))
+    const rows = even(body.filter((x) => !off.has(x) && (body.length < 4 || !every.some((s) => s.line === x.i))).map((x) => ({ text: x.l, i: x.i, to: x.to ?? x.i, v: values(both ? minus(x.l) : x.l, isHead ? h : null, open) })))
     if (!isHead) split(rows)
     const totals = own.map((x) => ({ name: called(x), text: x.l, line: x.i }))
     // "Order total", "Page total" and "Total incl. tax" are none of the rows, where the number is just the sum of those above.
@@ -158,7 +163,7 @@ function tables(lines, asks = '') {
 const summed = (lines) => lines.length < 6000 && lines.some((l) => ALL.test(l))
 function below(lines) {
   if (!summed(lines)) return lines
-  const out = [...lines]
+  const out = [...lines], order = lines.map((_l, i) => i)
   for (const { rows } of tables(lines).sums) {
     // Only as far as nothing but buttons stands between the rows.
     let n = 1
@@ -168,26 +173,109 @@ function below(lines) {
     const own = Math.min(...rows.slice(1, n - 1).map((x, i) => rows[i + 2] - x - 1))
     let end = rows[n - 1] + 1
     while (end <= rows[n - 1] + own && usable(lines[end])) end++
-    out.splice(rows[0], end - rows[0], ...lines.slice(rows[1], end), ...lines.slice(rows[0], rows[1]))
+    for (const [l, all] of [[out, lines], [order, lines.map((_l, i) => i)]]) l.splice(rows[0], end - rows[0], ...all.slice(rows[1], end), ...all.slice(rows[0], rows[1]))
   }
-  return out
+  // The place that each line had before.
+  return Object.assign(out, { order })
 }
 // Each such line, and how it reads then. A tab with the same word elsewhere on the page is none.
-function together(lines) {
+function together(lines, lists) {
   if (!summed(lines)) return new Map()
-  const { ruled, free, sums } = tables(lines)
-  sums.push(...(cards(lines, ruled, free).sums || []))
+  const { ruled, free, sums } = tables(lines), given = entries(lines, lists, '', [...ruled, ...free])
+  sums.push(...given.flatMap((x) => x.rows.sums || []), ...(cards(without(lines, given), ruled, [...free, ...given]).sums || []))
   return new Map(sums.filter(({ line }) => lines.indexOf(lines[line]) === lines.lastIndexOf(lines[line])).map(({ name, line }) => [lines[line], lines[line].replace(new RegExp(`(?<!\\p{L})${name}(?!\\p{L})`, 'u'), `${name} (all entries of this list together, not one of them)`)]))
 }
 // What a line of a page is: a heading, a button, a link, words or only a number.
 const sort = (l = '') => (/^#/.test(l) ? 'heading' : /^\[\d+\] (?!link)(\w+)/.exec(l)?.[1] || (/\[\d+\]\s*$|^[^[\]]{2,60}\[\d+\]/.test(l) ? 'link' : /\p{L}/u.test(l) ? 'words' : l && 'number'))
 const most = (l) => { const n = new Map(); for (const x of l) n.set(x, (n.get(x) || 0) + 1); return [...n].sort((a, b) => b[1] - a[1])[0]?.[0] }
+// The rows of a list without the entry "All", which is none of them.
+const apart = (lines, rows) => {
+  const x = rows.length > 3 && whole(rows.map((r) => r.text)), [r] = x ? rows.splice(x.at, 1) : []
+  if (r) { let line = r.i; while (line < r.to && !lines[line].includes(x.name)) line++; rows.sums = [{ name: x.name, line, text: r.text, sure: true }] }
+  return even(rows)
+}
+// What only stands beside the prices, and prices to choose from.
+const extras = (lines, asks) => new Set(lines.flatMap((l, i) => (/\d/.test(l) && !usable(l) && (beside(l, asks) || (edge(l) && (edge(lines[i - 1]) || edge(lines[i + 1])))) ? [i] : [])))
+// What only marks an entry, and a line that is a date or a time, are not its name.
+const BADGE = /^\W*(?:new|sale|hot|top|deal|offer|limited|popular|trending|sponsored|promoted|ad|exclusive|recommended|featured|best ?seller|(?:sold|sale) out|in stock|out of stock|editor['’]?s (?:choice|pick)|neu|angebot|anzeige|gesponsert)\W*$/iu
+const WHEN = new RegExp(`^(?:(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?,?\\s+)?(?:${TIME}|${DATE}|(?:\\d{1,2}\\.?\\s+)?${MONTH}(?:\\s*\\d{1,2})?)(?:,?\\s+(?:${TIME}))?$`, 'i')
+// The cards of a page that has told which lines belong to each of them. lists: from which line to which line every entry goes, for each list of the page.
+// known: the tables of the page. A list whose entries are their rows, with nothing but buttons beside them, is one of these tables.
+function entries(lines, lists = [], asks = '', known = []) {
+  const held = new Set(known.flatMap(({ rows }) => [...rows, ...(rows.sums || []).map((x) => ({ i: x.line, to: x.line }))]).flatMap((r) => Array.from({ length: r.to - r.i + 1 }, (_x, k) => r.i + k)))
+  const table = ([from, to]) => { let n = 0; for (let i = from; i <= to; i++) if (lines[i] && !usable(lines[i])) { if (!held.has(i)) return false; n++ } return n > 0 }
+  if (held.size) lists = lists.filter((list) => list.filter(table).length < list.length * 0.8)
+  if (!lists.length) return []
+  // own: the words of a line that are its own, whatever its numbers are: "4 Harbor Road" is, and "3 beds" is not.
+  const bone = (l) => clean(l).replace(/^#+ /, ''), core = (l) => bone(l).replace(/\d[\d.,]*/g, '#').replace(/(?<=\p{L}{2})s(?!\p{L})/gu, '').toLowerCase()
+  const said = (l) => /\p{L}{2}/u.test(l.replace(AMOUNT, ' ')) && !BADGE.test(l) && !WHEN.test(l), extra = extras(lines, asks)
+  const all = lists.map((list) => {
+    const own = list.map(([from, to]) => lines.slice(from, to + 1).map((l, i) => ({ l: l.replace(/\s*\|\s*$/, '').replace(/\s*\|\s*/g, ', '), i: from + i })).filter(({ l }) => !usable(l))), often = new Map()
+    for (const l of own) for (const x of new Set(l.map((x) => core(x.l)))) often.set(x, (often.get(x) || 0) + 1)
+    const rows = own.map((l, i) => {
+      // Its name comes first: the heading in it, or else a link, or the first words that are not the same in the others, such as "Sale".
+      const few = (x, share) => said(bone(x)) && often.get(core(x)) < Math.max(2, own.length * share)
+      let at = [(x) => /^#/.test(x) && said(bone(x)), (x) => /\[\d+\]\s*$/.test(x) && few(x, 0.5), (x) => few(x, 0.3), (x) => said(bone(x))].reduce((n, is) => (n >= 0 ? n : l.findIndex((x) => is(x.l))), -1)
+      // "The Harbor at ..." stands in full elsewhere on the card, such as on its picture.
+      const cut = at >= 0 && /^(.{4,}?)\s*(?:\.{3}|…)$/.exec(bone(l[at].l))?.[1], whole = cut ? l.findIndex((x) => bone(x.l).length > cut.length + 3 && bone(x.l).startsWith(cut) && !/(?:\.{3}|…)$/.test(bone(x.l))) : -1
+      if (whole >= 0) at = whole
+      // The same name once more, on the picture or cut off, says nothing new.
+      const name = bone(l[at]?.l || ''), again = (x) => { const t = bone(x.l).replace(/\s*(?:\.{3}|…)$/, ''); return t.length > 3 && /\p{L}/u.test(t) && (t === name || (t.length < bone(x.l).length && name.startsWith(t))) }
+      const order = (at >= 0 ? [l[at], ...l.filter((x, i) => i !== at && !again(x))] : l).map((x) => ({ ...x, l: x.l.replace(/^#+ /, '').replace(/^- /, '') }))
+      // A sentence and what comes on top of the price count only where nothing else in the entry has a number.
+      const sure = order.filter((x) => !extra.has(x.i) && !talks(clean(x.l))), v = values(sure.map((x) => x.l).join(', '))
+      return { text: order.map((x) => x.l).join(', '), i: list[i][0], to: list[i][1], v: v.length ? v : values(order.map((x) => x.l).join(', ')), name, at: l[at]?.i ?? -1 }
+    }).filter((r) => r.text)
+    const n = new Map()
+    for (const r of even(rows)) for (const k of new Set(r.v.map(([k]) => plain(k)))) n.set(k, (n.get(k) || 0) + 1)
+    return { rows, n, size: rows.reduce((s, r) => s + r.to - r.i, 0) }
+  })
+  // A price first, and of boxes within boxes the ones that are the most: a shelf holds many prices, a card one.
+  const bare = (f) => new Set(f.rows.map((r) => r.name)).size < f.rows.length * 0.6
+  const out = [], used = new Set(), free = (f) => !f.rows.some((r) => { for (let i = r.i; i <= r.to; i++) if (used.has(i)) return true; return false })
+  for (const first of [true, false]) for (;;) {
+    let best = null
+    for (const f of all) for (const [k, n] of f.n) if ((k === 'price') === first && n > 2 && n >= f.rows.length * 0.6 && (!best || n > best.n || (n === best.n && f.size < best.f.size)) && free(f)) best = { f, k, n }
+    if (!best) break
+    // The box with the price alone has no name. Then the one around it is the card, if it holds only one of them.
+    if (bare(best.f)) {
+      const owner = new Map(best.f.rows.flatMap((r) => Array.from({ length: r.to - r.i + 1 }, (_x, k) => [r.i + k, r])))
+      const holds = (r) => { const has = new Set(); for (let i = r.i; i <= r.to; i++) if (owner.has(i)) has.add(owner.get(i)); return has.size }
+      const card = all.filter((f) => f !== best.f && !bare(f) && f.n.get(best.k) >= best.n * 0.8 && free(f) && f.rows.every((r) => holds(r) < 2)).sort((a, b) => a.size - b.size)[0]
+      if (card) best = { ...best, f: card }
+    }
+    for (const r of best.f.rows) for (let i = r.i; i <= r.to; i++) used.add(i)
+    // What is offered in an entry of another list says where it belongs: a room, and the hotel. The name of the hotel stands beside its rooms. A box that only holds the goods that stand side by side has none.
+    const round = all.filter((x) => x !== best.f && x.rows.length > 2 && x.rows.length < best.f.rows.length * 0.8 && best.f.rows.every((r) => x.rows.some((y) => y.i <= r.i && y.to >= r.to))).sort((a, b) => a.size - b.size).map((x) => {
+      const own = x.rows.map((y) => lines.slice(y.i, y.to + 1).filter((l, i) => l && !used.has(y.i + i) && !usable(l) && said(bone(l)))), often = new Map()
+      for (const l of own) for (const c of new Set(l.map(core))) often.set(c, (often.get(c) || 0) + 1)
+      return new Map(x.rows.map((y, k) => [y, y.at >= 0 && !used.has(y.at) ? y.name : bone(own[k].filter((l) => often.get(core(l)) < Math.max(2, own.length / 2)).sort((a, b) => /^#/.test(b) - /^#/.test(a))[0] || '')]))
+    }).find((names) => { const has = [...names.values()].filter(Boolean); return has.length >= names.size * 0.8 && new Set(has).size > 1 })
+    const of = round && new Map(best.f.rows.map((r) => [r, round.get([...round.keys()].find((y) => y.i <= r.i && y.to >= r.to))]).filter(([, n]) => n))
+    // Goods can stand in several boxes, one below the other. The heroes of a player and the friends of the past week are two lists, although both tell a number of games.
+    const keys = [...best.f.n].filter(([, n]) => n >= best.f.rows.length * 0.6).map(([k]) => k).sort().join(), same = out.find((x) => x.k === best.k && (best.k === 'price' || x.keys === keys)), of1 = (r) => r.v.find(([k]) => plain(k) === best.k)?.[1]
+    // A card can hold the same thing twice, the second time for the mouse that stays on it.
+    const twice = same && all.some((x) => {
+      if (x === best.f || x.rows.length < best.f.rows.length) return false
+      const two = best.f.rows.map((r) => { const y = x.rows.find((y) => y.i <= r.i && y.to >= r.to), a = y && same.rows.filter((o) => o.i >= y.i && o.to <= y.to); return a?.length === 1 && of1(a[0]) === of1(r) ? [a[0], r] : null })
+      return two.every(Boolean) && two.filter(([a, r]) => a.name === r.name).length > two.length / 2
+    })
+    if (twice) { same.twins.push(...best.f.rows); continue }
+    if (same) { same.rows.push(...best.f.rows); if (of) same.of = new Map([...(same.of || []), ...of]) } else out.push({ k: best.k, keys, rows: [...best.f.rows], of, twins: [] })
+  }
+  return out.filter((x) => x.rows.length > 3).map((x) => ({ rows: Object.assign(apart(lines, x.rows.sort((a, b) => a.i - b.i)), { of: x.of, twins: x.twins }), head: '' }))
+}
+// The lines of a page without those of these entries.
+function without(lines, given) {
+  if (!given.length) return lines
+  const mine = new Set(given.flatMap(({ rows }) => [...rows, ...(rows.twins || []), ...(rows.sums || []).map((x) => ({ i: x.line, to: x.line }))].flatMap((r) => Array.from({ length: r.to - r.i + 1 }, (_x, k) => r.i + k))))
+  return lines.map((l, i) => (mine.has(i) ? '' : l))
+}
 // Cards spread over several lines are put back together when they repeat in the same rhythm.
 function cards(lines, ruled, free, asks = '') {
   // In a list of orders every card has its own total.
   const sums = lines.filter((l) => /\d/.test(l) && TOTAL.test(l.replace(/[$€£¥]?\s?-?\d.*$/, '')))
-  // What only stands beside the prices, and prices to choose from.
-  const extra = new Set(lines.flatMap((l, i) => (/\d/.test(l) && !usable(l) && (beside(l, asks) || (edge(l) && (edge(lines[i - 1]) || edge(lines[i + 1])))) ? [i] : [])))
+  const extra = extras(lines, asks)
   const one = lines.map((l, i) => ({ text: l, i, to: i, v: usable(l) || extra.has(i) || ((ruled.length || free.length) && cellsOf(l)) || (sums.length < 3 && sums.includes(l)) ? [] : values(l) }))
   settle(one)
   // A sentence among short lines is no entry of the list.
@@ -195,13 +283,7 @@ function cards(lines, ruled, free, asks = '') {
   const key = ['price', 'date', ...new Set(rows.flatMap((r) => r.v.map(([k]) => k)))].map((k) => [k, rows.filter((r) => r.v.some(([x]) => x === k))]).sort((a, b) => b[1].length - a[1].length)[0]
   if (!key || key[1].length < 4) return ruled.length || free.length ? [] : even(rows)
   const at = key[1].map((r) => r.i), end = at.at(-1), step = at[1] - at[0]
-  // The entry "All" among them is none.
-  const apart = (rows) => {
-    const x = rows.length > 3 && whole(rows.map((r) => r.text)), [r] = x ? rows.splice(x.at, 1) : []
-    if (r) { let line = r.i; while (line < r.to && !lines[line].includes(x.name)) line++; rows.sums = [{ name: x.name, line, text: r.text, sure: true }] }
-    return even(rows)
-  }
-  if (step < 2 || step > 11 || at.slice(1).filter((x, i) => x - at[i] === step).length < (at.length - 1) * 0.8) return apart(named(lines, rows, key[1]))
+  if (step < 2 || step > 11 || at.slice(1).filter((x, i) => x - at[i] === step).length < (at.length - 1) * 0.8) return apart(lines, named(lines, rows, key[1]))
   // What stands between two values belongs partly to the one above and partly to the one below. In front of the first value and behind the last one it shows which part is which.
   const kind = Array.from({ length: step }, (_x, o) => most(at.slice(0, -1).filter((x, i) => at[i + 1] - x === step).map((x) => sort(lines[x + o]))))
   let below = 0, above = 0
@@ -218,7 +300,7 @@ function cards(lines, ruled, free, asks = '') {
   // Where both would fit, a card begins with its heading or with the link that is its name.
   const differ = (o) => new Set(at.map((x) => clean(lines[x + o] || ''))).size > at.length * 0.6
   for (let o = tail + 1; o <= Math.min(below + 1, step - 1); o++) if (/^(?:heading|link)$/.test(kind[o]) && differ(o)) { tail = o - 1; break }
-  return apart(at.map((x) => {
+  return apart(lines, at.map((x) => {
     const from = Math.max(0, x - (step - 1 - tail)), to = Math.min(x + tail, lines.length - 1), all = lines.slice(from, to + 1).map((l, i) => [l, from + i]).filter(([l]) => !usable(l))
     return { text: all.map(([l]) => l).join(', '), i: from, to, v: values(all.filter(([, i]) => !extra.has(i)).map(([l]) => l).join(', ')) }
   }))
@@ -263,4 +345,4 @@ const open = (lines, rows, ends) => rows.length > 0 && (ends.some((e) => {
   if (at < from && /\bmore\b/i.test(e.name)) return false
   return !(at < from ? lines.slice(at + 1, from) : lines.slice(to + 1, at)).some((l) => /^#+ /.test(l))
 }) || more(lines, rows))
-module.exports = { tables, cards, open, below, together, label, exceeds, beside, usable, WITHOUT }
+module.exports = { tables, entries, without, cards, open, below, together, label, exceeds, beside, usable, WITHOUT }
