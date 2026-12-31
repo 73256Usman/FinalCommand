@@ -59,7 +59,7 @@ class Flow {
       this.words += S.count(s)
       this.told.push(s)
       // The model has answered, looks once more and writes the same answer again. That sentence was heard already. And that it is done is told once for each step.
-      const news = this.news && S.claims(s)
+      const news = this.news && S.claims(s, this.wish)
       if (news) this.news = false
       if (news || (!S.repeats(s, this.before) && !(this.wish && S.stale(s, [...this.before, ...this.told.slice(0, -1)], this.wish)))) out.push(s)
     }

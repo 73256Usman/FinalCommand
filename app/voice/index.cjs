@@ -683,7 +683,7 @@ class Voice {
   // "Milk has been added to your notes" is written first, and the step that adds it comes behind it. So such a sentence and what follows it wait until the
   // step is over, and are "due" in the next one if it has worked. Seen in a test: it was heard, and then came the question for permission. A story that is
   // read to its end goes on.
-  heed(l, list) { for (const s of list) if (!l.sure && (l.held.length || (l.flow.wish && !l.flow.all && speech.claims(s)))) { l.held.push(s); l.flow.unsaid([s]) } else l.out.push(s) }
+  heed(l, list) { for (const s of list) if (!l.sure && (l.held.length || (l.flow.wish && !l.flow.all && speech.claims(s, l.flow.wish)))) { l.held.push(s); l.flow.unsaid([s]) } else l.out.push(s) }
   word(l, x) {
     if (l.dead) return
     if (x.text) {

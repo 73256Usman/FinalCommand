@@ -151,7 +151,7 @@ function table(rows) {
 }
 // "Milk has been added to your notes", and behind it the step that adds it, or the window that asks whether it may. "Steps" are the tools with the seconds of
 // their beginning and their result. An older result has none.
-const CHANGES = /^(?:edit|write)$/, COMMAND = /\b(?:(?:Move|Copy|Rename|Remove|New|Set|Add|Clear)-\w+|Out-File|mv|cp|rm|mkdir|touch|tee|sed -i)\b|(?<![-=])>/, TOLD = /\b(?:has|have) (?:now |just |also )*been \w+|\bI(?:['’]ve| have)? (?:now |just |also )*(?:added|set|made|changed|moved|copied|renamed|removed|updated|put|written|noted|created|saved)\b|^(?:all )?done\b|\bis now\b/i
+const CHANGES = /^(?:edit|write)$/, COMMAND = /\b(?:(?:Move|Copy|Rename|Remove|New|Set|Add|Clear)-\w+|Out-File|mv|cp|rm|mkdir|touch|tee|sed -i)\b|(?<![-=])>/, TOLD = /\b(?:has|have) (?:now |just |also )*been \w+|\bI(?:['’]ve| have)? (?:now |just |also )*(?:added|set|made|changed|moved|copied|renamed|removed|updated|put|written|noted|created|saved)\b|^(?:[\w ]+, )*(?:all |now |just |successfully )*(?:done|added|updated|set|changed|moved|copied|renamed|removed|put|created|saved)\b|\bis now\b/i
 function early(x) {
   const step = x.steps?.find((s) => CHANGES.test(s.tool) || (/^(?:pwsh|bash)$/.test(s.tool) && COMMAND.test(s.input)))
   return (step && x.said.find(([at, s]) => TOLD.test(s) && at - FIRST / 1000 < (step.to ?? Infinity))?.[1]) || ''
