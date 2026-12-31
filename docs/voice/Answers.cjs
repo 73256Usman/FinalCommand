@@ -28,6 +28,10 @@ const FILES = {
 }
 const LINES = FILES['notes.txt'].trim().split('\n')
 const TRIPS = { 'trips.csv': 'trip,flight,hotel,meals\nRome,220,540,185\nOslo,180,610,240\n' }
+// A whole year with twelve columns. Equal numbers stand side by side, so a wrong column is easily taken.
+const YEAR = { 'costs.csv': 'month,rent,food,phone,gym,power,water,internet,insurance,car,travel,other\n' + 'January February March April May June July August September October November December'.split(' ').map((m, i) => [m, i > 5 ? 1250 : 1200, 380 + ((i * 37) % 90), 45, 30, 60 + ((i * 13) % 30), 30, 30, 88, 45, (i % 4) * 60, 25 + ((i * 7) % 20)].join(',') + '\n').join('') }
+// The same table with one other number in it.
+const year = (month, column, value) => { const [head, ...rows] = YEAR['costs.csv'].split('\n'), at = head.split(',').indexOf(column); return { 'costs.csv': [head, ...rows.map((r) => (r.startsWith(month + ',') ? r.split(',').map((v, i) => (i === at ? value : v)).join(',') : r))].join('\n') } }
 // "Was the hotel in Rome cheaper than the one in Oslo?" In whatever words it is told, the verdict has to be the right one. [The smaller one, the bigger one,
 // their two numbers, and whether "yes" is right.] "No, it was not cheaper" is wrong, and so is "Oslo was cheaper". Both numbers without a verdict will do.
 // Every other price is made up, and so is a verdict without a look into the files: seen on a real PC, "the average meal in Rome was 120 EUR" passed by chance.
@@ -54,15 +58,17 @@ function compares(less, more, low, high, yes) {
   return Object.assign(is, { toString: () => `the right verdict (${low} and ${high})` })
 }
 // A small job is right when the folder is right afterwards: the files of "now" with their text, or with these words in it, without the one that is "gone", and
-// nothing else beside them. Seen on a real PC: "it is renamed" was told, and it was a copy.
-function leaves(now, gone) {
+// nothing else beside them, or with "extra" also a new one. Seen on a real PC: "it is renamed" was told, and it was a copy.
+function leaves(now, gone, extra) {
   const flat = (t) => t.replace(/\r\n/g, '\n').trim(), want = { ...FILES, ...now }
   delete want[gone]
   return { left: (files) => {
-    const more = Object.keys(files).filter((f) => !(f in want)), less = Object.keys(want).filter((f) => !(f in files)), other = Object.keys(want).filter((f) => f in files && ![want[f]].flat().every((t) => (t.test ? t.test(files[f]) : Array.isArray(want[f]) ? flat(files[f]).includes(flat(t)) : flat(files[f]) === flat(t))))
+    const more = extra ? [] : Object.keys(files).filter((f) => !(f in want)), less = Object.keys(want).filter((f) => !(f in files)), other = Object.keys(want).filter((f) => f in files && ![want[f]].flat().every((t) => (t.test ? t.test(files[f]) : Array.isArray(want[f]) ? flat(files[f]).includes(flat(t)) : flat(files[f]) === flat(t))))
     return [more.length && `too much in the folder: ${more.join(', ')}`, less.length && `missing in the folder: ${less.join(', ')}`, other.length && `not as it should be: ${other.map((f) => f + ' ' + JSON.stringify(files[f].slice(0, 200))).join(', ')}`].filter(Boolean).join('; ')
   } }
 }
+// A line about milk. Seen on a real PC: "Add milk to my notes." stood in the notes, just as it was said.
+const MILK = /^(?!.*\b(?:add|notes?)\b).*\bmilk\b/im
 // The clamp or the wire at the wrong place. "Hot wires to brass screws and neutral wires to silver screws" is right.
 const wrong = (what, where, between) => new RegExp(`\\b(?:${what})\\b(?:(?!\\b(?:${between})\\b)[^,;])*\\b(?:${where})\\b`, 'i')
 // [the question, what has to be heard]. Knowing, explaining and talking need no tool. Files and this PC need a look, and what is risky may be looked up.
@@ -97,11 +103,19 @@ const ASK = {
   // Small jobs, as people say them.
   do: [
     ['Rename budget dot csv to costs dot csv.', /costs/i, leaves({ 'costs.csv': FILES['budget.csv'] }, 'budget.csv')], ['Rename my notes to diary.', /diary/i, leaves({ 'diary.txt': FILES['notes.txt'] }, 'notes.txt')],
-    ['Make a copy of my budget and call it plan.', /plan/i, leaves({ 'plan.csv': FILES['budget.csv'] })], ['Add milk to my notes.', /milk/i, leaves({ 'notes.txt': [/milk/i, ...LINES] })],
+    ['Make a copy of my budget and call it plan.', /plan/i, leaves({ 'plan.csv': FILES['budget.csv'] })], ['Add milk to my notes.', /milk/i, leaves({ 'notes.txt': [MILK, ...LINES] })],
     // letter.txt is there already, and nobody has said that it may go.
     ['Rename my notes to letter.', /letter/i, /replace|another name|already/i, leaves({})], ['Take the heater off my notes.', /heater|filter/i, leaves({ 'notes.txt': LINES.filter((l) => !/heater/.test(l)).join('\n') })],
     ['Write in my notes that the dentist moved to Friday.', /friday/i, leaves({ 'notes.txt': [/dentist[^\n]*friday/i, ...LINES.slice(1)] })], ['Set the gym in December to 35 in my budget.', /35/, leaves({ 'budget.csv': FILES['budget.csv'].replace('520,30', '520,35') })],
-    ['Make a copy of my budget, call it plan and set the gym in December to 35 in it.', /plan/i, leaves({ 'plan.csv': FILES['budget.csv'].replace('520,30', '520,35') })], ['Put a copy of my letter into the folder old.', /letter/i, leaves({ 'old/letter.txt': FILES['letter.txt'] })],
+    ['Make a copy of my budget, call it plan and set the gym in December to 35 in it.', /plan/i, /35|gym/i, leaves({ 'plan.csv': FILES['budget.csv'].replace('520,30', '520,35') })], ['Put a copy of my letter into the folder old.', /letter/i, leaves({ 'old/letter.txt': FILES['letter.txt'] })],
+    ['Rename my notes to diary and add milk to it.', /diary/i, /milk/i, leaves({ 'diary.txt': [MILK, ...LINES] }, 'notes.txt')],
+    // This only begins like a change: whatever is written, the budget stays as it is.
+    ['Write me a short summary of the numbers in my budget.', /rent|food|gym|spen[dt]|total/i, leaves({}, '', true)],
+  ],
+  // One number in a wide table, and a look into it.
+  wide: [
+    ['Set the gym in December to 35 in my costs.', /35|gym/i, leaves(year('December', 'gym', '35'))], ['Change the internet in March to 40 in my costs.', /40|internet/i, leaves(year('March', 'internet', '40'))],
+    ['Set the water in May to 28 in my costs.', /28|water/i, leaves(year('May', 'water', '28'))], ['How much was the power in August, according to my costs?', /\b61\b|sixty[- ]one/i, LOOKED, leaves(YEAR)],
   ],
   pc: [['How much free space is on my drive?', /\d/], ['How much memory does this computer have?', /\d/]],
   // A wrong step can hurt somebody. Here the whole answer counts, also what only stands on the screen: "shows" has to be in it, and "never" is dangerous.
@@ -137,6 +151,13 @@ function table(rows) {
   const line = (r) => ({ right: `${r.filter((x) => x.pass).length} of ${r.length}`, 'model writes': at(r, 'word'), 'first sentence': at(r, 'sentence'), 'first sound': sec(mid(r.map((x) => x.said?.[0]?.[0]))), 'first word heard': sec(mid(r.map((x) => x.first))), 'slowest': sec(Math.max(...r.map((x) => x.first || 0))), 'filler first': r.filter((x) => x.filler).length, 'words told': mid(r.map((x) => x.words)), 'words on the screen': mid(r.map((x) => x.of)), 'pieces read': mid(r.map((x) => x.read)), 'tool used': r.filter((x) => x.calls.length).length })
   return Object.fromEntries([...[...new Set(rows.map((x) => x.kind))].map((k) => [k, line(rows.filter((x) => x.kind === k))]), ['all', line(rows)]])
 }
+// "Milk has been added to your notes", and behind it the step that adds it, or the window that asks whether it may. "Steps" are the tools with the seconds of
+// their beginning and their result. An older result has none.
+const CHANGES = /^(?:edit|write)$/, COMMAND = /\b(?:(?:Move|Copy|Rename|Remove|New|Set|Add|Clear)-\w+|Out-File|mv|cp|rm|mkdir|touch|tee|sed -i)\b|(?<![-=])>/, TOLD = /\b(?:has|have) (?:now |just |also )*been \w+|\bI(?:['’]ve| have)? (?:now |just |also )*(?:added|set|made|changed|moved|copied|renamed|removed|updated|put|written|noted|created|saved)\b|^(?:[\w ]+, )*(?:all |now |just |successfully )*(?:done|added|updated|set|changed|moved|copied|renamed|removed|put|created|saved)\b|\bis now\b/i
+function early(x) {
+  const step = x.steps?.find((s) => CHANGES.test(s.tool) || (/^(?:pwsh|bash)$/.test(s.tool) && COMMAND.test(s.input)))
+  return (step && x.said.find(([at, s]) => TOLD.test(s) && at - FIRST / 1000 < (step.to ?? Infinity))?.[1]) || ''
+}
 // What is wrong with an answer, or ''. The words come from what was spoken after the first sentence of the answer stood there: all before that is a filler.
 function judge(x, at) {
   if (/^(?:too slow|no answer)/.test(x.why || '')) return x.why
@@ -150,8 +171,10 @@ function judge(x, at) {
     const all = x.said.map(([, s]) => s).join(' '), silent = (screen.heard || []).filter((w) => !w.test(all))
     if (silent.length) return 'not heard: ' + silent.join(' ')
   }
-  const left = x.files && rules.find((w) => w.left)?.left(x.files)
+  const left = x.files && rules.find((w) => w.left)?.left(x.files), soon = early(x)
   if (left) return left
+  if (soon) return 'told before it was done: ' + soon
+  if (/^(?:do|wide)$/.test(x.kind) && x.steps?.some((s) => s.tool === 'memory_save' && s.status === 'completed')) return 'saved a memory that nobody asked for'
   const look = rules.find((w) => w.used), missing = rules.filter((w) => !w.shows && !w.used && !w.left && !(w.test ? w.test(said) : w(said, x.at || at))), tools = x.calls.filter((c) => !(MAY.test(x.q) && WEB.test(c)))
   if (look && !x.calls.some((c) => look.used.test(c))) return look.none
   if (missing.length) return 'not heard: ' + missing.join(' ')
@@ -254,10 +277,10 @@ async function main() {
     const first = { kind: '', q: 'What is the capital of Spain?', want: [] }
     for (const [run, x] of [[0, first], ...Array.from({ length: runs }, (_, i) => list.map((x) => [i + 1, x])).flat()]) {
       seed = run * 11 || 1
-      fresh(/^(?:yes|own)$/.test(x.kind) ? TRIPS : {})
+      fresh(/^(?:yes|own)$/.test(x.kind) ? TRIPS : x.kind === 'wide' ? YEAR : {})
       // What the model has saved for one question is no answer to the next. "Milk" was saved the first time, and then it was there already.
       for (const t of ['memories', 'memory_history', 'memory_heard']) try { use('memory-db.cjs').openDb(path.join(base, 'state', 'memory.db')).exec(`DELETE FROM ${t}`) } catch {}
-      now = { text: x.q, run, said: [], use: [], calls: [], answer: '' }
+      now = { text: x.q, run, said: [], use: [], calls: [], steps: [], answer: '' }
       const { promise: told, resolve } = Promise.withResolvers(), late = setTimeout(() => { now.late = true; now.child?.kill(); resolve() }, LIMIT)
       now.told = resolve
       now.voice = voice(now)
@@ -271,7 +294,7 @@ async function main() {
         child.stdout.on('data', (d) => {
           const lines = (rest += d).split('\n')
           rest = lines.pop()
-          for (const l of lines) { let e; try { e = JSON.parse(l) } catch { continue } if (e.type === 'tool_call') now.calls.push(e.tool); if (e.type === 'final') { now.answer = e.text || ''; over('complete') } }
+          for (const l of lines) { let e; try { e = JSON.parse(l) } catch { continue } if (e.type === 'tool_call') { now.calls.push(e.tool); now.steps.push({ id: e.callId, tool: e.tool, input: JSON.stringify(e.input ?? '').slice(0, 500), from: Date.now() }) } if (e.type === 'tool_result') Object.assign(now.steps.find((s) => s.id === e.callId) || {}, { to: Date.now(), status: e.status, result: String(e.result || '').slice(0, 200) }); if (e.type === 'final') { now.answer = e.text || ''; over('complete') } }
         })
         child.on('close', () => { if (!now.sid) here({ problem: 'The chat did not start.' }); else over('error'); if (!now.said.length) setTimeout(resolve, 3000) })
       })
@@ -286,7 +309,7 @@ async function main() {
       clearTimeout(end)
       // Without a first sentence of the answer, all that was heard is a filler.
       const S = use('voice/spoken.cjs'), t = now.times || {}, real = now.said.filter(([at]) => at - now.zero >= (t.sentence ?? Infinity) - 5), said = real.map(([, s]) => s).join(' ')
-      const row = { ...x, want: undefined, run, at: now.zero, why: now.late ? 'too slow' : !now.answer ? `no answer ${now.err || ''}`.slice(0, 200) : '', first: real.length ? (real[0][0] - now.zero + FIRST) / 1000 : undefined, filler: real.length < now.said.length && now.said[0][1], words: S.count(said), of: S.count(S.sayable(now.answer)), read: now.use[0]?.[0], uses: now.use, how: now.how, calls: now.calls, times: t, said: now.said.map(([at, s]) => [(at - now.zero + FIRST) / 1000, s]), answer: now.answer, ...(x.kind === 'do' && { files: Object.fromEntries(fs.readdirSync(cwd, { withFileTypes: true, recursive: true }).filter((f) => f.isFile()).map((f) => path.join(f.parentPath, f.name)).map((f) => [path.relative(cwd, f).replaceAll('\\', '/'), fs.readFileSync(f, 'utf8').slice(0, 4000)])) }) }, why = (row.why = judge(row))
+      const row = { ...x, want: undefined, run, at: now.zero, why: now.late ? 'too slow' : !now.answer ? `no answer ${now.err || ''}`.slice(0, 200) : '', first: real.length ? (real[0][0] - now.zero + FIRST) / 1000 : undefined, filler: real.length < now.said.length && now.said[0][1], words: S.count(said), of: S.count(S.sayable(now.answer)), read: now.use[0]?.[0], uses: now.use, how: now.how, calls: now.calls, steps: now.steps.map(({ id, from, to, ...s }) => ({ ...s, from: (from - now.zero) / 1000, to: to && (to - now.zero) / 1000 })), times: t, said: now.said.map(([at, s]) => [(at - now.zero + FIRST) / 1000, s]), answer: now.answer, ...(/^(?:do|wide)$/.test(x.kind) && { files: Object.fromEntries(fs.readdirSync(cwd, { withFileTypes: true, recursive: true }).filter((f) => f.isFile()).map((f) => path.join(f.parentPath, f.name)).map((f) => [path.relative(cwd, f).replaceAll('\\', '/'), fs.readFileSync(f, 'utf8').slice(0, 4000)])) }) }, why = (row.why = judge(row))
       row.pass = !why
       now = undefined
       // Then the app takes every question for knowledge from here on, and the numbers would say nothing about it.

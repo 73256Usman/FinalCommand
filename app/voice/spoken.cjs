@@ -172,6 +172,37 @@ const ACTS = /\b(?:delete|remove|clear|empty|move|rename|overwrite|replace|send|
 const THINGS = '(?:\\w+ ){0,3}(?:steps?|details?|instructions?|list|table|guide|breakdown|overview|procedure|process|method|explanation)'
 const POINTS = new RegExp(`^(?:\\w+, )?(?:(?:to|if|when)\\b[^,.;:!?]{0,90}, )?(?:please )?(?:(?:below|here) (?:is|are) (?:how\\b|(?:the|a|some|your) ${THINGS})|(?:the|all) ${THINGS} (?:is|are|stands?|follows?)(?: \\w+)? (?:below|here|follows)|(?:see|follow|find) (?:the |these )?(?:${THINGS} )?below|follow (?:the|these) ${THINGS})\\b[^,:]*(?:, \\w+)?[.!]*$`, 'i')
 const idle = (s) => POINTS.test(s) || (OFFER.test(s) && (!ACTS.test(s) || /\b(?:any (?:other|further|additional)|anything else|more details?)\b/i.test(s)))
+// "Milk has been added to your notes." The model writes that first and does it behind it, and then the window may still ask for permission. "It will be added",
+// "it was not added" and "shall I add it?" claim nothing.
+const DEEDS = '(?:added|appended|put|written|jotted|noted|entered|inserted|included|logged|recorded|removed|deleted|erased|dropped|crossed|struck|taken|changed|replaced|corrected|fixed|repaired|updated|set|adjusted|swapped|raised|lowered|increased|decreased|marked|renamed|moved|copied|duplicated|cloned|backed up|saved|stored|created|made|built|sorted|merged|split|converted|turned|installed|uninstalled|started|restarted|stopped|closed|opened|emptied|cleaned|cleared|undone|restored|sent|scheduled|cancell?ed|booked|committed|pushed|edited|formatted|translated|applied|completed|finished|done)'
+const LITTLE = '(?:(?:now|just|also|already|all|both|successfully|been) )*'
+const CLAIM = new RegExp(`^(?:(?:and|so|sir|well|okay|ok|alright|very well|certainly|of course)\\b[,\\s]*)*(?:(?:it is|it['’]s|that is|that['’]s|all|everything is) )?(?:done|finished|all set|taken care of)\\b|(?<!\\b(?:you|they|he|she) )\\b(?:has|have) ${LITTLE}${DEEDS}\\b|\\b(?:i|we)(?:['’]ve)? ${LITTLE}(?:${DEEDS}|wrote|got rid of|took (?!an? |another |care not))\\b|\\b(?:is|are) (?:now|complete|(?:added|removed|deleted|renamed|updated|changed|replaced|copied|moved|corrected|fixed|created|saved)\\b)|\\bnow (?:includes?|contains?|holds?|shows?|reads?|says?|lists?|stands?|has|have)\\b`, 'i')
+// "Added milk to your notes." and "Milk added to your notes." say the same with fewer words. But "Set the oven to 220 degrees." is a step of a recipe and "The house
+// built in 1900 stood empty." belongs to a story, so at least half of what such a sentence names has to be in the request. Behind a mere "yes" nobody knows that.
+const SHORT = new RegExp(`^(?:(?:and|so|sir|well|okay|ok|alright|very well|certainly|of course)\\b[,\\s]*)*${LITTLE}${DEEDS}\\b(?! (?:by|of)\\b)|^(?!.*\\b(?:is|are|was|were|be|has|have|had|do|does|did|you|they|he|she)\\b)[^,;:]{1,60} ${LITTLE}${DEEDS} (?:to|from|in|into|as|at|on)\\b`, 'i'), DOUBLE = /^\W*(?:set|put|split)\b/i
+const short = (s, wish) => {
+  const at = SHORT.exec(s), names = (t) => fold(t).split(' ').filter((w) => w && !EMPTY.test(w) && !DEED.test(w)).map(stem), his = names(wish), all = names(s)
+  return at && (((!wish || YES.test(wish)) && !DOUBLE.test(s)) || all.filter((w) => his.includes(w)).length >= all.length / 2) ? at : null
+}
+// "The line was removed", "The heater is off your notes" and "Your notes no longer hold it" can belong to a story or to what stands in a file. "Wide": they count too, because
+// the app knows that a change was wanted and that there was none.
+const GONE = new RegExp(`\\b(?:was|were) ${LITTLE}${DEEDS}\\b|\\b(?:is|are) (?:(?:now|all|both) )*(?:gone|off|out of (?:your|the|my|it)|in place|(?:on|in) (?:your|the|my|it)\\b[^.!?]*\\bnow)\\b|\\bno longer\\b|\\bconsider (?:it|that) done\\b`, 'i')
+const claims = (s, wish = '', wide = false) => { const at = CLAIM.exec(s) || short(s, wish) || (wide && GONE.exec(s)); return !!at && !/\?["'*_)\u201d]*\s*$/.test(s) && !/\b(?:will|shall|would|should|can|could|may|must|to be|let me|let us|once|if|when|before|until|not|never|no(?! longer\b)|nothing|nobody)\b|n['’]t\b|['’]ll\b/i.test(s.slice(0, at.index + at[0].length)) }
+// "Add milk to my notes", and also the yes behind a question: something is to be done.
+const CHANGES = /\b(?:add|append|put|write|jot|note|enter|insert|include|log|remove|delete|erase|drop|cross|strike|take|change|replace|correct|fix|repair|update|set|adjust|swap|raise|lower|increase|decrease|mark|rename|name|call|move|copy|duplicate|clone|back ?up|save|store|create|make|build|sort|merge|split|convert|turn|install|uninstall|start|restart|stop|close|open|empty|clean|clear|undo|restore|send|remember|schedule|cancel|book|commit|push|edit|format|translate)\b/i
+const YES = /^(?:yes|yeah|yep|sure|ok|okay|go ahead|do (?:it|that))\b/i
+const orders = (text) => { const said = String(text || '').replace(/^(?:\W|\b(?:hey|hi|so|and|now|then|also|please|well|sir|alfred)\b)*/i, ''); return YES.test(said) || (CHANGES.test(said) && !/^(?:what|which|who|whose|when|where|why|how|is|are|was|were|do|does|did|has|have|tell|explain|describe)\b/i.test(said)) }
+// After "Milk has been added to your notes" neither "Done" nor "The file notes.txt has been updated with the change" is news. "Tea has been added too" is, and so is
+// "The file has been deleted".
+const EMPTY = /^(?:a|an|the|it|its|this|that|these|those|all|both|everything|and|so|too|also|again|already|now|just|i|we|you|your|yours|my|sir|is|s|are|was|were|has|have|had|ve|been|be|to|in|on|at|of|for|as|with|by|into|well|okay|ok|alright|very|certainly|course|care|set|asked|requested|wanted|request|files?|documents?|changes?|updates?|edits?|modifications?|version|updated|changed|edited|modified|saved|stored|written|made|applied|done|finished|completed?|taken|new|latest|successfully|accordingly|end|bottom|top|lines?|rows?|entry|entries|items?|list|column|values?|includes?|contains?|holds?|shows?|reads?|says?|reflects?)$/
+const DEED = new RegExp(`^${DEEDS}$`, 'i'), stem = (w) => w.slice(0, 5)
+// Where it goes has been said by the person, "in my budget", and with one such place there is no doubt which one is meant.
+const PLACE = /\b(?:in|to|into|onto|from|off|on|of) (?:my|our|the|this) ([\p{L}\p{N}]+)/giu
+const stale = (s, told, question = '') => {
+  if (!claims(s, question) || !told.some((t) => claims(t, question))) return false
+  const place = [...question.toLowerCase().matchAll(PLACE)].map((m) => m[1]), his = new Set([...fold(told.join(' ')).split(' '), ...(place.length === 1 ? place : [])].map(stem)), asks = fold(question).split(' ')
+  return fold(s.replace(/\b([\w-]+)\.[a-z]\w{1,4}\b/gi, (all, name) => (asks.includes(name.toLowerCase()) ? '' : all))).split(' ').every((w) => !w || EMPTY.test(w) || his.has(stem(w)))
+}
 // Was this told already in the same words? Of a longer sentence a part is enough. "No." is not the "no" in "No mail came".
 const repeats = (s, told) => { const now = fold(s); return told.some((t) => { const had = fold(t); return had === now || (count(now) > 5 && had.includes(now)) }) }
 // How much of a sentence was heard already, from 0 to 1. Little words do not count.
@@ -181,6 +212,16 @@ function heard(sentence, said) {
 }
 // A step is told with all of its numbers. "Process for twenty minutes" was said, and on the screen the step went on: "or twenty-five minutes for quarts".
 const whole = (s, all) => { const from = all.map((x) => [heard(s, x), x]).sort((a, b) => b[0] - a[0])[0]; return from?.[0] >= 0.7 && [...numbers(from[1])].some((n) => !numbers(s).has(n)) ? from[1] : s }
+// Heard on a real PC: "Wait at least 10 minutes before proceeding if you smell gas." The answer said to leave at once then, and to wait ten minutes before the next try. A
+// condition that the model puts together anew can turn a warning around, so a sentence with one is told as it stands in the answer, or not at all. Its words stay where they
+// come from the row of a table, which cannot be read out, or where the answer needs the sentence before it: "If we do not hear from you by then".
+const BOUND = /\b(?:if|when(?:ever)?|unless|until|before|after|once|while|as long as|in case)\b/i, LEANS = /\bthen\b[,.]|\b(?:otherwise|in that case|we|us|our)\b|\bif (?:so|not|it|this|that|they|these|those)\b/i
+function bound(s, all, answer) {
+  if (!BOUND.test(s)) return s
+  const near = (list) => list.map((x, i) => [heard(s, x) + heard(x, s), x, i]).sort((a, b) => b[0] - a[0])[0] || [0, ''], [much, own, i] = near(all)
+  if (near(answer.split('\n').filter((l) => /^\s*\|/.test(l)))[0] > much || (LEANS.test(own) && heard(s, `${all[i - 1] || ''} ${own}`) >= 0.85)) return s
+  return much >= 1 ? own : ''
+}
 // What somebody has to be warned of, or has to do in time.
 const CARE = /\b(?:never|not|cannot|avoid|careful|caution|warning|danger\w*|risk\w*|harm\w*|injur\w*|poison\w*|toxic|burns?|fire|shock|unplug|turn off|switch off|safe\w*|secure|doctor|medical|emergency|illegal|penalt\w*|unless|make sure)\b|n['\u2019]t\b/i
 // "You can prepay without penalty" is good news, and "If the car won't start, the battery may be too old" is a tip.
@@ -267,7 +308,7 @@ async function missing({ question, answer, said, looked = true, cut = false, nam
   if (cut) looked = false
   const pick = choices(answer), asks = pick?.ask(said ?? lead(answer), manner.line('choices', { style, call }))
   if (pick) answer = pick.rest
-  const first = lead(answer), shown = plain(answer), all = sentences(sayable(answer)), left = untold(answer, said)
+  const heeds = sentences(said || ''), first = lead(answer), shown = plain(answer), all = sentences(sayable(answer)), left = untold(answer, said).filter((s) => !stale(s, heeds, question))
   // Where nothing has to be added, a list that the person asked for is at least mentioned.
   const kind = shows(question, answer, said, looked, left), hint = kind ? manner.line(kind, { style }) : ''
   const last = asks ?? (/\?["'*_)\u201d]*$/.test(all.at(-1)) && left.includes(all.at(-1)) && !idle(all.at(-1)) ? all.at(-1) : ''), none = `${hint} ${last}`.trim()
@@ -287,7 +328,7 @@ async function missing({ question, answer, said, looked = true, cut = false, nam
     const got = sayable(await ask([{ role: 'system', content: LATER(name, style, call) }, ...MISSED.flatMap(([q, s, a, m]) => [{ role: 'user', content: pair(q, s, a) }, { role: 'assistant', content: m }]), { role: 'user', content: pair(String(question).slice(0, 1200), said || first, text) }], 110)).replace(/^["\u201c]([\s\S]*)["\u201d]$/, '$1').replace(/\n/g, ' ')
     if (/^\W*nothing\b/i.test(got)) return plainly ? tidy(plainly) : none
     // It may use other words than the answer, but not words about something else. What the model knows by itself has to stand there nearly as it is said.
-    more = sentences(checked(got, question, answer, `${name} ${call}`).text).filter((s) => heard(s, said) < 0.7 && !idle(s) && !(pick && s.includes('?')) && !twice(s) && meant(s, answer) && !/^\p{Ll}+ /u.test(s) && heard(s, answer) >= (looked ? 0.2 : 0.6) && (looked || warns(s))).map((s) => (kind === 'steps' ? whole(s, all) : s)).join(' ')
+    more = sentences(checked(got, question, answer, `${name} ${call}`).text).map((s) => [bound(s, all, answer), s]).filter(([s, t]) => s && heard(s, said) < 0.7 && !idle(s) && !stale(s, heeds, question) && !(pick && s.includes('?')) && !twice(s) && meant(t, answer) && !/^\p{Ll}+ /u.test(s) && heard(s, answer) >= (looked ? 0.2 : 0.6) && (looked || warns(s) || warns(t))).map(([s]) => (kind === 'steps' ? whole(s, all) : s)).join(' ')
     if (count(more) > 30) more = ''
   } catch (e) { if (e.name === 'AbortError') throw e; return kind === 'steps' ? none : tidy(manner.line('more', { style })) }
   return more || plainly ? tidy(more || plainly) : none
@@ -468,4 +509,4 @@ function glue(a, b) {
   if (!unfinished(a) && !bare(a) && !ONLY.test(a)) return (a + ' ' + b).trim()
   return (a.replace(/[\s,.!?\u2026-]+$/, '') + ' ' + b.replace(/^(?:To|The|A|An|And|Or|But|How|What|Where|When|Why|Who|If|In|On|At|For|From|With|My|Your|Some|About|It|That|This|Which|Of)\b/, (w) => w.toLowerCase())).trim()
 }
-module.exports = { idle, choices, repeats, points, patience, STYLE, units, system, plain, sayable, sentences, numbers, opened, lead, heard, recital, missing, wantsAll, whether, reads, checked, opening, spoken, aloud, LONG, size, pieces, enough, onward, unfinished, bare, hesitates, nod, bye, echo, person, glue, count }
+module.exports = { idle, claims, orders, stale, choices, repeats, points, patience, STYLE, units, system, plain, sayable, sentences, numbers, opened, lead, heard, recital, missing, wantsAll, whether, reads, checked, opening, spoken, aloud, LONG, size, pieces, enough, onward, unfinished, bare, hesitates, nod, bye, echo, person, glue, count }

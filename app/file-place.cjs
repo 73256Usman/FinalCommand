@@ -128,6 +128,7 @@ function renamed(did) {
   try {
     const now = fs.statSync(did.file), old = fs.statSync(did.old, { throwIfNoEntry: false }), [was, is] = [did.old, did.file].map((f) => path.basename(f))
     if (!now.isFile()) return ''
+    if (did.dir) return did.copy ? (old?.size === now.size ? `I put a copy of ${was} into the folder ${did.dir}.${is === was ? '' : ` It is called ${is}.`}` : '') : old ? '' : `${was} is now in the folder ${did.dir}${is === was ? '' : ` and is called ${is}`}.`
     return did.copy ? (old?.size === now.size ? `I made a copy of ${was}. It is called ${is}.` : '') : old ? '' : `${was} is now called ${is}.`
   } catch { return '' }
 }

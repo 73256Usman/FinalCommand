@@ -757,6 +757,11 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
       turn.unknownName = await typedName(body.messages, start, ask, pieces).catch(() => '')
   }
   const calls = body.messages.slice(start + 1).flatMap((m) => m.tool_calls || []).map((c) => c.function?.name)
+  // "Make a copy of it, call it plan and set the gym to 35 in it": once the copy is there, the app opens the file for the rest as well.
+  if (!first && turn.truth?.then) {
+    turn.truth = require('./file-job.cjs').goesOn(turn.truth, calls.length === 1)
+    if (turn.truth.open) body.tool_choice = 'required'
+  }
   // The search has opened a page of somebody who answers for the steps, and it is about just this. Then the answer comes now: a thought before it was a second
   // of silence, and one more look went to the same page.
   turn.handed = !!turn.careful && calls.length === 1 && require('./need.cjs').alone(ask) && handed(body.messages.findLast((m) => m.role !== 'user' || !/^\s*</.test(text(m))), ask, turn.careful)
