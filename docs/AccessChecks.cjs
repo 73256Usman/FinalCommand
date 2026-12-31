@@ -57,6 +57,7 @@ async function pipeline() {
         if (a.content === 'FAIL') throw Error('old_string not found')
         fs.writeFileSync(f, a.content)
       }],
+      ['read', { file_path: text }, () => {}],
       ['connector_added_later', { note: text }, () => {}],
     ])
       c.tools.register(
@@ -87,6 +88,31 @@ async function pipeline() {
     return { result, asked: world.prompts.length, ran: world.ran.includes(name), reason: world.prompts[0]?.reason || '' }
   }
   return { world, call }
+}
+
+// 316: "can you write connect.py, and leave the names like they are": it was written without one look, and its class was gone.
+async function unreadCode({ world, call }) {
+  const wish = require('../app/wish.cjs'), wait = () => new Promise((r) => setTimeout(r, 30)), board = 'class ConnectGame:\n    def get_winner(self):\n        pass\n'
+  const put = (f, s) => fs.writeFileSync(path.join(temp, f), s), now = (f) => fs.readFileSync(path.join(temp, f), 'utf8'), write = (f, content = 'def winner(board): return ""\n') => call('write', { file_path: f, content })
+  const says = async (ask) => { await wait(); wish.save(process.env.DSH_HOME, 'access-checks', ask); await wait() }
+  world.preset = 'full-files'
+  for (const f of ['connect.py', 'part.js', 'old.ts', 'page.html', 'notes.txt']) put(f, board)
+  put('empty.py', '')
+  await says('connect.py should say who won. can you write it, and leave the names like they are')
+  const blind = await write('connect.py'), again = await write(path.join(temp, 'connect.py'))
+  check(!blind.ran && blind.result.isError && now('connect.py') === board && /connect\.py was there before this request and has not been read yet\. Nothing was changed\..*Call read for it first/.test(JSON.stringify(blind.result)), '316: a code file that was never read is not written over: ' + JSON.stringify(blind.result))
+  check(!again.ran && now('connect.py') === board, '316: also not when the same is sent again')
+  await call('read', { file_path: './connect.py' })
+  check((await write('connect.py', board + '# done\n')).ran && (await write(path.join(temp, 'connect.py'), board)).ran, '316: after a look it is written')
+  check((await write('empty.py')).ran && (await write('new.py')).ran && (await write('new.py', board)).ran && (await write('notes.txt')).ran, '316: an empty file, a new one and a note need no look')
+  check((await call('edit', { file_path: 'part.js', content: board })).ran && (await write('part.js')).ran, '316: what was edited is known')
+  check(!(await write('page.html')).ran && !(await write('old.ts')).ran, '316: each file needs its own look')
+  await says('and now make it faster')
+  check((await write('new.py')).ran && (await write('connect.py')).ran && !(await write('old.ts')).ran, '316: the next request still knows what was read and written')
+  // Nobody is asked for a change that is turned down anyway.
+  world.preset = 'read-only'
+  check((await write('old.ts')).asked === 0 && (await write('new.py')).asked === 1, '316: the question comes after the look')
+  wish.save(process.env.DSH_HOME, 'access-checks', '')
 }
 
 async function askMode({ world, call }) {
@@ -491,6 +517,7 @@ async function main() {
   try {
     const engineRun = await pipeline()
     await askMode(engineRun)
+    await unreadCode(engineRun)
     await undo(engineRun)
     await longJobs()
     await reports()
