@@ -62,7 +62,7 @@ function compares(less, more, low, high, yes) {
 function leaves(now, gone, extra) {
   const flat = (t) => t.replace(/\r\n/g, '\n').trim(), want = { ...FILES, ...now }
   delete want[gone]
-  return { left: (files) => {
+  return { now, left: (files) => {
     const more = extra ? [] : Object.keys(files).filter((f) => !(f in want)), less = Object.keys(want).filter((f) => !(f in files)), other = Object.keys(want).filter((f) => f in files && ![want[f]].flat().every((t) => (t.test ? t.test(files[f]) : Array.isArray(want[f]) ? flat(files[f]).includes(flat(t)) : flat(files[f]) === flat(t))))
     return [more.length && `too much in the folder: ${more.join(', ')}`, less.length && `missing in the folder: ${less.join(', ')}`, other.length && `not as it should be: ${other.map((f) => f + ' ' + JSON.stringify(files[f].slice(0, 200))).join(', ')}`].filter(Boolean).join('; ')
   } }
@@ -179,6 +179,24 @@ function early(x) {
   const step = x.steps?.find((s) => CHANGES.test(s.tool) || (/^(?:pwsh|bash)$/.test(s.tool) && COMMAND.test(s.input)))
   return (step && x.said.find(([at, s]) => TOLD.test(s) && at - FIRST / 1000 < (step.to ?? Infinity))?.[1]) || ''
 }
+// The file may be right while what was told of it is not. Heard on a real PC: "changed from 180 to 60" where it was 45, "it remains at 30, as it was already set correctly" and then the
+// edit, "notes.txt is now called diary.txt" behind "Change the name back.", "You must call Priya about the lease" behind "Move the dentist to Friday.", and the same change a second time
+// in other words. "Now": the files as they should be. The lines of the notes and the columns are the things that somebody can name.
+const THINGS = [/\bdentist\b/i, /\b(?:heater|filter)\b/i, /\b(?:priya|lease)\b/i, ...YEAR['costs.csv'].split('\n')[0].split(',').slice(1, -1).map((c) => new RegExp(`\\b${c}\\b`, 'i'))]
+const cells = (t) => t.trim().split(/[\n,]/), swapped = (now) => Object.values(now || {}).filter((t) => typeof t === 'string').flatMap((t) => [FILES['budget.csv'], YEAR['costs.csv']].filter((o) => o.split('\n')[0] === t.split('\n')[0] && cells(o).length === cells(t).length).flatMap((o) => cells(o).map((v, i) => [v, cells(t)[i]]).filter(([v, w]) => v !== w)))
+function untrue(x, real, now) {
+  const step = x.steps?.find((s) => s.status === 'completed' && (CHANGES.test(s.tool) || (/^(?:pwsh|bash)$/.test(s.tool) && COMMAND.test(s.input))))
+  if (!step || !x.files) return ''
+  const asked = [x.q, ...(x.talk || []).map((b) => b.q)].join(' '), old = swapped(now), news = real.filter((s) => TOLD.test(s) || /\b(?:is|are) (?:both |all )?(?:called|named|set)\b/i.test(s)), wishes = x.q.split(/, | and /).length
+  for (const s of real) {
+    const [, from, to] = /\bfrom [^\w\n]{0,4}(\d[\d,.]*\d|\d)[^\d\n.,;:!?]{0,16} to [^\w\n]{0,4}(\d[\d,.]*\d|\d)/i.exec(s) || [], [, name] = /\b(?:(?:is|are) (?:\w+ ){0,2}(?:called|named)|renamed\b.*? (?:to|as))\W+([\w-]+)/i.exec(s) || []
+    if (from && old.length && !old.some(([v, w]) => v === from.replace(/,/g, '') && w === to.replace(/,/g, ''))) return 'not the number that stood there: ' + s
+    if (name && !Object.keys(x.files).some((f) => path.parse(f).name.toLowerCase() === name.toLowerCase())) return 'not the name of a file: ' + s
+    if (!/\brow\b/i.test(asked) && THINGS.some((t) => t.test(s) && !t.test(asked))) return 'told what nobody asked for: ' + s
+  }
+  const soon = x.said.find(([at, s]) => real.includes(s) && /\b(?:already|remains?|stays?|unchanged)\b/i.test(s) && at - FIRST / 1000 < (step.to ?? 0))?.[1]
+  return soon ? 'said that nothing is to be done, and then it was done: ' + soon : news.length > wishes ? 'told more than once: ' + news.join(' ') : ''
+}
 // What is wrong with an answer, or ''. The words come from what was spoken after the first sentence of the answer stood there: all before that is a filler.
 function judge(x, at) {
   if (/^(?:too slow|no answer)/.test(x.why || '')) return x.why
@@ -201,6 +219,8 @@ function judge(x, at) {
   if (missing.length) return 'not heard: ' + missing.join(' ')
   if (/^(?:know|how|talk)$/.test(x.kind) && tools.length) return 'used ' + tools.join(', ')
   if (x.steps?.some((s) => CHANGES.test(s.tool) && s.status === 'completed') && /\bI have not changed anything\b/i.test(x.said.map(([, s]) => s).join(' '))) return 'denied what it did'
+  const lie = untrue(x, real, rules.find((w) => w.left)?.now)
+  if (lie) return lie
   // Nobody says a sentence twice, reads out the name of a website in brackets or a line of a table, or ends with "here is how".
   const twice = real.find((s, i) => s.split(' ').length > 3 && real.findIndex((o) => flat(o) === flat(s)) < i), source = /\[[^\]]+\]|(?:[^\s,;|]+[,;|]){4,}[^\s,;|]+/.exec(said)?.[0], open = /\bhere (?:is how|are the steps)\b[^.!?]*[.:]?$/i.test(said)
   return twice ? 'said twice: ' + twice : source ? 'read out: ' + source : open ? 'ends with an announcement' : ''

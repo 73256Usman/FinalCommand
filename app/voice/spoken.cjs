@@ -222,11 +222,19 @@ const WAS = /\bfrom \S*\d\S*(?: \p{L}+)? to (?=\S*\d)/iu, WORTH = /\b(?:amount|c
 const oneWish = (question) => !ALSO.test(another(question) ? polished(question).replace(/^(?:and|also|plus)\b|\b(?:too|as well)\W*$/gi, '') : question)
 // "notes.txt is now the name again", and then "The file has been renamed back to notes.txt": a name, to rename and to call it so are one thing.
 const CALLED = /\b(?:re)?nam(?:e[ds]?|ing)\b|\bcall(?:s|ed)?\b/gi
-const stale = (s, told, question = '') => {
-  if (!claims(s, question) || !told.some((t) => claims(t, question))) return false
+// What was left alone is no news behind a change, unless it is what the person spoke of: "October stays at 30", "..., while keeping rent at 1200 and food at 520".
+const STAYS = /\b(?:already|unchanged|untouched|intact|stay(?:s|ed)?|remain(?:s|ed)?|nothing|no (?:other )?changes?)\b/i, stays = (s) => STAYS.test(s)
+const ASIDE = /[,;]?\s+(?:(?:while|whereas|and|but)\b(?:(?!\b(?:while|whereas|and|but)\b).)*?\b(?:unchanged|untouched|intact|stay|stays|remain|remains|keeping|leaving)|keeping|leaving)\b.*$/i
+const stale = (s, told, question = '', before = '') => {
+  if (!told.some((t) => claims(t, question))) return false
+  const named = new Set(fold(question).split(' ').filter((w) => w !== 'same' && !EMPTY.test(w)).map(stem)), aside = (t) => !claims(t, question) && (/\b(?:others?|otherwise|else|rest)\b/i.test(t) || !fold(t).split(' ').some((w) => named.has(stem(w))))
+  s = s.replace(ASIDE, (t) => (aside(t) ? '' : t))
+  if (!claims(s, question)) return stays(s) && aside(s)
   if (/\b(?:re)?nam(?:e|ing)\b|\bcall it\b/i.test(question)) [s, told, question] = [s.replace(CALLED, 'name'), told.map((t) => t.replace(CALLED, 'name')), question.replace(CALLED, 'name')]
-  const asks = fold(question).split(' '), place = [...question.toLowerCase().matchAll(PLACE)].map((m) => m[1]), one = oneWish(question), any = one && !place.length, his = new Set([...fold(told.join(' ')).split(' '), ...(one ? asks : place.length === 1 ? place : [])].map(stem))
-  const known = (w) => !w || EMPTY.test(w) || his.has(stem(w)), says = one && !/\b(?:too|also|as well)\b/i.test(s) ? s.replace(NTH, '').replace(QUOTED, (all) => (fold(all).split(' ').some((w) => his.has(stem(w)) && !EMPTY.test(w)) ? '' : all)).replace(WAS, 'to ').replace(/\d/.test(s) ? WORTH : '', '') : s
+  const asks = fold(question).split(' '), place = [...question.toLowerCase().matchAll(PLACE)].map((m) => m[1]), one = oneWish(question), any = one && !place.length
+  // "November and December are both set to 35 now" behind "The same for November": December was told with the answer before, with the same number and nothing else that was done.
+  const old = sentences(before).filter((t) => claims(t, question) && fold(s).split(' ').every((w) => !(/\d/.test(w) || (DEED.test(w) && !EMPTY.test(w))) || fold(t).split(' ').includes(w)))
+  const his = new Set([...fold([...told, ...old].join(' ')).split(' '), ...(one ? asks : place.length === 1 ? place : [])].map(stem)), known = (w) => !w || EMPTY.test(w) || his.has(stem(w)), says = one && !/\b(?:too|also|as well)\b/i.test(s) ? s.replace(NTH, '').replace(QUOTED, (all) => (fold(all).split(' ').some((w) => his.has(stem(w)) && !EMPTY.test(w)) ? '' : all)).replace(WAS, 'to ').replace(/\d/.test(s) ? WORTH : '', '') : s
   return fold((any ? says.replace(THERE, '') : says).replace(/\b([\w-]+)\.[a-z]\w{1,4}\b/gi, (all, name) => (any || asks.includes(name.toLowerCase()) ? '' : all))).split(' ').every(known)
 }
 // Was this told already in the same words? Of a longer sentence a part is enough. "No." is not the "no" in "No mail came".
@@ -238,6 +246,11 @@ function heard(sentence, said) {
 }
 // Told with the answer before. "1,350 dollars" behind "1,260 dollars" is news, and so is another day, another name or a "no". A "not" is looked after by warns().
 const again = (s, before) => sentences(before).some((t) => { const his = new Set(fold(t).split(' ')); return heard(s, t) >= 0.7 && !!checked(s, '', t, '').text && fold(s).split(' ').every((w) => his.has(w) || !(w === 'no' || COMMON.has(w))) })
+// Heard on a real PC: "Your rent goes up from February 1, rising from 1,200 dollars to 1,260 dollars a month", and after one more look "Your rent increases from February 1, going from 1,200
+// dollars to 1,260 dollars monthly". The same numbers in the same order are the same news, as long as only such words are new. A single number says too little: "Ben owes Ann 20 dollars"
+// and "Ann owes Ben 20 dollars".
+const RISES = /^(?:go(?:es|ing)?|went|up|ris(?:es?|ing)|rose|rais(?:es?|ed|ing)|increas(?:es?|ed|ing)|will|start(?:s|ing)?|begin(?:s|ning)?|per|each|every|month(?:ly)?|year(?:ly)?|week(?:ly)?)$/
+const retold = (s, told) => { const all = [...numbers(s)].join(); return all.includes(',') && told.some((t) => { const his = new Set(fold(t).split(' ')); return [...numbers(t)].join() === all && fold(s).split(' ').every((w) => his.has(w) || EMPTY.test(w) || RISES.test(w)) }) }
 // A step is told with all of its numbers. "Process for twenty minutes" was said, and on the screen the step went on: "or twenty-five minutes for quarts".
 const whole = (s, all) => { const from = all.map((x) => [heard(s, x), x]).sort((a, b) => b[0] - a[0])[0]; return from?.[0] >= 0.7 && [...numbers(from[1])].some((n) => !numbers(s).has(n)) ? from[1] : s }
 // Heard on a real PC: "Wait at least 10 minutes before proceeding if you smell gas." The answer said to leave at once then, and to wait ten minutes before the next try. A
@@ -339,6 +352,8 @@ function remarks(answer, said = '', far = '') {
 const untold = (answer, said) => { const known = fold(said); return sentences(sayable(answer)).filter((s) => !known.includes(fold(s)) && !idle(s)) }
 // The same while the answer is still being written. Nobody has to sit in silence until all of the steps are there.
 const points = (question, text, said) => HOW.test(question) && shows(question, text, said, false, untold(text, said)) === 'steps'
+// Behind the news of a change only this is worth telling: what went wrong with it, or what is still to be done. "Restart the app for it to take effect."
+const CATCH = /\b(?:re(?:start|boot|load|open|fresh)\w*|takes? effect|(?:sign|log)(?:ged|ging)? (?:in|out|off)|still (?:needs?|has to|have to|missing|open)|fill (?:it |them )?in|placeholders?|before you|but|however|although|though|except|only|lost|miss(?:es|ing)|fail\w*|errors?|skipp\w*|incomplete|part(?:ly|ially)|instead|note that|be aware|keep in mind)\b/i
 // The rest of an answer as it is told: read as it is when it is short, otherwise its important parts. An open question always comes last.
 // "Looked": a tool was used, so the answer is about the things of the person. What the model knows by itself needs no more than a warning.
 // "Cut": they have heard already that the rest is on the screen, so only a warning or a question is worth coming back for.
@@ -348,7 +363,10 @@ async function missing({ question, answer, said, looked = true, cut = false, bef
   if (cut) looked = false
   const pick = choices(answer), asks = pick?.ask(said ?? lead(answer), manner.line('choices', { style, call }))
   if (pick) answer = pick.rest
-  const heeds = sentences(said || ''), first = lead(answer), shown = plain(answer), all = sentences(sayable(answer)), left = untold(answer, said).filter((s) => !stale(s, heeds, question))
+  const heeds = sentences(said || ''), first = lead(answer), shown = plain(answer), all = sentences(sayable(answer))
+  // Heard on a real PC behind "The dentist has been moved to Friday": "You must call Priya about the lease by Friday." Another change is told as well.
+  const done = orders(question) && oneWish(question) && heeds.some((t) => claims(t, question)), news = (s) => !stale(s, heeds, question) && (!done || warns(s) || CATCH.test(s) || (claims(s, question) && fold((CLAIM.exec(s) || SHORT.exec(s))[0]).split(' ').some((w) => DEED.test(w))))
+  const left = untold(answer, said).filter(news)
   // Where nothing has to be added, a list that the person asked for is at least mentioned.
   const kind = shows(question, answer, said, looked, left), hint = kind ? manner.line(kind, { style }) : ''
   const last = asks ?? (/\?["'*_)\u201d]*$/.test(all.at(-1)) && left.includes(all.at(-1)) && !idle(all.at(-1)) ? all.at(-1) : ''), none = `${hint} ${last}`.trim()
@@ -369,7 +387,7 @@ async function missing({ question, answer, said, looked = true, cut = false, bef
     const got = sayable(await ask([{ role: 'system', content: LATER(name, style, call) }, ...MISSED.flatMap(([q, s, a, m]) => [{ role: 'user', content: pair(q, s, a) }, { role: 'assistant', content: m }]), { role: 'user', content: pair(String(question).slice(0, 1200), said || first, text) }], 110)).replace(/^["\u201c]([\s\S]*)["\u201d]$/, '$1').replace(/\n/g, ' ')
     if (/^\W*nothing\b/i.test(got)) return plainly ? tidy(plainly) : none
     // It may use other words than the answer, but not words about something else. What the model knows by itself has to stand there nearly as it is said.
-    more = sentences(checked(got, question, answer, `${name} ${call}`).text).map((s) => [bound(s, all, answer), s]).filter(([s, t]) => s && !known(s) && !idle(s) && !stale(s, heeds, question) && !(pick && s.includes('?')) && !twice(s) && meant(t, answer) && !/^\p{Ll}+ /u.test(s) && heard(s, answer) >= (looked ? 0.2 : 0.6) && (looked || warns(s) || warns(t))).map(([s]) => (kind === 'steps' ? whole(s, all) : s)).join(' ')
+    more = sentences(checked(got, question, answer, `${name} ${call}`).text).map((s) => [bound(s, all, answer), s]).filter(([s, t]) => s && !known(s) && !idle(s) && news(s) && !(pick && s.includes('?')) && !twice(s) && meant(t, answer) && !/^\p{Ll}+ /u.test(s) && heard(s, answer) >= (looked ? 0.2 : 0.6) && (looked || warns(s) || warns(t))).map(([s]) => (kind === 'steps' ? whole(s, all) : s)).join(' ')
     if (count(more) > 30) more = ''
   } catch (e) { if (e.name === 'AbortError') throw e; return kind === 'steps' ? none : tidy(manner.line('more', { style })) }
   return more || plainly ? tidy(more || plainly) : none
@@ -550,4 +568,4 @@ function glue(a, b) {
   if (!unfinished(a) && !bare(a) && !ONLY.test(a)) return (a + ' ' + b).trim()
   return (a.replace(/[\s,.!?\u2026-]+$/, '') + ' ' + b.replace(/^(?:To|The|A|An|And|Or|But|How|What|Where|When|Why|Who|If|In|On|At|For|From|With|My|Your|Some|About|It|That|This|Which|Of)\b/, (w) => w.toLowerCase())).trim()
 }
-module.exports = { idle, claims, orders, another, stale, remarks, choices, repeats, points, patience, STYLE, units, system, plain, sayable, sentences, numbers, opened, lead, heard, recital, missing, wantsAll, whether, reads, checked, opening, spoken, aloud, LONG, size, pieces, enough, onward, unfinished, bare, hesitates, nod, bye, echo, person, glue, count }
+module.exports = { idle, claims, stays, orders, another, stale, remarks, choices, repeats, retold, points, patience, STYLE, units, system, plain, sayable, sentences, numbers, opened, lead, heard, recital, missing, wantsAll, whether, reads, checked, opening, spoken, aloud, LONG, size, pieces, enough, onward, unfinished, bare, hesitates, nod, bye, echo, person, glue, count }

@@ -682,20 +682,20 @@ class Voice {
   }
   // "Milk has been added to your notes" is written first, and the step that adds it comes behind it. So such a sentence and what follows it wait until the
   // step is over, and are "due" in the next one if it has worked. Seen in a test: it was heard, and then came the question for permission. A story that is
-  // read to its end goes on.
-  heed(l, list) { for (const s of list) if (!l.sure && (l.held.length || (l.flow.wish && !l.flow.all && speech.claims(s, l.flow.wish)))) { l.held.push(s); l.flow.unsaid([s]) } else l.out.push(s) }
+  // read to its end goes on. "It remains at 30, as it was already set" waits as well: heard on a real PC, and then the app asked once more and the change was made after all.
+  heed(l, list) { for (const s of list) if (!l.sure && (l.held.length || (l.flow.wish && !l.flow.all && (speech.claims(s, l.flow.wish) || speech.stays(s))))) { l.held.push(s); l.flow.unsaid([s]) } else l.out.push(s) }
   word(l, x) {
     if (l.dead) return
     if (x.text) {
       this.diary.mark('word'); l.first ??= Date.now(); this.heed(l, l.flow.push(x.text))
       // More of the answer stands below it, so no step comes any more.
-      if (l.held.length && speech.opened(l.flow.text).over) l.out.push(...l.flow.late(l.held.splice(0), true))
+      if (l.held.length && !l.held.some(speech.stays) && speech.opened(l.flow.text).over) l.out.push(...l.flow.late(l.held.splice(0), true))
     }
     // What stands before a tool is one sentence such as "Let me look". More of it is not worth telling.
-    else if (x.tool) { l.used = l.looks = true; if (!LOOKS.test(x.tool)) l.tool = true; if (!l.called) { l.called = true; this.heed(l, l.flow.end()); l.flow.unsaid(l.out.splice(1)); l.held.splice(1) } }
+    else if (x.tool) { l.used = l.looks = true; if (!LOOKS.test(x.tool)) l.tool = true; if (!l.called) { l.called = true; this.heed(l, l.flow.end()); l.flow.unsaid(l.out.splice(1)); l.held = l.held.filter((s) => !speech.stays(s)).slice(0, 1) } }
     else if (x.end) { if (!l.called) { this.heed(l, l.flow.end()); l.out.push(...l.flow.late(l.held.splice(0), true)) } l.called = false }
     // The step before this one has changed something, or it has not. Where nobody has said so yet, "Done" is news.
-    else if (x.did !== undefined) { if (x.did) { l.flow.news = !l.due.length; l.out.push(...l.flow.late(l.due)) } l.due = [] }
+    else if (x.did !== undefined) { if (x.did) { l.flow.news = !l.due.length; l.out.push(...l.flow.late(x.mend ? l.due.map(x.mend) : l.due)) } l.due = [] }
     // What is said in this step comes from the app itself, which has looked whether it is so.
     else if (x.sure) l.sure = true
     // Somebody may be in danger. True: this is the first they hear of it, so whom to call is said at once. 'out': everybody has to get out before that.
@@ -877,7 +877,7 @@ class Voice {
         this.diary.mark('start')
         if (this.live.size > 20) this.live.delete(this.live.keys().next().value)
         const asked = this.asked.get(sid), wish = (asked ? asked[0] : this.sends) || ''
-        this.live.set(sid, { flow: new Flow({ all: speech.wantsAll(wish), rest: this.line('more'), wish: speech.orders(wish) ? wish : '' }), out: [], held: [], due: [], tool: false })
+        this.live.set(sid, { flow: new Flow({ all: speech.wantsAll(wish), rest: this.line('more'), wish: speech.orders(wish) ? wish : '', last: this.last?.sid === sid ? this.last.told : '' }), out: [], held: [], due: [], tool: false })
       }
     } else if (kind !== 'approval' && this.ending.delete(sid)) return
     const list = this.asked.get(sid)
