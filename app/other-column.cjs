@@ -101,4 +101,4 @@ function strayed(request, name, before, after, on = '') {
   const fixed = a.map((v, n) => (n === to ? (cols.includes(n) ? b[n] : b[c]) : v)), sure = !more.length && !cols.some(follows) && !line.includes('"') && meant.length === 1 && speaks(a).length === most && fixed.join(mark) !== line
   return changes(bad[0], here.map((x) => x.c)) + `${[to, ...more].map((n) => bare(head[n])).join(' and ')}, which is ${[to, ...more].map((n) => bare(a[n]) || 'empty').join(' and ')} there. Nothing was changed. ${sure ? `Now send this edit, which changes ${bare(head[to])} from ${bare(a[to]) || 'nothing'} to ${bare(fixed[to])}: old_string "${line}" and new_string "${fixed.join(mark)}".` : `The columns are ${head.map(bare).join(', ')}.`} Only if the request wants ${wrong} changed, send the same edit again.`
 }
-module.exports = { strayed, wanted }
+module.exports = { strayed, wanted, value }

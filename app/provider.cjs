@@ -978,7 +978,9 @@ class Bridge {
       // Whoever listens hears that something is done when the step for it has worked, and not before that.
       if (follow) {
         const worked = await settle('done', () => require('./asked-enough.cjs').did(body.messages, activeFolder))
-        if (worked !== undefined) follow({ did: worked })
+        // What the model wrote beside a step can name a number or a name that the step has not changed.
+        const mend = worked && (await settle('claims', () => require('./claims.cjs').real(body.messages, stepQuestion, activeFolder)))
+        if (worked !== undefined) follow(mend ? { did: worked, mend } : { did: worked })
       }
       // Somebody may be in danger: they hear whom to call before the look at the web begins, and later every step.
       if (follow && liveTurn?.careful === 'alarm' && !liveTurn.alarmed) (liveTurn.alarmed = true), follow({ alarm: liveTurn.truth?.alarm || false })

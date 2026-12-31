@@ -247,6 +247,32 @@ function madeUp(sentence, source, ask) {
 // "The heater note has been removed", "Done": the words of a change, as the voice knows them. "It has already been removed" can say why there was none to make, but "I have
 // already removed it" cannot.
 const changed = (s, ask) => require('./voice/spoken.cjs').claims(s, ask, true) && (!/\balready\b/i.test(s) || /\b(?:i|we)(?:['’]ve| have)? already\b/i.test(s))
+// What really went and what came instead is on record as well. Heard on a real PC, while the file itself was right: "changed from 180 to 60", where it was 45, because the model had written
+// that beside its first edit, which the app turned down, and "notes.txt is now called diary.txt" behind "Change the name back". Gives a function that puts the right number or name into
+// such a sentence, or nothing. Where a script or a whole new text has changed something, nobody knows what went.
+const FROM = /(\bfrom [^\w\n]{0,4})(\d[\d.,]*\d|\d)(?=[^\d\n.,;:!?]{0,16} to [^\w\n]{0,4}(\d[\d.,]*\d|\d))/gi
+const NAME = `('[^']+'|"[^"]+"|[^\\s'";|&-][^\\s'";|&]*)`, MOVED = new RegExp(`^\\s*(?:rename-item|ren|rni|move-item|mi|mv)\\s+(?:-(?:literal)?path\\s+)?${NAME}\\s+(?:-(?:newname|destination)\\s+)?${NAME}(?:\\s+-\\w+)*\\s*$`, 'i')
+function real(messages, ask, folder) {
+  const { value } = require('./other-column.cjs'), { worked } = require('./asked-enough.cjs'), swaps = [], names = []
+  for (const s of steps(messages)?.list.filter((s) => worked(s, folder)) || []) {
+    let a
+    try { a = JSON.parse(s.args) } catch { return }
+    const moved = MOVED.exec(a.command), nums = (t) => String(t).match(/\.csv$/i.test(a.file_path) ? /\d+(?:\.\d+)?/g : /\d[\d.,]*/g) || [], was = nums(a.old_string), now = nums(a.new_string)
+    if (moved) names.push(moved.slice(1).map((n) => path.win32.basename(n.replace(/['"]/g, ''))))
+    else if (s.name === 'edit' && was.length === now.length) swaps.push(...was.map((n, i) => [n, value(now[i])]).filter(([n, v]) => value(n) !== v))
+    else return
+  }
+  const [old, now] = names.at(-1) || [], turn = new Map(), esc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  // With its ending and without it: "Your notes are now called diary".
+  for (const cut of old ? [(n) => path.parse(n).name, (n) => n] : []) turn.set(cut(old).toLowerCase(), cut(now)).set(cut(now).toLowerCase(), cut(old))
+  const called = (n) => new RegExp(`(?:\\b(?:is|are)(?: \\w+){0,2} (?:called|named)|\\brenamed\\b.*? (?:to|as))\\W+${esc(path.parse(n).name)}(?![\\w-])`, 'i')
+  if (swaps.length || turn.size) return (s) => {
+    if (!changed(s, ask)) return s
+    s = s.replace(FROM, (all, before, from, to) => { const was = new Set(swaps.filter(([, n]) => n === value(to)).map(([n]) => n)); return was.size === 1 && !swaps.some(([n]) => value(n) === value(from)) ? before + [...was][0] : all })
+    if (turn.size && called(old).test(s) && !called(now).test(s)) s = s.replace(new RegExp(`(?<![\\w.-])(?:${[...turn.keys()].sort((a, b) => b.length - a.length).map(esc).join('|')})(?![\\w-])`, 'gi'), (n) => turn.get(n.toLowerCase()))
+    return s
+  }
+}
 // Returns what to watch for in this answer, or null. Null costs nothing. "Soon": a step that follows can still make the sentence true, so what the app says instead waits
 // until it is clear that none does. "Mends": a change in a file does so. "Kept": the file in which something was to be changed, as long as nothing has, see app/file-job.cjs.
 function watch({ ask, messages, folder, unknown = '', kept = '' }) {
@@ -264,6 +290,8 @@ function watch({ ask, messages, folder, unknown = '', kept = '' }) {
       return s
     })
   }
+  const right = real(messages, ask, folder)
+  if (right) fixes.push(right)
   const typed = require('./typed-names.cjs')
   if (typed.files(ask).length) fixes.push((s) => typed.repair(s, ask, () => messages.filter((m) => m.role !== 'assistant').map(text).join('\n'), folder))
   let silent = ''
@@ -320,7 +348,7 @@ function watch({ ask, messages, folder, unknown = '', kept = '' }) {
     const did = new RegExp(`\\b(?:${gone.did}|done|completed?|success\\w*|now (?:called|named))\\b|→|->`, 'i')
     rules.push({ test: (s, inDraft) => !inDraft && did.test(s) && !NOT.test(s) && !LATER.test(s), say: `I found no ${gone.file}, so nothing was ${gone.did}.`, soon: true })
   }
-  return rules.length || unknown || fixes.length ? { rules, unknown, silent, fixes } : null
+  return rules.length || unknown || fixes.length ? { rules, unknown, silent, fixes, whole: !!right } : null
 }
 
 // After a letter the assistant speaks for itself again.
@@ -332,7 +360,7 @@ async function* guard(stream, found, note) {
   if (!found) return yield* stream
   const dec = new StringDecoder('utf8')
   const told = new Set()
-  const light = !found.rules.length && !found.unknown && !found.silent
+  const light = !found.rules.length && !found.unknown && !found.silent && !found.whole
   let before = ''
   const fix = (s) => {
     if (code || !found.fixes) return s
@@ -489,4 +517,4 @@ function lastProblem(messages) {
   const why = reason(bad.said)
   return why ? 'The last step said: ' + why : ''
 }
-module.exports = { refang, wish, watch, guard, steps, claims, changed, KINDS, lastProblem, reason, near, failedRun }
+module.exports = { refang, wish, watch, guard, steps, claims, changed, real, KINDS, lastProblem, reason, near, failedRun }
