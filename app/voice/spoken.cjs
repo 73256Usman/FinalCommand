@@ -218,23 +218,26 @@ const ALSO = /\b(?:and|then|also|both|too)\b|[,;](?!\d)/i, PLACE = /\b(?:in|to|i
 const NTH = /\b(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|\d+(?:st|nd|rd|th)) (?=(?:lines?|rows?|entry|items?|notes?|points?)\b)|\b(?:line|row|entry|item|point) (?:number )?\d+\b/gi, QUOTED = /["\u201c][^"\u201c\u201d]+["\u201d]/g
 // "The gym in December is now set to 35", and then "The gym cost for December has been changed from 30 to 35": the number that stood there before is no news of its own,
 // and neither is the word for it.
-const WAS = /\bfrom \S*\d\S*(?: \p{L}+)? to (?=\S*\d)/iu, WORTH = /\b(?:amount|cost|expense|figure|number|price|dollar|euro|pound)s?\b/gi
+const WAS = /\bfrom \S*\d\S*(?: \p{L}+)? to (?=\S*\d)/iu, WORTH = /\b(?:amount|cost|expense|figure|number|price|dollar|euro|pound)s?\b(?!\.\w)/gi
 const oneWish = (question) => !ALSO.test(another(question) ? polished(question).replace(/^(?:and|also|plus)\b|\b(?:too|as well)\W*$/gi, '') : question)
 // "notes.txt is now the name again", and then "The file has been renamed back to notes.txt": a name, to rename and to call it so are one thing.
 const CALLED = /\b(?:re)?nam(?:e[ds]?|ing)\b|\bcall(?:s|ed)?\b/gi
 // What was left alone is no news behind a change, unless it is what the person spoke of: "October stays at 30", "..., while keeping rent at 1200 and food at 520".
 const STAYS = /\b(?:already|unchanged|untouched|intact|stay(?:s|ed)?|remain(?:s|ed)?|nothing|no (?:other )?changes?)\b/i, stays = (s) => STAYS.test(s)
-const ASIDE = /[,;]?\s+(?:(?:while|whereas|and|but)\b(?:(?!\b(?:while|whereas|and|but)\b).)*?\b(?:unchanged|untouched|intact|stay|stays|remain|remains|keeping|leaving)|keeping|leaving)\b.*$/i
+const ASIDE = /[,;]?\s+(?:(?:while|whereas|and|but)\b(?:(?!\b(?:while|whereas|and|but)\b).)*?\b(?:unchanged|untouched|intact|stay|stays|remain|remains|keeping|leaving)|keeping|leaving|bringing|making)\b.*$/i
+// "Bread has been added", and then "Bread has been appended as a new line after Milk, bringing the total to four items": one deed, and where the line stands is seen on the screen.
+const ADDED = /\b(?:appended|inserted|recorded)\b/gi, BESIDE = /\b(?:after|below|beneath|above|alongside) .*$/i
 const stale = (s, told, question = '', before = '') => {
   if (!told.some((t) => claims(t, question))) return false
   const named = new Set(fold(question).split(' ').filter((w) => w !== 'same' && !EMPTY.test(w)).map(stem)), aside = (t) => !claims(t, question) && (/\b(?:others?|otherwise|else|rest)\b/i.test(t) || !fold(t).split(' ').some((w) => named.has(stem(w))))
   s = s.replace(ASIDE, (t) => (aside(t) ? '' : t))
   if (!claims(s, question)) return stays(s) && aside(s)
-  if (/\b(?:re)?nam(?:e|ing)\b|\bcall it\b/i.test(question)) [s, told, question] = [s.replace(CALLED, 'name'), told.map((t) => t.replace(CALLED, 'name')), question.replace(CALLED, 'name')]
+  const alike = (t) => t.replace(CALLED, 'name').replace(ADDED, 'added')
+  ;[s, told, question, before] = [alike(s), told.map(alike), alike(question), alike(before)]
   const asks = fold(question).split(' '), place = [...question.toLowerCase().matchAll(PLACE)].map((m) => m[1]), one = oneWish(question), any = one && !place.length
   // "November and December are both set to 35 now" behind "The same for November": December was told with the answer before, with the same number and nothing else that was done.
   const old = sentences(before).filter((t) => claims(t, question) && fold(s).split(' ').every((w) => !(/\d/.test(w) || (DEED.test(w) && !EMPTY.test(w))) || fold(t).split(' ').includes(w)))
-  const his = new Set([...fold([...told, ...old].join(' ')).split(' '), ...(one ? asks : place.length === 1 ? place : [])].map(stem)), known = (w) => !w || EMPTY.test(w) || his.has(stem(w)), says = one && !/\b(?:too|also|as well)\b/i.test(s) ? s.replace(NTH, '').replace(QUOTED, (all) => (fold(all).split(' ').some((w) => his.has(stem(w)) && !EMPTY.test(w)) ? '' : all)).replace(WAS, 'to ').replace(/\d/.test(s) ? WORTH : '', '') : s
+  const his = new Set([...fold([...told, ...old].join(' ')).split(' '), ...(one ? asks : place.length === 1 ? place : [])].map(stem)), known = (w) => !w || EMPTY.test(w) || his.has(stem(w)), says = one && !/\b(?:too|also|as well)\b/i.test(s) ? s.replace(BESIDE, (t) => (claims(t, question) || /\d/.test(t) || CATCH.test(t) ? t : '')).replace(NTH, '').replace(QUOTED, (all) => (fold(all).split(' ').some((w) => his.has(stem(w)) && !EMPTY.test(w)) ? '' : all)).replace(WAS, 'to ').replace(/\d/.test(s) ? WORTH : '', '') : s
   return fold((any ? says.replace(THERE, '') : says).replace(/\b([\w-]+)\.[a-z]\w{1,4}\b/gi, (all, name) => (any || asks.includes(name.toLowerCase()) ? '' : all))).split(' ').every(known)
 }
 // Was this told already in the same words? Of a longer sentence a part is enough. "No." is not the "no" in "No mail came".
