@@ -283,7 +283,7 @@ Told: In my novel the king Aldemar rules since 1210.
 Search: king Aldemar 1210 novel = Y
 Told: The wedding is on 5 June. The wedding is now on 12 June.
 Search: wedding 12 June = Y`
-// "Look up the companies in my report" and "google my landlord" send private names to a search engine, and that is what the person wants. Measured on 157
+// "Look up the companies in my report" and "google my landlord" send private names to a search engine, and that is what the person wants. Measured on 183
 // requests with invented files. Asked in one question with GIVES the model mixed the two up.
 const ASKED = `A computer assistant has read a file of a person and wants to type words from it into a public search engine. Does the last request ask for that? Reply with one letter.
 Y = yes: the last request asks to look something up, to search, to google, to check on the web, or to find out more about these names from outside.

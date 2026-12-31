@@ -1,7 +1,7 @@
 'use strict'
-// What the person has told in this chat belongs to the chat. "When is the festival?" was taken for a question about the real world, also right behind "the
-// festival in my village is on 23 August". So the app demanded a web search, and the only words the model had for it were the private ones: the name of
-// the harbour master and the number of the locker went to a search engine, although the answer stood above.
+// What the person has told in this chat, and what stands in a file that was read here, stays here. "When is the festival?" was taken for a question about
+// the real world, also right behind "the festival in my village is on 23 August". So the app demanded a web search, and the only words the model had for
+// it were the private ones: the name of the harbour master and the number of the locker went to a search engine, although the answer stood above.
 const { parts, asks } = require('./look-up.cjs')
 const text = (m) => (typeof m?.content === 'string' ? m.content : (m?.content || []).map((p) => p.text || '').join('\n'))
 // After a long chat was shortened, what the person said stands in a summary. Their own words are quoted there as JSON.
