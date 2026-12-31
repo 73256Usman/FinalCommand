@@ -197,6 +197,11 @@ function grounded(notes, source) {
     return !plain.length || plain.filter(has).length >= plain.length * 0.5
   })
 }
+// Seen on a real PC: a part that held nothing for the request was noted as 'notes.txt: updated with "nothing" added after harbour-3.txt', and nobody had touched that file.
+// The name came from the notes so far. What was written or changed stands on the record of the app, so a note about it counts only where that file is in the new material.
+const FILE = /[^\s"'`*|\\/:,;()[\]]+\.(?:txt|md|csv|tsv|json|docx?|xls[xm]?|pptx?|pdf|rtf|py|[cm]?[jt]sx?|html?|css|xml|ya?ml|ini|toml|log|sql|ps1|bat|sh|png|jpe?g|svg)\b/i
+const CHANGED = /\b(?:updated|changed|edited|modified|added|appended|inserted|removed|deleted|replaced|renamed|moved|copied|created|written|saved|corrected|fixed)\b/i
+const untouched = (note, source) => { const file = CHANGED.test(note) && FILE.exec(note)?.[0].toLowerCase(); return !!file && !source.toLowerCase().includes(file) }
 async function take(material, about, before, ask, max) {
   try {
     return grounded(clean(
@@ -205,7 +210,7 @@ async function take(material, about, before, ask, max) {
         user: `The user's request:\n${about}\n\n${before ? `Notes so far, for reference:\n${before}\n\n` : ''}New material from the job:\n<material>\n${material}\n</material>\n\nWrite the new notes only, as short lines that start with "- ". Go through the material from start to end. For every file, source and result, name it and copy each exact detail that the request needs: names, numbers, dates, problems, decisions, paths, constraints. Include what failed and why. A list of file names says nothing about what is in the files: never write about a file whose content is not shown above. If something has nothing useful, leave it out. If nothing is useful, write "nothing". Never guess.`,
         max,
       }),
-    ), material + '\n' + about + '\n' + before)
+    ), material + '\n' + about + '\n' + before).filter((note) => !untouched(note, material + '\n' + about))
   } catch (error) {
     if (error?.name === 'AbortError' || material.length < 3000) throw error
     // Dense text can need more tokens than expected. Two halves fit where the whole did not.
