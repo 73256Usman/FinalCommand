@@ -187,6 +187,8 @@ async function searches() {
   wish.hold(home, 's1', slow)
   const q = gate(LEAK)
   check(q.kind === 'ask' && /Search the web\?/.test(q.reason) && /Ottilie Brandvold/.test(q.reason), 'On a slow computer the person sees the whole search first', q)
+  wish.hold(home, 's1', [{ query: LEAK, words: ['osric', 'tannhagen'], file: true, ask: true }])
+  check(/what you said in this chat: .*ottilie/.test(q.reason) && /a file that was read in this chat: osric, tannhagen\./.test(gate(LEAK).reason), 'and which words of it come from where', [q.reason, gate(LEAK).reason])
   check(gate('mayor of Oslo').kind === 'allow', 'Another search runs at once', gate('mayor of Oslo'))
   wish.save(home, 's1', ASK, 1)
   check(!wish.load('s1').held && gate(LEAK).kind === 'allow', 'The next step begins without the note', wish.load('s1'))
