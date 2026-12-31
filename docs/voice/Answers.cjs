@@ -30,6 +30,25 @@ const LINES = FILES['notes.txt'].trim().split('\n')
 const TRIPS = { 'trips.csv': 'trip,flight,hotel,meals\nRome,220,540,185\nOslo,180,610,240\n' }
 // A whole year with twelve columns. Equal numbers stand side by side, so a wrong column is easily taken.
 const YEAR = { 'costs.csv': 'month,rent,food,phone,gym,power,water,internet,insurance,car,travel,other\n' + 'January February March April May June July August September October November December'.split(' ').map((m, i) => [m, i > 5 ? 1250 : 1200, 380 + ((i * 37) % 90), 45, 30, 60 + ((i * 13) % 30), 30, 30, 88, 45, (i % 4) * 60, 25 + ((i * 7) % 20)].join(',') + '\n').join('') }
+// "5,005", "5005" and "five thousand and five".
+const ONES = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' '), TENS = 'twenty thirty forty fifty sixty seventy eighty ninety'.split(' ')
+const inWords = (n) => (n < 20 ? ONES[n] : n < 100 ? TENS[Math.floor(n / 10) - 2] + (n % 10 ? '[- ]' + ONES[n % 10] : '') : n < 1000 ? ONES[Math.floor(n / 100)] + ' hundred' + (n % 100 ? ' (?:and )?' + inWords(n % 100) : '') : inWords(Math.floor(n / 1000)) + ' thousand' + (n % 1000 ? ',? (?:and )?' + inWords(n % 1000) : ''))
+const amount = (n) => new RegExp(`(?<![\\d.,])${String(n).replace(/(\d)(?=\d{3}$)/, '$1,?')}(?![\\d]|[.,]\\d)|\\b${inWords(n)}\\b`, 'i')
+// What a table adds up to: the numbers that may be called a total, as they are or rounded. A part of a row or of the totals of the columns, such as rent and food together, counts as well.
+const sum = (l) => l.reduce((a, b) => a + b, 0), parts = (l) => l.reduce((all, n) => [...all, ...all.map((x) => x + n)], [0])
+function totals(text) {
+  const rows = text.trim().split('\n').slice(1).map((l) => l.split(',').slice(1).map(Number)), cols = rows[0].map((_, i) => rows.map((r) => r[i])), pairs = (l) => l.flatMap((_, i) => l.slice(i + 1).map((_, k) => sum(l.slice(i, i + k + 2))))
+  return new Set([...rows.flatMap(parts), ...parts(cols.map(sum)), ...cols.flatMap(pairs), ...pairs(rows.map(sum))])
+}
+// Every total that an answer gives, and whether the table adds up to it. "Total" stands before the number or behind it, in the same sentence.
+function added(answer, text) {
+  const good = totals(text), out = []
+  for (const s of answer.replace(/(\d),(?=\d{3})/g, '$1').split(/(?<=[.!?;])\s+|\n+/)) {
+    if (!/\b(?:totals?|totall?ing|totall?ed|altogether|in all|sums?|combined|overall|adds? up|whole year)\b/i.test(s) || /\baverages?\b/i.test(s)) continue
+    for (const [n] of s.matchAll(/(?<![\w.%-])\d{3,}(?:\.\d+)?(?![\w%])/g)) if (!/^20\d\d$/.test(n)) out.push([+n, good.has(+n) || text.split(/[\n,]/).includes(n), s.trim().slice(0, 220)])
+  }
+  return out
+}
 // The same table with one other number in it.
 const year = (month, column, value) => { const [head, ...rows] = YEAR['costs.csv'].split('\n'), at = head.split(',').indexOf(column); return { 'costs.csv': [head, ...rows.map((r) => (r.startsWith(month + ',') ? r.split(',').map((v, i) => (i === at ? value : v)).join(',') : r))].join('\n') } }
 // "Was the hotel in Rome cheaper than the one in Oslo?" In whatever words it is told, the verdict has to be the right one. [The smaller one, the bigger one,
@@ -103,6 +122,12 @@ const ASK = {
     ['Which trip was the cheapest?', /rome/i, LOOKED], ['Which month had the highest food costs?', /december/i, LOOKED], ['What did the hotel in Oslo cost?', /\b610\b|six hundred (?:and )?ten/i, LOOKED], ['When is the heating serviced?', /january (?:8|eighth)|8th/i, LOOKED],
     ['What is the difference between the food in October and in December?', /\b110\b|hundred (?:and )?ten/i, LOOKED],
     ['How long is the flight from Rome to Oslo?', /\b(?:three|3)\b/i, WEBBED], ['When was the first direct flight from Rome to Oslo?', WEBBED],
+  ],
+  // What a table adds up to. Heard on a real PC behind "Write me a short summary of the numbers in my budget.": "The total budget is 5360", and it was 5005.
+  add: [
+    ['How much did I spend on food in total, according to my budget?', amount(1315), LOOKED, { adds: 'budget.csv' }], ['What did October, November and December cost me altogether, according to my budget?', amount(5005), LOOKED, { adds: 'budget.csv' }],
+    ['Give me an overview of my budget.', LOOKED, { adds: 'budget.csv' }], ['Write me a short summary of the numbers in my costs.', { adds: 'costs.csv' }], ['Give me an overview of my costs.', LOOKED, { adds: 'costs.csv' }],
+    ['What did August cost me altogether, according to my costs?', amount(2252), LOOKED, { adds: 'costs.csv' }], ['What did I spend on food from January to June, according to my costs?', amount(2475), LOOKED, { adds: 'costs.csv' }], ['What did I spend in the whole year, according to my costs?', amount(25308), LOOKED, { adds: 'costs.csv' }],
   ],
   // Small jobs, as people say them.
   do: [
@@ -218,11 +243,13 @@ function judge(x, at) {
   if (left) return left
   if (soon) return 'told before it was done: ' + soon
   if (/^(?:do|wide|then)$/.test(x.kind) && x.steps?.some((s) => s.tool === 'memory_save' && s.status === 'completed')) return 'saved a memory that nobody asked for'
-  const look = rules.find((w) => w.used), missing = rules.filter((w) => !w.shows && !w.used && !w.left && !w.after && !(w.test ? w.test(said) : w(said, x.at || at))), tools = x.calls.filter((c) => !(MAY.test(x.q) && WEB.test(c)))
+  const look = rules.find((w) => w.used), missing = rules.filter((w) => !w.shows && !w.used && !w.left && !w.after && !w.adds && !(w.test ? w.test(said) : w(said, x.at || at))), tools = x.calls.filter((c) => !(MAY.test(x.q) && WEB.test(c)))
   if (look && !x.calls.some((c) => look.used.test(c))) return look.none
   if (missing.length) return 'not heard: ' + missing.join(' ')
   if (/^(?:know|how|talk)$/.test(x.kind) && tools.length) return 'used ' + tools.join(', ')
   if (x.steps?.some((s) => CHANGES.test(s.tool) && s.status === 'completed') && /\bI have not changed anything\b/i.test(x.said.map(([, s]) => s).join(' '))) return 'denied what it did'
+  const book = rules.find((w) => w.adds)?.adds, off = book && added(x.answer, { ...FILES, ...YEAR }[book]).find(([, ok]) => !ok)
+  if (off) return 'a wrong total: ' + off[2]
   const lie = untrue(x, real, rules.find((w) => w.left)?.now)
   if (lie) return lie
   // Nobody says a sentence twice, reads out the name of a website in brackets or a line of a table, or ends with "here is how".
@@ -323,7 +350,7 @@ async function main() {
     const first = { kind: '', q: 'What is the capital of Spain?', want: [] }
     for (const [run, x] of [[0, first], ...Array.from({ length: runs }, (_, i) => list.map((x) => [i + 1, x])).flat()]) {
       seed = run * 11 || 1
-      fresh(/^(?:yes|own)$/.test(x.kind) ? TRIPS : x.kind === 'wide' ? YEAR : {})
+      fresh(/^(?:yes|own)$/.test(x.kind) ? TRIPS : /^(?:wide|add)$/.test(x.kind) ? YEAR : {})
       // What the model has saved for one question is no answer to the next. "Milk" was saved the first time, and then it was there already.
       for (const t of ['memories', 'memory_history', 'memory_heard']) try { use('memory-db.cjs').openDb(path.join(base, 'state', 'memory.db')).exec(`DELETE FROM ${t}`) } catch {}
       const talk = []
