@@ -739,8 +739,9 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
   }
   // "When is the festival?" behind "the festival in my village is on 23 August": the answer stands in the chat. A search would find nothing and carry what
   // the person told into the web. A look at the files of the project that the app has found for it stays, and so do the steps that can hurt somebody.
-  if (first && !turn.looked && !turn.careful && turn.truth?.act && (turn.truth.web || turn.truth.tool === 'research_web' || (!turn.truth.tool && turn.truth.note?.startsWith(LOOK)))) {
-    const said = await require('./told.cjs').answers(engine, ask, body.messages, start, signal)
+  const web = turn.truth?.web || turn.truth?.tool === 'research_web'
+  if (first && !turn.looked && !turn.careful && turn.truth?.act && (web || (!turn.truth.tool && turn.truth.note?.startsWith(LOOK)))) {
+    const said = await require('./told.cjs').answers(engine, ask, body.messages, start, signal, web)
     if (said) turn.truth = { note: said }
   }
   // The person may want nothing about this on the web. That is only asked where the app itself is about to demand a search, and where one more question
