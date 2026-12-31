@@ -95,6 +95,6 @@ function strayed(request, name, before, after) {
   // The line as the request wants it. For "the car in June" the model may have taken August, and then this line would make that row wrong as well. So it is only given for the
   // row that is meant.
   const fixed = a.map((v, n) => (n === to ? (cols.includes(n) ? b[n] : b[c]) : v)), sure = !more.length && !cols.some(follows) && !line.includes('"') && meant.length === 1 && speaks(a).length === most && fixed.join(mark) !== line
-  return changes(bad[0], here.map((x) => x.c)) + `${[to, ...more].map((n) => bare(head[n])).join(' and ')}, which is ${[to, ...more].map((n) => bare(a[n]) || 'empty').join(' and ')} there. Nothing was changed. ${sure ? `This edit does it: old_string "${line}" and new_string "${fixed.join(mark)}".` : `The columns are ${head.map(bare).join(', ')}.`} Only if the request wants ${wrong} changed, send the same edit again.`
+  return changes(bad[0], here.map((x) => x.c)) + `${[to, ...more].map((n) => bare(head[n])).join(' and ')}, which is ${[to, ...more].map((n) => bare(a[n]) || 'empty').join(' and ')} there. Nothing was changed. ${sure ? `Now send this edit, which changes ${bare(head[to])} from ${bare(a[to]) || 'nothing'} to ${bare(fixed[to])}: old_string "${line}" and new_string "${fixed.join(mark)}".` : `The columns are ${head.map(bare).join(', ')}.`} Only if the request wants ${wrong} changed, send the same edit again.`
 }
 module.exports = { strayed, wanted }

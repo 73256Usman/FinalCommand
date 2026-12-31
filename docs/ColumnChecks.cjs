@@ -13,11 +13,14 @@ const fine = (...x) => assert.equal(edit(...x), '', x[0] + ' ' + x[2])
 
 test('The two wrong answers of the real model, each with the line that was wanted', () => {
   assert.equal(edit('Change the car in August to 60 in my costs.', 'August,1250,459,45,30,61,30,30,88,45,180,34', 'August,1250,459,45,30,61,30,30,88,45,60,34'),
-    'In the row August of costs.csv this edit changes travel from 180 to 60, and the request speaks of car, which is 45 there. Nothing was changed. This edit does it: old_string "August,1250,459,45,30,61,30,30,88,45,180,34" and new_string "August,1250,459,45,30,61,30,30,88,60,180,34". Only if the request wants travel changed, send the same edit again.')
+    'In the row August of costs.csv this edit changes travel from 180 to 60, and the request speaks of car, which is 45 there. Nothing was changed. Now send this edit, which changes car from 45 to 60: old_string "August,1250,459,45,30,61,30,30,88,45,180,34" and new_string "August,1250,459,45,30,61,30,30,88,60,180,34". Only if the request wants travel changed, send the same edit again.')
   assert.match(edit('Set the travel in February to 90 in my costs.', '45,60,32', '45,60,90'), /changes other from 32 to 90, and the request speaks of travel, which is 60 there\. .* new_string "February,1200,417,45,30,73,30,30,88,45,90,32"\. Only if the request wants other changed/)
 })
+test('A cell that was empty has a line as well', () => {
+  assert.match(edit('Set the car in May to 60 in my costs.', 'May,,30', 'May,,60', 'month,car,gym\nMay,,30\nJune,45,31\n'), /speaks of car, which is empty there\. Nothing was changed\. Now send this edit, which changes car from nothing to 60: old_string "May,,30" and new_string "May,60,30"\./)
+})
 test('A finished line is only given for the row that the request names', () => {
-  const given = (...x) => { const said = edit(...x); assert.match(said, /^In the row .* Nothing was changed\. (?:This edit does it|The columns are)/, x[0]); return /This edit does it/.test(said) }, days = 'day,car,gym\n2026-08-03,45,30\n2026-08-04,50,31\n', dates = 'day,car,gym\nMay 3,45,4\nMay 4,50,31\n'
+  const given = (...x) => { const said = edit(...x); assert.match(said, /^In the row .* Nothing was changed\. (?:Now send this edit|The columns are)/, x[0]); return /Now send this edit/.test(said) }, days = 'day,car,gym\n2026-08-03,45,30\n2026-08-04,50,31\n', dates = 'day,car,gym\nMay 3,45,4\nMay 4,50,31\n'
   const weeks = 'name,week,car,gym\nOmar,12,45,30\nOmar,13,50,31\nLena,13,55,32\n', two = 'client,car,gym\nPriya Shah,45,30\nPriya Rao,50,31\n', flats = 'flat,car,gym\n12,45,30\n13,50,31\n'
   for (const [ask, from, to, table, want] of [
     // The model took August for June, or nobody has said which row it is.

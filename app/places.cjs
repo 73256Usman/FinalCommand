@@ -56,7 +56,7 @@ function note(messages, places) {
 const QUOTE = /^(?:Earlier conversation [^\n]*\n)?(?:These newly uploaded files [^\n]*\n)?(?:Newly|Previously) attached files\. Read \d+ of \d+ as text\.[^]*?\nEnd of quoted data\.\n\s*(?:Current question: )?/
 const quoted = (value) => QUOTE.exec(value)?.[0] || ''
 // What the user wrote, without what the app put before and behind it. Every check that reads the request takes it from here.
-const typed = (value) => value.slice(quoted(value).length).split(/\n\n(?:(?:Project location check|Folders on this computer)\. |<system-reminder>(?:This is a whole project|Trail through the records)\. )/)[0]
+const typed = (value) => value.slice(quoted(value).length).split(/\n\n(?:(?:Project location check|Folders on this computer)\. |<system-reminder>(?:This is a whole project|Trail through the records|The person said this aloud)\. )/)[0]
 function describe(places) {
   const { drives = [], ...folders } = places
   return (
