@@ -2653,5 +2653,6 @@ Two goals`)
   console.log(`${count - failed.length} of ${count} passed`)
   app.exit(failed.length ? 1 : 0)
 })
-setTimeout(() => { console.log('FAIL the whole run took too long'); app.exit(2) }, 200000)
+// BrowserChecks.cjs gives every program about seven checks, and each of them may take 20 seconds.
+setTimeout(() => { console.log('FAIL this group of checks took too long'); app.exit(2) }, 150000)
 process.on('exit', () => { try { fs.rmSync(dir, { recursive: true, force: true }) } catch {} })

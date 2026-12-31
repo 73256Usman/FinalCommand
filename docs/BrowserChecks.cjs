@@ -3,7 +3,9 @@
 // a local test site. The user's own FinalCommand is never opened: the copy holds no app and no data.
 const fs = require('node:fs'), path = require('node:path'), { spawn } = require('node:child_process')
 const root = path.resolve(process.env.FINALCOMMAND_ROOT || path.join(__dirname, '..'))
-const PARTS = 9
+// The checks are dealt out to many small groups, each with a window program of its own. Whenever one has ended the next one
+// begins. So a group that happens to get several slow checks keeps nobody waiting and stays far from its time limit.
+const PARTS = 45, AT_ONCE = 12
 let from = path.join(root, 'runtime', 'desktop')
 // A new installation only has the window program under the name of the app. The copy never opens the app itself.
 const main = ['electron.exe', 'FinalCommand.Desktop.exe'].find((n) => fs.existsSync(path.join(from, n)))
@@ -40,8 +42,17 @@ const run = (part) => new Promise((done) => {
   p.stderr.on('data', (d) => (out += d))
   p.on('close', (code) => done({ code, out }))
 })
-Promise.all(Array.from({ length: PARTS }, (_, i) => run(i))).then((all) => {
-  for (const { out } of all) process.stdout.write(out.split(/\r?\n/).filter((l) => /^(?:ok|FAIL|\d+ of|\s{2,})/.test(l)).join('\n') + '\n')
+const next = Array.from({ length: PARTS }, (_, i) => i), all = []
+const work = async () => { while (next.length) { const n = next.shift(); all[n] = await run(n) } }
+Promise.all(Array.from({ length: AT_ONCE }, work)).then(() => {
+  const good = [], bad = []
+  all.forEach(({ code, out }, n) => {
+    for (const l of out.split(/\r?\n/)) if (/^ok/.test(l)) good.push(l); else if (/^(?:FAIL|\s{2,})/.test(l)) bad.push(l)
+    // A program that ended too early has not counted its checks, and may have said nothing at all.
+    if (!/^\d+ of \d+ passed/m.test(out) || (code !== 0 && !/^FAIL/m.test(out))) bad.push(`FAIL group ${n} ended too early, with ${code}`, '     ' + out.trim().slice(-300))
+  })
+  // What failed stands together at the end, where RunChecks.cjs looks for it.
+  console.log([...good, ...bad, `${good.length} of ${good.length + bad.filter((l) => /^FAIL/.test(l)).length} passed`].join('\n'))
   fs.rmSync(copy, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 })
-  process.exitCode = all.every((r) => r.code === 0) ? 0 : 1
+  process.exitCode = bad.length ? 1 : 0
 })
