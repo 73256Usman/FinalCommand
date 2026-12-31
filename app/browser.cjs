@@ -1,6 +1,6 @@
 'use strict'
 const { local, aloud } = require('./web-way.cjs'), { onlyShow } = require('./enough.cjs')
-const ownFile = require('./own-file.cjs'), orders = require('./page-orders.cjs'), { ranked, within, totals } = require('./extremes.cjs')
+const ownFile = require('./own-file.cjs'), orders = require('./page-orders.cjs'), { ranked, within, totals, below, together } = require('./extremes.cjs')
 // What sticks out on the right of a small screen, widest first.
 // "overflow-x: auto" does nothing on a table by itself, and smaller letters only make it harder to read.
 const mend = (said) => !/^Too wide/.test(said) ? '' : `\n  One edit repairs that and leaves the page on a computer as it is: put ${/: <table|; <table/.test(said) ? '@media (max-width: 600px) { table { display: block; overflow-x: auto; } }' : `@media (max-width: 600px) { ${/<([a-z][\w-]*(?:[#.][\w-]+)?)>/i.exec(said)?.[1] || 'main'} { max-width: 100%; min-width: 0; flex-wrap: wrap; } }`} at the end of the <style>. Then check once more.`
@@ -1190,10 +1190,10 @@ class Browser {
   }
   // What a page writes for AI programs is not said by the person.
   sifted(t, lines) {
-    if (orders.curious(this.want)) return lines
+    if (orders.curious(this.want)) return below(lines)
     const s = orders.sift(lines)
     for (const n of s.refs) (t.barred ||= new Set()).add(n)
-    return s.lines
+    return below(s.lines)
   }
   // The next rows of a long list that only draws what is in view.
   async onward(t, back) {
@@ -1348,7 +1348,8 @@ class Browser {
     list += [kept || done || (p.long?.length && !t.whole) ? '' : this.counted(p.lines, want), await this.rounded(t, p.lines, want), entire ? [kept, totals(p.lines, want, ends), best].filter(Boolean).join('\n') : ''].filter(Boolean).map((x) => x + '\n').join('')
     const secret = p.lines.some((l) => /\(private, only the person fills this in\)/.test(l))
     const goes = (secret && !find ? 'The person signs in or pays on this page themselves, in the browser panel. Never ask for a password, code or card number in the chat.\n' : '') + (find || t.whole ? '' : bare || (done ? '' : await this.pages(t, p.lines, rest)))
-    const say = (rows, note, aside = '') => head + '\n' + list + (note ? note + '\n' : '') + '\n' + rows.join('\n') + aside + (goes ? '\n\n' + goes : '')
+    const sums = together(p.lines)
+    const say = (rows, note, aside = '') => head + '\n' + list + (note ? note + '\n' : '') + '\n' + rows.map((l) => sums.get(l) || l).join('\n') + aside + (goes ? '\n\n' + goes : '')
     if (find) {
       t.missed = null
       const w = String(find).toLowerCase(), hits = p.lines.map((l, i) => (l.toLowerCase().includes(w) ? i : -1)).filter((i) => i >= 0)
