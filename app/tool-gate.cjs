@@ -152,7 +152,7 @@ function several(calls, fit) {
 }
 async function* gate(
   incoming,
-  { tools = [], enough, again, insist, current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', onlyCode = () => false, required = false, replay = () => false, stalled = () => false, expand, undoes = () => false, instead, permits: inScope = () => true, forbids = () => '', once = () => true, why = () => '', paused = () => '', unread, locate, onUsage, onSkipped, stuck, inWords },
+  { tools = [], enough, again, insist, current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', onlyCode = () => false, required = false, replay = () => false, stalled = () => false, expand, undoes = () => false, instead, before, permits: inScope = () => true, forbids = () => '', once = () => true, why = () => '', paused = () => '', unread, locate, onUsage, onSkipped, stuck, inWords },
 ) {
   const output = require('./answer-boundary.cjs')
   const permits = (call) => !forbids(call) && !paused(call) && inScope(call)
@@ -364,6 +364,7 @@ async function* gate(
     const other = delta.tool_calls && inWords?.(delta.tool_calls, proseText)
     if (typeof other === 'string') [delta, finish] = [{ content: other }, 'stop']
     else if (other) delta = { tool_calls: other }
+    if (delta.tool_calls) await before?.(delta.tool_calls)
     yield reply(delta)
     yield reply({}, finish)
     if (u) yield encode({ ...first, choices: [], usage: output.inChat(u) })

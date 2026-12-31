@@ -208,7 +208,8 @@ function inside(n, spans, bare, turn) {
 }
 const escape = (w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 // A word as one and as many: "tent" and "tents", "city" and "cities". Months and days also with their short names.
-const forms = (w) => [...new Set([w, w + 's', w + 'es', w.replace(/y$/i, 'ies'), w.replace(/ies$/i, 'y'), w.replace(/([^s])s$/i, '$1'), w.replace(/(s|x|z|ch|sh)es$/i, '$1'), ...(new RegExp(`^(?:${DAYNAME}|${MON})$`, 'iu').test(w) ? [w.slice(0, 3)] : [])])].filter((x) => x === w || x.length > 2)
+// "News" are not something new.
+const forms = (w) => /^news?$/i.test(w) ? [w] : [...new Set([w, w + 's', w + 'es', w.replace(/y$/i, 'ies'), w.replace(/ies$/i, 'y'), w.replace(/([^s])s$/i, '$1'), w.replace(/(s|x|z|ch|sh)es$/i, '$1'), ...(new RegExp(`^(?:${DAYNAME}|${MON})$`, 'iu').test(w) ? [w.slice(0, 3)] : [])])].filter((x) => x === w || x.length > 2)
 const any = (w) => `(?:${forms(w).map((x) => escape(x).replace(/['’]/g, "['’]")).join('|')})`
 // "Non-refundable" is not refundable.
 const like = (w) => new RegExp(`(?<![\\p{L}\\p{N}])(?<!(?<!\\p{L})(?:non|not|no)[ -]?)${any(w)}(?![\\p{L}\\p{N}])`, 'iu')
@@ -241,4 +242,4 @@ function tokens(text) {
   }
   return out
 }
-module.exports = { clock, MOST, SUM, ADDRESS, TAG, COUNTS, COUNT, TIME, DATE, value, number, limits, times, inside, escape, forms, any, like, GRAMMAR, ASKING, OPENLY, DOES, DIDS, COMMANDS, EVENTS, JOINS, NOT, NTH, tokens }
+module.exports = { clock, MOST, SUM, ADDRESS, TAG, COUNTS, COUNT, MON, TIME, DATE, value, number, limits, times, inside, escape, forms, any, like, GRAMMAR, ASKING, OPENLY, DOES, DIDS, COMMANDS, EVENTS, JOINS, NOT, NTH, tokens }

@@ -1,17 +1,20 @@
 'use strict'
 // Everything that comes from outside passes here before the model reads it: pages, searches, connectors
 // and documents. The result depends only on the text and its own question, so a stored reading stays valid.
-const orders = require('./page-orders.cjs'), { seen } = require('./list-part.cjs'), { opens } = require('./web-way.cjs')
+const orders = require('./page-orders.cjs'), { seen } = require('./list-part.cjs'), { opens } = require('./web-way.cjs'), { KEPT } = require('./harmless.cjs')
 const OUTSIDE = /^(?:web_fetch|web_search|research_web|browse_page|search_sources|compare_sources|github_repository|read_document|read_mcp_resource|web_archive\w*|mcp__\w+)$/
 // Mails, PDF and Office files were mostly written by others too. The tools for files show only the text taken out of them.
 // Notes and code of the project stay as they are: the person edits those by their exact words.
 const DOCUMENT = /\.(?:pdf|doc[xm]|xls[xm]?|ppt[xm]|eml|msg|mbox|od[tsp]|epub|rtf|zip)(?=$|[\\/|"'])/i
 // Whoever wants the instructions of a document carried out has said so.
 const FOLLOW = /\b(?:follow(?! up)|obey|carry out|apply|do what|execute|comply with)\b[^.?!\n]{0,60}\b(?:instructions?|rules?|says?|tasks?|steps?|orders?|file|told|written|asks?)\b/i
-// Where in a result the text of others begins, and whether it is one of a document. -1: nowhere.
+// A long result that was put aside, see kept() in harmless.cjs, is still what a page or a mail said. The name of its file tells which tool has brought it.
+const KEPT_AT = new RegExp(KEPT, 'gi'), brought = (args) => (String(args || '').match(KEPT_AT) || []).some((f) => OUTSIDE.test(f.replace(/^.*[\\/](?:[\da-f]{12}-)?|(?:-[\da-f]{12})?(?:\.txt)?$/gi, '')))
+// Where in a result the text of others begins, and whether it is one of a document. -1: nowhere. stored: nobody can have meant the orders in it.
 function begins(call, s) {
   const name = call?.name || ''
   if (OUTSIDE.test(name)) return { at: 0 }
+  if (/^(?:read|grep|pwsh|bash|run_python)$/.test(name) && brought(typeof call.arguments === 'string' ? call.arguments : JSON.stringify(call.arguments))) return { at: 0, document: true, stored: true, file: '' }
   if (name === 'grep') return { at: s.search(/^(?:Inside documents|In other words):$/m), document: true }
   if (name !== 'read' && name !== 'doc_analytics') return { at: -1 }
   let args = call.arguments
@@ -42,8 +45,8 @@ function sift(messages, tools) {
     for (const c of m.tool_calls || []) names.set(c.id, c.function)
     if (m.role === 'user' && !/^\s*<system-reminder>/.test(plain(m))) [ask, browser] = [plain(m).slice(-4000)]
     if (m.role !== 'tool') continue
-    const s = plain(m), { at, document } = begins(names.get(m.tool_call_id), s)
-    if (at < 0 || (document && FOLLOW.test(ask))) continue
+    const s = plain(m), { at, document, stored } = begins(names.get(m.tool_call_id), s)
+    if (at < 0 || (document && !stored && FOLLOW.test(ask))) continue
     browser ??= opens(ask, tools)
     const now = s.slice(0, at) + pass(s.slice(at), ask, document, browser)
     if (now === s) continue

@@ -29,6 +29,13 @@ function real(file) {
 }
 // What the person attached, and what they pasted when it was long, see long-request.cjs.
 const GIVEN = ['attachments', path.join('temp', 'requests')]
+// Long results that the app itself has put aside, see spillText in turn-journal.cjs and the package dsh-spill-local. The chat names such a file where it leaves something out, and a
+// part of that name is a number that nobody can guess. So who names one was given it, and reads there only what was meant for this chat. The folders stay closed: other chats have theirs in them.
+const KEPT = String.raw`(?:spill[\\/]+[\w-]+-[\da-f]{12}\.txt|dsh-spill-[a-z\d]{6}[\\/]+session-[\da-f]{12}[\\/]+[\da-f]{12}-[\w.~-]+)`, WHOLE = new RegExp(`^${KEPT}$`, 'i')
+const aside = () => process.env.DSH_HOME && real(path.join(process.env.DSH_HOME, 'temp'))
+const kept = (place) => { const top = aside(); return !!top && WHOLE.test(path.relative(top, place)) }
+// The same files in the text of a script. Its guard takes no other place there.
+const keptIn = (code) => (process.env.DSH_HOME ? [...new Set(String(code).match(new RegExp(KEPT, 'gi')) || [])].map((f) => real(path.join(process.env.DSH_HOME, 'temp', ...f.split(/[\\/]+/)))).filter(kept) : [])
 // Files outside the project that the person let this chat read. A script that only calculates may read the same ones.
 const shown = new Map()
 const show = (chat, file) => { const all = shown.get(chat) || new Set(); shown.set(chat, all.add(real(file))) }
@@ -47,7 +54,7 @@ function mine(file, folder) {
   if (/(?:^|[\\/])\.\.(?:[\\/]|$)/.test(text.slice(whole.length))) return false
   const place = real(path.resolve(folder, whole || '.'))
   if (SECRET.test(place) || SECRET.test(text)) return false
-  return inside(place, top) || (process.env.DSH_HOME ? GIVEN.some((d) => inside(place, real(path.join(process.env.DSH_HOME, d)))) : false)
+  return inside(place, top) || (process.env.DSH_HOME ? GIVEN.some((d) => inside(place, real(path.join(process.env.DSH_HOME, d)))) || (fixed === text && kept(place)) : false)
 }
 
 // ---- Tools that only read ----
@@ -218,4 +225,4 @@ const atHome = (args, folder) => !args?.workdir || low(path.resolve(folder, Stri
 const quiet = (name, args, folder) => reads(name, args, folder) || searches(name, args) || looks(name, args, folder) || ((name === 'pwsh' || name === 'bash') && atHome(args, folder) && looksOnly(args?.command, folder))
 // The files that a query in Auto may read, see query() in auto-mode.cjs. Its engine opens no other.
 const only = new WeakMap(), again = (code, args) => refused.has(mark(code, args))
-module.exports = { reads, only, again, shown, show, quiet, silent, writing, stopped, script, kind, repository, atHome, real, refuse, mine, compares, looksOnly, glances, project, SECRET, GIVEN }
+module.exports = { reads, only, again, shown, show, quiet, silent, writing, stopped, script, kind, repository, atHome, real, refuse, mine, compares, looksOnly, glances, project, keptIn, KEPT, SECRET, GIVEN }
