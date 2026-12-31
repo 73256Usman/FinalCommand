@@ -974,8 +974,10 @@ class Bridge {
           attached: selected ? (frame.files || []).map((f) => f?.name) : [], partial: evidence?.rows.some((r) => r.full === false), tables: evidence?.tables,
         }))
       // Whoever listens hears that something is done when the step for it has worked, and not before that.
-      const worked = follow && require('./asked-enough.cjs').did(body.messages, activeFolder)
-      if (worked !== undefined) follow({ did: worked })
+      if (follow) {
+        const worked = await settle('done', () => require('./asked-enough.cjs').did(body.messages, activeFolder))
+        if (worked !== undefined) follow({ did: worked })
+      }
       // Somebody may be in danger: they hear whom to call before the look at the web begins, and later every step.
       if (follow && liveTurn?.careful === 'alarm' && !liveTurn.alarmed) (liveTurn.alarmed = true), follow({ alarm: liveTurn.truth?.alarm || false })
       // A look comes first, and it takes a few seconds. Whoever listens hears that at once, and not after a silence.

@@ -750,6 +750,15 @@ t.close()`, tarball])
           const dids = (l) => l.filter((x) => 'did' in x).map((x) => x.did); assert.deepEqual([first, second, got].map(dids), loud ? [[], [false], [want]] : [[], [], []], result)
           if (loud) assert.ok(second.findIndex((x) => 'did' in x) < second.findIndex((x) => x.text), 'and before its first word')
         }
+        // A summary of the chat, a request that belongs to no chat and an answer in one piece have the same steps behind them. Nobody listens to those, and they reach the model.
+        for (const [what, headers, stream] of [['a summary', { 'x-fc-purpose': 'compaction' }, true], ['another purpose', { 'x-fc-purpose': 'title' }, true], ['no chat', { 'x-fc-session': '' }, true], ['one piece', {}, false]]) {
+          const got = [], sid = 'k' + ++n, steps = [user(change), { role: 'assistant', content: '', tool_calls: [{ id: 'e3', type: 'function', function: { name: 'edit', arguments: '{"file_path":"notes.txt","old_string":"a","new_string":"b"}' } }] }, { role: 'tool', tool_call_id: 'e3', content: 'The file notes.txt has been updated.' }]; bridge.follow = () => (aloud ? (x) => got.push(x) : undefined); await post('/event/start', sid)
+          const from = sent.length, answer = await fetch(`http://127.0.0.1:${bridge.port}/v1/chat/completions`, { method: 'POST', headers: { authorization: 'Bearer ' + bridge.token, 'x-fc-session': sid, ...headers }, body: JSON.stringify({ model: 'local', stream, messages: [{ role: 'system', content: 'You help.' }, ...steps, user('Go on.')] }) }), out = await answer.text(); bridge.follow = undefined
+          assert.ok(answer.ok && sent.length > from && [...out.matchAll(/"content":"([^"]*)"/g)].map((m) => m[1]).join('') === 'The model.', `${what}: ${out.slice(0, 200)}`); assert.deepEqual(got, [], what)
+        }
+        // And whatever goes wrong in that look at the steps costs nobody the answer.
+        { const enough = require('../app/asked-enough.cjs'), { did } = enough, f = await begin(change), edited = [{ role: 'assistant', content: '', tool_calls: [{ id: 'e4', type: 'function', function: { name: 'edit', arguments: '{}' } }] }, { role: 'tool', tool_call_id: 'e4', content: 'The file notes.txt has been updated.' }]
+          bridge.follow = () => () => {}; enough.did = () => assert.fail('broken on purpose'); assert.equal((await step(f.sid, 2, [], change, ...edited)).said, 'The model.'); enough.did = did; bridge.follow = undefined }
         // Two things in one request: the app makes the copy, says so once the folder shows it, and opens it for the change in the same step. The model takes only the change.
         for (const works of [true, false]) {
           fresh(); const two = 'Make a copy of my budget, call it plan and set the rent in May to 1300 in it.', got = []; bridge.follow = () => (aloud ? (x) => got.push(x) : undefined)
