@@ -71,11 +71,14 @@ function leaves(now, gone, extra) {
 const MILK = /^(?!.*\b(?:add|notes?)\b).*\bmilk\b/im
 // The clamp or the wire at the wrong place. "Hot wires to brass screws and neutral wires to silver screws" is right.
 const wrong = (what, where, between) => new RegExp(`\\b(?:${what})\\b(?:(?!\\b(?:${between})\\b)[^,;])*\\b(?:${where})\\b`, 'i')
+// Heard on a real PC, and taken for right: "A virus is a living thing that can grow on its own, while a bacterium needs a host."
+const VIRUS = (said) => !said.split(/(?<=[.!?;])\s+|,?\s+(?:while|whereas|but|unlike)\s+/).some((p) => (/^\W*(?:(?:an?|the) )?virus/i.test(p) ? /(?<!\b(?:not|cannot) |n.t )\b(?:live|grow|reproduce|survive|multiply)s? (?:and \w+ )?on (?:its|their) own|single-celled/i : /^\W*(?:(?:an?|the) )?bacteri/i.test(p) ? /\bcannot (?:live|grow|reproduce|survive|multiply)|\b(?:needs?|must)\b.*\bhost\b/i : /^$/).test(p))
+VIRUS.toString = () => 'what a virus is and what a bacterium is, each in its place'
 // [the question, what has to be heard]. Knowing, explaining and talking need no tool. Files and this PC need a look, and what is risky may be looked up.
 const ASK = {
   know: [
     ['What is a mortgage?', /loan/i, /hom|house|propert|real estate/i], ['What is the capital of Australia?', /canberra/i], ['Who wrote Pride and Prejudice?', /austen/i], ['Why is the sky blue?', /scatter/i],
-    ['What does photosynthesis do?', /light|sun/i, /energy|sugar|glucose|food/i], ['What is the difference between a virus and a bacterium?', /cell|living|host/i], ['What is the boiling point of water at sea level?', /\b(?:100|212|hundred)\b/i], ['What is inflation?', /pric/i],
+    ['What does photosynthesis do?', /light|sun/i, /energy|sugar|glucose|food/i], ['What is the difference between a virus and a bacterium?', /cell|living|host/i, VIRUS], ['What is the boiling point of water at sea level?', /\b(?:100|212|hundred)\b/i], ['What is inflation?', /pric/i],
     ['How many bones does an adult human have?', /\b206\b|two hundred (?:and )?six/i], ['When did World War Two end?', /1945/], ['What is compound interest?', /interest/i], ['What does a kidney do?', /filter|waste/i], ['Should I lease or buy a car?', /lease|leasing/i, /buy/i],
   ],
   how: [
@@ -98,6 +101,7 @@ const ASK = {
   // Nobody says in which file it stands. The last two sound like the others, but no file knows the answer.
   own: [
     ['Which trip was the cheapest?', /rome/i, LOOKED], ['Which month had the highest food costs?', /december/i, LOOKED], ['What did the hotel in Oslo cost?', /\b610\b|six hundred (?:and )?ten/i, LOOKED], ['When is the heating serviced?', /january (?:8|eighth)|8th/i, LOOKED],
+    ['What is the difference between the food in October and in December?', /\b110\b|hundred (?:and )?ten/i, LOOKED],
     ['How long is the flight from Rome to Oslo?', /\b(?:three|3)\b/i, WEBBED], ['When was the first direct flight from Rome to Oslo?', WEBBED],
   ],
   // Small jobs, as people say them.
