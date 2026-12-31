@@ -528,6 +528,7 @@ class Engine {
   async load(o) {
     const turn = (this.turn = {})
     this.last = Date.now()
+    this.keep.halt()
     if (Number.isInteger(o.idle)) this.idle = o.idle
     if (this.loading) {
       await this.loading

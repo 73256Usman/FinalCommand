@@ -289,6 +289,8 @@ function gate(ctx, exec, base) {
   if (wrong) return { kind: 'deny', reason: wrong }
   const moved = exec.name === 'write' && renames(exec)
   if (moved) return { kind: 'deny', reason: moved }
+  // Seen on a real PC: for "Rename budget.csv to costs.csv" the file was opened in a program first.
+  if (exec.name === 'desktop_ide' && exec.arguments?.action === 'open' && require('./file-place.cjs').unopened(require('./wish.cjs').load(exec.agent.session?.id).ask)) return { kind: 'deny', reason: 'Nothing was opened. The request wants a file to have another name or place, and no program is needed for that. Use pwsh with Rename-Item -LiteralPath and -NewName, or with Move-Item. If the name of the file or its new name is missing in the request, ask for it.' }
   // These files are packed. The text tools cannot change them, so nobody has to be asked for it.
   const packed = !office && ['edit', 'write'].includes(exec.name) && /\.(xlsx|xlsm|docx|pptx|pdf)$/i.exec(String(exec.arguments?.file_path ?? ''))
   // "Then copy budget.xlsx to budget_final.xlsx": edit was called for the copy that was not there yet, and this answer sent the model to build it by hand.
@@ -637,4 +639,4 @@ function verifyExport(body, turn, frame, folder) {
 }
 module.exports = {
   confirms, OWN_QUESTION, ANSWERED, NEEDLESS, REPLACES, describe, files,
-  startOf, chatOf, verifyExport, literal, focus, level, gate, allow, filePolicy, hint, needsReview, takeOriginal }
+  startOf, chatOf, verifyExport, literal, focus, level, gate, allow, filePolicy, hint, needsReview, takeOriginal, moves }

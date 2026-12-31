@@ -166,6 +166,7 @@ const MISSED = [
 ]
 // "Would you like a detailed report?" stands under many answers and can be left to the screen. "Shall I delete them?" waits for an answer.
 const OFFER = /^(?:(?:and|or|so|sir|well)\b[,\s]*)*(?:would you like|do you (?:want|wish)|want me|shall i|should i|may i|can i)\b/i
+const ORDERS = /^(?:(?:so|and|or|sir|well|now|please)\b[,\s]*)*(?:specify|tell me|let me know|choose|pick|confirm|indicate|clarify|select|decide|say)\b/i
 const ACTS = /\b(?:delete|remove|clear|empty|move|rename|overwrite|replace|send|post|submit|publish|pay|buy|order|book|sign|install|uninstall|update|close|stop|cancel|restart|proceed|continue|go ahead|retry|try|fix|repair|save|keep)\b/i
 // "Below are the steps." only makes sense to somebody who reads.
 const THINGS = '(?:\\w+ ){0,3}(?:steps?|details?|instructions?|list|table|guide|breakdown|overview|procedure|process|method|explanation)'
@@ -211,6 +212,7 @@ function shows(question, answer, said, looked, left) {
 const ITEM = /^\s*(?:[-*\u2022+]|\d{1,2}[.)]|[a-dA-D][.)])\s+(?=\S)/, POLITE = String.raw`^(?:(?:and|or|so|but|sir|well|now|please)\b[,\s]*)*`
 const ASKING = new RegExp(POLITE + String.raw`(?:would|do|does|did|shall|should|may|can|could|will|is|are|was|were|has|have|which|what|how|where|when|who|want|choose|pick|tell me|let me know|say)\b`, 'i')
 const PICKS = new RegExp(POLITE + String.raw`(?:which|(?:choose|pick|say|tell me|let me know) which)\b`, 'i'), WAYS = /\b(?:options?|choices?|ways?|possib\w*|alternatives?|either|can|could)\b/i
+const LABEL = /^(?:[\w']+ ){0,6}(?:options?|choices?|possibilities|alternatives|formats?)(?: \w+){0,3}\s*[:.]?$/i
 // "**Word**: with headings" and "PDF (for printing)" are the choices Word and PDF.
 const bared = (l) => sayable(/^\*\*([^*\n]{2,60})\*\*\s*(?:[:\u2013\u2014-]|$)/.exec(l.replace(ITEM, ''))?.[1] || l.replace(ITEM, '')).replace(/\s*\([^()]*\)/g, '').replace(/^(?:or|and)\s+/i, '').replace(/[\s?.!;,:]+$/, '')
 function choices(answer) {
@@ -224,7 +226,16 @@ function choices(answer) {
   // What stands indented below a choice explains it.
   let from = end
   while (from > 0 && (!lines[from - 1].trim() || ITEM.test(lines[from - 1]) || (/^\s{2,}\S/.test(lines[from - 1]) && lines.slice(0, from - 1).some((l) => ITEM.test(l))))) from--
-  const items = lines.slice(from, end).filter((l) => ITEM.test(l)), parts = items.map(bared).filter(Boolean), above = from ? lines[from - 1] : '', head = sentence(above)
+  const items = lines.slice(from, end).filter((l) => ITEM.test(l)), parts = items.map(bared).filter(Boolean)
+  // "Which format do you prefer?" "Options:" and then the list: that line in between only gives the list its name.
+  let head = from ? sentence(lines[from - 1]) : ''
+  if (LABEL.test(head)) {
+    let at = from - 1
+    while (at > 0 && !lines[at - 1].trim()) at--
+    if (at && /\?["'\u201d)*_]*$/.test(sentence(lines[at - 1]))) from = at
+  }
+  const above = from ? lines[from - 1] : ''
+  head = sentence(above)
   if (parts.length < 2) return
   // "Which one?" chooses from the list above it, and "What shall I do?" only where that list holds ways to go on. "Shall I delete them?" is a yes or a no.
   const open = !close && /:[*_\s]*$/.test(above), q = close || head, all = !close && items.every((l) => /\?[*_"')\s]*$/.test(l))
@@ -263,6 +274,8 @@ async function missing({ question, answer, said, looked = true, cut = false, nam
   if (!left.length) return none
   const tidy = (t) => `${kind === 'steps' ? hint : ''} ${t} ${last && !t.includes('?') ? last : ''}`.replace(/ +/g, ' ').trim()
   // Only prose is read as it is. A list below its own summary says the same again.
+  // "Please specify which file and the new name", and right behind it "Which file would you like to rename, and what should the new name be?"
+  const asked = asks ?? (/\?["'*_)\u201d]*$/.test(all.at(-1)) ? all.at(-1) : ''), twice = (t) => !!asked && (ORDERS.test(t) || heard(t, asked) >= 0.5)
   const prose = !/^\s*(?:[-*\u2022+]|\d+[.)])\s|^\s*\||```|^\s*#|\d = \d/m.test(answer)
   if (prose && !cut && count(left.join(' ')) <= 12) return [...left.filter((s) => heard(s, said) < 0.7), asks].filter(Boolean).join(' ')
   if (!looked && !left.some(warns)) return none
@@ -274,7 +287,7 @@ async function missing({ question, answer, said, looked = true, cut = false, nam
     const got = sayable(await ask([{ role: 'system', content: LATER(name, style, call) }, ...MISSED.flatMap(([q, s, a, m]) => [{ role: 'user', content: pair(q, s, a) }, { role: 'assistant', content: m }]), { role: 'user', content: pair(String(question).slice(0, 1200), said || first, text) }], 110)).replace(/^["\u201c]([\s\S]*)["\u201d]$/, '$1').replace(/\n/g, ' ')
     if (/^\W*nothing\b/i.test(got)) return plainly ? tidy(plainly) : none
     // It may use other words than the answer, but not words about something else. What the model knows by itself has to stand there nearly as it is said.
-    more = sentences(checked(got, question, answer, `${name} ${call}`).text).filter((s) => heard(s, said) < 0.7 && !idle(s) && !(pick && s.includes('?')) && meant(s, answer) && !/^\p{Ll}+ /u.test(s) && heard(s, answer) >= (looked ? 0.2 : 0.6) && (looked || warns(s))).map((s) => (kind === 'steps' ? whole(s, all) : s)).join(' ')
+    more = sentences(checked(got, question, answer, `${name} ${call}`).text).filter((s) => heard(s, said) < 0.7 && !idle(s) && !(pick && s.includes('?')) && !twice(s) && meant(s, answer) && !/^\p{Ll}+ /u.test(s) && heard(s, answer) >= (looked ? 0.2 : 0.6) && (looked || warns(s))).map((s) => (kind === 'steps' ? whole(s, all) : s)).join(' ')
     if (count(more) > 30) more = ''
   } catch (e) { if (e.name === 'AbortError') throw e; return kind === 'steps' ? none : tidy(manner.line('more', { style })) }
   return more || plainly ? tidy(more || plainly) : none
@@ -291,6 +304,8 @@ const aloud = (text) => String(text)
   .replace(/(\d+(?:[.,]\d+)*) ?([KMGT]i?B)\b/g, (_, n, u) => `${n} ${many(n, SIZES[u])}`)
   .replace(/\b([A-Z]):(?:[\\/]+)?(?=[\s,.!?]|$)/g, '$1')
   .replace(/(?<=\w)\.(?=(?:com|org|net|gov|edu|io|dev|ai|py|js|cjs|mjs|ts|tsx|jsx|css|html?|json|xml|yml|yaml|toml|ini|txt|md|csv|pdf|docx?|xlsx?|pptx?|png|jpe?g|gif|svg|webp|mp[34]|wav|zip|exe|dll|bat|ps1|sh|log|db|sql|java|cpp|cs|go|rs|rb|php)\b)/g, ' dot ')
+  // The model writes 206 as "two hundred and zero-six" now and then.
+  .replace(/\b(hundred|thousand|million)( and)? zero[- ](?=(?:one|two|three|four|five|six|seven|eight|nine)\b)/gi, '$1$2 ')
   // The title of a page: "First Aid for Seizures | Epilepsy | CDC".
   .replace(/ [|\u00b7\u2022\u203a\u00bb] /g, ', ')
   .replace(/ ?& ?/g, ' and ').replace(/(?<=\d) ?[\u00d7x] ?(?=\d)/g, ' by ').replace(/(?<=\d) ?\+ ?(?=\d)/g, ' plus ').replace(/ = /g, ' is ')

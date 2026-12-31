@@ -202,8 +202,15 @@ async function pictures() {
     r = await run('Back while it is called', { ...now, between: async (e) => { await rules(e); const done = e.rest(); await e.load(o); await done } })
     check(!r.starts && r.known > 0.5 && !r.left.length, 'whoever comes back just then finds the engine as it was', [r, seen.moved])
     seen.limit = 0
-    r = await run('Rules read, and no room beside them', { ...now, between: async (e) => { await rules(e); await rest(e) } })
-    check(r.starts === 1 && r.known === 0 && !seen.moved.length, 'what the engine could not keep is not read again for it', [r, seen.moved])
+    // Seen on a real PC with 1 GB for this: the chat and the rules had no room beside each other, and after the break all 15,518 tokens were read again.
+    r = await run('Rules read, and no room beside them', { ...now, between: async (e) => { e.state.cacheRam = 1024; e.savedState = 200; await rules(e); check(e.keep.gone && (await e.keep.pack()) === null, 'the chat had no room beside them'); await rest(e) } })
+    check(String(seenAt.slice(-3)) === 'Idle,false,1' && r.starts === 1 && r.known > 0.5 && String(seen.moved) === 'save,restore' && !r.left.length, 'it is read again while nobody waits, and is known after the break', [seenAt, r, seen.moved])
+    let waited
+    r = await run('Back while it is read', { ...now, between: async (e) => {
+      await rules(e); e.keep.gone = true
+      const { json } = e; e.json = (at, b, signal) => (b?.max_tokens === 1 ? new Promise((_, no) => signal.addEventListener('abort', () => no(signal.reason))) : json.call(e, at, b, signal))
+      const done = e.rest(); await new Promise((next) => setTimeout(next, 50)); waited = Date.now(); await e.load(o); await done; waited = Date.now() - waited; delete e.json } })
+    check(!r.starts && waited < 1000 && !seen.moved.length && !r.left.length, 'whoever comes back then does not wait for it', [waited, r, seen.moved])
     r = await run('Slept as well', { ...now, between: async (e) => { await rest(e); e.stop('Sleeping') } })
     check(r.starts === 1 && r.known > 0.5, '289: also when the PC slept in between', r)
     r = await run('Back in time', { ...now, between: async (e) => { const done = e.rest(); await e.load(o); await done } })

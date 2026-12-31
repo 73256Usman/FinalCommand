@@ -70,16 +70,20 @@ class Keep {
   // writes. Null means: read it again.
   async pack(calm) {
     const m = this.main, e = this.engine, s = e.state
-    // After a question that went to the first place, the chat is not there. It waits in the memory of the engine. Where nobody waits, it is called back:
-    // behind the first chat after a start the app reads the rules for the next new one, and at the next rest that first chat was lost.
-    if (!m || m.tokens < 2000 || this.gone || (this.sides && !calm)) return null
+    // After a question that went to the first place, the chat is not there. It waits in the memory of the engine, or it had no room in it. Where nobody waits,
+    // it is called back: behind the first chat after a start the app reads the rules for the next new one, and at the next rest that first chat was lost.
+    // Both begin with the same rules, so also a chat that had no room is read again in a moment.
+    const away = this.gone || this.sides > 0
+    if (!m || m.tokens < 2000 || (away && !calm)) return null
     const speed = require('./device-tuning.cjs').recall(s.backend === 'cpu' ? { ...s.hardware, gpu: null } : s.hardware, s.model).read, again = speed ? m.tokens / speed : 20
     if (again < 2 || require('./platform-env.cjs').freeDiskMiB(path.dirname(__dirname)) < this.size(m.tokens) * 1.5 + 2048) return null
-    if (this.sides) {
-      const { stream, stream_options, tool_choice, ...rest } = m.body
-      const back = await e.json('/v1/chat/completions', { ...rest, stream: false, max_tokens: 1, cache_prompt: true }, AbortSignal.timeout(15000)).catch(() => null)
+    if (away) {
+      const { stream, stream_options, tool_choice, ...rest } = m.body, stop = (this.calling = new AbortController())
+      const back = await e.json('/v1/chat/completions', { ...rest, stream: false, max_tokens: 1, cache_prompt: true }, AbortSignal.any([stop.signal, AbortSignal.timeout(this.gone ? 60000 : 15000)])).catch(() => null)
+      if (this.calling === stop) this.calling = null
       if (!back || this.main !== m) return null
       this.sides = 0
+      this.gone = this.dropped = false
     }
     const name = crypto.randomUUID() + '.chat', began = Date.now()
     try {
@@ -102,6 +106,8 @@ class Keep {
       require('./logger.cjs').logEvent('chat_unpacked', { tokens: r.n_restored, ms: Date.now() - began })
     } catch (x) { require('./logger.cjs').logEvent('chat_unpack_failed', { error: x.message }) }
   }
+  // Somebody is there again. What was read of the chat so far stays in the engine, and the rest of it can wait.
+  halt() { this.calling?.abort() }
   discard(pack) { if (pack) try { fs.rmSync(path.join(folder(), pack.name), { force: true }) } catch {} }
   // Every start of the app and of the engine cleans up before and after, so nothing of a chat stays behind, also not after a power cut.
   sweep(but) {

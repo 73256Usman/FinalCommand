@@ -536,6 +536,9 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
       // "Open sales.xlsx in the browser and tell me which region is ahead": the first half needs no thought.
       const again = require('./open-again.cjs'), mail = !names.length && again.mail(ask), show = (mail || names.length === 1) && again.start(ask, before, folder, tools)
       if (show?.input && (mail || again.asked(ask) === 'browser')) turn.truth = { act: true, tool: show.tool, page: show, note: /\?|\b(?:and|then|also)\b[^]*\b(?:tell|say|find|list|sum\w*|calculate|check|compare|which|what|who|how|why|give|make|change|fix|add|write|count|explain|save|create)\b/i.test(ask) ? OPENED : SHOWN }
+      // "Rename budget.csv to costs.csv" says all there is to do, so nothing is opened for it.
+      const files = require('./file-place.cjs'), as = !turn.truth && tools.has('pwsh') && files.renaming(ask, folder, before.filter((m) => m.role === 'user' && !/^\s*</.test(text(m))).map(text).at(-1))
+      if (as) turn.truth = { act: true, tool: 'pwsh', page: { tool: 'pwsh', input: { description: `Rename ${as.from} to ${as.to}`, command: require('./file-access.cjs').moves(as.from, as.file, folder) } } }
       turn.truth ||= unopened(ask, before, folder, tools, turn)
     }
     // Setting something up starts with the setup list, never with opening the address that was given.

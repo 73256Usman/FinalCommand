@@ -106,4 +106,21 @@ function movedFrom(wish, folder, file, content = '') {
   const twin = (from.length ? from.map((f) => path.resolve(folder, f)) : [...names(folder).values()].flat().slice(0, 4000)).find(same)
   return twin ? path.relative(folder, twin).replaceAll('\\', '/') : ''
 }
-module.exports = { place, there, all, alike, named, copyOf, movedFrom }
+// "Rename budget.csv to costs.csv" says all there is to do. Seen on a real PC: the model opened the file first, a program came up with an error, and twenty
+// seconds went by. So the app takes that step by itself, but only where nothing else is asked, both names are whole, the file is there and the new name is free.
+const ONLY = /^(?:\W|\b(?:hey|hi|ok|okay|so|now|then|and|please|pls|alfred|sir|just|quickly|go ahead and|(?:can|could|will|would) you|i(?:['’]d like| want| need) you to)\b)*(?:rename|change the name of)\s+(?:(?:the|my|our|this|that)\s+)?(?:(?:file|document|table|sheet|picture|photo)\s+)?(\S.*?\.\w{1,5}["'”’]?)\s+(?:to|as|into|in)\s+(\S.*?\.\w{1,5})(?:\W|\b(?:please|pls|for me|now|thanks|thank you|sir|alfred)\b)*$/iu
+function renaming(said, folder, last = '') {
+  const ask = undotted(String(said || '')).trim(), before = undotted(String(last || '')), bare = (s) => s.replace(/^["'`“‘(]+|["'`”’)]+$/g, '')
+  if (!folder || ask.length > 240 || ask.includes('\n') || SECOND.test(ask)) return null
+  // "Rename the file." "Which one, and what should the new name be?" "Budget.csv to costs.csv."
+  const m = ONLY.exec(ask) || (MOVES.test(before) && !/\.\w{1,5}(?!\w)/.test(before) && ONLY.exec(`rename ${ask}`))
+  if (!m) return null
+  const from = bare(m[1]), to = bare(m[2]), there = /[\\/]/.test(from) ? [path.resolve(folder, from)].filter((f) => fs.statSync(f, { throwIfNoEntry: false })?.isFile()) : all(folder, from)
+  if (there.length !== 1 || path.relative(folder, there[0]).startsWith('..') || /[\\/:*?"<>|]|^\.|\.\w{1,5}\s|\s(?:and|then|but|und|dann|aber)\s/i.test(to)) return null
+  // A file that is to be of another kind afterwards has to be converted.
+  const ext = path.extname(there[0]), name = path.parse(to).name + ext, file = path.join(path.dirname(there[0]), name)
+  return path.extname(to).toLowerCase() === ext.toLowerCase() && !fs.existsSync(file) ? { from: path.relative(folder, there[0]).replaceAll('\\', '/'), to: name, file } : null
+}
+// A file that gets another name or place needs no program for that.
+const unopened = (ask) => MOVES.test(undotted(String(ask || ''))) && !/(?<!\p{L})(?:open\p{L}*|show|view|look|see|start|launch|run|play|bring up|pull up|öffne\p{L}*|zeig\p{L}*|starte?)(?!\p{L})/iu.test(ask)
+module.exports = { place, there, all, alike, named, copyOf, movedFrom, renaming, unopened }
