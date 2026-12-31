@@ -622,6 +622,22 @@ function bare(done, folder, turn, said) {
   const { all, into } = turn?.userDenied ? {} : asBefore(done, folder, turn), told = String(said || '').trim()
   return into && !/\?["'*_)\u201d]*$/.test(told) && !(told.length < 600 && WHY.test(told)) ? all : []
 }
+// What the model hears when its result is not in the file, or only a part of it. The rows of its own answer are compared with the file, so a finished job costs nothing.
+async function unsaved(body, folder, turn, said, signal) {
+  const done = work(body.messages, folder)
+  if (!done || turn.toldLeft) return null
+  const list = turn.into ? [] : bare(done, folder, turn, said)
+  if (list.length) {
+    turn.into = { list, said, rounds: 0 }
+    return { must: true, text: `Your answer was not shown, because the request is not done yet. It wants the result in the file, and ${list.join(' and ')} ${list.length > 1 ? 'are' : 'is'} exactly as before. Write the result into ${list.length > 1 ? 'the one that the request means' : list[0]} now with a tool call, with every line that changes. Keep everything else that is in it, and save it under the same name.` }
+  }
+  const file = turn.into?.rounds < 3 && turn.into.list.find((f) => written(path.resolve(folder, f), turn.at)), at = file && path.resolve(folder, file)
+  const now = file && (load(at) ?? (await Promise.resolve(require('./document-search.cjs').text(at, signal)).catch(() => { signal?.throwIfAborted() })))
+  const open = now ? require('./into-file.cjs').gaps(turn.into.said, now) : []
+  if (!open.length) return null
+  turn.into.rounds++
+  return { text: `${file} does not hold all of the result yet. These lines are not as in the answer that you gave before:\n${open.slice(0, 40).map((g) => `in the file: ${g.line}\nin your answer: ${g.row}`).join('\n')}\nWrite what is missing into ${file} now with a tool call, all of these lines. Only if the file is right as it is, reply only: OK` }
+}
 async function resume(engine, body, sent, { folder, turn, signal, said, measure, capacity, room }) {
   const facts = require('./live-facts.cjs')
   const from = body.messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
@@ -664,12 +680,11 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
       if (/^(?:edit|write|read|grep|run_python|pwsh|bash|doc_analytics|ask_user_question)$/.test(reply?.choices?.[0]?.message?.tool_calls?.[0]?.function?.name)) return reply
     }
   }
-  const asIs = !turn.toldInto && !turn.toldLeft && body.tools?.some((t) => /^(?:edit|run_python)$/.test(t.function?.name)) ? bare(work(body.messages, folder), folder, turn, said) : []
-  if (asIs.length) {
-    turn.toldInto = true
+  const short = body.tools?.some((t) => /^(?:edit|run_python)$/.test(t.function?.name)) ? await unsaved(body, folder, turn, said, signal) : ''
+  if (short) {
     const request = {
-      ...body, stream: false, tool_choice: 'required',
-      messages: [...sent.messages, { role: 'assistant', content: String(said || '') }, { role: 'user', content: `<system-reminder>Your answer was not shown, because the request is not done yet. It wants the result in the file, and ${asIs.join(' and ')} ${asIs.length > 1 ? 'are' : 'is'} exactly as before. Write the whole result into ${asIs.length > 1 ? 'the one that the request means' : asIs[0]} now, with one tool call that holds every line that changes. Keep everything else that is in it, and save it under the same name.</system-reminder>` }],
+      ...body, stream: false, tool_choice: short.must ? 'required' : 'auto',
+      messages: [...sent.messages, { role: 'assistant', content: String(said || '') }, { role: 'user', content: `<system-reminder>${short.text}</system-reminder>` }],
     }
     delete request.stream_options
     // A whole table goes into the file, so the step gets the room that is there.
@@ -677,7 +692,7 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
     if (free >= 700) {
       request.max_tokens = Math.min(body.max_tokens || 4096, free)
       const reply = await engine.json('/v1/chat/completions', request, signal)
-      trace('only in the chat', asIs.join(', '), reply)
+      trace('not in the file', short.text, reply)
       if (/^(?:edit|read|grep|run_python|pwsh|bash|doc_analytics|ask_user_question)$/.test(reply?.choices?.[0]?.message?.tool_calls?.[0]?.function?.name)) return reply
     }
   }

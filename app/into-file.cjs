@@ -2,8 +2,8 @@
 // "The files are orders.docx and book.xlsx. Write it right into the file": the person wants the result in that file. An answer in the chat alone leaves the file as it was.
 const fs = require('node:fs'), path = require('node:path'), { named } = require('./file-place.cjs')
 const VERB = '(?:write|put|fill|enter|save|record|type|add|insert|note|update|change|edit|apply|place)'
-// The file itself, or its name. "Into a new file", "into a table from book.xlsx" and "in the document folder" are something else.
-const FILE = String.raw`(?:(?:(?:the|that|this|those|these|my|our|each|both|same|existing|original|word|excel)\s+)+(?:files?|documents?|docs?|workbooks?|spreadsheets?|sheets?)\b(?!\s+(?:called|named|folder|name|system|owner))|(?:(?!(?:an?|new|from|of|using|with|and|or|out|chat|table)\s)[^\s?!;,]+\s+){0,5}?[^\s?!;,]+\.(?:docx|xls[xm]|pptx|txt|md|csv|tsv)\b)`
+// The file itself, or its name. "Into a new file", "into a table from book.xlsx", "into my documents" and "in the document folder" are something else.
+const FILE = String.raw`(?!(?:my|our)\s+(?:files|documents|docs)\b)(?:(?:(?:the|that|this|those|these|my|our|each|both|same|existing|original|word|excel)\s+)+(?:files?|documents?|docs?|workbooks?|spreadsheets?|sheets?)\b(?!\s+(?:called|named|folder|name|system|owner))|(?:(?!(?:an?|new|from|of|using|with|and|or|out|chat|table)\s)[^\s?!;,]+\s+){0,5}?[^\s?!;,]+\.(?:docx|xls[xm]|pptx|txt|md|csv|tsv)\b)`
 const IT = String.raw`(?:it|them|this|that|these|those|all of it|(?:(?:all|the|your|my)\s+)+(?:[\w-]+\s+){0,2}?(?:results?|answers?|changes|edits|corrections?|outcomes?|findings?|solutions?))`
 const WAY = String.raw`(?:(?:all|right|directly|straight|back|down|in)\s+)*`
 // Not "what you would write into the file", "he put it in the file" or "how do I save it in the file".
@@ -32,4 +32,13 @@ function targets(ask, folder, before = []) {
   for (const text of [said, before.join('\n')]) for (const ends of ENDS) { const all = named(text, folder, ends); if (all.length) return all }
   return []
 }
-module.exports = { targets }
+const cells = (row) => row.replace(/^\s*\|?|\|?\s*$/g, '').split('|').map((c) => c.replace(/[*_`]/g, '').replace(/\s+/g, ' ').trim())
+/** The rows of a table in the answer whose line in the file does not hold all their values: [{ row, line }]. A model that filled only the first of five rows said that it was done. */
+function gaps(said, content) {
+  const lines = String(content).split('\n').map((l) => cells(l.replace(/^row \d+: /, ''))), low = (c) => c.toLowerCase()
+  return String(said).split('\n').filter((r) => /^\s*\|.*\|/.test(r) && !/^[\s|:-]+$/.test(r)).map(cells).flatMap((row) => {
+    const same = row[0] ? lines.filter((l) => low(l[0]) === low(row[0])) : []
+    return same.length && !same.some((l) => row.every((c) => l.map(low).includes(low(c)))) ? [{ row: row.join(' | '), line: same[0].join(' | ') }] : []
+  })
+}
+module.exports = { targets, gaps }

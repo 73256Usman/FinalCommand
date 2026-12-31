@@ -1758,7 +1758,7 @@ async function intoFile() {
     ['roster.xlsx is in my folder. Do the job below in the file itself and save it under the same name.', 'roster.xlsx'], ['job.txt has my tasks. sort them and put the result back in the file', 'job.txt']]) check(targets(q, dir).join() === want, '310: the result belongs in the file: ' + q, targets(q, dir))
   check(targets('ok, write it into the file', dir, [files]).join() === both, '310: a file that an earlier message named')
   for (const q of ['what is written in carrying-orders.docx?', 'Write a summary of carrying-orders.docx', 'add the numbers in the file roster.xlsx', files + 'who wrote it into the file?', files + 'what would you write into the file?', files + 'how do I put it into the file?', files + "don't write it into the file", files + 'write it into a new file', files + 'put the numbers into a table', files + 'Tell me what I should put into the file', 'he put it in the file roster.xlsx, is it right?', 'is it safe to save it in the file roster.xlsx?',
-    'Put the numbers from roster.xlsx into a chart', files + 'write me an email to the file owner', files + 'write a script that puts it into the file', 'make a deep dive into the document hut plan.docx', 'put the totals from roster.xlsx into sums.xlsx']) check(!targets(q, dir).length, '310: nothing has to go into a file that is there: ' + q, targets(q, dir))
+    'Put the numbers from roster.xlsx into a chart', files + 'write me an email to the file owner', files + 'put it into my documents', files + 'write a script that puts it into the file', 'make a deep dive into the document hut plan.docx', 'put the totals from roster.xlsx into sums.xlsx']) check(!targets(q, dir).length, '310: nothing has to go into a file that is there: ' + q, targets(q, dir))
 
   // The model gets one step that it has to take, then a check with its answer in sight, and what is still open is told.
   const chat = (q, more = steps) => [{ role: 'system', content: 's' }, user(q), ...more], engine = (name) => ({ sent: [], json(url, body) { this.sent.push(body); return { choices: [{ message: name ? { tool_calls: [{ id: 'n1', function: { name, arguments: '{}' } }] } : { content: 'OK' } }] } } })
@@ -1770,6 +1770,13 @@ async function intoFile() {
     const r = await go(q, said, 'run_python', tt, more), told = final.notice(chat(q, more), dir, said, tt || turn())
     check(!r.last && !/Left unchanged/.test(told), '310: left in peace: ' + why, [r.text, told])
   }
+  // Only the first of the rows was written.
+  const rows = answer + '\n| Gas | lift |', half = '# Orders\nLoad | Way\nFlour | south path\nGas |\n', plan = turn({ at: Date.now() - 500 }), order = 'job.txt has the rules, the list is loads.md. write it right into the file'
+  fs.utimesSync(put('loads.md', half.replace('south path', '')), 1e9, 1e9)
+  await go(order, rows, 'edit', plan); put('loads.md', half)
+  const rest = await go(order, 'Done.', 'edit', plan)
+  check(rest.got && rest.last.tool_choice === 'auto' && /in the file: Gas\nin your answer: Gas \| lift/.test(rest.text) && !/Flour/.test(rest.text), '310: the rows that are still missing', rest.text)
+  put('loads.md', half.replace('Gas |', 'Gas | lift')); check(!(await go(order, 'Done.', 'edit', plan)).last, '310: a file that holds all rows is left in peace')
   const look = question(chat(ask), answer), copy = [...steps, ...step('run_python', { code: 'x' }, JSON.stringify({ exitCode: 0, fileChanges: ['created carrying-orders_new.docx (1 KB)'] }))]
   check(/^No file was changed in this turn that the request names: carrying-orders\.docx, stage-book\.xlsx are/.test(look) && look.includes(answer) && !/reply only: OK/.test(look), '310: the check sees the answer that was not saved', look)
   check(/wrote to carrying-orders_new\.docx instead/.test(question(chat(ask, copy), 'Done.')) && /nothing in carrying-orders\.docx or stage-book\.xlsx was changed\.$/.test(notice(chat(ask, copy), 'The table is in carrying-orders_new.docx.')), '310: a copy beside it is not the file', notice(chat(ask, copy), 'The table is in carrying-orders_new.docx.'))
