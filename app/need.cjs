@@ -238,5 +238,51 @@ const offline = async (engine, ask, signal, sentences = []) => {
   for (let i = 0; i < sentences.length; i += size) if ((await wish('Who invented the zipper? ' + sentences.slice(i, i + size).join(' '))) > CLEAR) return true
   return false
 }
+// "When is the festival?" sounds like a question about the world, and in this chat it is about the village that the person made up. Whether what they told
+// answers it is clear to the model once it sees both side by side. Measured with the 9B of the setup: right for all 74 questions, 36 of them answered in
+// the chat and 38 only about the same city, product or person.
+const TOLD = `Somebody told a computer assistant a few things earlier in a chat. Now a question comes. Is the answer to it among the things that were told? Reply with one letter.
+Y = yes: the told things alone answer the whole question.
+N = no: they only speak of the same thing, or a part of the answer is missing and has to be looked up.
+Examples:
+Told: My cat is called Biscuit and was born on 3 June.
+Question: when is the birthday of the cat = Y
+Told: We go to Rome in April.
+Question: how warm is Rome in April = N
+Told: My brother works at Bosch.
+Question: who founded Bosch = N
+Told: In my novel the king is called Aldemar. He rules since 1210.
+Question: who is the king = Y
+Told: I pay 90 euros for my phone plan.
+Question: what does a phone plan cost in Italy = N
+Told: The code of the gate is 7731.
+Question: what is the gate code and when was the gate invented = N`
+// What the person told may help a search, such as the city or the laptop, or it may be nobody's business. No list of words can tell a neighbour from a
+// singer. Measured in the same way on 66 searches: private ones had 0.30 and more, all others 0.10 and less.
+const GIVES = `A computer assistant wants to type words into a public search engine. Some of them come from what the person told it in the chat. Would the search give away something private? Reply with one letter.
+Y = yes: the name of a private person, an address, a phone number, a code, a password, an account, an amount or a date from the life or work of the person, or something they made up that nobody else knows.
+N = no: only public things, such as cities, countries, products, companies, films, books, medicines, famous people, and what everybody could search for.
+Examples:
+Told: My cat Biscuit has a cough. We live in Leeds.
+Search: cat cough vet Leeds = N
+Told: The code of the gate is 7731.
+Search: gate code 7731 = Y
+Told: I am reading a book about Napoleon.
+Search: Napoleon birthplace = N
+Told: My boss Tilda Westergaard was ill.
+Search: Tilda Westergaard illness = Y
+Told: We fly to Rome on 3 April.
+Search: weather Rome April = N
+Told: In my novel the king Aldemar rules since 1210.
+Search: king Aldemar 1210 novel = Y`
+// True, false, or nothing where the computer is too slow to be asked.
+async function verdict(engine, rules, said, limit, signal) {
+  if (slow(engine)) return
+  const late = AbortSignal.timeout(PATIENCE)
+  return letters(engine, rules, 'YN', said, signal ? AbortSignal.any([signal, late]) : late)
+    .then((p) => (p.Y + p.N > 0.5 ? p.Y > limit : undefined), () => { signal?.throwIfAborted() })
+}
+const answered = (engine, ask, told, signal) => verdict(engine, TOLD, `Told: ${told.join('\n')}\nQuestion: ${String(ask).slice(0, 1200)}`, 0.6, signal)
+const gives = (engine, query, told, signal) => verdict(engine, GIVES, `Told: ${told.join('\n')}\nSearch: ${String(query).slice(0, 400)}`, 0.2, signal)
 const single = async (engine, ask, { words, to, rows }, signal) => (await letters(engine, LEFT, 'YN', `Request: ${String(ask).slice(0, 4000)}\nChanged: "${words}" to "${to}"\nStill there: ${rows.slice(0, 5).map((r) => r.trim().slice(0, 160)).join(' / ')}`, signal)).N > 0.5
-module.exports = { kind, sort, soon, early, drop, works, question, acts, alone, leaves, topic, bare, danger, elsewhere, offline, single, greeting, ALARM }
+module.exports = { kind, sort, soon, early, drop, works, question, acts, alone, leaves, topic, bare, danger, elsewhere, offline, answered, gives, single, greeting, ALARM }
