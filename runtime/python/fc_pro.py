@@ -931,6 +931,32 @@ def _run_sql(con, sql: str, req: dict, notes: list, made: dict, limit: int):
     return rel, rel.fetchmany(limit + 1)
 
 
+# What stands behind FROM and JOIN: a file, a table, or a reader such as read_csv('x.csv', header=true).
+_SOURCE = re.compile(r"""\b(?:from|join)\s+(read_\w+\s*\((?:[^()']|'[^']*')*\)|(?:'[^']*')+|(?:"[^"]*")+|\w[\w.]*)""", re.I)
+
+
+def _all_columns(con, sql: str, said: str) -> str:
+    """For a column that is not there DuckDB names only the few that sound like it. "month, rent, gym" was taken for the whole table, and the costs of that
+    month came without the food. So every column of what the query reads is named."""
+    import duckdb
+    near = re.search(r"Candidate bindings:[: ]*([^\n]*)\n?", said)
+    lists, known, cut = [], set(), False
+    for source in list(dict.fromkeys(_SOURCE.findall(sql)))[:4] if near else []:
+        try:
+            cols = [d[0] for d in con.execute(f"SELECT * FROM {source} LIMIT 0").description]
+        except duckdb.Error:
+            continue  # a name that only this query knows
+        known |= {c.lower() for c in cols}
+        cut = cut or len(cols) > 80
+        lists.append(f"All {len(cols)} columns of {source}: " + ", ".join('"' + c.replace('"', '""') + '"' for c in cols[:80]) + (f" and {len(cols) - 80} more" if len(cols) > 80 else ""))
+    if not lists:
+        return ""
+    # The short list stays only where it says more, as for the columns of a query inside this one.
+    if not cut and all(n.lower() in known for n in re.findall(r'"([^"]+)"', near[1])):
+        said = said.replace(near[0], "")
+    return said.rstrip() + "\n" + "\n".join(lists)
+
+
 def _cell(v):
     """JSON knows no endless number, and the app rounds whole numbers beyond 2**53. As text both arrive as they are."""
     if isinstance(v, float) and not math.isfinite(v):
@@ -965,6 +991,9 @@ def action_sql_query(req: dict) -> dict:
         except duckdb.BinderException as error:
             late = [f for f in named if "read_json" in _from(f) and "sample_size" not in sql and "not found in FROM clause" in str(error)]
             if not late:
+                all_of_them = _all_columns(con, sql, str(error))
+                if all_of_them:
+                    raise ValueError(all_of_them) from None
                 raise
             raise ValueError(f"{error}\nThe fields of {late[0].name} were taken from its first 20480 rows. For a field that comes later write FROM {_from(late[0], ', sample_size=-1')}.") from None
         cols = [d[0] for d in (rel.description or [])]

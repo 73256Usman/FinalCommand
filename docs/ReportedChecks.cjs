@@ -583,6 +583,12 @@ async function asked() {
   const both = await q("SELECT * FROM 'both.xlsx'"), way = /read_xlsx\('[^)]*range[^)]*\)/.exec(both.note)?.[0]; ok(Number((await q('SELECT sum(Amount) AS t FROM ' + way)).rows[0].t) === 10, JSON.stringify(both))
   ok(Number((await q('SELECT sum(Amount) AS t FROM Февраль', 'ru.xlsx')).rows[0].t) === 2 && /no sheet/.test((await q('SELECT * FROM Март', 'ru.xlsx')).error), 'names in other letters are told apart too')
   ok(!(await q("SELECT * FROM 'column.xlsx'")).note, 'a list with one column has no title')
+  // A guessed column: DuckDB names only a few that sound like it, and "month, rent, gym" became the costs of a month without the food.
+  put('sql/budget.csv', 'month,rent,food,gym\nOctober,1200,410,30\nNovember,1200,385,30\n'); put('sql/wide.csv', Array.from({ length: 90 }, (_, i) => 'c' + i).join() + '\n' + '1,'.repeat(89) + '1\n')
+  for (const from of ["'budget.csv'", 'budget', "'budget.csv' b", "read_csv_auto('budget.csv', header=true)", "'budget.csv' JOIN ids ON true"]) { const r = await q(`SELECT sum(amount) AS t FROM ${from} WHERE month = 'November'`); ok(/"amount" not found/.test(r.error) && /: "month", "rent", "food", "gym"/.test(r.error) && !/Candidate/.test(r.error), JSON.stringify(r)) }
+  ok(/"Client", "Amount"/.test((await q("SELECT sum(cost) AS t FROM 'one.xlsx'")).error), 'the columns of a workbook too')
+  // The columns of a query inside this one stand nowhere else, and of a very wide table the ones that sound like it are worth more than the first ones.
+  for (const [sql, want] of [["SELECT total FROM (SELECT rent + food AS x FROM 'budget.csv')", /Candidate bindings: "x"/], ['SELECT c890 FROM wide', /Candidate bindings: .*"c89"[^]*All 90 columns of wide.* and 10 more/]]) { const r = await q(sql); ok(want.test(r.error), JSON.stringify(r)) }
 }
 // SQL on logs: the times of the file, no guessed dates without a word, fields that come late, and packed files.
 async function logs() {
