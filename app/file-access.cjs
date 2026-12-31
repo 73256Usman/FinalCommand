@@ -83,6 +83,11 @@ function level(ctx, session) {
 const one = (s) => s.replace(/['‘’‚‛]/g, '$&$&')
 // The folder may not be there yet, and a backup is to stay as it is.
 const real = (from, file, folder) => `Copy the file itself with pwsh: ${fs.existsSync(path.resolve(folder, path.dirname(file))) ? '' : `mkdir -Force '${one(path.dirname(file))}'; `}Copy-Item -LiteralPath '${one(from)}' '${one(file)}'. Then make the changes with edit, in the file that the request wants changed`
+// A file is renamed or moved as it is, and nothing of it stays behind.
+const moves = (from, file, folder) => {
+  const old = path.resolve(folder, from), to = path.dirname(file), near = path.relative(folder, file).replaceAll('\\', '/')
+  return path.dirname(old) === to ? `Rename-Item -LiteralPath '${one(from)}' -NewName '${one(path.basename(file))}'` : `${fs.existsSync(to) ? '' : `mkdir -Force '${one(path.dirname(near))}'; `}Move-Item -LiteralPath '${one(from)}' -Destination '${one(near)}'`
+}
 // Text saved as a Word file or a picture cannot be opened, and "[content of the report]" is no content.
 // "Edit report.docx in a new copy": put together from its text, the copy had lost the table. Only a real copy keeps everything.
 function unreal(file, content, asked = '', folder = '') {
@@ -273,6 +278,8 @@ function gate(ctx, exec, base) {
   const office = ['edit', 'write'].includes(exec.name) && exec.host === undefined && require('./office-edit.cjs').takes(target(exec))
   const wrong = exec.name === 'write' && !office && unreal(String(exec.arguments?.file_path ?? ''), String(exec.arguments?.content ?? ''), String(require('./wish.cjs').load(exec.agent.session?.id).ask || ''), exec.agent.session?.header?.cwd)
   if (wrong) return { kind: 'deny', reason: wrong }
+  const moved = exec.name === 'write' && exec.host === undefined && target(exec) && require('./file-place.cjs').movedFrom(require('./wish.cjs').load(exec.agent.session?.id), folderOf(exec), target(exec), exec.arguments?.content)
+  if (moved) return { kind: 'deny', reason: `That would make a second file, and ${moved} would stay. The request wants the file itself to have the new ${path.basename(moved).toLowerCase() === path.basename(target(exec)).toLowerCase() ? 'place' : 'name'}. Nothing was created. Use pwsh: ${moves(moved, target(exec), folderOf(exec))}` }
   // These files are packed. The text tools cannot change them, so nobody has to be asked for it.
   const packed = !office && ['edit', 'write'].includes(exec.name) && /\.(xlsx|xlsm|docx|pptx|pdf)$/i.exec(String(exec.arguments?.file_path ?? ''))
   // "Then copy budget.xlsx to budget_final.xlsx": edit was called for the copy that was not there yet, and this answer sent the model to build it by hand.

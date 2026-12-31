@@ -81,4 +81,29 @@ function copyOf(said, folder, file) {
   }
   return ''
 }
-module.exports = { place, there, all, alike, named, copyOf }
+// "Rename budget.csv to costs.csv": seen on a real PC, the model wrote costs.csv with the same text, budget.csv stayed, and the answer said that it was renamed.
+// Gives the file that the request wants to have this new name or place, or an empty string. Who asks for a copy, or keeps the old one, gets a second file.
+// "Move on" and "move to the next step" move no file.
+const MOVES = /(?<!\p{L})(?:re-?nam(?:e|ing)|(?:mov(?:e|ing)|relocate|verschieb\p{L}*)(?! (?:on|to|forward|ahead|away)(?!\p{L}))|umbenennen|benenne?|change (?:the |its |their )?(?:file ?)?names?)(?!\p{L})/iu
+const SECOND = /(?<!\p{L})(?:cop(?:y|ies|ied)|duplicate|back[ -]?ups?|both|kopie\p{L}*|keep (?:the |my |a )?(?:old|original|first))(?!\p{L})/iu
+const undotted = (s) => s.replace(/(?<=[\p{L}\p{N}])\s+dot\s+(?=\w{1,5}(?!\w))/giu, '.')
+function movedFrom(wish, folder, file, content = '') {
+  const esc = (s) => s.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), ask = undotted(String(wish?.ask || '')), last = undotted(String(wish?.before || '').split('\n').at(-1))
+  // "Rename the file." "What would you like it called?" "Costs.csv, please." Such an answer is a name and next to nothing else.
+  const bare = ask.toLowerCase().replace(new RegExp(esc(path.parse(file).name) + `(?:${esc(path.extname(file))})?`, 'u'), ' '), called = bare !== ask.toLowerCase() && /^(?:\W|\b(?:call|name|rename|it|the|file|to|as|just|please|sir|ok|okay|yes|sure|maybe|how|about|new|hey|alfred)\b)*$/.test(bare)
+  const said = MOVES.test(ask) ? ask : called && MOVES.test(last) ? `${last}\n${ask}` : ''
+  if (!folder || !said || SECOND.test(said) || fs.existsSync(file)) return ''
+  const flat = (s) => s.toLowerCase().replaceAll('\\', '/'), low = flat(said), base = path.basename(file)
+  const from = named(said, folder, /\.\w{1,5}(?![\p{L}\p{N}])/giu).filter((f) => path.resolve(folder, f) !== path.resolve(folder, file))
+  for (const f of from) for (let at = low.indexOf(flat(f)); at >= 0; at = low.indexOf(flat(f), at + 1)) {
+    const verb = [...low.slice(0, at).matchAll(new RegExp(MOVES, 'giu'))].at(-1), between = verb && low.slice(verb.index + verb[0].length, at), to = /^["'`\u201d)]*,?\s*(?:to|as|into|in|->|\u2192|zu|nach|um)\s+([^\n,;]{1,200}?)(?=\s+(?:and|und|then|dann|but|aber|with|mit)(?!\p{L})|[.!?]+(?:\s|$)|[,;]|$)/mu.exec(low.slice(at + f.length))?.[1] || ''
+    if (between !== undefined && /^\s*(?:(?:of|the|my|our|this|that|old|file|document|table|sheet|list|die|den|das|datei)\s+)*["'`\u201c(]*(?:[\w.-]+\/)*$/u.test(between) && new RegExp(`(?<![\\p{L}\\p{N}])${flat(path.basename(f)) === flat(base) ? esc(path.basename(path.dirname(file))) : esc(path.parse(base).name)}(?![\\p{L}\\p{N}])`, 'u').test(to)) return f
+  }
+  // Whatever the new name is: with the same text it is the same file. "Rename my notes to something better" names none.
+  const plain = (s) => s.replace(/\r\n/g, '\n').trim(), text = plain(String(content)), size = Buffer.byteLength(String(content))
+  if (text.length < 12) return ''
+  const same = (f) => { try { return Math.abs(fs.statSync(f).size - size) <= text.split('\n').length + 4 && plain(fs.readFileSync(f, 'utf8')) === text } catch { return false } }
+  const twin = (from.length ? from.map((f) => path.resolve(folder, f)) : [...names(folder).values()].flat().slice(0, 4000)).find(same)
+  return twin ? path.relative(folder, twin).replaceAll('\\', '/') : ''
+}
+module.exports = { place, there, all, alike, named, copyOf, movedFrom }
