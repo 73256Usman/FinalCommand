@@ -1,9 +1,11 @@
 {
-  "version": "0.9.20",
+  "version": "0.9.21",
   "notes": [
-    "On websites the AI can now hover, double click, right click and drag, for example to move a card on a board.",
-    "Entries in a web calendar can be dragged to the right day.",
-    "A click inside a frame on a website no longer happens twice.",
-    "It asks you before it drags something to a place that deletes, sends or pays."
+    "On websites the AI compares prices and tables row by row, also over several pages, so the wrong product is no longer called the cheapest.",
+    "A form that a website has accepted is no longer told as refused, and late search results are waited for.",
+    "Voice: small jobs on your files by their plain name, such as \"Add milk to my notes\" or \"Copy my budget and set the gym to 35\".",
+    "Voice: after a break it no longer stays silent for many seconds, and it says that something is done only when it is.",
+    "Dangerous instructions and emergencies: the steps are looked up on pages of authorities, hospitals and makers, which are named.",
+    "The way to the phone page comes back more reliably after a break in the connection."
   ]
 }
