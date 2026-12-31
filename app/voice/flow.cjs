@@ -14,7 +14,8 @@ const unnamed = (t) => { let list = false; return t.split('\n').filter((l) => { 
 class Flow {
   // "Wish": the request, when something is to be done.
   // "News": a step has changed something, and nobody has heard of it yet.
-  constructor({ most = MOST, all = false, rest = '', wish = '' } = {}) { Object.assign(this, { most, all, rest, wish, news: false, steps: false, text: '', given: 0, words: 0, told: [], before: [], full: false, cut: false }) }
+  // "Last": what was told of the answer before this one.
+  constructor({ most = MOST, all = false, rest = '', wish = '', last = '' } = {}) { Object.assign(this, { most, all, rest, wish, last, news: false, steps: false, text: '', given: 0, words: 0, told: [], before: [], full: false, cut: false }) }
   // Gives the sentences that became whole with these words.
   push(more) { this.text += more; return this.take(false) }
   end() { return this.take(true) }
@@ -61,7 +62,7 @@ class Flow {
       // The model has answered, looks once more and writes the same answer again. That sentence was heard already. And that it is done is told once for each step.
       const news = this.news && S.claims(s, this.wish)
       if (news) this.news = false
-      if (news || (!S.repeats(s, this.before) && !(this.wish && S.stale(s, [...this.before, ...this.told.slice(0, -1)], this.wish)))) out.push(s)
+      if (news || (!S.repeats(s, this.before) && !S.retold(s, this.before) && !(this.wish && S.stale(s, [...this.before, ...this.told.slice(0, -1)], this.wish, this.last)))) out.push(s)
     }
     return out
   }
