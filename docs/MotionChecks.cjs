@@ -19,6 +19,23 @@ pass('every movement uses one of the four shared times')
 assert.match(read('bar.html'), /colors\.css[\s\S]*motion\.css[\s\S]*style\.css/)
 assert.match(read('host.cjs'), /'colors\.css', 'motion\.css', 'workspace\.css'/)
 pass('the main window and the chat page share the same style')
+// The chat gives way by the clock of the app, the panel comes by the clock of the page. Both must say the same.
+const beside = read('side-panel.cjs'), sideCss = read('side.css'), num = (name) => /cubic/.test(name = new RegExp('--' + name + ': ([^;]+);').exec(motion)[1]) ? name.match(/[\d.]+/g).join(', ') : +/(\d+)ms/.exec(name)[1]
+const [, comes] = /#side\.open \{[^}]*transform var\(--(fc-\w+)\) var\(--fc-in\)/.exec(sideCss), [, goes] = /#side \{[^}]*transform var\(--(fc-\w+)\) var\(--fc-out\)/.exec(sideCss)
+assert.deepEqual([+/\bIN = (\d+)/.exec(beside)[1], +/\bOUT = (\d+)/.exec(beside)[1]], [num(comes), num(goes)])
+assert.ok(beside.includes(`COMES = curve(${num('fc-in')}), GOES = curve(${num('fc-out')})`))
+pass('the chat makes room exactly as the browser panel comes and goes')
+const { Side } = require(path.join(app, 'side-panel.cjs'))
+const slides = async () => {
+  const widths = [], b = { tabs: [1], state: () => ({}), files: [] }, side = Object.assign(Object.create(Side.prototype), { open: false, ready: false, part: 1, copies: [], options: {}, browser: b, tell() {}, paper: () => '', win: { getContentSize: () => [1340, 800], isDestroyed: () => false, webContents: { send() {} } } })
+  side.relayout = () => widths.push(side.open ? Math.round(side.room(1340) * side.part) : 0)
+  await side.show(); assert.equal(widths.at(-1), side.room(1340)); assert.ok(widths.length > 8 && widths.every((w, i) => !i || w >= widths[i - 1]), 'it grows step by step: ' + widths)
+  const gone = side.hide(); await new Promise((r) => setTimeout(r, 200)); const at = widths.at(-1); widths.length = 0
+  await side.show(); await gone
+  assert.ok(side.open && side.ready && side.part === 1 && Math.min(...widths) >= at - 1, 'whoever changes their mind gets it back from where it is'); await side.hide(); assert.ok(!side.open && !side.leaving && widths.at(-1) === 0)
+  pass('the browser panel comes and goes step by step, also when somebody changes their mind')
+}
+slides().catch((e) => { console.error('FAIL', e); process.exitCode = 1 })
 // The question before a command is read in both themes, on a dark card and on a white one.
 const page = read('workspace.css'), colour = (rule) => new RegExp('(?:^|\\})\\s*(?:/\\*[^*]*\\*/\\s*)?' + rule.replace(/[.()[\]]/g, '\\$&') + ' \\{[^}]*?\\bcolor: var\\((--c-[\\w-]+)\\)').exec(page)?.[1]
 const shade = (rule) => { const name = colour(rule); return (name && new RegExp('^  ' + name + ': (#\\w{6});', 'm').exec(read('colors.css'))?.[1]) || assert.fail(rule + ' has no named color') }

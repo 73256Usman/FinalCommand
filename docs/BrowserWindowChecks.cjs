@@ -2151,6 +2151,18 @@ Two goals`)
       assert(Math.abs(from - ends) > 100 && Math.abs(begins - from) < Math.abs(ends - from) / 2, `the box of another chat begins there too: ${[from, begins, ends]}`)
     } finally { page.destroy() }
   })
+  await check('A closed menu fades, nobody can use it any more, and nothing of it stays', async () => {
+    const page = new BrowserWindow({ show: false, width: 500, webPreferences: { offscreen: true, preload: path.join(CODE, 'workspace-preload.cjs') } }), js = (code) => page.webContents.executeJavaScript(code), rest = (ms) => new Promise((r) => setTimeout(r, ms))
+    try {
+      await page.loadURL(base + '/light')
+      await page.webContents.insertCSS(['colors.css', 'motion.css', 'workspace.css'].map((f) => fs.readFileSync(path.join(CODE, f), 'utf8')).join('\n'))
+      await js("window.menu = () => { const e = document.createElement('div'); e.className = 'fc-pop'; e.setAttribute('role', 'menu'); e.innerHTML = '<button role=\"menuitem\">One</button>'; document.body.append(e); return e }, window.shut = (e) => { e.remove(); return new Promise((r) => setTimeout(() => r([e.isConnected, e.inert, !!document.querySelector('[role=menu], [role=menuitem]')]), 20)) }, 0")
+      assert.deepEqual(await js('shut(menu())'), [true, true, false]); await rest(600)
+      assert.equal(await js("document.querySelectorAll('.fc-pop').length"), 0)
+      await page.webContents.insertCSS(require(path.join(CODE, 'themes.cjs')).css({ motion: 'off' }, 'chat')); await rest(50)
+      assert.equal((await js('shut(menu())'))[0], false, 'with movement off it is gone at once')
+    } finally { page.destroy() }
+  })
   await check('Back, forward and reload', async () => {
     await go('/'); await go('/tab')
     assert.match(await act({ action: 'back' }), /# Shop/)
