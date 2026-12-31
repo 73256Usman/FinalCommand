@@ -956,15 +956,45 @@ body:not([data-ds-dark-theme]) .fc-reason[data-maximum='true'] span {
   [data-fc-later] {
     opacity: 0;
   }
+  [data-chat-group-part='response'] li::marker {
+    transition: color var(--fc-slow) var(--fc-out);
+  }
+  [data-fc-later]::marker {
+    color: transparent;
+  }
   /* Inside a highlight, currentColor is black and not the color of the text. */
   ::highlight(fc-later) {
     color: transparent;
   }
   ::highlight(fc-new-0) {
-    color: color-mix(in srgb, var(--dsw-alias-label-primary) 30%, transparent);
+    color: color-mix(in srgb, var(--fc-letter) 5%, transparent);
   }
   ::highlight(fc-new-1) {
-    color: color-mix(in srgb, var(--dsw-alias-label-primary) 65%, transparent);
+    color: color-mix(in srgb, var(--fc-letter) 15%, transparent);
+  }
+  ::highlight(fc-new-2) {
+    color: color-mix(in srgb, var(--fc-letter) 25%, transparent);
+  }
+  ::highlight(fc-new-3) {
+    color: color-mix(in srgb, var(--fc-letter) 35%, transparent);
+  }
+  ::highlight(fc-new-4) {
+    color: color-mix(in srgb, var(--fc-letter) 45%, transparent);
+  }
+  ::highlight(fc-new-5) {
+    color: color-mix(in srgb, var(--fc-letter) 55%, transparent);
+  }
+  ::highlight(fc-new-6) {
+    color: color-mix(in srgb, var(--fc-letter) 65%, transparent);
+  }
+  ::highlight(fc-new-7) {
+    color: color-mix(in srgb, var(--fc-letter) 75%, transparent);
+  }
+  ::highlight(fc-new-8) {
+    color: color-mix(in srgb, var(--fc-letter) 85%, transparent);
+  }
+  ::highlight(fc-new-9) {
+    color: color-mix(in srgb, var(--fc-letter) 95%, transparent);
   }
   ::highlight(fc-ink-0) {
     color: color-mix(in srgb, var(--dsw-alias-label-tertiary) 57%, transparent);
@@ -1104,15 +1134,6 @@ html.fc-in .wSkVaW_heroWorkspaceRow {
 html.fc-in .uV2eYG_root.uV2eYG_hero {
   animation: fcFromBelow 0.7s 0.24s cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
-/* From the middle of the start screen to the lower end of the chat. workspace-preload.cjs measures the way. */
-.uV2eYG_root.fc-glide {
-  animation: fcFromPlace calc(var(--fc-slow) * 1.4) cubic-bezier(0.5, 0, 0.1, 1); /* A soft start: the page is being built just then, and a frame may be missing. */
-}
-@keyframes fcFromPlace {
-  from {
-    translate: 0 var(--fc-way);
-  }
-}
 @keyframes fcArrive {
   from {
     opacity: 0;
@@ -1151,7 +1172,8 @@ html.fc-in .uV2eYG_root.uV2eYG_hero {
 [data-chat-group-part='response'] .G5Nw3G_markdown {
   --fc-grow: calc(2px + var(--dsh-content-font-delta, 0px));
   font: 400 calc(14px + var(--fc-grow)) / 1.7 'Atkinson Hyperlegible Next', var(--dsw-font-family);
-  color: color-mix(in srgb, var(--dsw-alias-label-primary) 88%, transparent);
+  --fc-letter: color-mix(in srgb, var(--dsw-alias-label-primary) 88%, transparent); /* Also the color it lights up in, see resumeTurn. Where the letters are colored, --fc-letter has to say so. */
+  color: var(--fc-letter);
 }
 [data-chat-group-part='response'] .G5Nw3G_markdown > :is(p, ul, ol, blockquote) {
   max-width: 36em;
@@ -1174,7 +1196,44 @@ html.fc-in .uV2eYG_root.uV2eYG_hero {
   font-variant-numeric: tabular-nums;
 }
 [data-chat-group-part='response'] .G5Nw3G_markdown :is(h1, h2, h3, h4, h5, h6, th, strong) {
-  color: var(--dsw-alias-label-primary);
+  --fc-letter: var(--dsw-alias-label-primary);
+  color: var(--fc-letter);
+}
+[data-chat-group-part='response'] .G5Nw3G_markdown :is(a, .G5Nw3G_fileLink) {
+  --fc-letter: var(--dsw-alias-link);
+}
+.md-code-block {
+  --fc-letter: var(--dsw-alias-label-tertiary);
+}
+.md-code-block pre {
+  --fc-letter: var(--shiki-foreground);
+}
+.shiki [style*='token-comment)'] {
+  --fc-letter: var(--shiki-token-comment);
+}
+.shiki [style*='token-constant)'] {
+  --fc-letter: var(--shiki-token-constant);
+}
+.shiki [style*='token-function)'] {
+  --fc-letter: var(--shiki-token-function);
+}
+.shiki [style*='token-keyword)'] {
+  --fc-letter: var(--shiki-token-keyword);
+}
+.shiki [style*='token-link)'] {
+  --fc-letter: var(--shiki-token-link);
+}
+.shiki [style*='token-parameter)'] {
+  --fc-letter: var(--shiki-token-parameter);
+}
+.shiki [style*='token-punctuation)'] {
+  --fc-letter: var(--shiki-token-punctuation);
+}
+.shiki [style*='token-string)'] {
+  --fc-letter: var(--shiki-token-string);
+}
+.shiki [style*='token-string-expression)'] {
+  --fc-letter: var(--shiki-token-string-expression);
 }
 [data-chat-group-part='response'] .G5Nw3G_markdown pre {
   font-size: calc(2px + var(--dsh-code-font-size, 11px));

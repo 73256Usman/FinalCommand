@@ -250,24 +250,25 @@ const edgeLine = () => {
   }
 }
 window.addEventListener('animationend', (e) => {
-  if (e.animationName === 'fcFromPlace') e.target.classList.remove('fc-glide')
-  if (/^fcFrom(Below|Place)$/.test(e.animationName)) edgeLine()
+  if (e.animationName === 'fcFromBelow') edgeLine()
 })
-// The first message sends the box from the middle of the page to its lower end. It glides there from where it was seen last.
-// An old chat that is opened from the start screen has a box of its own, which refresh() finds. That one glides too.
+// The box is one and the same everywhere. The first message and an old chat send it from the middle of the page to the
+// lower end, and a new chat brings it back up. It glides there from where it was seen last. Each chat has a box of its
+// own, which refresh() finds.
 let boxY = null
 const boxSeen = () => {
-  const card = $(".wSkVaW_root[data-phase='hero'] .uV2eYG_card")
-  const r = card?.getBoundingClientRect()
+  const r = $('.uV2eYG_card')?.getBoundingClientRect()
   if (r?.width) boxY = r.y
 }
 for (const kind of ['keydown', 'pointerdown', 'resize']) window.addEventListener(kind, boxSeen, true)
 const boxGlides = () => {
-  const card = $(".wSkVaW_root:not([data-phase='hero']) .uV2eYG_card"), holder = card?.closest('.uV2eYG_root'), way = holder && boxY !== null ? boxY - card.getBoundingClientRect().y : 0
+  const card = $('.uV2eYG_card'), holder = card?.closest('.uV2eYG_root'), from = boxY
   boxY = null
-  if (Math.abs(way) < 8) return
-  holder.style.setProperty('--fc-way', Math.round(way) + 'px')
-  holder.classList.add('fc-glide')
+  if (!holder || from === null || calm()) return
+  for (const a of holder.getAnimations()) a.cancel() // It comes from its old place and not out of nothing.
+  const way = Math.round(from - card.getBoundingClientRect().y)
+  // A soft start: the page is being built just then, and a frame may be missing.
+  if (Math.abs(way) >= 8) holder.animate({ translate: [`0 ${way}px`, '0 0'] }, { duration: 588, easing: 'cubic-bezier(0.5, 0, 0.1, 1)' }).onfinish = enqueue
 }
 const boxMoved = (changes) => {
   if (changes.some((c) => c.oldValue === 'hero' && c.target.matches('.wSkVaW_root:not([data-phase=hero])'))) boxGlides()
@@ -1614,15 +1615,19 @@ const resumeTurn = (() => {
   }
   // An answer is typed, letter by letter, as fast as it arrives. Letters whose turn has not come are only painted
   // clear: the text itself is complete, so lines never jump, and copying and screen readers have all of it.
+  // Each letter lights up in 0.45 seconds: ten steps of brightness (workspace.css), quick at first and then soft. These
+  // are the milliseconds at which a step ends. `trail` holds when each letter was typed.
+  const steps = [15, 30, 46, 62, 81, 104, 132, 171, 233, 450]
   function begin(s, row, typed) {
     typeAll(s)
-    s.typing = { row, typed, total: 0, rate: s.typing?.rate || 0, counted: 0, since: performance.now(), last: 0, text: [], solid: [] }
+    s.typing = { row, typed, total: 0, rate: s.typing?.rate || 0, counted: 0, since: performance.now(), last: 0, trail: [], text: [], solid: [] }
     read(s)
     s.typing.counted = s.typing.total
   }
   function typeAll(s) {
     if (!s.typing) return
     s.typing.typed = s.typing.total
+    s.typing.trail = []
     show(s)
   }
   function read(s) {
@@ -1640,7 +1645,9 @@ const resumeTurn = (() => {
       }
     }
     // Whoever reads further up sees everything at once. Of a long text that is there in one go, only the end is typed.
-    t.typed = $('[data-chat-following-tail]') ? Math.min(Math.max(t.typed, t.total - 1200), t.total) : t.total
+    const at = t.typed
+    t.typed = $('[data-chat-following-tail]') ? Math.min(Math.max(at, t.total - 1200), t.total) : t.total
+    if (t.typed !== at) t.trail = []
     show(s)
     if (t.typed < t.total && !s.beat) {
       t.last = performance.now()
@@ -1662,11 +1669,15 @@ const resumeTurn = (() => {
       }
       // Stay a fifth of a second behind, so a pause in the stream is not a pause in the typing.
       const speed = Math.max(25, t.rate + (t.total - t.typed - t.rate * 0.2) / 0.35)
-      t.typed = Math.min(t.total, t.typed + Math.max(1, Math.round((speed * gone) / 1000)))
+      const typed = Math.min(t.total, t.typed + Math.max(1, Math.round((speed * gone) / 1000)))
+      if (typed > t.typed) t.trail.push([now, t.typed])
+      t.typed = typed
+      while (t.trail.length && now - t.trail[0][0] >= steps.at(-1)) t.trail.shift()
       show(s)
     }
-    s.beat = t.typed < t.total ? requestAnimationFrame((next) => type(s, next)) : 0
+    s.beat = busy(t) ? requestAnimationFrame((next) => type(s, next)) : 0
   }
+  const busy = (t) => t.typed < t.total || t.trail.length > 0
   function show(s) {
     const t = s.typing,
       open = t.typed < t.total
@@ -1686,11 +1697,15 @@ const resumeTurn = (() => {
       s.ink.get(name).add(new StaticRange({ startContainer, startOffset, endContainer, endOffset }))
     }
     for (const h of s.ink.values()) h.clear()
-    if (open) {
-      const step = Math.max(2, Math.round(t.rate * 0.035))
-      paint('fc-later', t.typed, t.total)
-      if (t.typed >= step) paint('fc-new-0', t.typed - step, t.typed)
-      if (t.typed >= step * 2) paint('fc-new-1', t.typed - step * 2, t.typed - step)
+    if (open) paint('fc-later', t.typed, t.total)
+    // From the newest letters back to the oldest that are not bright yet. Letters on the same step share one range.
+    const stepOf = (x) => x && steps.findIndex((end) => t.last - x[0] < end)
+    let to = t.typed
+    for (let i = t.trail.length - 1; i >= 0; i--) {
+      const step = stepOf(t.trail[i])
+      if (step === stepOf(t.trail[i - 1])) continue
+      if (step >= 0 && t.trail[i][1] < to) paint('fc-new-' + step, t.trail[i][1], to)
+      to = t.trail[i][1]
     }
     for (const [el, from] of t.solid) {
       const later = open && from >= t.typed
@@ -1733,7 +1748,7 @@ const resumeTurn = (() => {
   }
   // The last letters are still being typed when an answer is complete.
   function finish() {
-    if (active.typing && active.typing.typed < active.typing.total) active.until = setTimeout(finish, 100)
+    if (active.typing && busy(active.typing)) active.until = setTimeout(finish, 100)
     else stop()
   }
   // Paint only freshly appended prose. Static ranges don't split text nodes,
@@ -1825,7 +1840,7 @@ const resumeTurn = (() => {
         CSS.highlights.set(name, h)
         s.paints.set(name, h)
       }
-      for (const name of ['fc-later', 'fc-new-0', 'fc-new-1']) {
+      for (const name of ['fc-later', ...steps.map((_, i) => 'fc-new-' + i)]) {
         s.ink.set(name, new Highlight())
         CSS.highlights.set(name, s.ink.get(name))
       }

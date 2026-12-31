@@ -2092,7 +2092,8 @@ Two goals`)
       await new Promise((r) => setTimeout(r, 500))
       await turn('start'); await js(`add('last'); say(${JSON.stringify(words.repeat(4))})`); await turn('complete')
       const rest = await js('typed()')
-      assert(rest.at(-1) === 0 && rest.at(-2) < 20, 'an answer that is complete is typed to its end: ' + rest); await new Promise((r) => setTimeout(r, 700))
+      assert(rest.at(-1) === 0 && rest.at(-2) < 20, 'an answer that is complete is typed to its end: ' + rest)
+      assert(await js("[...CSS.highlights].some(([k, h]) => k.startsWith('fc-new-') && h.size)"), 'the last letters light up softly too'); await new Promise((r) => setTimeout(r, 700))
       assert.deepEqual(await js("[...CSS.highlights.keys()].filter((k) => /^fc-(later|new|ink)/.test(k)).concat([...document.querySelectorAll('[data-fc-later]')].map((e) => e.tagName))"), [])
       await turn('start'); await js(`add('cut'); say(${JSON.stringify(words)})`)
       const marks = "new Promise((r) => setTimeout(() => r(document.querySelectorAll('[data-fc-later]').length), 50))"
@@ -2135,7 +2136,7 @@ Two goals`)
       await js("root.dataset.phase = 'hero'"); await rest(700); assert.doesNotMatch(await js("getComputedStyle(document.querySelector('.uV2eYG_card')).boxShadow"), /^rgba\(0, 0, 0, 0\)/, 'a box without the light keeps its frame')
     } finally { page.destroy() }
   })
-  await check('The message box glides from the middle of the start screen to its lower end', async () => {
+  await check('The message box glides from the middle of the start screen to its lower end, and back for a new chat', async () => {
     const page = new BrowserWindow({ show: false, width: 500, webPreferences: { offscreen: true, preload: path.join(CODE, 'workspace-preload.cjs') } }), js = (code) => page.webContents.executeJavaScript(code), rest = (ms) => new Promise((r) => setTimeout(r, ms))
     try {
       await page.loadURL(base + '/light')
@@ -2144,11 +2145,14 @@ Two goals`)
       await rest(500)
       const [middle, start, end] = await js("(async () => { const a = y(); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); go('active'); await null; await new Promise(requestAnimationFrame); const b = y(); await new Promise((r) => setTimeout(r, 1200)); return [a, b, y()] })()")
       assert(Math.abs(middle - end) > 100, 'the place is another one'); assert(Math.abs(start - middle) < Math.abs(end - middle) / 2, `it begins where it was: ${[middle, start, end]}`)
-      assert.equal(await js("holder.classList.contains('fc-glide')"), false, 'and is done afterwards')
+      assert.equal(await js('holder.getAnimations().length'), 0, 'and is done afterwards')
       // An old chat brings a page and a box of its own.
       await js("go('hero')"); await rest(300)
-      const [from, begins, ends] = await js("(async () => { const a = y(); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); go('active'); const next = root.cloneNode(true); next.querySelectorAll('.fc-halo, .fc-edge').forEach((e) => e.remove()); next.querySelector('.uV2eYG_root').classList.remove('fc-glide'); root.replaceWith(next); const box = next.querySelector('.uV2eYG_card'), at = () => Math.round(box.getBoundingClientRect().y); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); const b = at(); await new Promise((r) => setTimeout(r, 1200)); return [a, b, at()] })()")
-      assert(Math.abs(from - ends) > 100 && Math.abs(begins - from) < Math.abs(ends - from) / 2, `the box of another chat begins there too: ${[from, begins, ends]}`)
+      const other = (phase) => js(`(async () => { const old = document.querySelector('.wSkVaW_root'), at = () => Math.round(document.querySelector('.uV2eYG_card').getBoundingClientRect().y), a = at(); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); const next = old.cloneNode(true); next.querySelectorAll('.fc-halo, .fc-edge').forEach((e) => e.remove()); next.dataset.phase = '${phase}'; next.querySelector('.uV2eYG_root').classList.toggle('uV2eYG_hero', ${phase === 'hero'}); next.querySelector('.wSkVaW_composerSeat').style.cssText = '${phase === 'hero' ? 'position:relative;bottom:850px' : ''}'; old.replaceWith(next); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); const b = at(); await new Promise((r) => setTimeout(r, 1200)); return [a, b, at()] })()`)
+      for (const [phase, what] of [['active', 'the box of another chat'], ['hero', 'the box of a new chat']]) {
+        const [from, begins, ends] = await other(phase)
+        assert(Math.abs(from - ends) > 100 && Math.abs(begins - from) < Math.abs(ends - from) / 2, `${what} begins there too: ${[from, begins, ends]}`)
+      }
     } finally { page.destroy() }
   })
   await check('A closed menu fades, nobody can use it any more, and nothing of it stays', async () => {
