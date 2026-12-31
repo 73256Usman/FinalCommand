@@ -262,16 +262,17 @@ async function settings(scale) {
   process.env.ProgramFiles = scale.place
   delete process.env.ProgramW6432
   const options = Object.fromEntries(CHOICES.map((k) => [k, { phone: false, phoneHost: '', phoneGuard: false }[k]])), went = [], asked = [], problems = [], stays = [], opened = [], ends = []
-  let saved = 0, yes = true, reached = true, busy = false
-  // Every way that the app opens, and what the settings say in the moment in which one ends.
+  let saved = 0, yes = true, reached = true, busy = false, looks = 0
+  // Every way that the app opens, how often it looked before that, and what the settings say in the moment in which one ends.
   class Way extends net.Way {
-    open(port) { opened.push(Date.now()); super.open(port) }
-    over(...x) { super.over(...x); if (x[0] === 'ended') ends.push(it.calls.phonePairStop().cert) }
+    open(port) { opened.push({ at: Date.now(), looks }); super.open(port) }
+    over(...x) { super.over(...x); if (x[0] === 'ended') { looks = 0; ends.push(it.calls.phonePairStop().cert) } }
   }
+  const look = () => { looks++; return net.look() }
   const served = async () => { if (!busy) return net.served(); busy = false; throw Error('Tailscale gave no answer.') }
   const own = () => desk({
     options, pace: 100, home: path.join(place, 'home2'), work: place, areas: { area: 'chat', of: () => 'chat', set() {} }, save: () => saved++, models: () => [], state: () => ({}), change: async () => {}, level() {}, removed: () => [],
-    outside: (url) => went.push(url), problem: (e) => problems.push(e), confirm: async (...x) => { asked.push(x); return yes }, net: { ...net, reach: async () => reached, served, Way },
+    outside: (url) => went.push(url), problem: (e) => problems.push(e), confirm: async (...x) => { asked.push(x); return yes }, net: { ...net, reach: async () => reached, look, served, Way },
     stay: { state: () => ({ open: true }), set: (p) => { if (p.stayStart) throw Error('Windows did not take this.'); stays.push(...Object.keys(p).filter((k) => /^stay/.test(k))) } }, Book: class extends Book { constructor(x) { super({ ...x, accounts }) } },
   })
   let it = own()
@@ -309,12 +310,13 @@ async function settings(scale) {
   await to((x) => opened.length > 4 && x.cert === 'ready', 'the page after a break')
   assert.deepEqual([opened.length, ways() - start], [5, 5], 'One new way for each that ended')
   assert.deepEqual(ends, ['', '', '', ''], 'Nothing is ready while there is no way')
-  assert(opened[4] - opened[3] > 300, 'The app does not rush: ' + opened.map((t) => t - opened[0]))
+  assert(opened[4].at - opened[3].at > 300, 'The app does not rush: ' + opened.map((x) => x.at - opened[0].at))
   // Once Tailscale is too busy to say whether the way stands. The next look asks again, and the way stays.
   busy = true
   Tailscale.end()
   await to((x) => opened.length > 5 && x.cert === 'ready', 'the page after an answer that did not come')
   assert.deepEqual([opened.length, problems.splice(0).map((e) => e.message)], [6, ['Tailscale gave no answer.']])
+  assert(opened[5].looks < 2, 'The way before stood, so the first look opened this one')
   // Another account, or another name: the page closes until the person agrees again.
   await change({ status: status({ DNSName: 'laptop.example-net.ts.net.' }) })
   s = await to((x) => x.name.startsWith('laptop'), 'the new name')

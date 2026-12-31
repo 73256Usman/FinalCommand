@@ -72,7 +72,7 @@ function desk(host) {
     if (open) way.over('public')
     else if (!here) way.over('ended')
     // Only a way that Tailscale knows starts the pauses between the tries from the beginning. That it opened says too little.
-    else tries = 0
+    else tries = next = 0
     return here && !open
   }
   // Does the page really open? Only then the code is shown.
