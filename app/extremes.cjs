@@ -802,4 +802,22 @@ function sorted(lines, s, ways, over, { known, many, more, sure }) {
   })
   return `Sorted by the app ${over}${ways.length > 1 ? '' : `, by ${ways[0][0].it}, ${ways[0][0].w[ways[0][1]]} first`}${more}. ${sure ? 'Use' : 'If the request is about these rows, use'} this instead of judging by eye, and ${!known || s.nth === 'next' ? 'look only at those that are' : many > 1 && !s.nth ? `take the first ${many} that are` : `take the ${s.nth.replace(/-$/, '') || 'first'} one that is`} what the request asks for:\n${[...texts, ...lacking(s)].join('\n')}`
 }
-module.exports = { SUM, totals, within, limits, ranked, below, together, MOST, day, numbers, gatherRows }
+// "And the most expensive one?" after "the cheapest red lantern" still means the red ones. earlier: the requests before this one about the same list, the latest first. The words of theirs that
+// only some rows have go with the new request, unless it has such words itself or speaks of all. besides: the same over all rows in one line, for a question that does not mean the red ones any more.
+const ENTIRE = /(?<!\p{L})(?:overall|in total|altogether|whole|entire|complete|(?:of|from|among|across) (?:all|everything)|all (?:of )?(?:the|them|its|these|those))(?!\p{L})/iu
+function carried(lines, want, earlier, ends, lists) {
+  const s = earlier?.length && lines.length <= 6000 && !ENTIRE.test(want) && select(lines, want, ends, lists)
+  if (!s || s.used.length || s.words.length || s.none.length) return null
+  for (const one of earlier) {
+    const o = select(lines, one, ends, lists), less = o ? [...o.used, ...o.checks.map((x) => `${x.c.by} ${x.c.v}`)] : [], words = o ? [...less, ...o.words.map((x) => x.w)] : []
+    // What was asked about a single row says nothing about the others.
+    if (!words.length || o.rows.length < 3) continue
+    const g = s.goals.length === 1 && s.goals[0], c = !s.part && less.length && s.rows.length > 1 && g && measures(s, want).find((x) => x.k === g.k), up = c ? +(g.up !== sinks(c, want)) : 0, order = c && c.order[up]
+    const top = order ? order.slice(0, s.nth ? 3 : howMany(want)) : [], same = top.length ? order.slice(top.length).filter((x) => x.n === top.at(-1).n).length : 0
+    const first = order && !o.rows.some((r) => r.i === order[0].r.i) && `${c.it}, ${c.w[up]}: ${top.map(({ r, v }) => `${v}: ${flat(r).slice(0, 110)}`).join('; ')}${same ? `; and ${same} more with ${top.at(-1).v}` : ''}`
+    const said = less.length ? [first, within(lines, want, ends, lists).replace(/^Counted by the app: |(?<=\bha(?:s|ve)\b.*?): .*/gs, ''), totals(lines, want, ends, lists).replace(/^.*?:\n/, '').slice(0, 500)].filter(Boolean) : []
+    return { want: `${want.replace(/[\s.?!]+$/, '')} ${words.join(' ')}`, besides: said.length ? `If the question is about the whole list and not only about ${less.map((w) => `"${w}"`).join(' and ')}, over ${s.from.length} rows: ${said.join('\n')}` : '' }
+  }
+  return null
+}
+module.exports = { SUM, topics, totals, within, limits, ranked, carried, below, together, MOST, day, numbers, gatherRows }

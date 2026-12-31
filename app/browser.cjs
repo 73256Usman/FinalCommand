@@ -1,6 +1,6 @@
 'use strict'
-const { local, aloud } = require('./web-way.cjs'), { onlyShow } = require('./enough.cjs')
-const ownFile = require('./own-file.cjs'), orders = require('./page-orders.cjs'), { ranked, within, totals, below, together: sums } = require('./extremes.cjs'), { step, part, news, inside, together, found, match, span } = require('./list-pages.cjs')
+const { local, aloud } = require('./web-way.cjs'), { onlyShow } = require('./enough.cjs'), { listOf, route } = require('./list-part.cjs')
+const ownFile = require('./own-file.cjs'), orders = require('./page-orders.cjs'), { ranked, within, totals, carried, below, together: sums } = require('./extremes.cjs'), { step, part, news, inside, together, found, match, span } = require('./list-pages.cjs')
 // What sticks out on the right of a small screen, widest first.
 // "overflow-x: auto" does nothing on a table by itself, and smaller letters only make it harder to read.
 const mend = (said) => !/^Too wide/.test(said) ? '' : `\n  One edit repairs that and leaves the page on a computer as it is: put ${/: <table|; <table/.test(said) ? '@media (max-width: 600px) { table { display: block; overflow-x: auto; } }' : `@media (max-width: 600px) { ${/<([a-z][\w-]*(?:[#.][\w-]+)?)>/i.exec(said)?.[1] || 'main'} { max-width: 100%; min-width: 0; flex-wrap: wrap; } }`} at the end of the <style>. Then check once more.`
@@ -1239,6 +1239,16 @@ class Browser {
     if (n >= 3 && !local({ hostname: new URL(url).hostname })) return `This site has come up empty ${n} times now, so it does not work in this browser. Stop trying it. Get the information another way, or tell the person that the page stays empty.`
     return 'This page shows no text, also after a few seconds. Load it again once at most. If it stays empty, take a screenshot or get the information another way.'
   }
+  // Whether the list that the app has put together in a tab still stands for its page. It does not when something kept it from its end, or after ten minutes.
+  keeps(t) {
+    return !!t.whole && t.whole.url === t.view.webContents.getURL() && !t.whole.shut && Date.now() - t.whole.at < 600000
+  }
+  // The tab that shows the page of an address: also under the one it was opened with, and on a later page of a list that began there.
+  holds(url) {
+    const key = (x) => { try { const u = new URL(x); return u.host.replace(/^www\./, '') + u.pathname.replace(/\/$/, '') + u.search + route(u) } catch { return '' } }, want = key(url)
+    const names = (t) => { const now = t.view.webContents.getURL(), whole = t.whole?.url === now, first = whole ? t.whole.from : now; return [now, first, whole && t.far?.book[0].url, first === t.from?.url && t.from.asked] }
+    return want && [this.current, ...this.tabs].find((t) => t && !t.error && names(t).some((x) => x && key(x) === want))
+  }
   // The whole page the first time, afterwards only what is new. That keeps long jobs small.
   // An address without what only counts visitors or belongs to one visit. Such a long sign costs the model more than a whole paragraph. The full address is kept for when it is opened again.
   brief(url) {
@@ -1351,11 +1361,11 @@ class Browser {
     const head = `${p.title || 'Page without a title'}\n${this.brief(p.url)}${gate}${more}${t.status ? `\nThe server answered with error ${t.status}.${t.twice ? ' The app asked a second time after a moment, and it was still so.' : ''}` : ''}${p.over ? '\nA window lies over the page. Only it is shown here.' : ''}${cookies}${broken(false)}`
     // A list that was read to its end stays readable part by part until something else happens.
     let list = ''
-    if (all && !p.over) {
+    if (all && !p.over && !(this.doing === 'read' && this.keeps(t))) {
       const g = p.long?.length ? await this.unroll(t, raw) : await this.gather(t, raw), sorted = sort(g.lines)
       g.lists = shifted(g.lists, sorted.order)
       g.lines = sorted
-      t.whole = g.pages > 1 || g.note ? { ...g, url: t.view.webContents.getURL() } : null
+      t.whole = g.pages > 1 || g.note ? { ...g, url: t.view.webContents.getURL(), from: p.url, at: Date.now() } : null
       t.far = g.far || null
       t.lines = sort(g.last)
     } else if ((!full && !find) || (find && t.whole?.rolled)) t.whole = null
@@ -1366,12 +1376,14 @@ class Browser {
     // Sums and counts only hold for a list that is there from its first row to its last.
     const entire = t.whole || !p.long?.length, want = this.want || '', ends = !t.whole ? this.ends(p.lines) : t.whole.loose >= 0 ? [{ name: 'rest', line: t.whole.loose }] : []
     const cards = (p.lists || []).filter((l) => l.cards).map((l) => l.at), far = (s) => (t.whole?.cut ? s.replace(/(?<=\b(?:over|of) )(\d+ rows)/gi, 'the $1 read so far') : s)
-    const kept = entire ? far(within(p.lines, want, ends, cards)) : '', best = entire ? far(ranked(p.lines, want, ends, cards)) : ''
+    // The requests before this one, where they were about this list and no other one that was opened since, see goesOn() in web-way.cjs.
+    const prior = this.turn?.earlier, on = entire && prior?.page === listOf(new URL(this.brief(p.url).split(' ')[0])) && carried(p.lines, want, prior.asks, ends, cards), asked = on?.want || want
+    const kept = entire ? far(within(p.lines, asked, ends, cards)) : '', best = entire ? far(ranked(p.lines, asked, ends, cards)) : ''
     // What the app has compared for the request needs neither a count of its words nor a further page.
     const done = /\. Use this instead/.test(best)
     // The button that shows the rest, where the app says nothing about the rows only because these are not all of them.
-    const rest = entire && !best && ends.length && ranked(p.lines, want, [], cards) ? ends.slice(0, 8).find((e) => e.ref && !ranked(p.lines, want, [e], cards)) : null
-    list += [kept || done || (p.long?.length && !t.whole) ? '' : this.counted(p.lines, want), await this.rounded(t, p.lines, want), entire ? [kept, far(totals(p.lines, want, ends, cards)), best].filter(Boolean).join('\n') : ''].filter(Boolean).map((x) => x + '\n').join('')
+    const rest = entire && !best && ends.length && ranked(p.lines, asked, [], cards) ? ends.slice(0, 8).find((e) => e.ref && !ranked(p.lines, asked, [e], cards)) : null
+    list += [kept || done || (p.long?.length && !t.whole) ? '' : this.counted(p.lines, want), await this.rounded(t, p.lines, want), entire ? [kept, far(totals(p.lines, asked, ends, cards)), best, on && far(on.besides)].filter(Boolean).join('\n') : ''].filter(Boolean).map((x) => x + '\n').join('')
     const secret = p.lines.some((l) => /\(private, only the person fills this in\)/.test(l))
     const goes = (secret && !find ? 'The person signs in or pays on this page themselves, in the browser panel. Never ask for a password, code or card number in the chat.\n' : '') + (find || t.whole ? '' : bare || (done ? '' : await this.pages(t, p.lines, rest, p.lists)))
     const whole = sums(p.lines, cards)
@@ -1562,7 +1574,7 @@ class Browser {
     const far = book.length > 1 || shown < 0, g = together(book, far, (p) => p.lines.map((l, i) => p.no[i] || pressed.has(unnumbered(l)))), cut = !!(stopped || shut || missing)
     const which = missing ? (pages > 1 ? `These are ${pages} pages of the list, put together. The ones before them are missing.` : 'This is only one page of the list. The ones before it are missing.') : pages > 1 ? `These are the first ${pages} pages of the list, put together.` : 'This is only the first page of the list.'
     const note = !cut ? `This is the whole list, put together from ${pages} pages.` : sole ? shut : `${which} ${shut || (stopped && stopped + ' ') + 'Say so.'}`
-    return { ...g, pages, note: note + (far && g.lines.some((l) => /\[\d+\]/.test(l)) ? ' Its numbers can be used as they are.' : ''), cut: cut && !sole, last, far: far ? { base: g.base, book } : null }
+    return { ...g, pages, note: note + (far && g.lines.some((l) => /\[\d+\]/.test(l)) ? ' Its numbers can be used as they are.' : ''), cut: cut && !sole, shut: !!shut, last, far: far ? { base: g.base, book } : null }
   }
   // Brings back the page of a list that a number of it belongs to: { n, moved, k, now }, with the number that the part has there. "2014" was number 14 on the second page.
   async pageOf(t, n) {
@@ -2017,7 +2029,7 @@ class Browser {
         await show()
         t.error = ''
         t.lines = []
-        t.far = null
+        t.far = t.whole = t.from = null
         t.file = mine ? { url: u.href, path: mine.file } : null
         const files = this.files.length
         const wc = t.view.webContents, codes = [], seen = (_e, _u, code) => codes.push(code), late = () => nap(25000)
@@ -2043,6 +2055,7 @@ class Browser {
         for (let i = 0; t.error && this.files.length === files && i < 10; i++) await new Promise((r) => setTimeout(r, 60))
         if (this.files.length > files) { t.error = ''; return await this.downloaded(files) }
         await this.settled(t, this.arriving(t) ? 0 : 15000)
+        t.from = { asked: u.href, url: wc.getURL(), turn }
         if (action === 'check' && !t.error && !t.view.webContents.isLoadingMainFrame()) { await permit(t.view.webContents.getURL()); const said = await this.check(t); return (await shown(t, { full: true })) + '\n\n' + said }
         const got = await shown(t, { full: true, all: args.all === true })
         // The quick way is said where it is needed: right behind the page.
@@ -2066,6 +2079,20 @@ class Browser {
         if (!this.current || siteOf(this.current.view.webContents.getURL()).replace(/^www\./, '') !== u.host.replace(/^www\./, '') || (u.pathname + u.search).length > 1) {
           const first = await this.act({ action: 'open', url: args.url, new_tab: args.new_tab, quiet: true }, { sid, full, want, decide, ask, current, folder, show })
           if (!this.current || this.current.error || this.arriving(this.current) || this.files.length > files) return first
+        }
+      }
+      // "Read that page" and "find this there": the tab that has it is taken as it stands, with a list that the app has put together before. Any other page is opened.
+      if (/^(?:read|find)$/.test(action) && args.url && args.tab === undefined) {
+        const own = { sid, full, want, decide, ask, current, folder, show, turn }, file = this.serve && ownFile.open(args.url, folder), files = this.files.length
+        const u = file ? '' : ((raw) => { try { return /^https?:\/\/|^[^\s/]+\.[a-z]{2,}(?::\d+)?(?:[/?#]|$)/i.test(raw) || NEAR.test(raw) ? address(this.longer?.get(raw) || raw).href : '' } catch { return '' } })(String(args.url).trim().replace(/ \(shortened\)$/, ''))
+        const has = file ? this.tabs.find((t) => t.file?.path === file.file && t.view.webContents.getURL().split('#')[0] === t.file.url.split('#')[0]) : u && this.holds(u)
+        // The steps of this request have led on from there, so the page that is meant is the one they led to.
+        const led = !has && u && this.current?.from?.turn && this.current.from.turn === turn && this.current.from.asked === u
+        if (has && !(args.all === true && has.whole?.url === has.view.webContents.getURL() && !this.keeps(has))) this.select(has.id)
+        else if ((file || u) && !led) {
+          const only = action === 'read' && !args.find && !(Number(args.part) > 1), first = await this.act({ action: 'open', url: args.url, new_tab: args.new_tab, ...(args.all === true && { all: true }), ...(!only && { quiet: true }) }, own)
+          if (only || !this.current || this.current.error || this.arriving(this.current) || this.files.length > files) return first
+          this.doing = action
         }
       }
       // A step for another tab that is open goes there first.
@@ -2119,8 +2146,9 @@ class Browser {
       if (action === 'read') {
         const got = await further(await this.look(t, { full: true, part: Number(args.part) || 1, sheet: Number(args.part), find: args.find, all: args.all === true }))
         // Reading again what did not change gives nothing new. What the model may be looking for stands in another tab.
-        const mark = JSON.stringify([args.part || 1, args.find || '', !!args.all, got]), again = t.read === mark
+        const mark = JSON.stringify([args.part || 1, args.find || '', !!args.all, got]), again = t.read === mark && t.reader === turn
         t.read = mark
+        t.reader = turn
         const rest = this.tabs.filter((x) => x !== t && x.url && x.url !== HOME)
         const more = rest.length ? `\nThis is tab ${t.id}. Also open: ${rest.slice(0, 6).map((x) => `tab ${x.id} "${short(x.title || x.url, 60)}"`).join(', ')}. To read one of them, use action "read" with its number as tab.` : ''
         return got + (again ? '\n\nThis is the same text as the last time you read it. Reading it again shows nothing new.' : '') + more
@@ -2129,6 +2157,7 @@ class Browser {
       if (['back', 'forward', 'reload'].includes(action)) {
         if (action !== 'reload' && !wc.navigationHistory[action === 'back' ? 'canGoBack' : 'canGoForward']()) throw Error('There is no page to go ' + action + ' to.')
         this.press(action)
+        if (action === 'reload') t.whole = null
         await this.settled(t)
         return await shown(t, { full: true })
       }

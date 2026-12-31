@@ -600,6 +600,16 @@ const server = http.createServer((q, r) => {
     const next = how === 'scroll' ? join + '<div style="height:3000px"></div><p>Prices of today</p><script>onscroll=join</script>' : how === 'window' && n == of.get('of') ? join + '<button onclick="join()">Next</button>' : `<a href="?how=${how}&of=${of.get('of')}&p=${n + 1}">Next</a>`
     return r.end(`<title>Tents</title><h1>Tents</h1><table><tr><th>Tent<th>Price${[0, 1, 2, 3, 4].map((i) => `<tr><td>Tent ${n}-${i}<td>$${n * 100 + i * 7}`).join('')}</table>${next}`)
   }
+  // Fifteen lamps on pages of five, and one page for a single lamp. Each visit is counted. With ?once, a sign-in comes in place of the last page the first time.
+  if (p === '/lamphouse' || p === '/lamphouse/one') {
+    const of = new URL(q.url, 'http://x').searchParams, n = +of.get('p') || 1, once = of.has('once') ? 'once&' : '', again = hits.includes('GET ' + q.url)
+    hits.push('GET ' + q.url)
+    r.setHeader('content-type', 'text/html; charset=utf-8')
+    if (p !== '/lamphouse') return r.end('<title>Lamp</title><h1>A single lamp</h1><p>It shines for nine hours.</p>')
+    if (once && n === 3 && !again) { r.statusCode = 401; return r.end('<title>Sign in first</title><h1>Sign in first</h1>') }
+    const lamps = 'Moss red 40,Birch blue 25,Slate green 31,Alder red 18,Fjord blue 52,Tide green 77,Kiruna red 64,Vela blue 12,Orin green 29,Suri red 35,Pell blue 99,Yara green 22,Senja red 45,Hamar blue 15,Alta green 58'.split(',').map((x) => x.split(' '))
+    return r.end(`<title>Lamps</title><h1>Lamps</h1><p>Open until six.</p><table><tr><th>Lamp<th>Colour<th>Price${lamps.slice(n * 5 - 5, n * 5).map(([name, colour, price]) => `<tr><td><a href="/lamphouse/one">${name}</a><td>${colour}<td>$${price}`).join('')}</table>${[1, 2, 3].map((k) => (k === n ? ` ${k}` : ` <a href="?${once}p=${k}">${k}</a>`)).join('')}`)
+  }
   if (p === '/broken') { r.statusCode = 500; r.setHeader('content-type', 'text/html'); return r.end('<title>Oh</title>Something went wrong') }
   if (p === '/silent') return
   if (p === '/inquire') return void setTimeout(() => r.end('Here: ' + q.url.split('?')[1]), { Orders: 0, Report: 3000, Stock: 2500 }[q.url.split('?')[1]])
@@ -1107,6 +1117,63 @@ Family $29`)
     await go('/walled?how=scroll&of=1', o)
     const down = await act({ action: 'read', all: true }, o)
     assert.match(down, /\nA window came up over the page when the app scrolled down for more\. Close it/); assert.match(down, /over 5 rows/); assert.doesNotMatch(down, /first page|Members see more/)
+  })
+  // How often the shop with the lamps was visited.
+  const visits = () => hits.filter((h) => h.startsWith('GET /lamphouse')).length
+  await check('A further question about a list is answered from memory, for the rows that the request before was about', async () => {
+    const url = base + '/lamphouse', first = { want: 'Tell me the cheapest red lamp.', turn: {} }, from = visits(), all = await act({ action: 'open', url, all: true }, first)
+    assert.match(all, /This is the whole list, put together from 3 pages/); assert.match(all, /\$18: Alder/); assert.equal(visits() - from, 3)
+    const { listOf } = require('../app/list-part.cjs'), about = (page) => (want, ...asks) => act({ action: 'read', url, all: true }, { want, turn: { earlier: { page: listOf(new URL(page)), asks } } }), next = about(url), said = await next('And which one is the most expensive?', first.want)
+    assert.match(said, /This is the whole list, put together from 3 pages/); assert.match(said, /over 5 rows with "red"\. Use this[^]*\n- Price, highest: \$64: Kiruna /)
+    assert.match(said, /\nIf the question is about the whole list and not only about "red", over 15 rows: Price, highest: \$99: Pell /); assert.doesNotMatch(said, /same text as the last time/)
+    // The words before that one count where the last request was about something else, and none do where the question names its own or means the whole list.
+    assert.match(await next('And the most expensive one?', 'Thanks!', first.want), /over 5 rows with "red"[^]*\n- Price, highest: \$64: Kiruna /)
+    assert.match(await next('And the most expensive blue one?', first.want), /with "blue"[^]*\$99: Pell /)
+    for (const [want, ...asks] of [['Which one is the most expensive of all of them?', first.want], ['Which one is the most expensive?']]) { const t = await next(want, ...asks); assert.match(t, /over 15 rows\. Use this[^]*\n- Price, highest: \$99: Pell /, want); assert.doesNotMatch(t, /"red"/, want) }
+    // They were about their own list, and not about another one that is opened for the same question.
+    assert.doesNotMatch(await about(base + '/tents')('And which one is the most expensive?', first.want), /"red"/)
+    // The app takes that step by itself, from the words that the model was given: about all of the list, and also where only its first page was shown.
+    const { goesOn } = require('../app/web-way.cjs'), own = (text) => goesOn('And which one is the most expensive?', [{ role: 'user', content: `Go to ${url} and tell me the cheapest red lamp.` }, { role: 'assistant', tool_calls: [{ id: '1', function: { name: 'web_browser', arguments: JSON.stringify({ action: 'open', url, all: true }) } }] }, { role: 'tool', tool_call_id: '1', content: text }], new Set(['web_browser'])).page.input
+    assert.deepEqual(own(all), { action: 'read', url, all: true })
+    // Nothing of that has loaded a page.
+    assert.equal(visits() - from, 3)
+    assert.deepEqual(own(await act({ action: 'open', url }, { want: 'What do they sell?', turn: {} })), { action: 'read', url, all: true })
+  })
+  // Reads the shop with the lamps once more for a new request, and says how many of its pages were loaded for that.
+  const reread = async (url) => { const from = visits(), t = await act({ action: 'read', url, all: true }, { want: 'Which lamp is the cheapest?', turn: {} }); assert.match(t, /This is the whole list, put together from 3 pages[^]*\$12: Vela/); return visits() - from }
+  await check('Behind one of its entries, a list is read anew, and then it stays in memory again', async () => {
+    const url = base + '/lamphouse', o = { want: 'Which lamp is the cheapest?', turn: {} }, all = await act({ action: 'open', url, all: true }, o)
+    assert.match(await act({ action: 'click', ref: ref(all, 'Kiruna') }, o), /shines for nine hours/)
+    assert.equal(await reread(url), 3); assert.equal(await reread(url), 0)
+  })
+  await check('A list in memory gives way to a page that was loaded once more, and to ten minutes', async () => {
+    const url = base + '/lamphouse', o = { want: 'Which lamp is the cheapest?', turn: {} }; await act({ action: 'open', url, all: true }, o)
+    await act({ action: 'reload' }, o); assert(await reread(url) > 1)
+    b.current.whole.at -= 601000; assert.equal(await reread(url), 3)
+  })
+  await check('A list that something had kept from its end is read once more', async () => {
+    const url = base + '/lamphouse?once', t = await act({ action: 'open', url, all: true }, { want: 'Which lamp is the cheapest?', turn: {} }); assert.match(t, /the server answered with error 401/)
+    assert(await reread(url) > 1)
+  })
+  await check('A page that is named is read in the tab that has it, and any other one is opened', async () => {
+    const url = base + '/lamphouse', o = (turn = {}) => ({ want: 'Which lamp is the cheapest?', turn }), first = await act({ action: 'open', url, all: true }, o()), tab = b.active; assert.match(first, /put together from 3 pages/)
+    await act({ action: 'open', url: base + '/tab', new_tab: true }, o()); assert.notEqual(b.active, tab)
+    const from = visits(), t = await act({ action: 'read', url: url.replace('http://', '') + '/', all: true }, o()); assert.equal(b.active, tab); assert.match(t, /\$12: Vela/); assert.equal(visits(), from)
+    // Parts and words of the list in memory.
+    assert.match(await act({ action: 'find', url, text: 'Tide' }, o()), /Tide\[2001\] \| green \| \$77/); assert.equal(visits(), from)
+    // A page that no tab has, also with a word that is looked for there.
+    assert.match(await act({ action: 'read', url: base + '/offer' }, o()), /Answer by Friday/); assert.match(await act({ action: 'find', url: base + '/bill', text: 'euros' }, o()), /Invoice 4711 over 90 euros/)
+    // What is no address, and the page where this request began before its steps led on.
+    assert.match(await act({ action: 'read', url: 'current' }, o()), /Invoice 4711/)
+    const turn = {}; await act({ action: 'open', url: base + '/glass' }, o(turn)); assert.match(await act({ action: 'search', text: 'kite' }, o(turn)), /Results for kite/)
+    assert.match(await act({ action: 'read', url: base + '/glass' }, o(turn)), /Results for kite/); assert.match(await act({ action: 'read', url: base + '/glass' }, o()), /Glass/)
+  })
+  await check('Read again, "#/tents" is a page of its own, and one that did not load is tried once more', async () => {
+    const o = () => ({ want: 'Which lamp is the cheapest?', turn: {} })
+    await act({ action: 'open', url: base + '/tab#/lamps' }, o()); await act({ action: 'read', url: base + '/tab#/tents' }, o()); assert.match(b.current.view.webContents.getURL(), /#\/tents$/)
+    const late = http.createServer((q, r) => r.setHeader('content-type', 'text/html').end('<title>Late</title><p>Open until nine</p>')), port = await new Promise((r) => late.listen(0, '127.0.0.1', () => r(late.address().port))), there = `http://127.0.0.1:${port}/`; await new Promise((r) => late.close(r))
+    assert.match(await act({ action: 'open', url: there }, o()), /did not load/); await new Promise((r) => late.listen(port, '127.0.0.1', r))
+    try { assert.match(await act({ action: 'read', url: there }, o()), /Open until nine/) } finally { late.closeAllConnections(); late.close() }
   })
   await check('What says "more" or "next" is told apart from the button for the rest of a list', () => {
     const list = Array.from({ length: 5 }, (_, i) => `${i + 1} | Player ${i} | ${90 - i}`), said = (...l) => b.mores(l).map((x) => x.name + (x.sure ? '' : '?')).join()
