@@ -119,8 +119,10 @@ function renaming(said, folder, last = '') {
   if (there.length !== 1 || path.relative(folder, there[0]).startsWith('..') || /[\\/:*?"<>|]|^\.|\.\w{1,5}\s|\s(?:and|then|but|und|dann|aber)\s/i.test(to)) return null
   // A file that is to be of another kind afterwards has to be converted.
   const ext = path.extname(there[0]), name = path.parse(to).name + ext, file = path.join(path.dirname(there[0]), name)
-  return path.extname(to).toLowerCase() === ext.toLowerCase() && !fs.existsSync(file) ? { from: path.relative(folder, there[0]).replaceAll('\\', '/'), to: name, file } : null
+  return path.extname(to).toLowerCase() === ext.toLowerCase() && !fs.existsSync(file) ? { from: path.relative(folder, there[0]).replaceAll('\\', '/'), to: name, file, old: there[0] } : null
 }
+// Whether it worked shows in the folder. Seen on a real PC: the model that was to say so went on with the old name, and spoke of a file that has to be restored.
+const renamed = (did) => { try { return fs.statSync(did.file).isFile() && !fs.existsSync(did.old) ? `${path.basename(did.old)} is now called ${path.basename(did.file)}.` : '' } catch { return '' } }
 // A file that gets another name or place needs no program for that.
 const unopened = (ask) => MOVES.test(undotted(String(ask || ''))) && !/(?<!\p{L})(?:open\p{L}*|show|view|look|see|start|launch|run|play|bring up|pull up|öffne\p{L}*|zeig\p{L}*|starte?)(?!\p{L})/iu.test(ask)
-module.exports = { place, there, all, alike, named, copyOf, movedFrom, renaming, unopened }
+module.exports = { place, there, all, alike, named, copyOf, movedFrom, renaming, renamed, unopened }

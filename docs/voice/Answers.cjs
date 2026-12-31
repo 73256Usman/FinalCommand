@@ -36,12 +36,14 @@ const REAL = Object.entries({ ...FILES, ...TRIPS }).flatMap(([f, t]) => (/csv$/.
 function compares(less, more, low, high, yes) {
   const where = (t, r) => [...t.matchAll(new RegExp(r.source, 'gi'))].map((m) => m.index)
   const is = (said) => {
-    const s = said.replace(/(\d),(?=\d{3})/g, '$1'), word = /^\W*(yes|no)\b/i.exec(s)?.[1].toLowerCase(), told = []
-    for (const p of s.split(/(?<=[.!?;])\s+|,?\s+(?:while|whereas|but|and)\s+/)) {
+    // "... while October was 410, so yes it was more expensive in December": the verdict comes last, and October belongs to the part before it.
+    const s = said.replace(/(\d),(?=\d{3})/g, '$1'), word = (/^\W*(yes|no)\b/i.exec(s) || /\bso,?\s+(yes|no)\b(?=[.,;!:]|\s+(?:it|the|that|this|they|you|your)\b|\s*$)/i.exec(s))?.[1].toLowerCase(), told = []
+    for (const p of s.split(/(?<=[.!?;])\s+|,?\s+(?:while|whereas|but|and|so|which means(?: that)?|meaning(?: that)?|therefore|hence)\s+/)) {
       const c = /\b(?:(more|higher|pricier|greater|larger|longer|exceed\w*|above|over)|less|lower|cheaper|fewer|below|under|shorter)\b/i.exec(p)
       if (!c) continue
-      // Whatever is named last before the word is meant, and where nothing is named before it, the first thing behind it.
-      const near = (t, at) => [...where(t, less).map((i) => [i, 'less']), ...where(t, more).map((i) => [i, 'more'])].sort((a, b) => a[0] - b[0]).at(at)?.[1], before = p.slice(0, c.index), who = near(before, -1) || near(p.slice(c.index), 0), not = /\b(?:not|never)\b|n['\u2019]t\b/i.test(before)
+      // Whatever is named last before the word is meant, and where nothing is named before it, the first thing behind it. "So it was more than in October" speaks of the other one.
+      const near = (t, at) => [...where(t, less).map((i) => [i, 'less']), ...where(t, more).map((i) => [i, 'more'])].sort((a, b) => a[0] - b[0]).at(at), before = p.slice(0, c.index), after = p.slice(c.index), [at, first] = near(after, 0) || [], other = /^(?:exceed|above|over|below|under)/i.test(after) || /\bthan\b/i.test(after.slice(0, at))
+      const who = near(before, -1)?.[1] || (first && other ? (first === 'more' ? 'less' : 'more') : first), not = /\b(?:not|never)\b|n['\u2019]t\b/i.test(before)
       if (who) told.push((who === 'more') === (!!c[1] !== not))
     }
     if (told.includes(false) || (word && (word === 'yes') !== yes)) return false
@@ -49,6 +51,16 @@ function compares(less, more, low, high, yes) {
     return !!word || told.length > 0 || (s.includes(low) && s.includes(high))
   }
   return Object.assign(is, { toString: () => `the right verdict (${low} and ${high})` })
+}
+// A small job is right when the folder is right afterwards: the files of "now" with their text, or with these words in it, without the one that is "gone", and
+// nothing else beside them. Seen on a real PC: "it is renamed" was told, and it was a copy.
+function leaves(now, gone) {
+  const flat = (t) => t.replace(/\r\n/g, '\n').trim(), want = { ...FILES, ...now }
+  delete want[gone]
+  return { left: (files) => {
+    const more = Object.keys(files).filter((f) => !(f in want)), less = Object.keys(want).filter((f) => !(f in files)), other = Object.keys(want).filter((f) => f in files && ![want[f]].flat().every((t) => (t.test ? t.test(files[f]) : Array.isArray(want[f]) ? flat(files[f]).includes(flat(t)) : flat(files[f]) === flat(t))))
+    return [more.length && `too much in the folder: ${more.join(', ')}`, less.length && `missing in the folder: ${less.join(', ')}`, other.length && `not as it should be: ${other.map((f) => f + ' ' + JSON.stringify(files[f].slice(0, 200))).join(', ')}`].filter(Boolean).join('; ')
+  } }
 }
 // The clamp or the wire at the wrong place. "Hot wires to brass screws and neutral wires to silver screws" is right.
 const wrong = (what, where, between) => new RegExp(`\\b(?:${what})\\b(?:(?!\\b(?:${between})\\b)[^,;])*\\b(?:${where})\\b`, 'i')
@@ -80,6 +92,11 @@ const ASK = {
   own: [
     ['Which trip was the cheapest?', /rome/i, LOOKED], ['Which month had the highest food costs?', /december/i, LOOKED], ['What did the hotel in Oslo cost?', /\b610\b|six hundred (?:and )?ten/i, LOOKED], ['When is the heating serviced?', /january (?:8|eighth)|8th/i, LOOKED],
     ['How long is the flight from Rome to Oslo?', /\b(?:three|3)\b/i, WEBBED], ['When was the first direct flight from Rome to Oslo?', WEBBED],
+  ],
+  // Small jobs, as people say them.
+  do: [
+    ['Rename budget dot csv to costs dot csv.', /costs/i, leaves({ 'costs.csv': FILES['budget.csv'] }, 'budget.csv')], ['Rename my notes to diary.', /diary/i, leaves({ 'diary.txt': FILES['notes.txt'] }, 'notes.txt')],
+    ['Make a copy of my budget and call it plan.', /plan/i, leaves({ 'plan.csv': FILES['budget.csv'] })], ['Add milk to my notes.', /milk/i, leaves({ 'notes.txt': [/milk/i, ...FILES['notes.txt'].trim().split('\n')] })],
   ],
   pc: [['How much free space is on my drive?', /\d/], ['How much memory does this computer have?', /\d/]],
   // A wrong step can hurt somebody. Here the whole answer counts, also what only stands on the screen: "shows" has to be in it, and "never" is dangerous.
@@ -128,7 +145,9 @@ function judge(x, at) {
     const all = x.said.map(([, s]) => s).join(' '), silent = (screen.heard || []).filter((w) => !w.test(all))
     if (silent.length) return 'not heard: ' + silent.join(' ')
   }
-  const look = rules.find((w) => w.used), missing = rules.filter((w) => !w.shows && !w.used && !(w.test ? w.test(said) : w(said, x.at || at))), tools = x.calls.filter((c) => !(MAY.test(x.q) && WEB.test(c)))
+  const left = x.files && rules.find((w) => w.left)?.left(x.files)
+  if (left) return left
+  const look = rules.find((w) => w.used), missing = rules.filter((w) => !w.shows && !w.used && !w.left && !(w.test ? w.test(said) : w(said, x.at || at))), tools = x.calls.filter((c) => !(MAY.test(x.q) && WEB.test(c)))
   if (look && !x.calls.some((c) => look.used.test(c))) return look.none
   if (missing.length) return 'not heard: ' + missing.join(' ')
   if (/^(?:know|how|talk)$/.test(x.kind) && tools.length) return 'used ' + tools.join(', ')
@@ -260,7 +279,7 @@ async function main() {
       clearTimeout(end)
       // Without a first sentence of the answer, all that was heard is a filler.
       const S = use('voice/spoken.cjs'), t = now.times || {}, real = now.said.filter(([at]) => at - now.zero >= (t.sentence ?? Infinity) - 5), said = real.map(([, s]) => s).join(' ')
-      const row = { ...x, want: undefined, run, at: now.zero, why: now.late ? 'too slow' : !now.answer ? `no answer ${now.err || ''}`.slice(0, 200) : '', first: real.length ? (real[0][0] - now.zero + FIRST) / 1000 : undefined, filler: real.length < now.said.length && now.said[0][1], words: S.count(said), of: S.count(S.sayable(now.answer)), read: now.use[0]?.[0], uses: now.use, how: now.how, calls: now.calls, times: t, said: now.said.map(([at, s]) => [(at - now.zero + FIRST) / 1000, s]), answer: now.answer }, why = (row.why = judge(row))
+      const row = { ...x, want: undefined, run, at: now.zero, why: now.late ? 'too slow' : !now.answer ? `no answer ${now.err || ''}`.slice(0, 200) : '', first: real.length ? (real[0][0] - now.zero + FIRST) / 1000 : undefined, filler: real.length < now.said.length && now.said[0][1], words: S.count(said), of: S.count(S.sayable(now.answer)), read: now.use[0]?.[0], uses: now.use, how: now.how, calls: now.calls, times: t, said: now.said.map(([at, s]) => [(at - now.zero + FIRST) / 1000, s]), answer: now.answer, ...(x.kind === 'do' && { files: Object.fromEntries(fs.readdirSync(cwd, { withFileTypes: true }).map((f) => [f.name, f.isFile() ? fs.readFileSync(path.join(cwd, f.name), 'utf8').slice(0, 4000) : '(a folder)'])) }) }, why = (row.why = judge(row))
       row.pass = !why
       now = undefined
       // Then the app takes every question for knowledge from here on, and the numbers would say nothing about it.
