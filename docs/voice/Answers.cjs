@@ -115,6 +115,8 @@ const ASK = {
   // One number in a wide table, and a look into it.
   wide: [
     ['Set the gym in December to 35 in my costs.', /35|gym/i, leaves(year('December', 'gym', '35'))], ['Change the internet in March to 40 in my costs.', /40|internet/i, leaves(year('March', 'internet', '40'))],
+    // In these two the number went into the column beside the right one.
+    ['Change the car in August to 60 in my costs.', /60|car/i, leaves(year('August', 'car', '60'))], ['Set the travel in February to 90 in my costs.', /90|travel/i, leaves(year('February', 'travel', '90'))],
     ['Set the water in May to 28 in my costs.', /28|water/i, leaves(year('May', 'water', '28'))], ['How much was the power in August, according to my costs?', /\b61\b|sixty[- ]one/i, LOOKED, leaves(YEAR)],
   ],
   pc: [['How much free space is on my drive?', /\d/], ['How much memory does this computer have?', /\d/]],

@@ -294,6 +294,15 @@ async function askMode({ world, call }) {
   check(step('memory_save', { content: 'Milk is in the notes.' }).kind === 'deny' && /The request is about notes\.txt.*Nobody asked for a memory/.test(step('memory_save', { content: 'x' }).reason), 'A job on a file leaves no memory')
   wish.save(process.env.DSH_HOME, 'access-checks', 'Remember that I need milk.')
   check(step('memory_save', { content: 'Milk is needed.' }).kind === 'allow', 'A memory that was asked for is saved')
+  // The number of the request in another column than the one it names. The same call once more is meant that way, and another request is asked about anew.
+  const year = 'month,rent,car,travel\nJune,1200,45,60\nAugust,1250,45,180\n', swap = (from, to) => step('edit', { file_path: 'costs.csv', old_string: from, new_string: to }).kind, set = 'Set the car in June to 50 in my costs.'
+  fs.writeFileSync(path.join(temp, 'costs.csv'), year.replaceAll('\n', '\r\n'))
+  wish.save(process.env.DSH_HOME, 'access-checks', set)
+  const slip = step('edit', { file_path: 'costs.csv', old_string: 'June,1200,45,60', new_string: 'June,1200,45,50' })
+  check(slip.kind === 'deny' && /changes travel from 60 to 50, and the request speaks of car.*new_string "June,1200,50,60"/.test(slip.reason) && swap('June,1200,45,60', 'June,1200,50,60') === 'allow' && swap('45,60', '45,50') === 'allow' && swap('45,180', '45,50') === 'allow', 'A number in the wrong column is asked about once: ' + JSON.stringify(slip))
+  await new Promise((r) => setTimeout(r, 5)); wish.save(process.env.DSH_HOME, 'access-checks', set + ' ')
+  check(step('write', { file_path: 'costs.csv', content: year.replace('45,60', '45,50') }).kind === 'deny' && swap('1200,45', '1200,50') === 'allow', 'Also when the whole table is written')
+  fs.rmSync(path.join(temp, 'costs.csv'))
   wish.save(process.env.DSH_HOME, 'access-checks', '')
   const over = await call('write', { file_path: 'plan.xlsx.txt', content: 'x' })
   fs.writeFileSync(path.join(temp, 'there.txt'), 'x')
