@@ -1758,6 +1758,8 @@ async function readByCode() {
     ['turn orders.json into a csv', '.csv'], ['turn a csv into an excel sheet', '.xlsx'], ['convert a pdf to a word document', '.docx'], ['convert a csv to pdf', '.pdf'], ['convert an excel file to csv', '.csv'], ['please turn a spreadsheet into a pdf', '.pdf'], ['turn a word document into a pdf and a csv', '.pdf,.csv'],
     ['run solution.py and make a csv of the results', '.csv'], ['use solution.py to create a csv', '.csv'], ['use the app to make a csv', '.csv'], ['fix solution.py, then make a csv of the results', '.csv'], ['write solution.py and create a pdf that explains it', '.pdf'], ['i have a program that reads json, can you turn its output into an excel file', '.xlsx'],
     ['convert these numbers, i need a csv to send to my boss', '.csv'], ['turn this in a csv to upload to my shop', '.csv'], ['make a training program in excel', '.xlsx'], ['make a workout program to take to the gym as a pdf', '.pdf'],
+    ['create a training program that takes 6 weeks as a pdf', '.pdf'], ['create a training program that takes a month as a pdf', '.pdf'], ['make a loyalty program that takes customers from a to b as a word document', '.docx'], ['make me a budget tool that can save time as a spreadsheet', '.xlsx'], ['make a training program that turns beginners into runners as a pdf', '.pdf'],
+    ['write a program that reads json and saves a csv', ''], ['write a program that turns my orders into a csv', ''], ['write a python app that turns a pdf into slides', ''],
   ]) check(kinds(s) === k, '308: ' + s, kinds(s))
   // The whole request: the code is written, and nothing is said to be missing.
   put('solution.py', '# read a csv, give back json\ndef convert(text):\n    pass\n')
