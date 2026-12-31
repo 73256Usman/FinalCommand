@@ -636,7 +636,7 @@ async function unsaved(body, folder, turn, said, signal) {
   const open = now ? require('./into-file.cjs').gaps(turn.into.said, now) : []
   if (!open.length) return null
   turn.into.rounds++
-  return { text: `${file} does not hold all of the result yet. These lines are not as in the answer that you gave before:\n${open.slice(0, 40).map((g) => `in the file: ${g.line}\nin your answer: ${g.row}`).join('\n')}\nWrite what is missing into ${file} now with a tool call, all of these lines. Only if the file is right as it is, reply only: OK` }
+  return { must: open.every((g) => g.sure), text: `${file} does not hold all of the result yet. These lines are not as in the answer that you gave before:\n${open.slice(0, 40).map((g) => `in the file: ${g.line}\nin your answer: ${g.row}`).join('\n')}\nWrite what is missing into ${file} now with a tool call, all of these lines.${open.every((g) => g.sure) ? '' : ' Only if the file is right as it is, reply only: OK'}` }
 }
 async function resume(engine, body, sent, { folder, turn, signal, said, measure, capacity, room }) {
   const facts = require('./live-facts.cjs')

@@ -32,13 +32,16 @@ function targets(ask, folder, before = []) {
   for (const text of [said, before.join('\n')]) for (const ends of ENDS) { const all = named(text, folder, ends); if (all.length) return all }
   return []
 }
-const cells = (row) => row.replace(/^\s*\|?|\|?\s*$/g, '').split('|').map((c) => c.replace(/[*_`]/g, '').replace(/\s+/g, ' ').trim())
-/** The rows of a table in the answer whose line in the file does not hold all their values: [{ row, line }]. A model that filled only the first of five rows said that it was done. */
+// Rows of the answer stand between two marks, those of a file do not, and there an empty last cell counts.
+const cells = (row) => row.trim().replace(/^\|(.*)\|$/, '$1').split('|').map((c) => c.replace(/[*_`]/g, '').replace(/\s+/g, ' ').trim())
+/** The rows of a table in the answer that the file has with other values: [{ row, line, sure }]. A model that filled only the first of five rows said that it was done. */
 function gaps(said, content) {
   const lines = String(content).split('\n').map((l) => cells(l.replace(/^row \d+: /, ''))), low = (c) => c.toLowerCase()
+  // A number or a day can be shown in another way than it is kept, and a formula is no typed value.
+  const fits = (c, x = '') => !c || low(c) === low(x) || (/\d/.test(c) && /\d/.test(x)) || x.startsWith('=')
   return String(said).split('\n').filter((r) => /^\s*\|.*\|/.test(r) && !/^[\s|:-]+$/.test(r)).map(cells).flatMap((row) => {
-    const same = row[0] ? lines.filter((l) => low(l[0]) === low(row[0])) : []
-    return same.length && !same.some((l) => row.every((c) => l.map(low).includes(low(c)))) ? [{ row: row.join(' | '), line: same[0].join(' | ') }] : []
+    const same = row[0] ? lines.filter((l) => l.length > 1 && low(l[0]) === low(row[0])) : [], sure = same[0]?.length === row.length
+    return same.length && !same.some((l) => row.every((c, i) => (l.length === row.length ? fits(c, l[i]) : l.some((x) => fits(c, x))))) ? [{ row: row.join(' | '), line: same[0].join(' | '), sure }] : []
   })
 }
 module.exports = { targets, gaps }

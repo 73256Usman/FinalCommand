@@ -1775,8 +1775,10 @@ async function intoFile() {
   fs.utimesSync(put('loads.md', half.replace('south path', '')), 1e9, 1e9)
   await go(order, rows, 'edit', plan); put('loads.md', half)
   const rest = await go(order, 'Done.', 'edit', plan)
-  check(rest.got && rest.last.tool_choice === 'auto' && /in the file: Gas\nin your answer: Gas \| lift/.test(rest.text) && !/Flour/.test(rest.text), '310: the rows that are still missing', rest.text)
+  check(rest.got && rest.last.tool_choice === 'required' && /in the file: Gas \| \nin your answer: Gas \| lift/.test(rest.text) && !/Flour/.test(rest.text), '310: the rows that are still missing', rest.text)
   put('loads.md', half.replace('Gas |', 'Gas | lift')); check(!(await go(order, 'Done.', 'edit', plan)).last, '310: a file that holds all rows is left in peace')
+  const { gaps } = app('into-file.cjs'), table = '| Name | Mon | Pay |\n|---|---|---|\n| Ana | early | $1,200 |\n| Ben | late | 50% |', holds = (...l) => gaps(table, ['[sheet S]', 'row 1: Name | Mon | Pay', ...l].join('\n')).map((g) => g.row[0] + g.sure).join()
+  check(!holds('row 2: Ana | early | 1200', 'row 3: Ben | late | =C2/2') && holds('row 2: Ana | early | 1200', 'row 3: Ben | off | 0.5') === 'Btrue' && holds('row 2: Ana | 1200', 'row 3: Ben | late | x | 0.5') === 'Afalse' && !holds('row 2: Cem | off | 1'), '310: numbers in another form and formulas are no gap', holds('row 2: Ana | 1200', 'row 3: Ben | late | x | 0.5'))
   const look = question(chat(ask), answer), copy = [...steps, ...step('run_python', { code: 'x' }, JSON.stringify({ exitCode: 0, fileChanges: ['created carrying-orders_new.docx (1 KB)'] }))]
   check(/^No file was changed in this turn that the request names: carrying-orders\.docx, stage-book\.xlsx are/.test(look) && look.includes(answer) && !/reply only: OK/.test(look), '310: the check sees the answer that was not saved', look)
   check(/wrote to carrying-orders_new\.docx instead/.test(question(chat(ask, copy), 'Done.')) && /nothing in carrying-orders\.docx or stage-book\.xlsx was changed\.$/.test(notice(chat(ask, copy), 'The table is in carrying-orders_new.docx.')), '310: a copy beside it is not the file', notice(chat(ask, copy), 'The table is in carrying-orders_new.docx.'))
