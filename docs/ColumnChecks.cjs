@@ -34,13 +34,13 @@ test('The number goes into one more row', () => {
   // Seen with the real model: August was right already, and then February got the same number.
   const done = YEAR.replace('88,45,180', '88,60,180'), february = ['February,1200,417,45,30,73,30,30,88,45', 'February,1200,417,45,30,73,30,30,88,60']
   assert.equal(edit('Change the car in August to 60 in my costs.', ...february, done),
-    'In the row February of costs.csv this edit changes car from 45 to 60, and the request speaks of the row "August,1250,459,45,30,61,30,30,88,60,180,34", where car is 60 already. Nothing was changed. Only if the request wants the row February changed, send the same edit again.')
+    'In the row February of costs.csv this edit changes car from 45 to 60, and the request speaks of the row "August,1250,459,45,30,61,30,30,88,60,180,34", where car is 60 already. The row February was not changed. Only if the request wants it changed as well, send the same edit again.')
   for (const ask of ['Change the car in August from 45 to 60.', 'Correct the car in August, it is 60 and not 45.', 'My car was 60 in Aug.']) assert.match(edit(ask, ...february, done), /the row "August,1250,.*,34", where car is 60 already\. /, ask)
   assert.match(edit('The car in week 12 was 60.', '13,45', '13,60', 'week,car,gym\n12,60,30\n13,45,30\n'), /the row "12,60,30", where car is 60 already\. /)
   // Of two numbers only this one is there twice.
   assert.match(edit('Set the gym to 35, the phone to 50 in June.', '417,45,30', '417,50,35', YEAR.replace('June,1200,385,45,30', 'June,1200,385,45,35')), /changes gym from 30 to 35, .* where gym is 35 already\. /)
   // Both rows in one step: then August has its number not yet.
-  assert.match(strayed('Set the car in August to 60.', 'costs.csv', YEAR, done.replace(...february)), /^In the row February of costs\.csv this edit changes car from 45 to 60, and the request speaks of the row "August,1250,.*,45,180,34"\. Nothing/)
+  assert.match(strayed('Set the car in August to 60.', 'costs.csv', YEAR, done.replace(...february)), /^In the row February of costs\.csv this edit changes car from 45 to 60, and the request speaks of the row "August,1250,.*,45,180,34"\. Nothing was changed\. Only if the request wants the row February changed, send the same edit again\.$/)
   // August waits for its number still, or has another one.
   for (const ask of ['Change the car in August to 60.', 'Raise the car in August by 45.']) fine(ask, ...february)
   // A slip in another row is taken back.

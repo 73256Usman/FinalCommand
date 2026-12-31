@@ -80,7 +80,8 @@ function strayed(request, name, before, after) {
     for (const r of rows) {
       const twice = [...wish(title(x))].filter(([c, v]) => r.cols.includes(c) && value(r.b[c]) === v && value((then || x)[c]) === v).map(([c]) => c)
       if (r.line === there || !twice.length || !speaks(r.a).every((w) => its.includes(w))) continue
-      return changes(r, twice) + `the row "${there}"${then ? '' : `, where ${twice.map((c) => `${bare(head[c])} is ${bare(x[c])} already`).join(' and ')}`}. Nothing was changed. Only if the request wants the row ${bare(r.a[0]) || r.i + 1} changed, send the same edit again.`
+      const row = bare(r.a[0]) || r.i + 1, ready = `, where ${twice.map((c) => `${bare(head[c])} is ${bare(x[c])} already`).join(' and ')}. The row ${row} was not changed. Only if the request wants it changed as well`
+      return changes(r, twice) + `the row "${there}"${then ? `. Nothing was changed. Only if the request wants the row ${row} changed` : ready}, send the same edit again.`
     }
   }
   for (const r of rows) for (const c of r.cols.filter(silent)) {
