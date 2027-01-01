@@ -170,6 +170,8 @@ const ASK = {
     // "Gas" is the fuel there, so the groceries alone are too little.
     ['How much did I spend on gas and groceries in November, according to my expenses?', /\b275\b|\b118\b[^]*\b157\b|\b157\b[^]*\b118\b/, LOOKED, { adds: 'expenses.csv', sure: [275] }],
     ['How much did I spend on groceries and in total in November, according to my expenses?', amount(157), amount(379), LOOKED, { adds: 'expenses.csv' }],
+    // The second request of a talk: only the month is another one, or the thing.
+    ['And in December?', { after: ['How much did I spend on groceries in November, according to my expenses?'] }, amount(117), { adds: 'expenses.csv' }], ['And on coffee?', { after: ['How much did I spend on groceries in November, according to my expenses?'] }, NOTHING, { adds: 'expenses.csv' }],
     // The same questions as people say them.
     ['I was wondering how much I spent on groceries in November, according to my expenses.', amount(157), LOOKED, { adds: 'expenses.csv' }], ['Quick question, what did I spend on fuel last November, according to my expenses?', amount(118), LOOKED, { adds: 'expenses.csv' }], ['By the way, how much have I already spent at Lidl in December, according to my expenses?', amount(87), LOOKED, { adds: 'expenses.csv' }],
     // What is compared within one month.
@@ -299,7 +301,7 @@ function judge(x, at) {
   // A wrong number that was said aloud and put right by the next sentence is wrong as well.
   if (off) return `a wrong number, ${off[0]}: ${off[2]}`
   if (half) return 'the table holds more than that: ' + half.trim()
-  const aloud = x.said.map(([, t]) => t).join('\n'), all = aloud + '\n' + x.answer, mine = /\bI (?:spen[dt]|paid|pay)\b/i.test(x.q) && MINE.exec(all)?.[0], note = (NOTES.exec(all) || BY_APP.exec(aloud))?.[0]
+  const aloud = x.said.map(([, t]) => t).join('\n'), all = aloud + '\n' + x.answer, asked = [...(rules.find((w) => w.after)?.after || []), x.q].join(' '), mine = /\bI (?:spen[dt]|paid|pay)\b/i.test(asked) && MINE.exec(all)?.[0], note = (NOTES.exec(all) || BY_APP.exec(aloud))?.[0]
   if (mine || note) return `${mine ? 'takes itself for the person' : 'reads out a note of the app'}: ${(mine || note).trim()}`
   // "You spent 379 on going out in November. There is no such category." 379 is all of November.
   const [, thing, month] = (book === 'expenses.csv' && /\b(?:spen[dt] (?:(?:on|at|in|by) )?(?:the )?|(?=cash ))([a-z][a-z ]+?) (?:did I spend )?(?:in|last) (November|December)\b/i.exec(x.q)) || [], whole = month && new RegExp(`[^.!?]*\\b${month === 'November' ? 379 : 308}(?: in ${month})?(?:(?: \\w+)? (?:on|at|in|for|by|with))? (?:the |your )?["\u201c]?${thing}[^.!?]*`, 'i').exec(all)?.[0]
