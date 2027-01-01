@@ -3,9 +3,10 @@
 // wrongly, and sends the same call again when it is told so. Every case here is one that a real model wrote, beside an honest one that stays.
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), assert = require('node:assert'), { spawnSync } = require('node:child_process')
 const root = path.resolve(__dirname, '..'), app = (n) => require('../app/' + n), python = path.join(root, 'runtime', 'python', 'python.exe')
-const temp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'fc-budget-'))), dir = path.join(temp, 'project'), home = path.join(temp, 'home')
-for (const d of [dir, path.join(home, 'storages')]) fs.mkdirSync(d, { recursive: true })
-Object.assign(process.env, { DSH_HOME: home, FINALCOMMAND_KEY: 'test', FC_KEEP: path.join(home, 'temp', 'undo', 'commands') })
+const temp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'fc-budget-'))), dir = path.join(temp, 'project'), home = path.join(temp, 'home'), tmp = path.join(home, 'temp')
+for (const d of [dir, tmp, path.join(home, 'storages')]) fs.mkdirSync(d, { recursive: true })
+// The temporary folder is the one that the app gives to its scripts. In the common one, workbooks of other suites come and go while this one looks for forgotten files.
+Object.assign(process.env, { DSH_HOME: home, FINALCOMMAND_KEY: 'test', FC_KEEP: path.join(tmp, 'undo', 'commands'), TEMP: tmp, TMP: tmp })
 let count = 0
 const failed = [], check = (ok, what, got) => { count++; if (!ok) failed.push(what + (got === undefined ? '' : ': ' + JSON.stringify(got).slice(0, 600))) }
 const S = app('sheet-sums.cjs'), F = app('sheet-form.cjs'), W = app('wanted-kind.cjs'), sheet = (name, headers, rows) => ({ name, headers, rows })
@@ -150,6 +151,9 @@ async function hidden() {
   const { quieted } = app('exit-noise.cjs'), { runPython } = app('local-tools.cjs'), left = () => fs.readdirSync(os.tmpdir()).filter((f) => /^openpyxl\.\w+$/.test(f)), before = left()
   const out = await runPython({ code: 'import openpyxl\nwb=openpyxl.Workbook();ws=wb.active\nws.append(["a",1])\nws._cells[(2,1)]="no cell"\nwb.save("t.xlsx")\n', cwd: dir })
   check(/AttributeError: 'str' object has no attribute '_comment'/.test(out.stderr) && !/PermissionError|atexit/.test(out.stderr), '134: only the real error is shown', out)
+  // A workbook that is written row by row has its file open from the first row on, also when the script ends before it is saved.
+  const row = await runPython({ code: 'import openpyxl\nwb=openpyxl.Workbook(write_only=True);ws=wb.create_sheet("A")\nws.append(["a",1])\n{}["x"]\n', cwd: dir })
+  check(/KeyError: 'x'/.test(row.stderr) && !/ignored|lxml/i.test(row.stderr), '134: the same for a workbook that is written row by row', row)
   is('134: and the temporary file is gone', left().filter((f) => !before.includes(f)), [])
   const other = 'Traceback (most recent call last):\n  File "a.py", line 1\nPermissionError: [WinError 32] \'C:\\\\x\\\\budget.xlsx\'\n', own = 'Exception ignored in atexit callback <function bye at 0x1>:\nTraceback (most recent call last):\n  File "a.py", line 3, in bye\nValueError: own fault\n'
   is('134: a workbook that is really open, and a fault of the script itself, stay', [quieted(other), quieted(own)], [other, own])

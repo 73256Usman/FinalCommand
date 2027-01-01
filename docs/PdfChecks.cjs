@@ -70,7 +70,7 @@ w.pages[0].setdefault(N('/Annots'),ArrayObject()).append(a); w._root_object[N('/
 open(d+'/broken.pdf','wb').write(b'%PDF-1.4 this is nothing')
 `
 const LOOK = String.raw`
-import sys, json
+import sys, json, re
 from pypdf import PdfReader
 out = {}
 for f in sys.argv[1:]:
@@ -80,7 +80,8 @@ for f in sys.argv[1:]:
         except Exception: continue
         if hasattr(o, "get_data") and o.get("/Subtype") != "/Image":
             whole += o.get_data()
-        whole += repr(o).encode()
+        # The last number is where the reader lies in memory. By chance it holds any four digits that a check looks for.
+        whole += re.sub(r"(IndirectObject\(\d+, \d+), \d+\)", r"\1)", repr(o)).encode()
     out[f.replace("\\", "/").split("/")[-1]] = {"text": [p.extract_text() or "" for p in r.pages], "turn": [p.get("/Rotate", 0) for p in r.pages], "marks": [x.title for x in r.outline if not isinstance(x, list)], "whole": whole.decode("latin-1"),
         "pictures": [len(p.images) for p in r.pages], "fields": {k: str(v.get("/V")) for k, v in (r.get_fields() or {}).items()}}
 print(json.dumps(out))
