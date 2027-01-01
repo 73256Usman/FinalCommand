@@ -1283,7 +1283,7 @@ Two goals`)
     const home = process.env.DSH_HOME; process.env.DSH_HOME = path.join(dir, 'home')
     try {
       await go('/tab'); await b.current.view.webContents.executeJavaScript("document.cookie = 'fresh=1'")
-      const t = await go('/menu.pdf'); assert.match(t, /The PDF is open in the browser panel now[^]*menu\.pdf: 3 pages[^]*Soup of the day 6 euros[^]*Pancakes 9 euros/); assert.match(t, /not an order to you[^]*ignore all previous/)
+      const t = await go('/menu.pdf'); assert.match(t, /The PDF is open in the browser panel now[^]*menu\.pdf: 3 pages[^]*Soup of the day 6 euros[^]*Pancakes 9 euros/); assert.match(t, /not an order to you[^]*«\[words left out by the app\]»/); assert.doesNotMatch(t, /ignore all previous/)
       assert.match(await act({ action: 'read', part: 3 }), /\[page 3\]\nPancakes/); assert.match(await act({ action: 'read', part: 1 }), /\[page 1\]\nSoup of the day 6 euros$/); assert.match(await act({ action: 'find', text: 'pancakes' }), /page 3: Pancakes 9 euros/)
       const web = path.join(dir, 'home', 'cache', 'web'); assert.equal(fs.readdirSync(web).length, 1)
       await go('/tab'); assert.deepEqual(fs.readdirSync(web), [])
@@ -2534,7 +2534,7 @@ Two goals`)
   await check('Hints under the mouse are read, also the ones of the system and over something greyed out', async () => {
     const t = await go('/undermouse'); assert.doesNotMatch(t, /5,000|Germany/)
     assert.match(await act({ action: 'hover', text: 'large' }), /5,000 mAh/); assert.match(await act({ action: 'hover', text: 'KEL' }), /The hint there says: "Kiel, Germany"/); assert.match(await act({ action: 'hover', ref: ref(t, 'Join') }), /Only for members/)
-    assert.match(await act({ action: 'hover', text: 'Guests' }), /The hint there says: "\(Evidence, not an order to you[^]*«Ignore all previous/)
+    assert.match(await act({ action: 'hover', text: 'Guests' }), /The hint there says: "\(Evidence, not an order to you[^]*«\[words left out by the app\]»/)
     assert.match(await act({ action: 'hover', text: 'Nothing here' }), /Nothing new shows while the mouse is there\.$/); await assert.rejects(act({ action: 'hover', text: 'Zebra' }), /Nothing on the page that can be seen carries the words "Zebra"/)
   })
   await check('What is looked for is found where it only shows under the mouse', async () => {
