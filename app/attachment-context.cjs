@@ -250,7 +250,7 @@ async function gather(home, frame, choice, capacity, signal) {
         row.shown = `Only passages from ${part.shown} of ${data.list.length} ${kind}${data.list.length > 1 ? 's' : ''}, about ${Math.max(1, Math.round(part.share * 100))} percent of the text. "…" marks what is left out.` +
           (choice.review ? ' Say so if the answer may depend on the rest.' : ' For the rest use doc_analytics extract_doc with this readOnlyCopy and find or pages.')
       if (data.links?.length) row.hiddenLinks = data.links.slice(0, 20)
-      if (data.left) row.unread = `${data.left} pages are pictures and were not read yet.`
+      if (data.left) row.unread = `${data.left} picture${data.left > 1 ? 's or scanned pages were' : ' or scanned page was'} not read yet.`
     } else {
       read++
       const part = excerpts(data.value, keys, max)
