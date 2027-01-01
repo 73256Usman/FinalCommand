@@ -181,10 +181,22 @@ function engine({ answers, streams, calls = [] }) {
     close() { for (const s of sockets) s.destroy(); server.closeAllConnections(); server.close() },
   }
 }
+/** How wide and high a JPEG or a PNG is. */
+const shape = (b) => {
+  if (b[0] === 0x89) return { width: b.readUInt32BE(16), height: b.readUInt32BE(20) }
+  for (let i = 2; i < b.length; i += 2 + b.readUInt16BE(i + 2)) if (b[i + 1] >= 0xc0 && b[i + 1] <= 0xc2) return { width: b.readUInt16BE(i + 7), height: b.readUInt16BE(i + 5) }
+}
+const words = (m) => m.content.find((b) => b.type === 'text')?.text || ''
 /** Chats that live: whoever listens to one hears what is said in it, letter by letter, as from the engine. */
 class Chats {
   // folder: where the chats work, unless one of them has another place. open: the questions that a job waits with.
-  constructor() { Object.assign(this, { all: new Map(), places: [], pinned: [], hears: new Set(), made: 0, reply: null, folder: '', open: new Map(), rings: new Set() }) }
+  // shots: the photos, by their number. The engine keeps them by itself, and a chat only names them.
+  constructor() { Object.assign(this, { all: new Map(), places: [], pinned: [], hears: new Set(), made: 0, reply: null, folder: '', open: new Map(), rings: new Set(), shots: new Map() }) }
+  shot(data, mediaType = 'image/jpeg', size) {
+    const bytes = Buffer.from(data, 'base64'), attachment = { attachmentId: 'p' + ++this.made, mediaType, ...(size || shape(bytes)), bytes: bytes.length }
+    this.shots.set(attachment.attachmentId, data)
+    return { type: 'image', attachment }
+  }
   add(id, { title = '', preset = 'read-only', at = Date.now(), pin = false, place, cwd } = {}) {
     const c = { id, title, preset, at, cwd, records: [], seq: 0, turn: 0, live: null, run: false, inbox: [] }
     this.all.set(id, c)
@@ -266,8 +278,8 @@ class Chats {
       if (!c.stop) this.write(c, 'tool/result', { ...at, message: { toolCallId: callId, content: [{ type: 'text', text: result }], isError: !!bad } }, {}, time)
     }
   }
-  /** A question of the person and what is done about it. m: the message, when it lay in the inbox before. */
-  async turn(id, text, steps = [], { pace = 0, m, time, end = 'completed' } = {}) {
+  /** A question of the person and what is done about it. photos: what shot() gave. m: the message, when it lay in the inbox before. */
+  async turn(id, text, steps = [], { pace = 0, photos = [], m, time, end = 'completed' } = {}) {
     const c = this.all.get(id)
     Object.assign(c, { turn: c.turn + 1, step: 0, run: true, stop: false, no: false, at: time || Date.now() })
     this.write(c, 'turn/start', { turn: c.turn }, {}, time)
@@ -277,7 +289,7 @@ class Chats {
       // The engine may sum up a long chat first. The message has left the inbox then and is in no record yet.
       if (this.before) { this.write(c, 'compaction/start', { compactionId: 'k', turn: c.turn }); await wait(this.before); this.write(c, 'compaction/end', { compactionId: 'k', turn: c.turn }) }
     }
-    this.write(c, 'user/message', m || { id: 'm' + ++this.made, content: [{ type: 'text', text }], source: { kind: 'user' } }, { surfaceOp: 'append' }, time)
+    this.write(c, 'user/message', m || { id: 'm' + ++this.made, content: [...photos, { type: 'text', text }], source: { kind: 'user' } }, { surfaceOp: 'append' }, time)
     for (const s of steps) if (!c.stop && !c.no) await this.step(c, s, pace, time)
     Object.assign(c, { run: false, live: null })
     this.write(c, 'turn/end', { turn: c.turn, reason: { kind: c.stop ? 'aborted' : end } }, {}, time)
@@ -285,7 +297,7 @@ class Chats {
   /** Answers what waits, one after the other. After a stop the rest stays there until somebody writes again. */
   async drive(c) {
     while (c.inbox.length) {
-      const m = c.inbox[0], text = m.content[0].text
+      const m = c.inbox[0], text = words(m)
       await this.turn(c.id, text, this.reply?.(text) || [['You said: ' + text]], { pace: this.pace || 0, m })
       if (c.stop) return
     }
@@ -300,11 +312,11 @@ class Chats {
       'session/prompt': async ({ request }) => {
         // late: a promise that a check holds back, for an engine that takes its time.
         await this.late
-        const c = get(request), text = request.content[0].text, m = { id: 'm' + ++this.made, role: 'user', content: request.content, source: { kind: 'user', rpcId: request.requestId } }
+        const c = get(request), m = { id: 'm' + ++this.made, role: 'user', content: request.content.map((b) => (b.type === 'image' ? this.shot(b.data) : b)), source: { kind: 'user', rpcId: request.requestId } }, text = words(m)
         this.write(c, 'agent/inbox/spliced', { target: 'next-turn', start: c.inbox.length, inserted: [m] })
         c.inbox.push(m)
         if (!c.run) void this.drive(c)
-        if (!c.title) setTimeout(() => { c.title = text.slice(0, 40); this.write(c, 'session/title', { title: c.title }) }, 50)
+        if (!c.title && text) setTimeout(() => { c.title = text.slice(0, 40); this.write(c, 'session/title', { title: c.title }) }, 50)
         return { accepted: true }
       },
       'session/updateQueue': ({ request }) => {
@@ -321,6 +333,7 @@ class Chats {
         this.open.get(eventId)?.over(outcome.value, clientId)
       },
       'session/state': ({ request }) => ({ running: get(request).run }),
+      'session/attachment': ({ request }) => { get(request); return { attachment: request.attachment, data: this.shots.get(request.attachment.attachmentId) } },
       'session/events': ({ request }) => { const c = get(request), before = c.records.filter((r) => r.event.seq < request.beforeSeq); return { records: before.slice(-request.maxMessages), hasMore: before.length > request.maxMessages } },
     }
   }

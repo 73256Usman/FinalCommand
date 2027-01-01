@@ -361,6 +361,10 @@ body.busy #gate .mark {
   touch-action: pan-y;
   overscroll-behavior: contain;
 }
+#photos {
+  touch-action: pan-x;
+  overscroll-behavior: contain;
+}
 .scroll::after {
   content: '';
   position: absolute;
@@ -547,6 +551,7 @@ body.busy #gate .mark {
 }
 .you {
   display: grid;
+  grid-template-columns: minmax(0, auto);
   justify-items: end;
   gap: 4px;
   align-self: flex-end;
@@ -581,8 +586,41 @@ p.cut {
 .you small + button {
   margin-top: -10px;
 }
-.you.fail p {
+.you.fail :is(p, .pics) {
   opacity: 0.6;
+}
+/* Its photos. One alone keeps its shape, several are squares. The drawing lies below the photo until it is there. */
+.pics {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  max-width: 100%;
+}
+.pics > span {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 96px;
+  min-width: 64px;
+  max-width: 100%;
+  min-height: 44px;
+  max-height: 320px;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: 18px;
+  background: var(--box);
+  color: var(--dim);
+}
+:is(.pics, #photos) img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+:is(.pics, #photos) img:not([src]) {
+  visibility: hidden;
 }
 .you.fail small {
   color: var(--red);
@@ -992,7 +1030,7 @@ math .boxed {
 }
 /* A phone that lies on its side leaves only a strip above its keyboard. The newest line and a box of one line fit there, or the
    search and what it finds. */
-.slim :is(#views header, .chips, #project, .say:last-child > .copy, #hint, #rows h2),
+.slim :is(#views header, .chips, #project, #photos, .say:last-child > .copy, #hint, #rows h2),
 .slim[data-at='list'] #below {
   display: none;
 }
@@ -1011,12 +1049,30 @@ math .boxed {
   display: flex;
   align-items: flex-end;
 }
+.slim .write {
+  flex: 1;
+  margin: 0;
+}
 .slim #words {
   max-height: calc(var(--room) - 26px);
   padding: 10px 0 10px 18px;
 }
 .slim .tools {
   padding: 0 4px;
+}
+/* The photos have no room there, so the button says how many wait. */
+.slim #photo:not([data-count=''])::after {
+  content: attr(data-count);
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 18px;
+  border-radius: 9px;
+  background: var(--main);
+  color: var(--on-main);
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 18px;
 }
 #down {
   position: absolute;
@@ -1120,11 +1176,71 @@ math .boxed {
   background: var(--box);
   box-shadow: 0 0 0 1px var(--line);
 }
+/* The camera stands above the button that sends, however long the message gets. */
+.write {
+  display: flex;
+  align-items: flex-end;
+  margin-right: 8px;
+}
+/* Above a keyboard the photos take their room from the words. */
+#photos:not([hidden]) + .write {
+  --taken: 88px;
+}
+#photo {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  color: var(--dim);
+}
+/* The photos that go along with the message. */
+#photos {
+  display: flex;
+  gap: 10px;
+  padding: 12px 12px 4px;
+  overflow: auto hidden;
+  scrollbar-width: none;
+}
+#photos > div {
+  position: relative;
+  flex: none;
+  width: 72px;
+  height: 72px;
+  border-radius: 14px;
+  background: var(--high);
+}
+#photos img {
+  border-radius: inherit;
+}
+/* A finger needs more room than the drawing. */
+#photos button {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+}
+#photos .icon {
+  width: 24px;
+  height: 24px;
+  padding: 5px;
+  border-radius: 50%;
+  background: var(--main);
+  color: var(--on-main);
+  stroke-width: 3;
+}
 #words {
   display: block;
   width: 100%;
-  max-height: min(12.5em, 0.42 * var(--room, 100vh));
-  padding: 14px 18px 4px;
+  min-width: 0;
+  max-height: max(18px + 1.4em, min(12.5em, 0.42 * var(--room, 100vh)) - var(--taken, 0px));
+  padding: 14px 8px 4px 18px;
   font-size: max(16px, var(--body));
   line-height: 1.4;
   outline: none;
@@ -1202,11 +1318,18 @@ math .boxed {
   }
   #box .card {
     display: flex;
+    flex-wrap: wrap;
     align-items: flex-end;
   }
-  #words {
+  #photos {
+    width: 100%;
+  }
+  .write {
     flex: 1;
-    min-width: 40%;
+    min-width: calc(40% + 44px);
+    margin: 0;
+  }
+  #words {
     padding: 10px 0 10px 18px;
   }
   .tools {
@@ -1398,7 +1521,8 @@ body.away #sheet::backdrop {
   }
   .row.run .time::before,
   .steps .run .draw,
-  .now .draw {
+  .now .draw,
+  #photos .wait {
     animation: breathe 1.7s ease-in-out infinite;
   }
   #sheet {

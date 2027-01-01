@@ -6,9 +6,11 @@ const http = require('node:http')
 const guard = require('./guard.cjs'), passkey = require('./passkey.cjs')
 const { wrong } = require('./acts.cjs')
 const IDLE = 5 * 60000, DAY = 12 * 3600000, ASKED = 2 * 60000, BODY = 256 * 1024, BEHIND = 2 * 1024 * 1024
+// How long a request may take to come in. A few photos over a weak connection need minutes.
+const QUICK = 30000, SLOW = 4 * 60000
 const SAFE = {
   'cache-control': 'no-store',
-  'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types page",
+  'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types page",
   'cross-origin-opener-policy': 'same-origin',
   'cross-origin-resource-policy': 'same-origin',
   'permissions-policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), publickey-credentials-get=(self), publickey-credentials-create=(self)',
@@ -27,7 +29,7 @@ class Door {
   }
   async open() {
     if (this.server) return this.port
-    const server = http.createServer({ maxHeaderSize: 16384, requestTimeout: 30000, headersTimeout: 10000, keepAliveTimeout: 60000 }, (req, res) => {
+    const server = http.createServer({ maxHeaderSize: 16384, requestTimeout: SLOW, headersTimeout: 10000, keepAliveTimeout: 60000 }, (req, res) => {
       this.answer(req, res).catch((e) => {
         if (!e.said && !e.gone) this.problem(e)
         if (res.headersSent) return res.destroy()
@@ -90,20 +92,24 @@ class Door {
     }
     const other = guard.foreign(req, owner)
     if (other) return this.refuse(req, res, other)
-    const body = await this.read(req), name = place.slice(5), address = req.headers['x-forwarded-for'], phone = this.book.at(address)
-    const ctx = { req, res, body, address, phone, owner, origin: guard.origin(owner), site: owner.name }
+    const name = place.slice(5), address = req.headers['x-forwarded-for'], phone = this.book.at(address), act = Object.hasOwn(this.acts, name) && this.acts[name]
     // The app on the PC may be newer than the page that the phone kept. The page sees that here and loads itself anew.
     res.setHeader('x-finalcommand-page', this.version)
+    const locked = () => this.reply(res, 401, { error: 'Open the page with Face ID again.', locked: true })
+    // Photos make a message large and slow. The PC takes that only from a phone that is signed in, and it knows this before they come.
+    const large = act.size && this.session({ req, phone })
+    setTimeout(() => req.complete || req.destroy(), large ? SLOW : QUICK).unref()
+    if (act.size && !large) return locked()
+    const body = await this.read(req, act.size), ctx = { req, res, body, address, phone, owner, origin: guard.origin(owner), site: owner.name }
     if (Object.hasOwn(OWN, name)) return OWN[name].call(this, ctx)
     const session = this.session(ctx)
-    if (!session) return this.reply(res, 401, { error: 'Open the page with Face ID again.', locked: true })
-    const act = Object.hasOwn(this.acts, name) && this.acts[name]
+    if (!session) return locked()
     if (!act) return this.refuse(req, res, 'not on the list', phone)
     if (act.use) session.used = this.now()
     if (act.live) return this.live(act, ctx, session)
     // The phone may be signed out while something else is waited for.
     const here = () => this.sessions.get(session.key) === session && !this.stale(session)
-    const shut = () => { if (here()) return false; this.reply(res, 401, { error: 'Open the page with Face ID again.', locked: true }); return true }
+    const shut = () => { if (here()) return false; locked(); return true }
     let about, value
     if (act.face) {
       // Such an act needs the face of the person each time. The first request gets a question for the phone, and the second one
@@ -125,11 +131,11 @@ class Door {
     req.resume()
     this.reply(res, 404, { error: 'Nothing is here.' }, { connection: 'close' })
   }
-  async read(req) {
-    if (+req.headers['content-length'] > BODY) throw wrong('This is too long.', { status: 413 })
+  async read(req, most = BODY) {
+    if (+req.headers['content-length'] > most) throw wrong('This is too long.', { status: 413 })
     const chunks = []
     let size = 0
-    for await (const c of req) { if ((size += c.length) > BODY) throw wrong('This is too long.', { status: 413 }); chunks.push(c) }
+    for await (const c of req) { if ((size += c.length) > most) throw wrong('This is too long.', { status: 413 }); chunks.push(c) }
     let body
     try { body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') } catch { throw wrong('This could not be read.') }
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw wrong('This could not be read.')

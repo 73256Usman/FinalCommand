@@ -78,6 +78,7 @@ async function main() {
     slow: { run: async () => { await wait(60); return { late: true } } },
     fails: { run: () => { throw Error('C:\\Users\\someone\\secret.txt is missing') } },
     told: { note: 'message', run: () => ({}) },
+    photos: { size: 1024 * 1024, run: ({ text }) => ({ took: text.length }) },
     watch: { use: true, live: true, run: (body, { send, over }) => { ran.push('watch'); send({ t: 'hello' }); if (body.end) over(); if (body.lost) setTimeout(over, body.lost, acts.wrong('Gone', { lost: true })); if (body.lost === 0) over(acts.wrong('Gone', { lost: true })); if (body.bad) throw acts.wrong('This chat is not there any more.'); const t = setInterval(() => send({ t: 'tick' }), 5); return () => { clearInterval(t); ran.push('left') } } },
   }
   const files = new Map([['/', { type: 'text/html; charset=utf-8', body: Buffer.from('<!doctype html>') }]])
@@ -183,6 +184,24 @@ async function main() {
   assert.equal((await say(phone, 'peek', 'x'.repeat(300000))).status, 413)
   assert.equal((await say(phone, 'peek', '[1]')).status, 400)
   assert.equal((await say(phone, 'peek', '{"a"')).status, 400)
+  // Photos make a message large. Only an act that says so takes that much, and only from a phone that is signed in.
+  const large = (n) => JSON.stringify({ text: 'x'.repeat(n) })
+  assert.deepEqual((await say(phone, 'photos', large(900000))).json, { took: 900000 })
+  assert.equal((await say(phone, 'photos', large(1100000))).status, 413)
+  // A message that comes in two parts. It gives back what was said to it, and how many parts were on their way when that was over.
+  const halves = (p, name, ms, text = large(900000)) => new Promise((done) => {
+    let sent = 1, status = 'cut off'
+    const req = http.request({ host: '127.0.0.1', port: door.port, agent: false, method: 'POST', path: '/api/' + name, headers: { ...from(p), 'content-length': text.length }, setHost: false }, (res) => { status = res.statusCode; res.resume() })
+    req.on('error', () => {}).on('close', () => done([status, sent]))
+    req.write(text.slice(0, 9))
+    setTimeout(() => { sent = 2; req.end(text.slice(9)) }, ms).unref()
+  })
+  const out = { ...phone, half: '' }, real = setTimeout
+  assert.deepEqual(await halves(phone, 'photos', 50), [200, 2])
+  // There are thirty seconds for everything, and four minutes for photos. Here they go by a hundred times faster.
+  globalThis.setTimeout = (f, ms) => real(f, ms / 100)
+  assert.deepEqual(await Promise.all([halves(phone, 'photos', 60000), halves(out, 'photos', 60000), halves(phone, 'peek', 60000, large(9)), halves(phone, 'photos', 300000)]), [[200, 2], [401, 1], ['cut off', 1], ['cut off', 1]])
+  globalThis.setTimeout = real
   const broken = await say(phone, 'fails')
   assert.equal(broken.status, 400)
   assert(!/secret|Users/.test(broken.text), 'An error must not tell anything about this PC')
@@ -313,6 +332,8 @@ async function main() {
   const middle = new Story().open({ records: [event('turn/start', 1, { turn: 1 })], assistantStream: { activeAttempt: { attemptId: 'x', turn: 1, step: 1, stream: [{ type: 'chunk', chunk: { type: 'block-start', index: 0, blockType: 'text' } }, { type: 'text-chunks', index: 0, texts: ['Half ', 'an answer'] }] } } }, true)
   assert.deepEqual([middle.run, middle.now, middle.items], [true, 'write', [{ k: 'say', id: 'a1.1', text: 'Half an answer' }]])
   assert.equal(new Story().open({ records: [event('turn/start', 1, { turn: 1 })] }, false).run, false, 'a job that a power cut ended does not run')
+  const over = (kind, code) => new Story().take(event('turn/end', 1, { turn: 1, reason: { kind, ...(code && { error: { code, message: 'SECRET' } }) } })).filter((m) => m.item).map((m) => m.item.text)
+  assert.deepEqual([over('completed'), over('error', 'OTHER'), over('error', 'CONTEXT_WINDOW_EXCEEDED')], [[], ['This stopped with an error. Your PC shows what happened.'], ['This is too much for the model at once. Send fewer photos or less text, or begin a new chat.']])
   assert.equal(Story.older({ records: records.slice(6, 7) }).items[0].state, 'ok')
   console.log('PASS the phone hears who said what and which step runs. Instructions, thoughts and raw results stay on the PC')
 
@@ -332,6 +353,12 @@ async function main() {
   const model = (questions) => { const [m, ...more] = new Story().take(event('tool/call', 1, { turn: 1, step: 1, callId: 'c2', name: 'ask_user_question', arguments: typeof questions === 'string' ? questions : JSON.stringify({ questions }) })); assert.deepEqual([more.length, m.item.k], [0, 'step']); return m.item.detail }
   assert.deepEqual([model([one]), model([one, { question: 'How many?' }]), model(JSON.stringify({ questions: JSON.stringify([one]) })), model('{"que'), model([null]), model('{"questions":"[{"}')], ['Which one?', 'Which one? How many?', 'Which one?', '', '', ''])
   console.log('PASS a question of the PC is no message in the chat, only the step that waits, and a no is no error')
+
+  // ---- Photos
+  const pic = (attachmentId, width, height) => ({ type: 'image', attachment: { attachmentId, mediaType: 'image/jpeg', width, height, bytes: 9, name: 'SECRET.jpg' } })
+  const sight = new Story().take(event('user/message', 1, { content: [pic('SECRET', 400, 300), pic('SECRET', 30, 50), { type: 'file', name: 'SECRET.pdf' }, ...text('What is this?')], source: { kind: 'user', rpcId: 'r1' } }, { surfaceOp: 'append' }))
+  assert.deepEqual(sight[0].item, { k: 'you', id: 'u1', at: 1001, text: 'What is this?', photos: [[400, 300], [30, 50]], files: 1, req: 'r1' })
+  console.log('PASS of a photo the phone hears how large it is, and not where it lies')
 
   // ---- Messages that wait
   const letter = (id, words, kind = 'user') => ({ id, role: 'user', content: text(words), source: { kind, ...(kind === 'user' && { rpcId: 'r-' + id }) } })
@@ -386,7 +413,15 @@ async function chats() {
     'permissionPresets/set': ({ request }) => { if (!awake.has(request.sessionId)) throw Error('no live session'); chats[request.sessionId].preset = request.preset; return { currentValue: request.preset } },
     'session/prompt': () => ({ accepted: true }), 'session/cancel': () => ({}), 'session/state': () => ({ running: true }),
     'session/updateQueue': ({ request }) => { if (request.itemId !== 'm1') throw Object.assign(Error('queued item is no longer pending'), { code: 'session/queue-item-not-found' }); return { accepted: true } },
-    'session/events': () => ({ records: [{ type: 'event', event: { type: 'user/message', seq: 1, time: 1, data: { content: [{ type: 'text', text: 'Older' }], source: { kind: 'user' } } } }], hasMore: false }),
+    'session/events': ({ request: { address, beforeSeq, maxMessages } }) => ({ records: (written[address.sessionId] || []).filter((r) => r.event.seq < beforeSeq).slice(-maxMessages), hasMore: false }),
+    'session/attachment': ({ request: { attachment } }) => ({ attachment, data: jpg(attachment.attachmentId) }),
+  }
+  const jpg = (words) => Buffer.concat([Buffer.from([255, 216, 255]), Buffer.from(words)]).toString('base64'), pic = (attachmentId) => ({ type: 'image', attachment: { attachmentId, mediaType: 'image/jpeg', width: 4, height: 3 } })
+  const wrote = (type, seq, kind, ...content) => ({ type: 'event', event: { type, seq, time: 1, data: { content, source: { kind } } } })
+  // What was said in two of the chats. A note of the app stands among the messages too.
+  const written = {
+    s1: [wrote('user/message', 1, 'user', { type: 'text', text: 'Older' }), wrote('user/message', 5, 'user', pic('red'), pic('blue'), { type: 'text', text: 'These' }), wrote('user/message', 6, 'notice', pic('note')), wrote('assistant/message', 7, 'user', pic('drawn'))],
+    s2: [wrote('user/message', 4, 'user', pic('before'))], s3: [wrote('user/message', 5, 'user', { type: 'text', text: 'No photo here' })], s7: [wrote('user/message', 5, 'user', pic('gone'))],
   }
   const streams = {
     'workspace/follow': (_args, item) => { item({ type: 'baseline', value: { items: [{ workspaceId: 'w2', path: 'C:\\FC\\House', title: 'My house', sessionIds: ['s3'] }, { workspaceId: 'w1', path: 'C:\\FC\\General', title: '', sessionIds: ['s1'] }], archivedSessionIds: ['s6'], pinnedSessionIds: ['s3'] } }) },
@@ -400,10 +435,11 @@ async function chats() {
   }
   const pc = engine({ answers, streams, calls }), url = await pc.open()
   const link = new Link({ patience: 3000 }), areas = { area: 'work', kept: { s1: 'work' }, of: (id) => areas.kept[id] || 'chat', set: (id, a) => (areas.kept[id] = a) }
-  const state = { model: 'auto', actual: 'big', level: 2, busy: false, loaded: true, phase: 'Ready' }
-  const can = acts({ link, asks: { has: () => false, of: () => [], on: () => () => {} }, areas, work: 'C:\\FC\\General', models: () => [{ id: 'big', label: 'Sentinel', hint: 'Better', size: 5 }], state: () => state, change: (id) => (state.model = id), level: (n) => (state.level = n), removed: () => ['s7'] })
-  assert.deepEqual(Object.keys(can), ['touch', 'chats', 'chat', 'older', 'send', 'back', 'allow', 'deny', 'answer', 'stop', 'mode', 'model', 'level'], 'A new action needs a decision, and its own tests')
-  assert.deepEqual(Object.keys(can).filter((name) => !can[name].use), ['chats', 'chat'], 'What the page asks for by itself does not keep it open')
+  const state = { model: 'auto', actual: 'big', level: 2, photos: true, busy: false, loaded: true, phase: 'Ready' }
+  const can = acts({ link, small: (bytes, type) => ({ type, data: 'small ' + bytes.subarray(3) }), asks: { has: () => false, of: () => [], on: () => () => {} }, areas, work: 'C:\\FC\\General', models: () => [{ id: 'big', label: 'Sentinel', hint: 'Better', size: 5 }], state: () => state, change: (id) => (state.model = id), level: (n) => (state.level = n), removed: () => ['s7'] })
+  assert.deepEqual(Object.keys(can), ['touch', 'chats', 'chat', 'older', 'photo', 'send', 'back', 'allow', 'deny', 'answer', 'stop', 'mode', 'model', 'level'], 'A new action needs a decision, and its own tests')
+  assert.deepEqual(Object.keys(can).filter((name) => !can[name].use), ['chats', 'chat', 'photo'], 'What the page asks for by itself does not keep it open')
+  assert.deepEqual(Object.keys(can).filter((name) => can[name].size), ['send'], 'What may be large')
   assert.deepEqual(Object.keys(can).filter((name) => can[name].face), ['allow'], 'What needs Face ID each time')
   const phone = { id: 'p1' }, ctx = { phone }
   await assert.rejects(can.chats.run({}, ctx), /still opening/)
@@ -443,6 +479,37 @@ async function chats() {
   }
   assert(!chats.s8, 'Nothing is made for a chat that is not allowed')
   console.log('PASS Full access is out of reach for a phone')
+  // Photos come first and then the words, as the model likes it. A photo without words is a message too.
+  const two = [jpg('one'), jpg('two')], image = (data) => ({ type: 'image', mediaType: 'image/jpeg', data }), content = () => calls.at(-1)[1].request.content
+  await can.send.run({ chat: 's1', text: 'Which one?', photos: two, req: req() }, ctx)
+  assert.deepEqual(content(), [...two.map(image), { type: 'text', text: 'Which one?' }])
+  await can.send.run({ chat: 's1', text: ' ', photos: [two[0]], req: req() }, ctx)
+  assert.deepEqual(content(), [image(two[0])])
+  calls.length = 0
+  const shoot = (photos, why) => assert.rejects(can.send.run({ mode: 'ask', text: 'Look', photos, req: req() }, ctx), why, JSON.stringify(photos))
+  // Only a JPEG in plain base64, and nothing that is one in its name only.
+  for (const no of [Buffer.from('\x89PNG\r\n').toString('base64'), Buffer.from('<svg onload="x">').toString('base64'), 'C:\\secret.jpg', 'data:image/jpeg;base64,' + two[0], two[0] + '\n', two[0] + '!', two[0].slice(0, -1), '', null, 5, { data: two[0] }, [two[0]]]) await shoot([no], /photo could not be sent/)
+  for (const no of ['x', two[0], {}, { 0: two[0], length: 1 }, null, 5]) await shoot(no, /photo could not be sent/)
+  await shoot(Array(9).fill(two[0]), /Only eight photos/)
+  state.photos = false
+  await shoot(two, /cannot look at photos/)
+  state.photos = true
+  assert.deepEqual([calls, chats.s8], [[], undefined], 'Nothing is asked or made for a message that cannot be sent')
+  // The engine learns only when it starts whether the model can look at photos.
+  const takes = answers['session/prompt']
+  answers['session/prompt'] = () => { throw Object.assign(Error('SECRET'), { code: 'session/attachment-invalid' }) }
+  await assert.rejects(can.send.run({ chat: 's1', text: 'Look', photos: two, req: req() }, ctx), (e) => e.said && /Start FinalCommand there again/.test(e.message))
+  answers['session/prompt'] = takes
+  // A phone says where a photo stands. What it gets is the small copy of the one that this chat names there.
+  calls.length = 0
+  const look = (chat, at, n, more) => can.photo.run({ chat, at, n, ...more }, ctx)
+  assert.deepEqual([await look('s1', 5, 0), await look('s1', 5, 1)], [{ type: 'image/jpeg', data: 'small red' }, { type: 'image/jpeg', data: 'small blue' }])
+  assert.deepEqual(calls.at(-1)[1], { request: { sessionId: 's1', attachment: pic('blue').attachment } })
+  calls.length = 0
+  for (const [chat, at, n] of [['s1', 5, 2], ['s1', 4, 0], ['s1', 1, 0], ['s1', 6, 0], ['s1', 7, 0], ['s1', 99, 0], ['s1', 0, 0], ['s3', 5, 0], ['s2', 5, 0], ['s1', '5', 0], ['s1', 5, '0'], ['s1', 5, 'length'], ['s1', 5, '__proto__'], ['s1', 5, -1], ['s1', 5, 0.5], ['s1', NaN, 0], ['s1', 5], ['s1', undefined, 0], ['s1', [5], 0]]) await assert.rejects(look(chat, at, n, pic('red')), (e) => e.said && /photo is not there/.test(e.message), JSON.stringify([chat, at, n]))
+  await assert.rejects(look('s7', 5, 0), (e) => e.lost && /not there any more/.test(e.message))
+  assert(!said().includes('session/attachment'), 'No photo of another chat, of a note, or of a chat that was deleted')
+  console.log('PASS photos go to the model as they are, and a phone gets only those of the chat that it has open')
   calls.length = 0
   const twice = req(), made = await Promise.all([0, 1].map(() => can.send.run({ text: 'New one', mode: 'ask', project: 'w2', area: 'work', req: twice }, ctx)))
   assert.deepEqual(made, [{ chat: 's8' }, { chat: 's8' }])
@@ -463,13 +530,13 @@ async function chats() {
   assert.equal(said().at(-1), 'session/cancel')
   await assert.rejects(can.stop.run({ chat: '../../x' }, ctx), /not there any more/)
   calls.length = 0
-  for (const [name, more] of Object.entries({ chat: {}, send: { text: 'x', req: req() }, back: { id: 'm1' }, stop: {}, mode: { mode: 'ask' }, older: { before: 4 } })) await assert.rejects(can[name].run({ chat: 's7', ...more }, { phone, send() {}, over() {} }), (e) => e.lost && /not there any more/.test(e.message), name)
+  for (const [name, more] of Object.entries({ chat: {}, send: { text: 'x', req: req() }, back: { id: 'm1' }, stop: {}, mode: { mode: 'ask' }, older: { before: 4 }, photo: { at: 5, n: 0 } })) await assert.rejects(can[name].run({ chat: 's7', ...more }, { phone, send() {}, over() {} }), (e) => e.lost && /not there any more/.test(e.message), name)
   assert.deepEqual(said().filter((name) => name !== 'session/list'), [], 'a chat that was deleted here is gone, even while the engine still knows it')
   assert.equal((await can.model.run({ model: 'auto' }, ctx)).model, 'auto')
   await assert.rejects(can.model.run({ model: 'C:\\evil.gguf' }, ctx), /not on your PC/)
   assert.equal((await can.level.run({ level: 0 }, ctx)).level, 0)
   for (const level of [4, -1, '__proto__', undefined]) assert.throws(() => can.level.run({ level }, ctx), /four levels/)
-  assert.equal((await can.older.run({ chat: 's1', before: 40 }, ctx)).items[0].text, 'Older')
+  assert.deepEqual((await can.older.run({ chat: 's1', before: 40 }, ctx)).items.map((x) => [x.text, x.photos]), [['Older', undefined], ['These', [[4, 3], [4, 3]]]])
   await assert.rejects(can.older.run({ chat: 's1', before: 'x' }, ctx), /Older messages/)
   const got = [], stop = await can.chat.run({ chat: 's1' }, { phone, send: (m) => got.push(m), over: () => got.push('over') })
   await until(() => got.length >= 2, 'the open chat')

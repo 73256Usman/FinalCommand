@@ -20,8 +20,11 @@ let poll, round = 0, stop = null, tries = 0, frame = 0, low = true, was = 0, hel
 const kept = { get: (k) => { try { return localStorage.getItem(k) || '' } catch { return '' } }, set: (k, v) => { try { localStorage.setItem(k, v) } catch {} } }
 const first = { mode: kept.get('mode') === 'auto' ? 'auto' : 'ask', project: '' }
 let area = kept.get('area')
-// talks: the chats that were opened last. drafts: words that wait for their chat. posts: messages on their way to the PC.
-const talks = new Map(), drafts = new Map(), news = new Set(), posts = new Map(), open = new Set()
+// talks: the chats that were opened last. drafts: words that wait for their chat. shots: the photos in the message box of each
+// chat. posts: messages on their way to the PC.
+const talks = new Map(), drafts = new Map(), shots = new Map(), news = new Set(), posts = new Map(), open = new Set()
+// own: the photos of messages that the PC has not begun with. views: the small ones of all other messages, by chat and place.
+const own = new Map(), views = new Map()
 // given: what was chosen for a question of the PC and not sent yet. busy: the questions whose answer is on its way.
 // came: when each card came onto the screen.
 const given = new Map(), busy = new Set(), came = new Map()
@@ -181,7 +184,7 @@ function go(to, { way = 'push', still = false } = {}) {
     paint()
   }
   grow()
-  dress()
+  show()
   void tick()
 }
 function greet() {
@@ -250,7 +253,10 @@ function hear(t, m) {
   if (one) $('said').textContent = 'Your PC waits for you. ' + (one.title || one.questions?.[0]?.text || '')
   // What was answered elsewhere needs no answer from here any more.
   for (const [id, g] of given) if (g.chat === t.chat && !t.asks.some((x) => x.id === id)) given.delete(id)
-  for (const x of m.t === 'open' ? [...m.items, ...t.waits] : m.t === 'add' ? [m.item] : m.t === 'waits' ? t.waits : []) if (x.req) posts.delete(x.req)
+  const items = m.t === 'open' ? m.items : m.t === 'add' ? [m.item] : []
+  for (const x of [...items, ...(m.t === 'open' || m.t === 'waits' ? t.waits : [])]) if (x.req) posts.delete(x.req)
+  // The PC has begun with this message, so its photos will not be sent again. The small ones stay on the screen.
+  for (const { id, req } of items) if (own.has(req)) { own.get(req).forEach((p, n) => remember(t.chat + id + '.' + n, p.small)); own.delete(req) }
   if (!resting) frame ||= requestAnimationFrame(paint)
 }
 async function older() {
@@ -278,10 +284,11 @@ function folded(id, node, text) {
 const rowsOf = {
   time: (x) => ({ key: 'w' + x.id, sign: full(x.at), make: () => make('p', { className: 'when' }), fill: (n) => (n.textContent = full(x.at)) }),
   you: (x) => ({
-    key: x.id, sign: [x.text, x.files, x.state, x.note, !!x.back].join('\n'), make: () => make('div', { className: 'you' }), fill: (n) => {
+    key: x.id, sign: [x.text, x.photos?.length, x.files, x.state, x.note, !!x.back].join('\n'), make: () => make('div', { className: 'you' }), fill: (n) => {
+      const photos = pictures(x)
       n.classList.toggle('fail', x.state === 'fail')
-      n.replaceChildren(...(x.text ? folded(x.id, make('p', { dir: 'auto', textContent: x.text }), x.text) : []))
-      if (x.files) n.append(make('small', { textContent: x.files === 1 ? 'With one file' : 'With ' + x.files + ' files' }))
+      n.replaceChildren(...(photos.length ? [make('div', { className: 'pics' }, ...photos)] : []), ...(x.text ? folded(x.id, make('p', { dir: 'auto', textContent: x.text }), x.text) : []))
+      for (const [one, count] of [['photo', photos.length ? 0 : x.photos?.length], ['file', x.files]]) if (count) n.append(make('small', { textContent: count === 1 ? 'With one ' + one : 'With ' + count + ' ' + one + 's' }))
       if (x.note) n.append(make('small', { textContent: x.note }))
       if (x.back) n.append(make('button', { type: 'button', textContent: 'Take back', onclick: x.back }))
       if (x.state === 'fail') n.append(make('button', { type: 'button', textContent: 'Send again', onclick: () => void post(x) }))
@@ -299,6 +306,35 @@ const rowsOf = {
   end: (x) => ({ key: x.id, sign: x.text, make: () => make('p', { className: 'end' }), fill: (n) => (n.textContent = x.text) }),
   steps: (g) => ({ key: 's' + g[0].id, sign: g.map((s) => s.id + s.state + s.title + s.detail).join() + open.has(g[0].id), make: () => make('div', { className: 'steps' }), fill: (n) => steps(n, g) }),
   now: (text) => ({ key: 'now', sign: text, make: () => make('p', { className: 'now' }, drawing('think'), make('span')), fill: (n) => (n.lastChild.textContent = text) }),
+}
+/** Keeps a small photo for as long as the page is open, and not too many of them. */
+function remember(key, src) {
+  views.set(key, src)
+  if (views.size > 200) views.delete(views.keys().next().value)
+}
+/**
+ * The photos of a message. This iPhone still has those that it sent. The PC gives the others, each one when its place comes into
+ * sight. Of a message that was written at the PC and still waits it only says how many there are.
+ */
+function pictures(x) {
+  const mine = own.get(x.req)
+  if (!x.photos || (x.id[0] !== 'u' && !mine)) return []
+  return x.photos.map(([w, h], n) => {
+    const key = talk.chat + x.id + '.' + n, src = mine?.[n].small || views.get(key), img = make('img', { alt: 'Photo', decoding: 'sync', ...(src && { src }) }), place = make('span', {}, icon('photo'), img)
+    if (x.photos.length === 1) Object.assign(place.style, { width: Math.min(260, (320 * w) / h) + 'px', aspectRatio: w + ' / ' + h })
+    if (!src) { img.from = { chat: talk.chat, at: +x.id.slice(1), n, key }; sight.observe(img) }
+    return place
+  })
+}
+async function bring(img) {
+  const { key, ...from } = img.from
+  try {
+    const { type, data } = await host.ask('photo', from, 30000)
+    if (on) remember(key, (img.src = 'data:' + type + ';base64,' + data))
+  } catch (e) {
+    // It asks again for as long as this place is in sight.
+    if (e.away) setTimeout(() => img.isConnected && sight.observe(img), 3000)
+  }
 }
 function drawing(kind) {
   const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), [a = 'M10 3.500a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13z', b, c] = drawings[kind] || drawings.tool || []
@@ -414,7 +450,7 @@ function paint() {
   const rows = [], all = [...t.items.values()].filter((x) => !(x.k === 'step' && x.state === 'run' && waits(x))), end = all.at(-1), full = locked()
   // A message is on the screen as soon as it was sent, long before the PC has begun with it. The ones that wait come last.
   const later = [], place = (x, on) => (on ? all : later).push(x)
-  for (const w of t.waits) place({ ...w, k: 'you', id: 'p' + (w.req || w.id), ...(!w.on && { note: t.run ? AFTER : 'Waits until you send the next message', ...(!full && !w.files && { back: () => void recall(w) }) }) }, w.on)
+  for (const w of t.waits) place({ ...w, k: 'you', id: 'p' + (w.req || w.id), ...(!w.on && { note: t.run ? AFTER : 'Waits until you send the next message', ...(!full && !w.files && (!w.photos || own.has(w.req)) && { back: () => void recall(w) }) }) }, w.on)
   for (const x of posts.values()) if (x.chat === at) place(x.state !== 'fail' && t.run ? { ...x, note: AFTER } : x, x.state !== 'fail' && !t.run)
   let before = 0
   for (let i = 0; i < all.length; i++) {
@@ -430,7 +466,9 @@ function paint() {
       rows.push(rowsOf.say(x, t.run && !next, next ? !['say', 'step'].includes(next.k) : !t.run))
     } else rows.push(rowsOf[x.k](x))
   }
-  if (works() && !t.asks.length && !(end?.k === 'step' && end.state === 'run') && !(end?.k === 'say' && t.now === 'write')) rows.push(rowsOf.now(DOING[t.now] || (pc.loaded === false && /^(?:Load|Check|Choos)/.test(pc.phase || '') ? pc.phase : 'Reading')))
+  // Photos may need a while to get to the PC, and nobody reads anything there until then.
+  const sends = !t.run && all.at(-1)?.state === 'go' && all.at(-1).photos
+  if (works() && !t.asks.length && !(end?.k === 'step' && end.state === 'run') && !(end?.k === 'say' && t.now === 'write')) rows.push(rowsOf.now(sends ? 'Sending' : DOING[t.now] || (pc.loaded === false && /^(?:Load|Check|Choos)/.test(pc.phase || '') ? pc.phase : 'Reading')))
   else if (at && !t.ready && !all.length) rows.push(rowsOf.now('Opening the chat'))
   rows.push(...later.map(rowsOf.you), ...t.asks.map(rowsOf.ask))
   set($('flow'), rows)
@@ -537,18 +575,19 @@ const works = () => at !== null && (talk.run || talk.waits.some((w) => w.on) || 
 // In a chat with Full access this phone only watches.
 const locked = () => !!at && talk.ready && talk.mode !== 'ask' && talk.mode !== 'auto'
 function dress() {
-  const mode = at ? talk.mode || 'ask' : first.mode, full = locked(), text = !!$('words').value.trim(), runs = works()
+  const mode = at ? talk.mode || 'ask' : first.mode, full = locked(), photos = photosOf(), ready = !!$('words').value.trim() || photos.length > 0, runs = works()
   const put = (id, words) => { const n = $(id).querySelector('span'); if (n.textContent !== words) n.textContent = words }
   put('mode', MODES[mode]?.[0] || 'Own rules')
   put('model', running()?.label || 'Auto model')
   put('level', pc.levels[pc.level] || '')
   $('model').hidden = !pc.models.length
   $('level').hidden = !pc.levels.length
+  $('photo').hidden = !pc.photos
   $('project').hidden = at !== '' || area !== 'work' || projects.length < 2 || posts.size > 0
   put('project', (projects.find((p) => p.id === first.project) || projects[0])?.title || '')
   $('full').hidden = !full
   $('full').firstElementChild.textContent = mode === 'full' ? 'This chat has Full access. From your iPhone you can watch it and stop it. To write here, switch it to Ask.' : 'This chat has rules of its own. From your iPhone you can watch it and stop it. To write here, switch it to Ask.'
-  const halt = runs && !text
+  const halt = runs && !ready
   $('box').hidden = full
   $('halt').hidden = !runs
   $('halt').disabled = $('send').dataset.busy === '1'
@@ -563,7 +602,7 @@ function dress() {
   $('send').ariaLabel = halt ? 'Stop' : 'Send'
   $('send').classList.toggle('halt', halt)
   $('send').querySelector('use').setAttribute('href', halt ? '#i-stop' : '#i-send')
-  $('send').disabled = halt ? !at || $('send').dataset.busy === '1' : !text
+  $('send').disabled = halt ? !at || $('send').dataset.busy === '1' : !ready || photos.some((p) => !p.data)
 }
 function grow(box = $('words')) {
   box.style.height = 'auto'
@@ -571,12 +610,17 @@ function grow(box = $('words')) {
   box.classList.toggle('long', box.scrollHeight > box.clientHeight)
 }
 function submit() {
-  const box = $('words'), text = box.value.trim()
-  if (!text) return works() && at ? halt() : undefined
+  const box = $('words'), text = box.value.trim(), photos = photosOf()
+  if (!text && !photos.length) return works() && at ? halt() : undefined
+  if (photos.some((p) => !p.data)) return
+  if (photos.length > MOST) return toast(TOO_MANY)
   if (at === null) go('')
-  const x = { k: 'you', id: 'p' + crypto.randomUUID(), at: Date.now(), text, chat: at, state: 'go', mode: first.mode, area, project: (projects.find((p) => p.id === first.project) || projects[0])?.id }
+  const x = { k: 'you', id: 'p' + crypto.randomUUID(), at: Date.now(), text, ...(photos.length && { photos: photos.map((p) => p.size) }), chat: at, state: 'go', mode: first.mode, area, project: (projects.find((p) => p.id === first.project) || projects[0])?.id }
   x.req = x.id.slice(1)
+  if (photos.length) own.set(x.req, photos)
+  shots.delete(at)
   box.value = ''
+  show()
   grow()
   // The keyboard goes away, so there is room for the answer.
   box.blur()
@@ -589,9 +633,10 @@ async function post(x) {
   paint()
   try {
     // Every message has a number of its own, so the PC takes it once, however often it arrives.
-    const body = { text: x.text, req: x.req, ...(x.chat ? { chat: x.chat } : { mode: x.mode, area: x.area, ...(x.area === 'work' && x.project && { project: x.project }) }) }
+    const photos = own.get(x.req)?.map((p) => p.data) || []
+    const body = { text: x.text, ...(photos.length && { photos }), req: x.req, ...(x.chat ? { chat: x.chat } : { mode: x.mode, area: x.area, ...(x.area === 'work' && x.project && { project: x.project }) }) }
     let r
-    for (let go = 0; !r; go++) try { r = await host.ask('send', body, 30000) } catch (e) {
+    for (let go = 0; !r; go++) try { r = await host.ask('send', body, 30000 + 20000 * photos.length) } catch (e) {
       if (!e.away || go > 3 || !on) throw e
       await pause(800 * 2 ** go)
       // The PC has it already. Only its answer got lost.
@@ -607,36 +652,103 @@ async function post(x) {
         talk.mode = x.mode
         talks.set(r.chat, talk)
         at = r.chat
+        // So do the photos that are in the message box for the next message already.
+        if (shots.has('')) shots.set(at, photosOf(''))
+        shots.delete('')
         history.replaceState({ ...history.state, chat: at }, '')
         listen()
       }
       void tick()
     }
   } catch (e) {
-    // The page is locked. The words are not lost, they are in the message box again after Face ID.
-    if (e.locked || !on) { posts.delete(x.req); return keep(x.chat, x.text) }
+    // The page is locked. The message is not lost, it is in the message box again after Face ID.
+    if (e.locked || !on) { posts.delete(x.req); return keep(x) }
     Object.assign(x, { state: 'fail', note: e.away ? 'Your PC did not answer.' : e.message })
   }
   paint()
 }
-/** Words that go back into the message box of their chat, in front of what is there already. */
-function keep(chat, text) {
+/** A message goes back into the message box of its chat, in front of what is there already. */
+function keep({ chat, text, req }) {
   const box = $('words'), here = on && (at || '') === chat, both = [text, here ? box.value.trim() : drafts.get(chat)].filter(Boolean).join('\n\n')
-  if (!here) return drafts.set(chat, both)
+  if (own.has(req)) shots.set(chat, [...own.get(req), ...photosOf(chat)])
+  own.delete(req)
+  if (!here) return both && drafts.set(chat, both)
   box.value = both
   grow()
-  dress()
+  show()
 }
 async function recall(w) {
   const chat = at
   try { await host.ask('back', { chat, id: w.id }) } catch (e) { return slip(e) }
-  keep(chat, w.text)
+  keep({ ...w, chat })
 }
 async function halt() {
   $('send').dataset.busy = '1'
   dress()
   try { await host.ask('stop', { chat: at }) } catch (e) { slip(e) }
   $('send').dataset.busy = ''
+  dress()
+}
+
+// ---- Photos. When a page asks for a picture, iOS offers its camera and its photos by itself. Each one is drawn anew and smaller
+// here. So nothing else that was in the file leaves the iPhone: not where and when it was taken, and not its name.
+const MOST = 8, DOTS = 2048 * 2048, TOO_MANY = 'Only eight photos fit in one message.'
+// A photo in the message box is { data, small, size }: what the PC gets, what the screen shows, and how wide and high it is. It
+// has none of them yet while it is being drawn.
+const photosOf = (chat = at || '') => shots.get(chat) || []
+async function shrink(file) {
+  // One that is too large for the memory of the iPhone is opened smaller.
+  const photo = await createImageBitmap(file).catch(() => createImageBitmap(file, { resizeWidth: 2048, resizeQuality: 'high' }))
+  const draw = (from, part) => {
+    const c = make('canvas', { width: Math.max(1, Math.floor(from.width * part)), height: Math.max(1, Math.floor(from.height * part)) }), pen = c.getContext('2d')
+    pen.imageSmoothingQuality = 'high'
+    // What one can look through would be black.
+    pen.fillStyle = '#fff'
+    pen.fillRect(0, 0, c.width, c.height)
+    pen.drawImage(from, 0, 0, c.width, c.height)
+    return c
+  }
+  const large = draw(photo, Math.min(1, Math.sqrt(DOTS / (photo.width * photo.height)), 8192 / Math.max(photo.width, photo.height)))
+  photo.close()
+  const small = draw(large, Math.min(1, 720 / Math.max(large.width, large.height))), size = [large.width, large.height]
+  let text
+  // Eight of them have to fit in what the PC takes at once.
+  for (const quality of [0.85, 0.7, 0.5]) if ((text = large.toDataURL('image/jpeg', quality)).length < 2.8e6) break
+  const r = { data: text.split(',')[1], small: small.toDataURL('image/jpeg', 0.75), size }
+  // Safari keeps the memory of a canvas for a while, unless there is nothing on it.
+  large.width = small.width = 0
+  if (!r.data) throw Error('empty')
+  return r
+}
+/** Puts photos into the message box of this chat, one after the other, because each one takes a lot of memory for a moment. */
+async function add(files, chat) {
+  const room = MOST - photosOf(chat).length, fresh = files.slice(0, Math.max(0, room)).map(() => ({}))
+  if (files.length > room) toast(TOO_MANY)
+  shots.set(chat, [...photosOf(chat), ...fresh])
+  show()
+  $('photos').scrollLeft = $('photos').scrollWidth
+  for (const [i, p] of fresh.entries()) {
+    try { Object.assign(p, await shrink(files[i])) } catch { toast('This photo could not be opened.'); drop(p) }
+    show()
+  }
+}
+function drop(p) {
+  for (const [chat, list] of shots) {
+    const rest = list.filter((x) => x !== p)
+    if (rest.length) shots.set(chat, rest)
+    else shots.delete(chat)
+  }
+  show()
+}
+function show() {
+  const list = on ? photosOf() : []
+  set($('photos'), list.map((p, i) => ({ key: p, sign: i + ' ' + !!p.small, make: () => make('div', {}, make('img'), make('button', { type: 'button', onclick: () => drop(p) }, icon('close'))), fill: (n) => {
+    n.classList.toggle('wait', !p.small)
+    Object.assign(n.firstChild, { alt: 'Photo ' + (i + 1), ...(p.small && { src: p.small }) })
+    n.lastChild.ariaLabel = 'Remove photo ' + (i + 1)
+  } })))
+  $('photos').hidden = !list.length
+  $('photo').dataset.count = list.length || ''
   dress()
 }
 
@@ -736,7 +848,7 @@ function fit() {
 /** Safari would push the whole page up to show a box that gets the keyboard. The page makes room by itself, so nothing has to move. */
 const type = (box) => box.focus({ preventScroll: true })
 
-let bound = false
+let bound = false, sight
 function bind() {
   if (bound) return
   bound = true
@@ -758,6 +870,16 @@ function bind() {
   $('sheet').onclick = (e) => e.target === $('sheet') && shutSheet()
   $('sheet').onclose = () => strip()
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => strip())
+  $('photo').onclick = () => $('file').click()
+  $('file').onchange = () => {
+    const files = [...$('file').files]
+    // The same photo can be chosen once more.
+    $('file').value = ''
+    if (!files.length) return
+    // The page may have locked while the camera was open. The photo waits in its chat then, as words do.
+    if (on && at === null) go('')
+    void add(files, at || '')
+  }
   box.oninput = () => { grow(); dress() }
   // The box on the list starts a new chat. It stays where it is, so the keyboard stays too.
   box.onfocus = () => at === null && go('')
@@ -767,6 +889,7 @@ function bind() {
   // A tap on a button down there or on a card does not close the keyboard first, which would move the button away.
   for (const id of ['below', 'flow']) for (const name of ['pointerdown', 'mousedown']) $(id).addEventListener(name, (e) => e.target.closest('#below button, .ask button') && e.preventDefault())
   const s = $('chatScroll')
+  sight = new IntersectionObserver((list) => { for (const { isIntersecting, target } of list) if (isIntersecting) { sight.unobserve(target); void bring(target) } }, { root: s, rootMargin: '400px' })
   s.addEventListener('scroll', () => {
     if (turning()) return follow()
     // On the way down to the newest line more of the answer comes in. Only who goes up again leaves it.
@@ -818,14 +941,17 @@ export function leave() {
   for (const id of ['rows', 'flow']) { $(id).had = undefined; $(id).replaceChildren() }
   for (const id of ['name', 'welcome', 'said', 'toast', 'line']) $(id).textContent = ''
   for (const x of [...posts.values()]) {
-    if (x.state === 'fail') keep(x.chat, x.text)
+    if (x.state === 'fail') keep(x)
     // What is on its way right now goes on, and is on the screen again after Face ID.
     if (x.state !== 'go') posts.delete(x.req)
   }
+  for (const req of own.keys()) if (!posts.has(req)) own.delete(req)
+  sight.disconnect()
+  show()
   chats = projects = []
   have = ''
   talk = empty()
-  for (const m of [talks, news, open, busy, came]) m.clear()
+  for (const m of [talks, news, open, busy, came, views]) m.clear()
 }
 /** The page is in front again, or it is not. In the background nothing is loaded. */
 export function wake() {
@@ -843,4 +969,4 @@ export function sleep() {
   if (writes() && tall - view.height < 120) document.activeElement.blur()
 }
 /** Whether nothing would be lost if the page loaded anew right now. What waits for the next Face ID would be. */
-export const quiet = () => !drafts.size && !posts.size && !given.size && (!on || (!$('words').value.trim() && !talk.asks.length && !up() && document.activeElement !== $('words')))
+export const quiet = () => !drafts.size && !shots.size && !posts.size && !given.size && (!on || (!$('words').value.trim() && !talk.asks.length && !up() && document.activeElement !== $('words')))
