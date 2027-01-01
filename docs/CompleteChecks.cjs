@@ -258,7 +258,8 @@ function loops() {
   const three = [{ role: 'user', content: 'Count the plants.' }, ...run('a', 'print(count())', '7'), ...run('b', 'print(count())', '7'), ...run('c', 'print(count())', '7')]
   assert.equal(stuck(three, next('print(count())')), true)
   assert.equal(stuck(three, next('print(count() + 1)')), false)
-  assert.equal(stuck(three.slice(0, 5), next('print(count())')), false)
+  assert.equal(stuck(three.slice(0, 5), next('print(count())')), true)
+  assert.equal(stuck(three.slice(0, 3), next('print(count())')), false)
   assert.equal(stuck([...three, call('d', 'edit', { file_path: 'x.py', old_string: 'a', new_string: 'b' }), told('d', 'The file x.py has been updated successfully.')], next('print(count())')), false)
   const wait = [{ role: 'user', content: 'Tell me when it is ready.' }, ...['a', 'b', 'c'].flatMap((i) => run(i, 'time.sleep(5); print(ready())', 'no'))]
   assert.equal(stuck(wait, next('time.sleep(5); print(ready())')), false)
