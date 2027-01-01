@@ -32,6 +32,9 @@ function missing(was, now) {
   return cut && was.length === now.length - cut[0].length + Number(cut[1]) && was.startsWith(now.slice(0, cut.index)) && was.endsWith(now.slice(end)) ? was.slice(cut.index, cut.index + Number(cut[1])) : ''
 }
 
+// About how many tokens a text has, without the engine. A table of numbers has one for nearly each digit, and prose one for four letters.
+const words = (s) => (s.match(/\d|[^\w\s]|[a-z]{1,6}|\n/gi) || []).length
+
 // The template of Qwen shows the thoughts of the steps behind the last request and leaves out all earlier ones. A request that begins with a note of the app is
 // none for the template, and with no request at all it shows no thoughts. What the model has read stays where it was: those thoughts carry this mark.
 // A mark of this kind comes along when a check copies the message, and it is never sent.
@@ -58,8 +61,11 @@ class AsRead {
   }
   // The results that the model has only seen cut down, where the chat has no room to bring them back. tokens: how long it was. most: how long it may get.
   short(session, tokens, most) {
-    const cut = new Map((this.chats.get(session) || []).flatMap((m) => { const n = m.role === 'tool' && CUT.exec(text(m)); return n ? [[m.tool_call_id, Number(n[1])]] : [] }))
-    return cut.size && tokens + [...cut.values()].reduce((n, k) => n + k, 0) / 2 > most ? new Set(cut.keys()) : null
+    const cut = new Map((this.chats.get(session) || []).flatMap((m) => {
+      const t = m.role === 'tool' ? text(m) : '', n = CUT.exec(t), rest = n && t.replace(n[0], '')
+      return n ? [[m.tool_call_id, Number(n[1]) * (words(rest) / rest.length)]] : []
+    }))
+    return cut.size && tokens + [...cut.values()].reduce((n, k) => n + k, 0) > most ? new Set(cut.keys()) : null
   }
   // The same chat with everything before the newest request as it was sent before. room: how many characters that may add at most.
   // whole: long results that the model has read stay whole. What they add is given back in "kept", because only the engine knows how much room that takes: a table
@@ -97,4 +103,4 @@ class AsRead {
     return i > 1 ? { messages: [...out, ...messages.slice(i)], more, kept } : same
   }
 }
-module.exports = { AsRead, added, missing, shown, ready, KEPT }
+module.exports = { AsRead, added, missing, words, shown, ready, KEPT }

@@ -130,6 +130,7 @@ function available() {
 }
 const valid = (x, arr, d) => (arr.includes(x) ? x : d)
 const START = 65536 // words of a chat that have room from the start on, on a card of a normal size
+const ALONG = 60000 // with the part for pictures a little less will do: a model of 9B on a card of 10 GB has that much
 const ROOMY = 98304 // and where the model leaves much of the card free, so that a long job needs no new start in its middle (issue 365)
 // Such a start leaves at least 1.5 GB for everything else, or 1.2 GB with the part for pictures. Measured on a card of 10 GB: 65,536 words with a model of 9B took
 // 7.1 GB, and 73,728 with one of 4B and pictures 6.7. So a chat alone needs these MiB more to spare, and a MiB holds about 37 words. EYES already holds the room to
@@ -140,7 +141,7 @@ const enough = (needs) => Math.max(START, budget.align(Math.min((needs || 0) * 3
 // A chat that is this long needs more room. The harness sums a chat up at 80 percent, or where 16,384 words for the answer and 1,024 more are left (pressure() in
 // session-context.cjs). That has to come later, also when the next step brings a long result or writes a long file.
 const STEP = 9000
-const filled = (ctx) => (ctx < START ? ctx * 0.5 : Math.min(ctx * 0.8, ctx - Math.min(16384, ctx / 4) - 1024) - STEP)
+const filled = (ctx) => Math.max(ctx * 0.5, Math.min(ctx * 0.8, ctx - Math.min(16384, ctx / 4) - 1024) - STEP)
 // Files that only make search lists often have the type of a chat model, so their name decides.
 const answers = (m) => !weights.unfit(weights.of(m)?.arch) && !/embedding|rerank/i.test(m.name)
 function plan(h, o, files = available()) {
@@ -239,7 +240,7 @@ function plan(h, o, files = available()) {
   if (!o.vision && o.autoContext && o.able?.(model) && o.eyes !== 'cpu' && !eco && alone && free >= 5000 && !o.resize) {
     const near = beside(spare)
     // A longer chat that makes a new start anyway takes the part along as well, so that a picture needs no second one.
-    if (near >= Math.max(START, (o.needs || 0) * 1.6, o.grow && !o.grow.eyes ? o.grow.prior * 1.25 : 0)) {
+    if (near >= Math.max(ALONG, (o.needs || 0) * 1.6, o.grow && !o.grow.eyes ? o.grow.prior * 1.25 : 0)) {
       along = true
       eyes = 'card'
       ctx = Math.min(ctx, near)

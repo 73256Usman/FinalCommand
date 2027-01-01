@@ -73,6 +73,9 @@ function again() {
   // "Save it" used to bring all of them back, also where the chat was full already. The next message cut them down again, and so on.
   const last = new AsRead(), table = 'Write it down and save it as a table'
   last.keep('s', shorter, true)
+  const { words } = app('as-read.cjs'), prose = 'The branch in the south sold most of the plants again, and nobody was surprised about that. '
+  check(Math.abs(words(rows(11)) / rows(11).length - 0.75) < 0.15 && Math.abs(words(prose) / prose.length - 0.25) < 0.05, '364: a table of numbers counts for more than prose', [words(rows(11)) / rows(11).length, words(prose) / prose.length])
+  check(last.short('s', 24000, 39000)?.size === 3, '364: and so it is known that they do not fit')
   const stay = last.short('s', 30000, 39000), asked = (q, cut) => { const body = { messages: [...files('', 11, 12, 13), { role: 'assistant', content: 'South.' }, user('And the least?'), ...steps.get(14), { role: 'assistant', content: 'North.' }, user(q)] }; budget(body, { journal: { question: q } }, 0, cut); return body.messages.filter((m) => m.role === 'tool').map((m) => text(m).length > 8000) }
   check(stay?.size === 3 && String(asked(table, stay)) === 'false,false,false,true', '364: results that were cut down stay that way where the chat is full, and a new one is whole', asked(table, stay))
   check(last.short('s', 9000, 39000) === null && last.short('x', 90000, 39000) === null && String(asked(table, null)) === 'true,true,true,true', '364: with room for them they come back')
