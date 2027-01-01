@@ -54,6 +54,12 @@ test('A shortened link opens the same file as before', async () => {
     }
 })
 
+test('The mark under a file name can be seen in light and in dark', () => {
+  const rules = fs.readFileSync(path.join(__dirname, '../app/workspace.css'), 'utf8').match(/::highlight\(fc-file(?:-on)?\) \{[^}]*\}/g)
+  assert.equal(rules.length, 2)
+  for (const rule of rules) assert.match(rule, /underline 1px currentcolor/), assert.doesNotMatch(rule, /--c-white/)
+})
+
 test('Everything else stays word for word', () => all([
   ['```powershell\ncd "' + project + '"\npython ' + project + '\\x.py\n```\nThen look.'], ['~~~\n' + project + '\\a.txt\n~~~'],
   [`Run \`python "${project}\\x.py" --all\` or \`${project}\\x.exe C:\\a\` once.`],
