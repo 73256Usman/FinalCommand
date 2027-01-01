@@ -52,6 +52,37 @@ test('A failed last step is told when the answer hides it', () => {
   assert.equal(unfinished('The script failed, so nothing was moved.', failed), '')
   assert.equal(unfinished('Sorted.', ''), '')
 })
+test('A failed script is forgotten once "write" has made every file that was asked for, and a failed test never is', () => {
+  const { notice } = require('../app/final-check.cjs')
+  let n = 0
+  const step = (name, args, said) => { const id = 's' + ++n; return [{ role: 'assistant', tool_calls: [{ id, function: { name, arguments: JSON.stringify(args) } }] }, { role: 'tool', tool_call_id: id, content: said }] }
+  const py = (code, more = {}) => step('run_python', { code }, JSON.stringify({ exitCode: 1, stderr: 'KeyError: 1', ...more })), fine = (code, more) => py(code, { exitCode: 0, stderr: '', ...more })
+  const write = (f) => step('write', { file_path: f, content: 'x' }, 'Created file'), read = (f) => step('read', { file_path: f }, '1: x')
+  const ask = 'Read refs.bib. Write refs.out.bib and report.json using the keys already present. Create NOTES.md covering duplicates and one remaining risk. Do not modify the inputs.'
+  const told = (steps, request = ask) => /last command stopped with an error/.test(notice([{ role: 'user', content: request }, ...steps.flat()], project, 'All files are ready.'))
+  const all = [write('refs.out.bib'), write('report.json'), write('NOTES.md')]
+  const parse = "import re, json\nfor line in open('refs.bib'):\n    if line.startswith('@'):\n        pass", out = "\nwith open('refs.out.bib', 'w') as f:\n    f.write('x')"
+  const hung = py(parse, { exitCode: null, timedOut: true })
+  assert.equal(told([hung, ...all, read('refs.out.bib'), read('report.json'), read('NOTES.md')]), false)
+  for (const code of [parse + out, "from pathlib import Path\nout = Path('C:\\\\work') / 'report.json'\nout.write_text('{}')", "import os\nbase = '.'\nwith open('refs.bib') as a, open(os.path.join(base, 'refs.out.bib'), 'w') as b:\n    b.write(a.read())", "import pandas as pd\npd.DataFrame().to_json(f'{base}/report.json')"])
+    assert.equal(told([py(code), ...all]), false, code)
+  assert.equal(told([py(parse), py(parse + out, { fileChanges: ['created refs.out.bib'] }), ...all]), false, 'two tries')
+  // Everything that stays told.
+  assert.equal(told([hung]), true, 'nothing was written')
+  assert.equal(told([hung, all[0], all[1]]), true, 'one file is missing')
+  assert.equal(told([...all, py(parse)]), true, 'the script came last')
+  assert.equal(told([...all, py(parse), ...all]), true, 'it may have checked the files')
+  assert.equal(told([fine(parse + out, { fileChanges: ['created refs.out.bib'] }), py(parse), ...all]), true, 'the same with a file that a script made')
+  assert.equal(told([step('pwsh', { command: 'npm test' }, '{"exitCode":1}'), ...all]), true, 'a test in the shell')
+  assert.equal(told([step('pwsh', { command: 'npm test' }, '{"exitCode":1}'), py(parse), ...all]), true, 'a test before the script')
+  assert.equal(told([step('run_python', { file: 'tests/test_refs.py' }, '{"exitCode":1}'), ...all]), true, 'a test file')
+  for (const code of ['import subprocess\nsubprocess.run(["pytest"])', 'import re, unittest', 'from billing import total\nprint(total(1))', "import os\nos.system('npm test')", 'assert 1 == 2', "raise SystemExit('bad key')", 'import urllib.request', "import os\nos.remove('old.txt')", "import openpyxl\nwb = openpyxl.load_workbook('budget.xlsx')\nwb.save('budget.xlsx')", "import openpyxl\nname = 'budget.xlsx'\nopenpyxl.Workbook().save(name)", "open(target, 'w')", "with open(\n  'budget.csv',\n  'w') as f: pass", 'import json; import shutil', "wb.save('budget.xlsx'); doc.save('NOTES.md')", "p = 'NOTES.md'\np = 'budget.csv'\nopen(p, 'w')", "from pathlib import Path\nPath('a.txt').replace('b.txt')"])
+    assert.equal(told([py(code), ...all]), true, code)
+  assert.equal(told([py(parse, { fileChanges: ['changed paper.tex'] }), ...all]), true, 'it changed something else before it failed')
+  assert.equal(told([hung, write('notes.md')], 'Calculate the totals of sales.csv and write notes.md'), true, 'a calculation')
+  assert.equal(told([hung, write('notes.md')], 'Write the totals of sales.csv to notes.md'), true, 'a calculation in other words')
+  assert.equal(told([hung, write('other.md')], 'Clean up my notes'), true, 'no file is named')
+})
 test('The end check asks for the missing step and forces it', () => {
   const zip = path.join(root, 'x.zip')
   const q = question([
