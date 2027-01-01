@@ -111,7 +111,9 @@ function values(line, head, free) {
     if (cells.length < 2) return []
     // Several numbers in one place, such as "47%, 71 games", say themselves what each of them is.
     const many = (c) => (c.match(/\d[\d.,'’]*/g) || []).length > 1 && !day(c, false) && !day(c, true) && !/^\d{1,2}:\d{2}/.test(c)
-    return cells.flatMap((c, i) => { const u = !head && (free || many(c)) ? units(c) : []; return (u.length ? u : [[head?.[i] || 'column ' + (i + 1), c]]).map((x) => [...x, i + 1]) }).filter(([, c]) => (/\d/.test(c) || FREE.test(c)) && c.length < 40)
+    // "4.5 stars (1,204)" under "Rating" are two values.
+    const both = (c, i) => { const u = /(?<!\p{L})(?:rating|review|score|star|bewertung)/iu.test(head[i]) && many(c) ? units(c) : [], n = u.findIndex(([k]) => k === 'review'); return u.length === 2 && n >= 0 ? [[head[i], u[1 - n][1]], u[n]] : [] }
+    return cells.flatMap((c, i) => { const u = head ? both(c, i) : free || many(c) ? units(c) : []; return (u.length ? u : [[head?.[i] || 'column ' + (i + 1), c]]).map((x) => [...x, i + 1]) }).filter(([, c]) => (/\d/.test(c) || FREE.test(c)) && c.length < 40)
   }
   return units(clean(line)).slice(0, 6)
 }
@@ -161,6 +163,9 @@ function even(rows) {
     if (has.length < rows.length * 0.8 || has.some((v) => v.length > 1) || new Set(has.map(([x]) => x[2])).size > 1 || new Set(has.map(([x]) => x[0])).size < 2) continue
     if (family([...new Set(has.map(([x]) => x[0]))])?.[0] === name) for (const [x] of has) x[0] = name
   }
+  // "4.5 stars" on some cards and "Rated 3.6 out of 5" on the others are one rating. "4 stars" can be the kind of a hotel, and "Rated 8.6" goes up to 10.
+  const [stars, rates] = ['star', 'rating'].map((k) => rows.map((r) => r.v.find(([x]) => x === k))), some = [...stars, ...rates].filter(Boolean).map(([, v]) => amount(/\d[\d.,]*/.exec(v)?.[0]))
+  if (stars.some(Boolean) && rates.some(Boolean) && !stars.some((x, i) => x && rates[i]) && some.every((n) => n <= 5) && stars.some((x) => x && /[.,]/.test(x[1]))) for (const x of rates) if (x) { x[0] = 'star'; x[1] += ' stars' }
   // "9.1 Superb" beside "8.4 Fabulous": the words say no more than the number, and are no unit.
   for (const at of new Set(rows.flatMap((r) => r.v.map((x) => x[2])).filter(Boolean))) {
     const has = rows.map((r) => r.v.filter((x) => x[2] === at)).filter((v) => v.length), keys = new Map()
@@ -174,7 +179,11 @@ function even(rows) {
 const SHARE = /(\d\.\d+)\s?:\s?1(?=\s?\p{L}|\s*$)/gu
 // A word that is part of a name, and none such as "from" or "only".
 const NAMED_SO = /(?<!\p{L})(?!(?:from|only|now|just|for|at|about|approx|price|total|sum|ab|nur|jetzt|für|ca|preis|summe|gesamt)\.?:?\s)[\p{L}'’.-]*\p{L}\s+$/iu
+// "4.5 stars (1,204)", "4.5 out of 5 stars, 1,204" and "(1,204) (4.5 stars)": so many people have said it. A year is none of that.
+const SO_MANY = String.raw`(?!(?:19|20)\d\d(?![\d.,]*\d))(\d{1,3}(?:[.,'’]\d{3})+|\d+(?:[.,]\d+)?\s?[KMk]|\d+)\+?`, SAID = /\d\s?[KM]?\+?\s(?:ratings|reviews?|votes?|bewertungen|rezensionen|stimmen)(?!\p{L})/iu
+const BY = [new RegExp(String.raw`((?:\d\s?(?:stars?|sterne?n?|rating)|(?:\/|out of|von)\s?(?:5|10)(?:\ssternen)?)(?:, rating details)?,?\s?)(?:\(${SO_MANY}\)|(?<=\s)${SO_MANY}(?=\s*(?:,\s|[;|(]|,?$)))`, 'iu'), new RegExp(String.raw`()\(${SO_MANY}\)()(?=\s?\(\d[\d.,]*\s(?:stars?|out of|von)(?!\p{L}))`, 'iu')]
 // Prices, dates and numbers with a unit in some words: { price: "$5", star: "4 stars" }
+const LIKED = /^\s(?:(?:would|of (?:people|users|buyers|customers|players|guests))\s)?(?:positive|recommend(?:ed)?|liked?|approval)(?!\p{L})|^\sof\s[^%]{0,70}\s(?:reviews|ratings|votes)\s[^%]{0,40}positive(?!\p{L})/iu
 function units(s) {
   const out = []
   s = s.replace(SHARE, '$1').replace(/(\d(?:[.,]\d+)?)\s*(?:\/|out of|von)\s*(?:5|10)\s*(stars?|sterne?)(?!\p{L})/giu, '$1 $2')
@@ -200,15 +209,19 @@ function units(s) {
   const dated = new RegExp(`\\b(?:\\d{4}-\\d{2}-\\d{2}|\\d{1,2}[/.]\\d{1,2}[/.]\\d{4}|\\d{1,2}[/.]\\d{4}|(?:\\d{1,2}(?:st|nd|rd|th)?\\.?\\s+)?${MONTH}\\s*(?:\\d{1,2}(?:st|nd|rd|th)?,?\\s+)?\\d{4})\\b`, 'i').exec(rest)
   if (dated) out.push(['date', dated[0]])
   let more = dated ? rest.replace(dated[0], ' ; ') : rest
-  // "★ 4.8", "4.8 ★", "Rated 4.8 out of 5" and "Rating: 4.8".
-  const stars = /[★⭐]\uFE0F?\s?(\d{1,2}(?:[.,]\d{1,2})?)(?![\d%]|[.,]\d|\s?(?:[km](?!\p{L})|stars?|sterne?))|(?<![\p{L}\d.,$€£])(\d{1,2}(?:[.,]\d{1,2})?)\s?(?:[★⭐]|(?:out of|von)\s(?:5|10)(?![\d.,]*\d|\s(?!based|stars?|sterne)\p{L}))|(?<!\p{L})(?:rated|rating|bewertung):?\s(\d{1,2}(?:[.,]\d{1,2})?)(?![\d%]|[.,]\d|\s?(?:stars?|sterne?))/iu.exec(more), best = stars && (stars[1] || stars[2] || stars[3]), five = best && amount(best) <= 10
+  // "1,204 global ratings" are ratings, and a "4-star hotel" has 4 stars.
+  more = more.replace(/(\d)-(?=stars?(?!\p{L}))/giu, '$1 ').replace(/(\d\s?[KM]?\+?\s)(?:global|customer|user|guest|verified|total)\s(?=(?:ratings?|reviews?|votes?)(?!\p{L}))/giu, '$1')
+  if (!SAID.test(more)) for (const re of BY) more = more.replace(re, (_m, stars, a, b) => `${stars}, ${a || b} reviews`)
+  // "★ 4.8", "4.8 ★", "Rated 4.8 out of 5", "Rating: 4.8" and "4.8 avg rating". In "Tent 4 ★ 4.8" the first number belongs to the name.
+  const stars = /[★⭐]\uFE0F?\s?(\d{1,2}(?:[.,]\d{1,2})?)(?![\d%]|[.,]\d|\s?(?:[km](?!\p{L})|stars?|sterne?))|(?<![\p{L}\d.,$€£])(\d{1,2}(?:[.,]\d{1,2})?)\s?(?:[★⭐](?!\uFE0F?\s?\d{1,2}[.,]\d{1,2}(?![\d%]|[.,]\d|\s?[km](?!\p{L})))|(?:out of|von)\s(?:5|10)(?![\d.,]*\d|\s(?!based|stars?|sterne)\p{L}))|(?<!\p{L})(?:rated|rating|bewertung):?\s(\d{1,2}(?:[.,]\d{1,2})?)(?![\d%]|[.,]\d|\s?(?:stars?|sterne?))|(?<![\p{L}\d.,$€£])(\d{1,2}(?:[.,]\d{1,2})?)\s(?:avg\.?|average|mean|overall)\s(?:rating|score)(?!\p{L})/iu.exec(more), best = stars && stars.slice(1).find(Boolean), five = best && amount(best) <= 10
   if (five) { const votes = /^\uFE0F?\s?\((\d[\d.,'’]*\s?[KMk]?)(?:\s\p{L}+)?\)/u.exec(more.slice(stars.index + stars[0].length)); out.push(['rating', best]); if (votes) out.push(['review', votes[1] + ' reviews']); more = more.replace(stars[0] + (votes?.[0] || ''), ' ; ') }
   // "4.5 (1,204)" and "4.8/5".
   const rated = !five && /(?<![\p{L}\d.,$€£])(\d[.,]\d{1,2})\s?\((\d[\d.,'’]*\s?[KMk]?)(?:\s(?:reviews?|ratings?|votes?))?\)|(?<![\p{L}\d.,/])(\d{1,2}(?:[.,]\d{1,2})?)\s?\/\s?(5|10)(?![\d/]|[.,]\d)/u.exec(more)
   if (rated && !(amount(rated[3] || '0') > +rated[4])) { out.push(['rating', rated[1] || rated[3]]); if (rated[2]) out.push(['review', rated[2] + ' reviews']); more = more.replace(rated[0], ' ; ') }
   for (const m of more.matchAll(new RegExp(`(?<![\\p{L}\\d.,-]|\\d:)(${NUM})(\\s?(?:[KMBk](?!\\p{L})\\+?|${WORDS})(?=\\s\\p{L}{3}))?\\s?(%|°[CF]?|[\\p{L}][\\p{L}/²³]{0,11})(?![\\p{L}])(\\s(?:today|(?:this|last) (?:week|month|year|season))(?!\\p{L}))?`, 'gu'))) {
-    // "2,631 stars today" are not all the stars.
-    const unit = m[3].toLowerCase().replace(/(?<=\p{L}{2})s$/u, '') + (m[4] || '')
+    // "2,631 stars today" are not all the stars. "4 star hotel" is a kind, and in "5 Star Fjord 2, 4.1 stars" the first number belongs to the name.
+    // "94% positive" and "94% of the 1,204 reviews are positive" say how good something is.
+    const then = more.slice(m.index + m[0].length), of = /^star$/i.test(m[3]) ? /^\s(?!rat|rev|av)\p{L}+/iu.exec(then)?.[0] : m[3] === '%' && LIKED.test(then) ? ' positive' : '', one = m[3].toLowerCase().replace(/(?<=\p{L}{2})s$/u, '') + (m[4] || of || '').toLowerCase(), unit = one === 'rating' && !/\d[.,]\d{1,2}$/.test(m[1]) ? 'ratings' : one
     // "1st" is a place, and 950K has no unit.
     if (!out.some(([k]) => k === unit) && !MONTHS.includes(unit.slice(0, 3)) && !/^(?:[KMBk]|st|nd|rd|th)$/.test(m[3])) out.push([unit, m[1] + (m[2] || '') + ' ' + m[3] + (m[4] || '')])
   }
@@ -216,8 +229,8 @@ function units(s) {
   if (!p) { const none = /(?:^|[,|])\s*(free|gratis|kostenlos)\s*(?=[,|]|$)/i.exec(s); if (none) out.push(['price', none[1]]) }
   return out
 }
-// All values of one column as numbers, or nothing when they are not of one kind. k: the name of the column.
-function numbers(list, k = '') {
+// k: the name of the column. whole: all its values, where the list has only some of them.
+function numbers(list, k = '', whole = () => list) {
   list = list.map((v) => v.replace(SHARE, '$1').replace(MINUS, '-').replace(VOTES, '$1').replace(ABOUT, ''))
   if (list.some((v) => OWED.test(v)) && !list.every((v) => OWED.test(v))) list = list.map((v) => v.replace(OWED, '-$1'))
   if (list.every((v) => OUT_OF.test(v)) && new Set(list.map((v) => OUT_OF.exec(v)[2])).size === 1) list = list.map((v) => OUT_OF.exec(v)[1])
@@ -244,7 +257,9 @@ function numbers(list, k = '') {
     const three = list.map((v) => /^\d+:\d{2}:\d{2}/.test(v)), mixed = three.some(Boolean) && !three.every(Boolean)
     return { is: 'time', n: mixed ? clock.map((x, i) => (three[i] ? x : x / 60)) : clock, long: mixed || clock.some((x) => x >= 86400) }
   }
-  const a = list.map((v) => day(v, false)), b = list.map((v) => day(v, true)), okA = a.every(Number.isFinite), okB = b.every(Number.isFinite)
+  // "1901" alone is a year, and none as a rating, or beside "1612" in the same column.
+  const count = list.every((v) => /^\d{4}$/.test(v)) && (/(?<!\p{L})(?:ratings?|scores?|points|votes|reviews|elo)(?!\p{L})/iu.test(k) || whole().some((v) => /^\d[\d.,]*$/.test(v) && !Number.isFinite(day(v, false))))
+  const a = list.map((v) => (count ? NaN : day(v, false))), b = list.map((v) => (count ? NaN : day(v, true))), okA = a.every(Number.isFinite), okB = b.every(Number.isFinite)
   if (okA || okB) {
     // Day and month cannot be told apart here. Saying nothing is better than a wrong order.
     if (okA && okB && a.some((x, i) => x !== b[i])) return null

@@ -52,7 +52,7 @@ const AMOUNT = new RegExp(String.raw`(?:${SIGN})\s?\d[\d.,]*|\d[\d.,]*\s?(?:(?:$
 const STEP = 'under|over|up to|from|below|above|less than|more than|at least|min\\.?|max\\.?|bis|unter|über|ab|von', EDGE = new RegExp(`^[-•*]?\\s*(?:(?:${STEP})\\s*)?#(?:\\s*(?:-|–|—|to|bis|and|und|&|\\+)\\s*(?:#|above|over|up|more|under|below|less|mehr|darüber)?)?$`, 'iu')
 const edge = (l = '') => { const s = l.replace(/\s*\[\d+\]/g, '').replace(AMOUNT, '#').trim(); return s !== '#' && /#/.test(s) && !/^[-•*]\s*#$/.test(s) && EDGE.test(s) }
 // "A paper cup costs $0.25 more. Card payments from $5."
-const talks = (l) => /\p{L}{2,}[.!?]\s+\p{Lu}/u.test(l) || (/\p{L}[.!?]$/u.test(l) && (l.match(/\p{L}+/gu) || []).length > 5)
+const talks = (l) => /\p{L}{2,}[.!?]\s+\p{Lu}/u.test(l) || (/[\p{L}\d][.!?]$/u.test(l) && (l.match(/\p{L}+/gu) || []).length > 5)
 // A button, a field: what can be used in the row above it.
 const usable = (l) => /^\[\d+\] (?!link)/.test(l || '')
 // An arrow in front of a number, or in the place before it.
@@ -197,11 +197,42 @@ const apart = (lines, rows) => {
 // What only stands beside the prices, and prices to choose from.
 const extras = (lines, asks) => new Set(lines.flatMap((l, i) => (/\d/.test(l) && !usable(l) && (beside(l, asks) || (edge(l) && (edge(lines[i - 1]) || edge(lines[i + 1])))) ? [i] : [])))
 // What only marks an entry, and a line that is a date or a time, are not its name.
-const BADGE = /^\W*(?:new|sale|hot|top|deal|offer|limited|popular|trending|sponsored|promoted|ad|exclusive|recommended|featured|best ?seller|(?:sold|sale) out|in stock|out of stock|editor['’]?s (?:choice|pick)|neu|angebot|anzeige|gesponsert)\W*$/iu
+const BADGE = /^\W*(?:new|sale|hot|top|deal|offer|limited|only \d+ left|popular|trending|sponsored|promoted|ad|exclusive|recommended|featured|best ?seller|(?:sold|sale) out|in stock|out of stock|editor['’]?s (?:choice|pick)|neu|angebot|anzeige|gesponsert)\W*$/iu
 const WHEN = new RegExp(`^(?:(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?,?\\s+)?(?:${TIME}|${DATE}|(?:\\d{1,2}\\.?\\s+)?${MONTH}(?:\\s*\\d{1,2})?)(?:,?\\s+(?:${TIME}))?$`, 'i')
+const DATED = new RegExp(DATE, 'i')
+// The entries of the lists on a fetched page. "-   " or "1.  " stands in front of each one, and what else belongs to it is moved to the right. Lists with one line for each entry are read as rows.
+function marked(lines) {
+  const lists = [], open = [], mark = (l) => /^ *(?:[-*+]|\d+\.) {2,3}\S/.test(l), wide = (l) => /^ */.exec(l)[0].length
+  // An empty line between two entries begins another list, such as the goods below the numbers of the pages. Inside an entry it still has some spaces. Where every entry of the page has an empty line above it, that says nothing.
+  const after = (i) => i > 0 && (!!lines[i - 1].trim() || wide(lines[i - 1]) > wide(lines[i])), tight = lines.some((l, i) => mark(l) && after(i))
+  // "Starters" and "Desserts" have a list each. Lists that are moved as far, and whose entries have the same heading, a price or a day, count as one, like the entries of a page that the browser shows.
+  const look = ([a, b]) => { const t = lines.slice(a, b + 1).join('\n'), has = [/^ *(?:(?:[-*+]|\d+\.) +)?(#+) /m.exec(t)?.[1], t.search(AMOUNT) >= 0 && '$', DATED.test(t) && 'day'].filter(Boolean); return has.join() }
+  const close = (w) => {
+    while (open.length && open.at(-1).w >= w) {
+      const { w: x, at } = open.pop(), kind = most(at.map(look)), one = kind && lists.find((l) => l.x === x && l.kind === kind)
+      if (at.filter(([a, b]) => b > a).length < at.length * 0.6) continue
+      if (one) one.at.push(...at); else lists.push({ x, kind, at })
+    }
+  }
+  lines.forEach((l, i) => {
+    if (!l.trim()) return
+    const w = wide(l), is = mark(l)
+    close(is && (after(i) || !tight) ? w + 1 : w)
+    if (is && open.at(-1)?.w === w) open.at(-1).at.push([i, i])
+    else if (is) open.push({ w, at: [[i, i]] })
+    for (const x of open) x.at.at(-1)[1] = i
+  })
+  close(0)
+  return lists.map((l) => l.at).filter((at) => at.length > 3)
+}
+// A link around a whole card begins on one line and ends on another one: "[![Kiruna 2](https://...)" and "](https://...)".
+const BEGINS = /^\[(?:!\[[^\]]*\]\([^)]*\))?[^\]]*$/, ENDS = /^\]\([^)]*\)/, LINKED = /^\[[^[\]]+\]\([^)]*\)$/
+// A line of such an entry without its mark, and with the name of a picture instead of the picture.
+const unmarked = (l) => l.trim().replace(/^(?:[-*+]|\d+\.) {2,3}(?=\S)/, ''), plainly = (l) => unmarked(l).replace(/!\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)/g, '$1').replace(ENDS, '').replace(/^\[(?!.*\])/, '')
 // The cards of a page that has told which lines belong to each of them. lists: from which line to which line every entry goes, for each list of the page.
 // known: the tables of the page. A list whose entries are their rows, with nothing but buttons beside them, is one of these tables.
-function entries(lines, lists = [], asks = '', known = []) {
+function entries(lines, lists, asks = '', known = []) {
+  lists ||= marked(lines)
   const held = new Set(known.flatMap(({ rows }) => [...rows, ...(rows.sums || []).map((x) => ({ i: x.line, to: x.line }))]).flatMap((r) => Array.from({ length: r.to - r.i + 1 }, (_x, k) => r.i + k)))
   const table = ([from, to]) => { let n = 0; for (let i = from; i <= to; i++) if (lines[i] && !usable(lines[i])) { if (!held.has(i)) return false; n++ } return n > 0 }
   if (held.size) lists = lists.filter((list) => list.filter(table).length < list.length * 0.8)
@@ -210,7 +241,7 @@ function entries(lines, lists = [], asks = '', known = []) {
   const bone = (l) => clean(l).replace(/^#+ /, ''), core = (l) => bone(l).replace(/\d[\d.,]*/g, '#').replace(/(?<=\p{L}{2})s(?!\p{L})/gu, '').toLowerCase()
   const said = (l) => /\p{L}{2}/u.test(l.replace(AMOUNT, ' ')) && !BADGE.test(l) && !WHEN.test(l), extra = extras(lines, asks)
   const all = lists.map((list) => {
-    const own = list.map(([from, to]) => lines.slice(from, to + 1).map((l, i) => ({ l: l.replace(/\s*\|\s*$/, '').replace(/\s*\|\s*/g, ', '), i: from + i })).filter(({ l }) => !usable(l))), often = new Map()
+    const own = list.map(([from, to]) => lines.slice(from, to + 1).map((l, i) => ({ l: plainly(l).replace(/\s*\|\s*$/, '').replace(/\s*\|\s*/g, ', '), i: from + i })).filter(({ l }) => !usable(l) && /[\p{L}\d]/u.test(clean(l)))), often = new Map()
     for (const l of own) for (const x of new Set(l.map((x) => core(x.l)))) often.set(x, (often.get(x) || 0) + 1)
     const rows = own.map((l, i) => {
       // Its name comes first: the heading in it, or else a link, or the first words that are not the same in the others, such as "Sale".
@@ -222,10 +253,13 @@ function entries(lines, lists = [], asks = '', known = []) {
       // The same name once more, on the picture or cut off, says nothing new.
       const name = bone(l[at]?.l || ''), again = (x) => { const t = bone(x.l).replace(/\s*(?:\.{3}|…)$/, ''); return t.length > 3 && /\p{L}/u.test(t) && (t === name || (t.length < bone(x.l).length && name.startsWith(t))) }
       const order = (at >= 0 ? [l[at], ...l.filter((x, i) => i !== at && !again(x))] : l).map((x) => ({ ...x, l: x.l.replace(/^#+ /, '').replace(/^- /, '') }))
-      // A sentence and what comes on top of the price count only where nothing else in the entry has a number.
-      const sure = order.filter((x) => !extra.has(x.i) && !talks(clean(x.l))), v = values(sure.map((x) => x.l).join(', '))
-      return { text: order.map((x) => x.l).join(', '), i: list[i][0], to: list[i][1], v: v.length ? v : values(order.map((x) => x.l).join(', ')), name, at: l[at]?.i ?? -1 }
+      // A sentence and what comes on top of the price count only where nothing else in the entry has a number. A day in the words below a picture tells when it was taken.
+      const dated = (l) => l.flatMap((x) => (/\d/.test(x.l) ? values(x.l).filter(([k]) => k === 'date').map(([, d]) => d) : [])), told = order.filter((x) => !PICTURE.test(unmarked(lines[x.i])) || !dated([x]).length), sure = told.filter((x) => !extra.has(x.i) && !talks(clean(x.l))), v = values(sure.map((x) => x.l).join(', ')), named = (x) => x.i === l[at]?.i
+      return { text: order.map((x) => x.l).join(', '), i: list[i][0], to: list[i][1], v: v.length ? v : values(told.map((x) => x.l).join(', ')), name, at: l[at]?.i ?? -1, days: v.some(([k]) => k === 'date') ? [...dated(sure.filter((x) => !named(x))), ...dated(sure.filter(named))] : [] }
     }).filter((r) => r.text)
+    // An entry can speak of other days than its own: "Meetup on 24 January", posted on 30 December. Its own one looks like those of the other entries, and stands outside its name.
+    const shape = (d) => d.replace(/\d+/g, '#').replace(/\p{L}+/gu, 'a'), usual = most(rows.flatMap((r) => [...new Set(r.days.map(shape))]))
+    for (const r of rows) if (r.days.length > 1) { const day = r.days.find((d) => shape(d) === usual) || r.days[0]; r.v = r.v.map(([k, x, ...at]) => [k, k === 'date' ? day : x, ...at]) }
     const n = new Map()
     for (const r of even(rows)) for (const k of new Set(r.v.map(([k]) => plain(k)))) n.set(k, (n.get(k) || 0) + 1)
     return { rows, n, size: rows.reduce((s, r) => s + r.to - r.i, 0) }
@@ -235,7 +269,7 @@ function entries(lines, lists = [], asks = '', known = []) {
   const out = [], used = new Set(), free = (f) => !f.rows.some((r) => { for (let i = r.i; i <= r.to; i++) if (used.has(i)) return true; return false })
   for (const first of [true, false]) for (;;) {
     let best = null
-    for (const f of all) for (const [k, n] of f.n) if ((k === 'price') === first && n > 2 && n >= f.rows.length * 0.6 && (!best || n > best.n || (n === best.n && f.size < best.f.size)) && free(f)) best = { f, k, n }
+    for (const f of all) for (const [k, n] of f.n) if ((k === 'price') === first && n > 2 && n >= f.rows.length * 0.4 && (!best || n > best.n || (n === best.n && f.size < best.f.size)) && free(f)) best = { f, k, n }
     if (!best) break
     // The box with the price alone has no name. Then the one around it is the card, if it holds only one of them.
     if (bare(best.f)) {
@@ -272,58 +306,147 @@ function without(lines, given) {
   return lines.map((l, i) => (mine.has(i) ? '' : l))
 }
 // Cards spread over several lines are put back together when they repeat in the same rhythm.
-function cards(lines, ruled, free, asks = '') {
+function cards(page, ruled, free, asks = '') {
+  // What stands in the entry of a list is moved to the right on a fetched page, its heading too.
+  const lines = page.map((l) => l.replace(/^\s*(?:[-*+]\s+(?=#+\s))?/, ''))
   // In a list of orders every card has its own total.
   const sums = lines.filter((l) => /\d/.test(l) && TOTAL.test(l.replace(/[$€£¥]?\s?-?\d.*$/, '')))
   const extra = extras(lines, asks)
-  const one = lines.map((l, i) => ({ text: l, i, to: i, v: usable(l) || extra.has(i) || ((ruled.length || free.length) && cellsOf(l)) || (sums.length < 3 && sums.includes(l)) ? [] : values(l) }))
+  const one = lines.map((l, i) => ({ text: l, i, to: i, v: usable(l) || extra.has(i) || ((ruled.length || free.length) && cellsOf(l)) || (sums.length < 3 && sums.includes(l)) ? [] : values(l).filter(([k]) => k !== 'date' || !PICTURE.test(l)) }))
   settle(one)
   // A sentence among short lines is no entry of the list.
   const plainly = one.filter((r) => r.v.length && !talks(clean(r.text))), rows = plainly.length > 3 && plainly.length > one.filter((r) => r.v.length).length * 0.7 ? plainly : one.filter((r) => r.v.length)
-  const key = ['price', 'date', ...new Set(rows.flatMap((r) => r.v.map(([k]) => k)))].map((k) => [k, rows.filter((r) => r.v.some(([x]) => x === k))]).sort((a, b) => b[1].length - a[1].length)[0]
-  if (!key || key[1].length < 4) return ruled.length || free.length ? [] : even(rows)
-  const at = key[1].map((r) => r.i), end = at.at(-1), step = at[1] - at[0]
-  if (step < 2 || step > 11 || at.slice(1).filter((x, i) => x - at[i] === step).length < (at.length - 1) * 0.8) return apart(lines, named(lines, rows, key[1]))
-  // What stands between two values belongs partly to the one above and partly to the one below. In front of the first value and behind the last one it shows which part is which.
-  const kind = Array.from({ length: step }, (_x, o) => most(at.slice(0, -1).filter((x, i) => at[i + 1] - x === step).map((x) => sort(lines[x + o]))))
-  let below = 0, above = 0
-  while (below < step - 1 && sort(lines[end + below + 1]) === kind[below + 1]) below++
-  while (above < step - 1 && sort(lines[at[0] - above - 1]) === kind[step - above - 1]) above++
-  let tail = Math.min(below, step - 1 - above)
-  // Where a line would fit to both, the words that it shares with the others decide: "7 reviews" is part of a card, and "21 items" above the first one is not.
-  const bone = (l) => clean(l || '').replace(/\d[\d.,]*/g, '#').replace(/(?<=\p{L}{2})s(?!\p{L})/gu, '').toLowerCase()
-  for (let o = tail + 1; o <= below; o++) {
-    const all = at.slice(0, -1).filter((x, i) => at[i + 1] - x === step).map((x) => bone(lines[x + o])), same = most(all)
-    // A fetched page has an empty line between any two others.
-    if (!same && all.every((x) => !x)) continue
-    if (all.filter((x) => x === same).length < all.length * 0.6 || bone(lines[end + o]) !== same || bone(lines[at[0] - step + o]) === same) break
-    tail = o
-  }
-  // Where both would fit, a card begins with its heading or with the link that is its name.
-  const differ = (o) => new Set(at.map((x) => clean(lines[x + o] || ''))).size > at.length * 0.6
-  for (let o = tail + 1; o <= Math.min(below + 1, step - 1); o++) if (/^(?:heading|link)$/.test(kind[o]) && differ(o)) { tail = o - 1; break }
-  return apart(lines, at.map((x) => {
-    const from = Math.max(0, x - (step - 1 - tail)), to = Math.min(x + tail, lines.length - 1), all = lines.slice(from, to + 1).map((l, i) => [l, from + i]).filter(([l]) => !usable(l))
-    return { text: all.map(([l]) => l).filter((l) => l.trim()).join(', '), i: from, to, v: values(all.filter(([, i]) => !extra.has(i)).map(([l]) => l).join(', ')) }
-  }))
+  const found = ['price', 'date', ...new Set(rows.flatMap((r) => r.v.map(([k]) => k)))].map((k) => [k, rows.filter((r) => r.v.some(([x]) => x === k))]), full = Math.max(...found.map(([, l]) => l.length))
+  // The rating of the shop above its goods makes one more of them than there are prices.
+  const [is, key] = found.filter(([, l]) => l.length > 3 && l.length >= full * 0.8).sort((a, b) => (b[0] === 'price') - (a[0] === 'price') || b[1].length - a[1].length)[0] || []
+  if (!key) return ruled.length || free.length ? [] : even(rows)
+  // Empty lines say nothing about where a card ends.
+  const solid = lines.flatMap((l, i) => (l.trim() ? [i] : [])), at = key.map((r) => solid.indexOf(r.i)), gaps = at.slice(1).map((x, i) => x - at[i]), step = most(gaps)
+  if (step < 2 || step > 11) return apart(lines, even(rows))
+  const { list, unsure } = ranges(solid.map((i) => lines[i]), at, is === 'price'), [{ rows: cards } = {}] = entries(lines, [list.map((r) => r.map((i) => solid[i]))], asks)
+  return cards ? Object.assign(cards, { unsure }) : apart(lines, even(rows))
 }
-// Where some cards have a line more, such as "Sale", there is no such rhythm. A price alone on its line still belongs to the name right above it, or below it.
-function named(lines, rows, all) {
-  const said = (r) => (clean(r.text).match(/\p{L}{3,}/gu) || []).filter((w) => !r.v.some(([, v]) => v.toLowerCase().includes(w.toLowerCase())) && !/^(?:from|only|now|nur|crossed|out)$/i.test(w)), name = (i) => /^(?:heading|link|words)$/.test(sort(lines[i])) && !rows.some((r) => r.i === i)
-  if (all.filter((r) => !said(r).length).length < all.length * 0.8) return rows
-  // Other lines with numbers, such as "Added 5 days ago", make it unsure what belongs to what. Only a heading over every entry tells it then.
-  const mixed = all.length < rows.length * 0.8
-  const next = (by) => all.filter((r) => name(r.i + by)).length >= all.length * 0.8 && most(all.map((r) => sort(lines[r.i + by])))
-  const by = next(-1) && sort(lines[all[0].i - 1]) === next(-1) ? -1 : next(1) && sort(lines[all.at(-1).i + 1]) === next(1) ? 1 : 0
-  // The heading above it is a better name than some words, also with a line or a button between them, and so is a link with nothing but a button between.
-  if (mixed || !by || next(by) === 'words') for (const it of mixed ? ['heading'] : ['heading', 'link']) {
-    const over = all.map((r, n) => { let i = r.i - 1; while (i > Math.max(r.i - 5, n ? all[n - 1].i : -1) && (it === 'heading' ? sort(lines[i]) !== it : usable(lines[i]))) i--; return sort(lines[i]) === it && !(n && all[n - 1].i >= i) ? i : -1 }), has = over.filter((i) => i >= 0)
-    if (over[0] >= 0 && has.length >= all.length * 0.8 && new Set(has.map((i) => clean(lines[i]))).size > has.length * 0.6) return all.map((r, n) => (over[n] >= 0 ? { text: `${lines[over[n]]}, ${r.text}`, i: over[n], to: r.i, v: r.v } : r))
+// "4.5 out of 5 stars (1,204)", "318 reviews".
+const rated = (l) => l.length < 90 && !usable(l) && values(l).some(([k]) => /^(?:star|rating|review|vote)s?$/.test(k))
+// What only stands around a list: "24 products", "Sort by price", "Help".
+const NOISE = /^\W*(?:(?:sort|order)(?:ed)?\b.{0,30}|filters?|refine|menu|home|search|help|price|cart|all|(?:show|view|display)\p{L}* .{0,40}|(?:\d[\d.,]*|no) (?:results?|products?|items?|entries|offers?|listings?|artikel|produkte|ergebnisse)\b.{0,20}|(?:next|previous|prev|newer|older|last|first)(?: (?:page|posts|entries|products|items|articles|stories))?|page \d.{0,12}|(?:©|\(c\)|copyright\b).{0,60}|(?:about|contact|follow|join)(?: us)?|(?:privacy|cookies?|terms|legal|imprint|impressum|datenschutz|agb|kontakt)\b.{0,30}|sign (?:in|up|out)|log ?(?:in|out)|register|subscribe|newsletter|careers|jobs|faqs?|(?:nächste|vorherige) seite|weiter|zurück|startseite|suche|hilfe|warenkorb|anmelden|über uns)\W*(?:\[\d+\])?$/iu
+// What stands in the place of a value.
+const NONE = /^(?:sold out|out of stock|(?:currently |temporarily )?(?:not available|unavailable)|n\/a|tba|tbd|coming soon|(?:price )?(?:on|upon) request|(?:call|ask|contact us|see (?:cart|website)) for (?:the )?price|no (?:price|rating|review|comment|vote)s?(?: yet)?|ausverkauft|(?:preis )?auf anfrage|nicht verfügbar)$/iu
+// The words of a line without its numbers, and what kind of line it is.
+const PICTURE = /^(?:\[?!\[[^\]]*\]\([^)]*\)(?:\]\([^)]*\))?\s*)+$/
+const bone = (l) => { const t = plainly(l); return WHEN.test(t) ? '(day)' : clean(t).replace(/\d[\d.,]*/g, '#').replace(/(?<=\p{L}{2})s(?!\p{L})/gu, '').toLowerCase() }
+// What a line is: a heading of some size, words in bold letters, other words, a link, a picture.
+const sign = (l) => (l === '[...]' ? 'gap' : ENDS.test(l) ? 'end' : PICTURE.test(l) ? 'picture' : BEGINS.test(l) ? 'begin' : LINKED.test(l) ? 'link' : sort(l) + (/^#+/.exec(l)?.[0] || (/^\*\*[^*]+\*\*$/.test(l) ? ' bold' : '')))
+// From which line to which line every card goes. at: the line with the value of each card. unsure: the page has ratings, and nothing tells whose they are.
+function ranges(lines, at, price, all) {
+  const end = at.at(-1), lot = (from, to) => Array.from({ length: Math.max(0, to - from) }, (_x, i) => from + i)
+  // What stands between two values belongs partly to the card above it and partly to the one below it. Above the first value and below the last one stand only the lines of that card, and others.
+  const runs = at.slice(1).map((y, k) => lot(at[k] + 1, y)), reach = Math.max(...runs.map((r) => r.length)) + 2, over = lot(Math.max(0, at[0] - reach), at[0]).reverse(), under = lot(end + 1, Math.min(lines.length, end + 1 + reach))
+  const kind = new Map(), text = new Map(), seen = new Map(), say = (i) => clean(plainly(lines[i]).replace(/\[([^\]]*)\]\([^)]*\)/g, '$1'))
+  for (const r of [...runs, over, under]) {
+    for (const i of r) { kind.set(i, sign(lines[i])); text.set(i, `${kind.get(i)} ${bone(lines[i])}`) }
+    for (const t of new Set(r.map((i) => text.get(i)))) seen.set(t, (seen.get(t) || 0) + 1)
   }
-  if (mixed || !by) return rows
-  // What can be used in a card stands below its price.
-  const used = all.map((r) => { let n = 0; while (usable(lines[r.i + Math.max(by, 0) + n + 1])) n++; return n }), room = Math.max(0, ...used.slice(0, -1))
-  return all.map((r, i) => (name(r.i + by) ? { text: by < 0 ? `${lines[r.i - 1]}, ${r.text}` : `${r.text}, ${lines[r.i + 1]}`, i: r.i + Math.min(by, 0), to: r.i + Math.max(by, 0) + Math.min(used[i], room), v: r.v } : r))
+  // The parts of the cards, and in each run the lines that are this part. Where nearly every run has as many headings, or as many lines of words, the first one of each is one part, and the second one another.
+  const parts = [], add = (lists, loose, word) => { const own = lists.flat(), texts = own.map((i) => text.get(i)), same = word || most(texts); if (own.length) parts.push({ lists, own, loose, kind: kind.get(own[0]), texts: new Set(texts.filter((t) => seen.get(t) > 1)), same: (word || (own.length > 1 && texts.filter((t) => t === same).length >= own.length * 0.6)) && same }) }
+  // Two names between two values: one of these cards has no value, such as a story without comments. What a card looks like, the others tell.
+  const kinds = [...new Set(runs.flat().map((i) => kind.get(i)))], much = (r, k) => r.filter((i) => kind.get(i) === k).length, usual = new Map(kinds.map((k) => [k, most(runs.map((r) => much(r, k)))]))
+  // Where a link leads to, without what is different for each of the goods.
+  const leads = (i) => /\]\(([^\s)]*)/.exec(lines[i])?.[1].replace(/[^/?#]*(?=\/?(?:[?#]|$))/, '*').replace(/\d+/g, '#')
+  const counts = (i) => /^\W*\d[\d.,]*\s?\p{L}+\W*$/u.test(say(i)) || BADGE.test(say(i)) || rated(say(i)), unlike = ({ of }) => { const l = of.flat(); return !l.some(counts) && new Set(l.map(say)).size > l.length * 0.9 }
+  const alone = runs.filter((r) => !kinds.some((k) => !/^words/.test(k) && usual.get(k) && much(r, k) >= 2 * usual.get(k))), sole = alone.length < runs.length / 2 ? runs : alone
+  const part = (is) => runs.filter((r) => r.some(is)).length / runs.length, told = new Map()
+  for (const i of runs.flat()) told.set(say(i), (told.get(say(i)) || 0) + 1)
+  const few = (l) => l.filter((x) => x.length).length < l.length / 2
+  for (const k of kinds) {
+    const own = sole.map((r) => r.filter((i) => kind.get(i) === k)), n = most(own.map((l) => l.length))
+    // A heading that few of the cards have stands over several of them.
+    if (/^heading/.test(k) && (part((i) => kind.get(i) === k) < 0.5 || (part((i) => kind.get(i) === k) < 0.7 && kinds.some((b) => b !== k && part((i) => kind.get(i) === b && told.get(say(i)) === 1) > 0.8)))) continue
+    const still = (l) => { const at = l.flatMap((r) => r.flatMap((i, j) => (seen.get(text.get(i)) > 1 ? [[text.get(i), j]] : []))), own = new Map(at.map(([t]) => [t, most(at.filter(([x]) => x === t).map(([, j]) => j))])); return at.filter(([t, j]) => own.get(t) !== j).length <= at.length * 0.1 }
+    const steady = (j) => kinds.every((b) => { const first = sole.flatMap((r, x) => { const i = r.find((i) => kind.get(i) === b); return i === undefined || b === k || own[x].length !== n ? [] : [own[x][j] < i] }), yes = first.filter(Boolean).length; return Math.min(yes, first.length - yes) <= first.length * 0.1 })
+    if (n && own.filter((l) => l.length === n).length >= own.length * 0.8 && lot(0, n).every(steady) && still(own.filter((l) => l.length === n))) { for (const j of lot(0, n)) add(own.map((l) => (l.length === n ? [l[j]] : []))); continue }
+    // Else "Add to cart" and "Room for 4 people" tell by their words what they are, and what is said only once is the name or a line beside it. So are "Moss 1" and "Moss 4": no two of them are the same, and they stand where the other names are missing.
+    const often = [...new Set(own.flat().map((i) => text.get(i)).filter((t) => seen.get(t) > 1))].map((t) => ({ t, of: own.map((l) => l.filter((i) => text.get(i) === t)) })), apt = often.filter(unlike)
+    let best
+    for (const start of [{ t: '', of: own.map((l) => l.filter((i) => !(seen.get(text.get(i)) > 1))) }, ...apt]) {
+      const used = new Set([start.t]), names = start.of.map((l) => [...l]), to = most(names.flat().map(leads).filter(Boolean)), kin = (x) => !!to && x.of.flat().every((i) => leads(i) === to), gain = (x) => x.of.reduce((n, l, j) => n + (l.length ? (names[j].length ? -1 : 1) : 0), 0)
+      for (let next; (next = apt.filter((x) => !used.has(x.t) && (kin(x) || (gain(x) >= 0 && x.of.some((l, j) => l.length && !names[j].length)))).sort((a, b) => gain(b) - gain(a) || seen.get(b.t) - seen.get(a.t) || /#$/.test(b.t) - /#$/.test(a.t))[0]); used.add(next.t)) next.of.forEach((l, j) => names[j].push(...l))
+      const all = names.filter((l) => l.length).length
+      if (!best || all > best.all) best = { all, used, names: names.map((l) => l.sort((a, b) => a - b)) }
+    }
+    for (const { t, of } of often) if (!best.used.has(t)) add(of, false, t)
+    if (!few(best.names)) add(best.names, k === 'words')
+  }
+  // A text with numbers in it has no cards: nothing stands in each of them.
+  if (!parts.some((p) => p.same || p.lists.filter((l) => l.length === 1).length > sole.length / 2)) return { list: [] }
+  // They are sorted by which one of two comes first where a card has both, and else by how far down they stand.
+  const mean = new Map(parts.map((p) => [p, p.lists.reduce((n, l, k) => n + l.reduce((m, i) => m + (i - sole[k][0]) / sole[k].length, 0), 0) / p.own.length]))
+  const before = (a, b) => a.lists.reduce((n, l, k) => n + l.reduce((m, i) => m + b.lists[k].reduce((x, j) => x + Math.sign(j - i), 0), 0), 0) || mean.get(b) - mean.get(a), score = new Map(parts.map((a) => [a, parts.filter((b) => b !== a && before(b, a) > 0).length]))
+  parts.sort((a, b) => score.get(a) - score.get(b))
+  const full = lot(1, parts.length + 1), of = (o) => parts[o - 1], place = new Map(full.flatMap((o) => of(o).own.map((i) => [i, o])))
+  // Its name: the headings or the links that are not the same in the others, or else the lines that are not. "In stock" and "Only 2 left" tell no names.
+  const differ = (is) => { const l = full.filter((o) => is(of(o)) && new Set(of(o).own.map(say)).size > Math.max(1, of(o).own.length * 0.6) && of(o).lists.filter((x) => x.length).length >= sole.length * 0.8); return l.length > 0 && new Set(l) }, talk = (p) => p.own.filter((i) => talks(lines[i])).length > p.own.length / 2
+  const words = (p) => p.kind === 'words' && !talk(p), many = (p) => new Set(p.own.map((i) => text.get(i))).size > 1, link = (p) => p.kind === 'link'
+  // "12 reviews" is no name.
+  const names = differ((p) => /^heading/.test(p.kind)) || differ((p) => link(p) && (many(p) || /^\p{L}/u.test(say(p.own[0])))) || differ((p) => p.kind === 'words bold' && unlike({ of: p.lists })) || differ((p) => words(p) && many(p) && unlike({ of: p.lists })) || differ((p) => unlike({ of: p.lists }) && (many(p) || /^\p{L}/u.test(say(p.own[0])))) || new Set(full.filter((o) => !of(o).same).slice(0, 1))
+  // The addresses of the names begin alike on most sites, and "Sign up" above them leads elsewhere.
+  const base = (i) => /\]\(([^\s)]*)/.exec(lines[i])?.[1].replace(/[^/]*\/?$/, '').replace(/\d+/g, '#'), bases = [...names].flatMap((o) => of(o).own.map(base)), stem = bases.filter((b) => b === most(bases)).length >= bases.length * 0.8 ? most(bases) : undefined
+  // "Sold out" stands in the place of a price if more of the cards have just one name when it ends a card like a price.
+  const single = runs.filter((r) => r.filter((i) => names.has(place.get(i))).length === 1).length / runs.length, gone = all ? [] : [...over, ...runs.flat(), ...under].filter((i) => NONE.test(say(i)))
+  if (gone.length) { const both = [...at, ...gone].sort((a, b) => a - b), r = ranges(lines, both, price, true); if (r.single >= single) return { ...r, list: at.map((y) => r.list[both.indexOf(y)]) } }
+  const size = (i) => say(i).split(/\s+/).length, room = new Map(parts.map((p) => { const l = p.own.map(size), min = Math.min(...l), max = Math.max(...l); return [p, [2 * min - max - 1, 2 * max - min + 1]] })), odd = (i, o) => { const [from, to] = room.get(of(o)); return size(i) < from || size(i) > to }
+  // How well a line fits to a part: by its words, or at least by its kind. "All" can be the name of a row, and more often stands over a list.
+  const known = (i, o) => of(o).texts.has(text.get(i)), fit = (i, o) => (kind.get(i) !== of(o).kind ? 0 : known(i, o) ? 2 : (of(o).same && !names.has(o)) || full.some((x) => known(i, x)) || BADGE.test(lines[i]) || rated(lines[i]) ? 0 : WHOLE.test(say(i)) ? 0.5 : NOISE.test(say(i)) ? 0 : talks(lines[i]) !== talk(of(o)) || odd(i, o) ? 0.5 : 1)
+  // Which parts these lines are, as many as can be found in their order. Some cards go without one of them, others have one more, such as "Sale", and between two values there can be cards without one. But each has a name. turn: in which of these cards a line stands, counted from the first line on.
+  const wall = (i) => /^(?:heading|gap)/.test(kind.get(i))
+  // So much more has to be explained by one more card. Plain words are less sure to be a name than a heading, a link or bold letters.
+  const toll = [...names].some((o) => of(o).kind !== 'words') ? 3 : 4
+  const follow = (l, order, tail) => {
+    let best = { n: -1 }
+    for (let turns = 1; ; turns++) {
+      // found: the best way for the first part, for the first two, and so on.
+      const all = lot(0, order.length * turns).map((x) => ({ o: order[x % order.length], turn: Math.floor(x / order.length) }))
+      let found = all.map(() => ({ n: 0 }))
+      for (const i of l) {
+        const fits = order.map((o) => (tail === undefined && stem !== undefined && names.has(o) && base(i) !== stem ? Math.min(0.5, fit(i, o)) : fit(i, o)))
+        if (tail === undefined && wall(i) && !fits.some(Boolean)) break
+        let top = { n: 0 }
+        found = found.map((had, j) => { const { o, turn } = all[j], f = fits[j % order.length], up = found[j - 1] || { n: 0 }, more = f && tail !== undefined && of(o).loose && had.o === o && had.turn === turn ? { n: had.n + f, o, i, turn, fits: f, up: had } : had, n = f && f + (names.has(o) && f >= 1 ? 2 : 0), now = n ? { n: up.n + n, o, i, turn, fits: n, up } : up; return (top = [had, more, top, now].reduce((a, b) => (b.n > a.n ? b : a))) })
+      }
+      const n = found.at(-1).n - (turns - 1) * toll
+      if (n < best.n - 0.3) return best
+      best = { n, turns, way: [] }
+      for (let x = found.at(-1); x?.o; x = x.up) best.way.unshift(x)
+    }
+  }
+  // Where a card ends: at the place that explains best what stands above the first value, below the last one, and beside the headings between them.
+  // share: how many of the cards have a part.
+  const share = full.map((o) => (of(o).lists.filter((l) => l.length).length + 0.5) / (sole.length + 1))
+  const chance = (l, is) => full.reduce((n, o) => n + (is(o) ? Math.log(l.some((x) => x.o === o) ? share[o - 1] : Math.min(names.has(o) ? 0.02 : 1, 1 - share[o - 1])) : 0), 0), front = (o) => /^(?:begin|picture)/.test(of(o)?.kind)
+  // From a value on stands the rest of its own card. What goes on behind it is a card without a value, as one in ten is, or has nothing to do with the list.
+  const other = (x) => Math.log((names.has(x.o) ? x.fits > 3 || stem !== undefined : x.fits > 1) ? 0.03 : 0.3)
+  const weigh = (way, own) => { const l = [[]]; for (const x of way) if (x.fits >= 1) (l[x.turn + !own(x.o)] ||= []).push(x); return l.reduce((n, g) => n + Math.max(Math.log(0.1) + chance(g, () => true), g.reduce((m, x) => m + other(x), 0)), chance(l.shift(), own)) }
+  const back = [...full].reverse(), up = follow(over, back).way, down = follow(under, full).way, ups = [up], downs = [down]
+  for (const r of runs) { const walls = r.filter((i) => /^heading/.test(kind.get(i)) && !full.some((o) => fit(i, o))); if (walls.length) { downs.push(follow(r.filter((i) => i < walls[0]), full).way); ups.push(follow(r.filter((i) => i > walls.at(-1)).reverse(), back).way) } }
+  const name = Math.max(...names), far = (f) => new Set(sole.flatMap((r) => { const i = r.findLast((i) => place.get(i) === name); return i === undefined ? [] : [f(i, r)] })).size, near = far((i, r) => r.at(-1) - i) === 1 && far((i, r) => i - r[0]) > 1
+  // "[" and "](address)" stand around a whole card.
+  const shut = full.findLast((o) => of(o).kind === 'end') || 0, open = shut && /\[$/.test(lines[of(shut).own[0]]) ? shut + 1 : full.find((o) => of(o).kind === 'begin' && o > shut) || full.length + 1, linked = shut && open <= full.length
+  // ends: how well it explains all that if a card ends with this part. Most cards begin with their picture or their name, and some with their value.
+  const picture = full.find((o) => front(o) && share[o - 1] > 0.5), top = Math.min(...names), start = (t) => Math.log(t + 1 === (picture || top) || (t + 1 === top && names.has(picture - 1)) ? 1 : t === full.length && !picture ? 0.4 : 0.2)
+  const ends = [0, ...full].map((t) => (linked && (t < shut || t >= open) ? -Infinity : ups.reduce((n, w) => n + weigh(w, (o) => o > t), 0) + downs.reduce((n, w) => n + weigh(w, (o) => o <= t), 0) - (near && t >= name ? 0.7 : 0))), sums = ends.map((n, t) => n + start(t))
+  const even = (l, o) => { const best = (is) => Math.max(-Infinity, ...l.filter((_n, t) => is(t))); return Math.abs(best((t) => t < o) - best((t) => t >= o)) < 1.1 }
+  let tail = sums.indexOf(Math.max(...sums)), head = tail + 1, unsure = price && even(sums, top) ? 'name' : ''
+  // A rating that may belong to the card above it as well as to the one below is left out, which is better than a wrong name.
+  const past = (o) => [...names].some((x) => (o > tail ? x > tail && x < o : x <= tail && x > o))
+  for (const o of full.filter((o) => of(o).same && rated(lines[of(o).own[0]]) && even(ends, o) && !past(o))) [tail, head, unsure] = [Math.min(tail, o - 1), Math.max(head, o + 1), unsure || 'rating']
+  // Each line between two values belongs to one of the two cards, or to a card without a value between them. No card goes beyond a heading that stands over several of them.
+  const cut = runs.map((r, k) => {
+    const { way, turns } = follow(r, full, tail), borders = r.filter((i) => wall(i) && !way.some((x) => x.i === i))
+    const above = way.filter((x) => !x.turn && x.o <= tail && !(x.i > borders[0])).map((x) => x.i), below = way.filter((x) => x.turn === turns - 1 && x.o >= head && !(x.i < borders.at(-1))).map((x) => x.i)
+    return [above.at(-1) ?? at[k], below[0] ?? at[k + 1]]
+  })
+  const mine = (used, is) => used.filter((x) => !x.turn && is(x.o)).map((x) => x.i)
+  return { list: at.map((y, n) => [n ? cut[n - 1][1] : Math.min(y, ...mine(up, (o) => o >= head)), n < runs.length ? cut[n][0] : Math.max(y, ...mine(down, (o) => o <= tail))]), unsure, single }
 }
 // "Showing 8 of 57 products", "Page 1 of 3": the page itself says that there is more.
 const OF = /(?:(\d[\d.,]*)\s?(?:-|–|to|bis)\s?)?(?<![\d.,])(\d[\d.,]*)\s?(?:of|von|out of)\s(?:about |over |more than |~|ca\.? )?(\d[\d.,]*)(?![\d.,]*\s?(?:%|stars?|points?|sterne|people|users|found))/iu
