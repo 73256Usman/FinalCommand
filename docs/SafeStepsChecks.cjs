@@ -116,28 +116,30 @@ const dial = ['| Jar | Time | 0 - 2,000 ft | Above 2,000 ft |', '| Pints | 20 mi
   const name = (s) => `| ${s} |  |  |  |`
   assert.deepEqual(named('Process them.', name('Table 1. Dial gauge'), dial, name('Table 2. Weighted gauge'), weighted, 'Recent'), [['Table 1. Dial gauge', 3, 0], ['Table 2. Weighted gauge', 2, 0]], 'the name is the first row')
   assert.deepEqual(named('Dial gauge', dial, '*Ask first.', 'Weighted gauge', weighted), [['Dial gauge', 3, 1], ['Weighted gauge', 2, 0]], 'the name stands above, and a star is explained below')
-  assert.deepEqual(named(dial, '*Ask first.', weighted).map(([n]) => n), ['', ''], 'which is no name for the next one')
+  for (const star of '*†‡§') assert.deepEqual(named(star + 'Ask first', dial, star + 'Ask first', weighted), [['', 3, 1], ['', 2, 0]], 'which is no name for the next one')
   assert.deepEqual(named('[...]', dial[0], line, dial.slice(1), weighted[0], line, weighted[1]), [['', 3, 0], ['', 2, 0]], 'a line below its head begins a table')
   assert.deepEqual(named(name('Table 1. Dial gauge'), line, dial[0], line, dial[1], name('Green beans'), dial[1]), [['Table 1. Dial gauge', 4, 0]], 'below its name as well, and a row with one cell can stand in the middle')
-  assert.deepEqual(named('1. Process them.', dial, 'Table 3. Dial gauge.', dial).map(([n]) => n), ['', 'Table 3. Dial gauge.'], 'a sentence above is no name')
-  assert.deepEqual([named('| For | Against |', '| Fast | Loud |'), named('| 1. Wash the beans. |', '| 2. Fill the jars. |'), named('|  | ' + '1. Fill the canner with water. '.repeat(6) + '|', '|  | 2. Wait. |'), named('No table.')], [[], [], [], []], 'no numbers, one column, a page laid out as a table, and none')
+  assert.deepEqual(named('1. Process them (see below).', dial, 'Do not use the other kind. (Never.)', dial, 'Table 3. Dial gauge.', dial).map(([n]) => n), ['', '', 'Table 3. Dial gauge.'], 'a sentence above is no name')
+  assert.deepEqual(named('| Jar |  | 11 lb |', dial, '| For | 1 |'), [['', 1, 0], ['', 3, 0], ['', 1, 0]], 'another number of columns is another table, and a head can have an empty cell')
+  assert.deepEqual([named('| For | Against |', '| Fast | Loud |'), named('| 1. Wash the beans. |', '| 2. Fill the jars. |'), named('|  | ' + '1. Fill the canner with water. '.repeat(6) + '|', '|  | 2. Wait. |'), named('*No table.'), tables()], [[], [], [], [], []], 'no numbers, one column, a page laid out as a table, and none')
   const got = (page, told = note(page, 'risk')) => ({ role: 'tool', content: JSON.stringify({ note: told, opened_page: { text: page } }) }), ask = { role: 'user', content: 'How do I can green beans?' }, call = { role: 'assistant', content: '' }, one = [...dial, '*Ask [us](http://a.b).'].join('\n'), two = weighted.join('\n')
   const shown = `\n\n${HEAD}\n\n${dial[0]}\n${line}\n${dial[1]}\n| Quarts\\* | 25 min |  |  |\n\n\\*Ask \\[us\\](http://a.b).`, place = '(This table stands below the answer.)', page = (m) => JSON.parse(m.content.split('\n')[0]).opened_page.text
   const gone = (...list) => { const given = structuredClone(list); return [take(given), given] }
   assert.deepEqual(gone(ask, call, got(one)), [shown, [ask, call, { role: 'tool', content: JSON.stringify({ note: BELOW, opened_page: { text: place } }) }]], 'word for word, nothing in it becomes a link, and the model does not get it')
-  assert.equal(page(gone(got(['(Never do without.)', dial[0], line, dial.slice(1), '*Ask first.', 'Table 2. Weighted gauge', weighted, name('Table 3. Both.'), weighted, 'Recent'].flat().join('\n')))[1][0]), ['(Never do without.)', place, 'Table 2. Weighted gauge', place, '(Table 3. Both. This table stands below the answer.)', 'Recent'].join('\n'), 'of each one its name stays, and every line around them')
+  assert.equal(page(gone(got(['(Never do without.)', dial[0], line, dial.slice(1), '*Ask first.', 'Table 2. Weighted gauge', weighted, name('Table 3. Both.'), weighted, name('Table 4. Doses:'), weighted, 'Recent'].flat().join('\n')))[1][0]), ['(Never do without.)', place, 'Table 2. Weighted gauge', place, '(Table 3. Both. This table stands below the answer.)', '(Table 4. Doses. This table stands below the answer.)', 'Recent'].join('\n'), 'of each one its name stays, and every line around them')
   const more = app('own-notes.cjs').compared(['Ada']), behind = gone(ask, call, { role: 'tool', content: [{ type: 'text', text: got(one).content + more }, { type: 'image' }] })
   assert.equal(behind[0], shown); assert.deepEqual(behind[1][2].content, [{ type: 'text', text: got(place, BELOW).content + more }, { type: 'image' }], 'also with a note of the app behind the result')
-  const last = gone(ask, call, got(one), { role: 'user', content: '<system-reminder>x</system-reminder>' }, got(two), { role: 'tool', content: 'No JSON.' })
-  assert.deepEqual([last[0], page(last[1][2]), page(last[1][4])], [`\n\n${HEAD}\n\n${weighted[0]}\n${line}\n${weighted[1]}`, place, place], 'of the last page')
+  const last = gone(ask, call, got(one), { role: 'user', content: '<system-reminder>x</system-reminder>' }, got(['Weighted gauge [1]', weighted].flat().join('\n')), { role: 'tool', content: 'No JSON.' }, { role: 'tool', content: [] }, { role: 'user', content: [{ type: 'text', text: ' <system-reminder>y</system-reminder>' }] })
+  assert.deepEqual([last[0], page(last[1][2]), page(last[1][4])], [`\n\n${HEAD}\n\n**Weighted gauge \\[1\\]**\n\n${weighted[0]}\n${line}\n${weighted[1]}`, place, 'Weighted gauge [1]\n' + place], 'of the last page, with its name')
+  const copied = { role: 'assistant', content: BELOW }; assert.deepEqual(gone(ask, copied), ['', [ask, copied]])
   const next = gone(ask, call, got(one), { role: 'assistant', content: 'Done.' }, ask, call)
   assert.deepEqual([next[0], page(next[1][2])], ['', place], 'not for the next request, and what the model has read of this chat stays as it was')
   for (const told of ['This page is from another country.', ALOUD]) assert.deepEqual(gone(ask, call, got(one, told)), ['', [ask, call, got(one, told)]], 'not where the model was not told so')
   const cut = got(one).content.slice(0, -30)
   assert.deepEqual(gone(ask, { role: 'tool', content: cut }), ['', [ask, { role: 'tool', content: cut.replace(BELOW, ALOUD) }]], 'a result without its middle promises no table')
-  assert.equal(tables('| A \\| B | 1 |')[0].rows[0][0], 'A | B')
+  assert.deepEqual(tables('|A \\| B|1|')[0].rows, [['A | B', '1']])
   assert.deepEqual([note(one, 'risk'), note(one, 'alarm'), note('1. Wash the beans.', 'risk')], [BELOW, ALOUD, ''])
-  count += 18
+  count += 23
 }
 
 // ---- how the app hands it on

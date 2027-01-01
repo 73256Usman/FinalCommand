@@ -16,12 +16,12 @@ const cells = (line) => line.slice(1, -1).split(/(?<!\\)\|/).map((c) => c.trim()
 const plain = (s) => s.replace(/[\\`*_~<>[\]|]/g, '\\$&')
 
 // The line above a table is its name, if it is no sentence.
-const named = (s = '') => (TITLE.test(s) || !/^[|*†‡§]|[.!?\]][)"'”’]*$/.test(s) ? s : '')
+const named = (s = '') => (TITLE.test(s) || !(STAR.test(s) || /^\||[.!?]\W*$/.test(s)) ? s : '')
 
 // The tables of a page that hold numbers. The name of one fills its first row, or it stands above. The next one can follow without a line between them, and then a
 // rule stands below its head. A star in a cell is explained right below the table.
 function tables(page) {
-  const lines = String(page || '').split('\n'), found = []
+  const lines = String(page).split('\n'), found = []
   let open
   lines.forEach((line, i) => {
     if (RULE.test(line)) return
@@ -32,7 +32,7 @@ function tables(page) {
     else open.rows.push(row)
     open.to = i
   })
-  return found.filter((t) => t.width > 1 && t.rows.some((r) => /\d/.test(r.join(' '))) && t.rows.flat().every((c) => c.length <= CELL))
+  return found.filter((t) => t.rows.some((r) => /\d/.test(r.join(' '))) && t.rows.flat().every((c) => c.length <= CELL))
 }
 
 // What the model is told about the tables of a page that it gets, or ''.
