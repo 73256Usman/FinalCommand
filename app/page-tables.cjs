@@ -6,7 +6,7 @@
 const BELOW = 'The tables of this page are left out here, because their numbers hold only in their own row and column. The app puts them below your answer by itself, word for word. In the step that needs one, say that the numbers stand in the table below, and name no number of your own there.'
 // In an emergency the voice reads every step aloud, because nobody has a hand free to read. There the numbers have to be told.
 const ALOUD = 'The table of this page belongs to the steps. Copy it as it stands, because its numbers hold only in their own row and column.'
-const HEAD = '**From the page that this answer comes from, word for word.** A number holds only in its own row and column. If the text above says something else, the table is right.'
+const HEAD = '**Word for word from this page:**', HOLDS = 'A number holds only in its own row and column. If the text above says something else, the table is right.'
 // A cell with more letters than this is a text, on a page that is laid out with the help of a table.
 const CELL = 120
 const text = (m) => (typeof m?.content === 'string' ? m.content : m?.content?.[0]?.text || '')
@@ -49,11 +49,11 @@ function take(messages) {
     const [first, ...rest] = text(m).split('\n')
     let content
     try {
-      const got = JSON.parse(first), lines = got.opened_page.text.split('\n'), all = tables(got.opened_page.text)
+      const got = JSON.parse(first), page = got.opened_page, lines = page.text.split('\n'), all = tables(page.text)
       for (const { from, to, own } of all.toReversed()) lines.splice(from, to - from + 1, `(${own && own.replace(/[.:]?$/, '. ')}This table stands below the answer.)`)
-      got.opened_page.text = lines.join('\n')
+      page.text = lines.join('\n')
       content = [JSON.stringify(got), ...rest].join('\n')
-      if (i > since) shown = block(all)
+      if (i > since) shown = block(page, all)
     } catch {
       // The chat program cuts a long result when a chat gets full. Then nothing may say that the tables stand below.
       content = text(m).replace(BELOW, ALOUD)
@@ -62,5 +62,5 @@ function take(messages) {
   })
   return shown
 }
-const block = (all) => ['', HEAD, ...all.flatMap(({ name, width, rows, notes }) => [...(name ? [`**${plain(name)}**`] : []), rows.map((r) => `| ${r.map(plain).join(' | ')} |`).toSpliced(1, 0, '|' + '---|'.repeat(width)).join('\n'), ...notes.map(plain)])].join('\n\n')
-module.exports = { HEAD, BELOW, ALOUD, tables, note, take }
+const block = ({ title, url }, all) => ['', `${HEAD} [${plain(title)}](${url}). ${HOLDS}`, ...all.flatMap(({ name, width, rows, notes }) => [...(name ? [`**${plain(name)}**`] : []), rows.map((r) => `| ${r.map(plain).join(' | ')} |`).toSpliced(1, 0, '|' + '---|'.repeat(width)).join('\n'), ...notes.map(plain)])].join('\n\n')
+module.exports = { HEAD, HOLDS, BELOW, ALOUD, tables, note, take }

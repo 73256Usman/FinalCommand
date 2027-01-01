@@ -994,7 +994,7 @@ class Bridge {
         }
       }
       // A table of a page with dangerous steps goes below the answer, and the model gets only its name.
-      const below = mode === 'work' ? require('./page-tables.cjs').take(body.messages) : ''
+      const below = require('./page-tables.cjs').take(body.messages)
       const kept = (this.cuts ||= new Map()), left = (this.gone ||= new Map()), gone = (!compress && left.get(session)) || new Set()
       // Each chat has its own list, and a summary starts a new one.
       left.delete(session)
