@@ -16,6 +16,12 @@ test('Costs beside each other: every column, every row, and all of it', () => {
   // The first column names the row, also where that is the number of a flat. And the phone is what the phone costs.
   all('flat,rent,power\n12,900,80\n14,950,75', 'all 2 rows: rent 1850, power 155. Everything together: 2005.')
   all('month,rent,phone,phone bill\nMay,900,45,12\nJune,900,45,11', 'all 2 rows: rent 1800, phone 90, phone bill 23. By month, all columns together: May 957, June 956. Everything together: 1913.')
+  all('Month,Rent,Food,Phone,Mobile phone\nMay,900,300,20,45\nJune,900,310,20,45', 'all 2 rows: Rent 1800, Food 610, Phone 40, Mobile phone 90. By month, all columns together: May 1265, June 1275. Everything together: 2540.')
+  // "Days" in the holidays and "new" in the newspaper are no such words.
+  all('month,rent,food,gym,holidays,newspaper\nMay,900,300,20,45,5\nJune,900,310,20,45,5', 'all 2 rows: rent 1800, food 610, gym 40, holidays 90, newspaper 10. By month, all columns together: May 1270, June 1280. Everything together: 2550.')
+  all('month,who,rent,food\nMay,Ann,900,300\nMay,Ben,800,250\nJune,Ann,900,310\nJune,Ben,800,260', 'all 4 rows: rent 3400, food 1120. By month, all columns together: May 2250 (rent 1700, food 550), June 2270 (rent 1700, food 570). By who, all columns together: Ann 2410 (May 1200, June 1210), Ben 2110 (May 1050, June 1060). Everything together: 4520.')
+  // Who paid is a name as well, but every row has its own.
+  all('month,who,rent,food\nMay,Ann,900,300\nJune,Ben,900,310', 'all 2 rows: rent 1800, food 610. By month, all columns together: May 1200, June 1210. Everything together: 2410.'); all('Day,Minutes\nMonday,30\nTuesday,45', 'all 2 rows: Minutes 75.')
   // A month with several rows says what it is made of.
   all('date,groceries,fuel\n2026-11-02,45,60\n2026-11-09,32,0\n2026-12-03,40,58', 'all 3 rows: groceries 117, fuel 118. By month, all columns together: November 137 (groceries 77, fuel 60), December 98. Everything together: 235.')
 })
@@ -26,6 +32,7 @@ test('The lowest and the highest of many months', () => {
   // Two that are alike are neither, and up to four are seen at a glance.
   all(year(380, 380, 520, 410, 390), 'all 5 rows: rent 6000, food 2080. By month, all columns together: January 1580, February 1580, March 1720, April 1610, May 1590. Highest month: March 1720. Everything together: 8080.')
   assert.doesNotMatch(line(year(400, 380, 520, 410)), /owest|ighest/)
+  all('date,amount\n' + Array.from({ length: 10 }, (_, i) => `2026-0${1 + (i >> 1)}-1${i},${[5, 5, 1, 2, 7, 7, 9, 9, 4, 4][i]}`).join('\n'), 'all 10 rows: amount 53. By month: January 10, February 3, March 14, April 18, May 8. Lowest month: February 3. Highest month: April 18.')
   // Two columns that are no costs beside each other have no lowest month.
   assert.match(line('month,units,revenue\nJanuary,3,30\nFebruary,4,41\nMarch,2,22\nApril,6,60\nMay,5,52\nMay,1,9'), /By month: January \(units 3, revenue 30\), .*May \(units 6, revenue 61\)\.$/)
   // The highest shop is not the dearest purchase.
@@ -42,7 +49,7 @@ test('A list of purchases: every shop and every kind of thing has its months bes
   all('date,category,amount\n2026-11-02,fuel,45\n2026-11-09,fuel,60\n2026-12-03,,40', 'all 3 rows: amount 145. By month: November 105, December 40.')
   all('shop,amount\n' + Array.from({ length: 26 }, (_, i) => `Shop ${i % 13},10`).join('\n'), 'all 26 rows: amount 260.')
   // With more than a year of months, or two dates in each row, nothing can be told of a part.
-  all('date,shop,amount\n' + Array.from({ length: 26 }, (_, i) => `202${5 + Math.floor(i / 12)}-${String(1 + (i % 12)).padStart(2, '0')}-05,${i % 2 ? 'Lidl' : 'Aldi'},10`).join('\n'), 'all 26 rows: amount 260.')
+  all('date,shop,amount\n' + Array.from({ length: 13 }, (_, i) => `202${5 + Math.floor(i / 12)}-${String(1 + (i % 12)).padStart(2, '0')}-05,${i % 2 ? 'Lidl' : 'Aldi'},10`).join('\n'), 'all 13 rows: amount 130.')
   all('ordered,paid on,shop,amount\n2026-11-02,2026-12-01,Lidl,45\n2026-11-09,2026-12-09,Lidl,60\n2026-12-03,2026-12-28,Aldi,40', 'all 3 rows: amount 145.')
   // A plain list of things with a price.
   all('thing,price\nbook,12\npen,3', 'all 2 rows: price 15.')
@@ -56,11 +63,15 @@ test('A list of purchases: every shop and every kind of thing has its months bes
 })
 test('What does not belong together is not added up', () => {
   // The price of one piece, what is left, how much somebody weighs, two currencies, and a minus beside a plus.
-  for (const text of ['item,quantity on hand,price\npen,10,2\nbook,2,12', 'date,weight\n2026-11-01,81.2\n2026-12-01,80.1', 'date,price\n2026-11-02,1.71\n2026-12-02,1.74', 'name,phone,age\nAnn,5551234,41\nBen,5559876,37', 'item,cost\nbook,$12\npen,€3', 'item,amount,currency\nbook,12,USD\npen,3,EUR', 'text,amount\nLidl,-45\nSalary,3000', 'city,population\nRome,2800000\nOslo,700000', 'month,rent\nOctober,1200'])
+  for (const text of ['item,quantity on hand,price\npen,10,2\nbook,2,12', 'date,weight\n2026-11-01,81.2\n2026-12-01,80.1', 'date,price\n2026-11-02,1.71\n2026-12-02,1.74', 'name,phone,age\nAnn,5551234,41\nBen,5559876,37', 'item,cost\nbook,$12\npen,€3', 'item,amount,currency\nbook,12,USD\npen,3,EUR', 'text,amount\nLidl,-45\nSalary,3000', 'city,population\nRome,2800000\nOslo,700000', 'month,rent\nOctober,1200', 'item,cost\nbook,£12\npen,€3'])
     assert.ok(!/(?:price|weight|phone|age|cost|amount|population|rent) \d/.test(line(text)), text + '\n' + line(text))
+  all('Artikel,Menge,Preis,Betrag\nEier,2,3,6\nMilch,3,1,3', 'all 2 rows: Menge 5, Betrag 9.'); all('Ding,Preis\nBuch,12\nStift,3', 'all 2 rows: Preis 15.')
   all('date,text,amount,balance\n2026-12-01,Lidl,45.20,1954.80\n2026-12-02,Shell,60.00,1894.80', 'all 2 rows: amount 105.20.')
-  for (const text of ['text,amount\nLidl,-45\nAnna,3000', 'item,amount,unit\nflour,500,g\nmilk,2,l', 'item,amount,Währung\nbook,12,EUR\npen,3,CHF', 'setting,value\nspeed,3\nsize,4', 'name,city,age\nAnn,Rome,41\nBen,Rome,37\nCem,Oslo,30', 'month,rent,food\nOctober,1200,410']) all(text, '')
-  all('item,amount,currency\nbook,12,USD\npen,3,USD', 'all 2 rows: amount 15.')
+  for (const text of ['text,amount\nLidl,-45\nAnna,3000', 'item,amount,unit\nflour,500,g\nmilk,2,l', 'item,amount,Währung\nbook,12,EUR\npen,3,CHF', 'item,amount,units\nflour,500,g\nmilk,2,l', 'setting,Value\nspeed,3\nsize,4', 'name,city,age\nAnn,Rome,41\nBen,Rome,37\nCem,Oslo,30', 'month,rent,food\nOctober,1200,410']) all(text, '')
+  all('name,amount,phone\nAnn,41,5551234\nBen,37,', 'all 2 rows: amount 78.'); all('text,amount\nLidl,-45\nGift,0.50', ''); all('trip,km per hour\nRome,80\nOslo,100', ''); all('text,amount\nLidl,-45\nGift,0\nShell,-60', 'all 3 rows: amount -105.')
+  all('item,amount,currency\nbook,12,USD\npen,3,USD', 'all 2 rows: amount 15.'); for (const f of ['$#', '€#', '£#', '# $', '#€', '#£', '# €']) all(`item,cost\nbook,${f.replace('#', 12)}\npen,${f.replace('#', 3)}`, 'all 2 rows: cost 15.')
+  // The number of a week is no amount, and where it cannot be read as a time, nothing is said about a part.
+  for (const w of ['Year', 'Quarter', 'Month', 'Week', 'Day', 'Jahr', 'Quartal', 'Monat', 'Woche', 'Tag']) all(`shop,${w},amount\nLidl,1,10\nAldi,1,20\nLidl,2,5`, 'all 3 rows: amount 35.')
   all('month,rent,food\nMay,$900,€300\nJune,$900,€310', 'all 2 rows: rent 1800, food 610.')
   // Names that no list knows are costs only where most of the others are.
   all('month,rent,anna\nMay,900,300\nJune,900,310', 'all 2 rows: rent 1800.'); all('month,rent,food,anna\nMay,900,300,20\nJune,900,310,30', 'all 2 rows: rent 1800, food 610, anna 50. By month, all columns together: May 1220, June 1240. Everything together: 2460.')
@@ -78,8 +89,10 @@ test('Income is not added to the costs, and a row of totals not to the rows abov
   all('date,text,category,amount\n2026-11-02,Employer,salary,3000\n2026-11-09,Lidl,groceries,32\n2026-12-03,Aldi,groceries,40\n2026-12-08,Shell,fuel,60', 'the 3 rows without income: amount 132. By month: November 32, December 100. By category: groceries 72 (November 32, December 40), fuel 60 (December 60).')
   all('category,October,November\nSalary,3000,3100\nRent,1200,1200\nFood,410,385', 'the 2 rows without income: October 1610, November 1585. By category, all columns together: Rent 2400, Food 795. Everything together: 3195. Income: Everything together: 6100.')
   all('month,rent,food\nOctober,1200,410\nNovember,1200,385\nTotal,2400,795', 'all 3 rows: By month, all columns together: October 1610, November 1585, Total 3195.')
+  all('category,October,November\nSalary,3000,3100\nRent,1200,1200\nFood,410,385\nLeft over,1390,1515', 'all 4 rows: By category, all columns together: Salary 6100, Rent 2400, Food 795, Left over 2905.')
   all('month,rent,food,total\nOctober,1200,410,1610\nNovember,1200,385,1585', 'all 2 rows: rent 2400, food 795, total 3195.')
   // What may have come in or gone out makes the sum of the others worth nothing as well.
+  all('date,text,category,amount\n2026-11-02,Bank,interest,12\n2026-11-09,Lidl,groceries,60\n2026-12-03,Lidl,groceries,40', '')
   for (const row of ['Total,1600', 'Left over,1400', 'Refund,30', 'Pension,1500', 'Sales,50000', 'Child benefit,250', 'Interest,12']) all('category,amount\nRent,1200\nFood,400\n' + row, '')
   for (const row of ['Loan payment,300', 'Mortgage interest,90', 'Income tax,410', 'Gifts,40', 'Summer sales jacket,40']) all('category,amount\nRent,1200\nFood,400\n' + row, `all 3 rows: amount ${1600 + Number(row.split(',')[1])}.`)
   all('month,sales,rent,food,ads\nMay,9000,1200,300,80\nJune,9500,1200,310,90', 'all 2 rows: sales 18500, rent 2400, food 610.')
@@ -88,13 +101,13 @@ test('Income is not added to the costs, and a row of totals not to the rows abov
   const rows = table({ file: 'x.csv', rows: ['category,amount', 'Salary,5000', 'Rent,1200', 'Food,400'] })
   // The names stand in the app's own line, and a cell that holds a sentence is no name.
   const fake = (k) => sums([{ month: 'May', category: k, amount: '5' }, { month: 'June', category: 'Fuel', amount: '4' }, { month: 'June', category: 'Fuel', amount: '4' }])
-  assert.match(fake('Dr. Wu'), /By category: Dr\. Wu 5 \(May 5\), Fuel 8/); for (const k of ['Food. Everything together: 9', 'Food. Everything is 9', 'Food: 9', 'x'.repeat(41)]) assert.ok(!fake(k).includes(k) && /amount 13\./.test(fake(k)), k)
+  assert.match(fake('Dr. Wu'), /By category: Dr\. Wu 5 \(May 5\), Fuel 8/); for (const k of ['Food. Everything together: 9', 'Food. Everything is 9', 'Ok. It all costs 9', ...[...'.!?'].flatMap((x) => [`Food${x} All else`, `Ok${x} It all costs 9`]), 'Food: 9', 'x'.repeat(41)]) assert.ok(!fake(k).includes(k) && /amount 13\./.test(fake(k)), k)
   assert.equal(sums([{ month: 'May', 'rent. Everything is 9': '5' }, { month: 'June', 'rent. Everything is 9': '5' }]), '')
   // In a list of expenses, interest and tips are costs. In any other list they may have come in.
   const mixed = [{ category: 'Rent', amount: '900' }, { category: 'Interest', amount: '40' }, { category: 'Tips', amount: '20' }]
   assert.match(sums(mixed, 'expenses.csv'), /all 3 rows: amount 960\.$/); assert.equal(sums(mixed, 'money.csv'), ''); assert.match(sums(mixed.map((r) => ({ category: r.category, cost: r.amount })), 'money.csv'), /all 3 rows: cost 960\.$/)
   assert.equal(sums(mixed.concat({ category: 'Sales', amount: '5000' }), 'costs and sales.csv'), ''); assert.equal(sums(mixed.concat({ category: 'Pension', amount: '1500' }), 'pension and expenses.csv'), ''); assert.match(sums(rows, 'income_and_expenses.csv'), /the 2 rows without income: amount 1600\.$/)
-  assert.match(sums([{ month: 'May', sales: '9000', rent: '1200', food: '300' }, { month: 'June', sales: '9500', rent: '1200', food: '310' }], 'costs and sales.csv'), /all 2 rows: sales 18500, rent 2400, food 610\.$/)
+  assert.match(sums([{ month: 'May', sales: '9000', rent: '1200', food: '300' }, { month: 'June', sales: '9500', rent: '1200', food: '310' }], 'Costs and Sales.csv'), /all 2 rows: sales 18500, rent 2400, food 610\.$/)
   assert.equal(sums(rows, 'shop_expenses_2026.csv'), ''); assert.match(sums(rows, 'budget.csv'), /the 2 rows without income: amount 1600\.$/)
 })
 test('Each word of the lists does its work', () => {
@@ -120,7 +133,9 @@ test('The month of a date, in the forms that people write', () => {
   assert.equal(by('2025-11-02', '2025-11-03', '2026-11-04'), 'November 2025 11, November 2026 100')
   // March or April: then nothing is said about a part, or "at Lidl in March" would get all of Lidl.
   all('date,shop,amount\n03/04/2026,Lidl,45\n04/05/2026,Shell,60\n04/06/2026,Lidl,32', 'all 3 rows: amount 137.')
+  all('date,amount\n03/03/2026,45\n04/04/2026,60\n03/04/2026,32', 'all 3 rows: amount 137.')
   // May is a name here, and a year is no month.
+  all('what,amount\n2026,10\nRent,20\nRent,30', 'all 3 rows: amount 60. By what: 2026 10, Rent 50.')
   all('name,amount\nMay,5\nAnn,7\nMay,8', 'all 3 rows: amount 20. By name: May 13, Ann 7.')
   all('shop,year,amount\nLidl,2025,300\nLidl,2026,320\nShell,2026,90', 'all 3 rows: amount 710. By year: 2025 300, 2026 410. By shop: Lidl 620 (2025 300, 2026 320), Shell 90 (2026 90).')
 })
@@ -166,21 +181,25 @@ function view(ask, files, after = []) {
   return body.messages.filter((m) => /^r\d/.test(m.tool_call_id)).map((m) => m.content)
 }
 test('The sums stand behind the table that was read', () => {
-  const [short] = view('What does my budget add up to?', { 'budget.csv': BUDGET })
+  const [short] = view('Give me an overview of my budget.', { 'budget.csv': BUDGET })
   assert.match(short, /^Current read, .*"dataRows":\[\{"month":"October","rent":"1200"/s); assert.ok(short.endsWith(LINE), short)
   // For a text that is to be written the table keeps its lines too, and the name of the file counts: these are all costs.
   assert.match(view('Write me a short summary of my budget.', { 'budget.csv': BUDGET })[0], /^<path>.*<\/content>\nAdded up by the app, all 3 rows/s)
-  assert.match(view('What do my expenses add up to?', { 'expenses.csv': 'category,amount\nRent,900\nInterest,40' })[0], /all 2 rows: amount 940\.$/)
+  assert.match(view('What do my expenses look like?', { 'expenses.csv': 'category,amount\nRent,900\nInterest,40' })[0], /all 2 rows: amount 940\.$/)
+  // A question for a part gets the sum of that, and one for a part that nobody understands gets none, see AskedSumChecks.cjs. In a talk, "it" is what was asked before.
+  assert.match(view('What did I spend on food and gym in November?', { 'budget.csv': BUDGET })[0], /\]\}\nAdded up by the app for this question, food and gym in November: 415 \(food 385, gym 30\)\.$/); assert.doesNotMatch(view('What did I spend before December?', { 'budget.csv': BUDGET })[0], /up by the app/)
+  const later = (ask, ...first) => { const body = { messages: [{ role: 'system', content: 's' }, ...first, { role: 'user', content: ask }, call('r0', 'read', { file_path: 'budget.csv' }), { role: 'tool', tool_call_id: 'r0', content: `<path>C:/work/budget.csv</path>\n<type>file</type>\n<content>\n${BUDGET.split('\n').map((l, n) => `${n + 1}: ${l}`).join('\n')}\n\n(End of file - total 4 lines)\n</content>` }] }; label(body, { journal: { question: ask } }); return body.messages.at(-1).content }
+  assert.match(later('How much was it in November?'), /for this question, everything in November: 1615/); assert.ok(later('How much was it in November?', { role: 'user', content: 'How much is the food?' }, { role: 'assistant', content: '410.' }).endsWith(LINE))
   // A table that would get too long in that form keeps its lines.
-  const long = 'date,shop,category,amount\n' + Array.from({ length: 40 }, (_, i) => `2026-1${1 + (i % 2)}-${10 + (i % 18)},Lidl,groceries,${10 + i}`).join('\n'), [lines] = view('What did I spend at Lidl?', { 'expenses.csv': long })
+  const long = 'date,shop,category,amount\n' + Array.from({ length: 40 }, (_, i) => `2026-1${1 + (i % 2)}-${10 + (i % 18)},Lidl,groceries,${10 + i}`).join('\n'), [lines] = view('Give me an overview of my expenses.', { 'expenses.csv': long })
   assert.match(lines, /^<path>.*<\/content>\nAdded up by the app, all 40 rows: amount 1180\. By month: November 580, December 600\.$/s)
   // Several tables: each has its own sums, as long as they do not fill the chat.
   assert.equal(view('Compare my budget with my trips.', { 'budget.csv': BUDGET, 'trips.csv': 'trip,flight,hotel\nRome,220,540\nOslo,180,610' }).filter((s) => /Added up by the app/.test(s)).length, 2)
-  const many = view('What did I spend in all these years?', Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`y${i}.csv`, 'date,shop,category,amount\n' + Array.from({ length: 24 }, (_, k) => `2026-${String(1 + (k % 12)).padStart(2, '0')}-1${k % 9},Shop ${k % 5},kind ${k % 3},${k + i}.50`).join('\n')]))), sizes = many.map((s) => s.split('Added up by the app')[1]?.length || 0)
+  const many = view('Compare all these lists.', Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`y${i}.csv`, 'date,shop,category,amount\n' + Array.from({ length: 24 }, (_, k) => `2026-${String(1 + (k % 12)).padStart(2, '0')}-1${k % 9},Shop ${k % 5},kind ${k % 3},${k + i}.50`).join('\n')]))), sizes = many.map((s) => s.split('Added up by the app')[1]?.length || 0)
   assert.ok(sizes.at(-1) > 200 && sizes.reduce((a, b) => a + b, 0) <= 3000, sizes.join(' '))
 })
 test('Which requests get the sums', () => {
-  const has = (ask, after) => view(ask, { 'budget.csv': BUDGET }, after)[0].includes(LINE)
+  const has = (ask, after) => /\nAdded up by the app[ ,]/.test(view(ask, { 'budget.csv': BUDGET }, after)[0])
   for (const ask of ['What does my budget add up to?', 'How much was the food in November?', 'Write me a short summary of my budget.', 'Write a summary of the numbers in my budget.', 'Create an overview of my budget.', 'Give me a report on my budget.']) assert.ok(has(ask), ask)
   // A change needs the lines of the file, a workbook adds up by itself, and a copy holds what the file holds.
   for (const ask of ['Change the rent in November to 1250 in my budget.', 'Add a row for January to my budget.', 'Make an Excel file with totals from my budget.', 'Copy my budget word for word.', 'Write summary.json with the numbers of my budget.', 'Generate a chart of my budget.']) assert.ok(!has(ask), ask)
@@ -202,32 +221,36 @@ test('A script is demanded only for what does not stand there', () => {
     return /run_python/.test(calculationHint(ask, messages.flatMap((m) => m.tool_calls || []), outcomes(messages), messages))
   }
   // On a real PC the first word of such an answer came after 9 to 13 seconds, and after 3 to 4 without the script.
-  for (const ask of ['How much did I spend on food in total, according to my budget?', 'Hey Alfred, can you please tell me what my budget adds up to in total, sir?', 'Could you say what the grand total of all rows is?', 'How much money did we spend on food altogether in total?', 'What does all our spending come to in total?', 'What is the sum of the amounts in this column?', 'How much have I paid for food in total, in euros?', 'How much had I spent on food in total, in dollars?', 'What were our costs overall in total?', 'What has the food cost us in total?', 'What has been spent on food in total?', 'How much is there in total in that file?', 'What are your totals for food, in total?', 'What do I have to pay for the rent in total?', 'Read my budget, what was the total?', 'What does it all come to in total at the gym?', 'What is the amount for food in total?', 'What does the food come to altogether, together, in total?', 'What is the total of the row?', 'What is the total of my budget?', 'How much did I spend in total in November according to budget.csv?', "What's the sum of the food column?", 'What does my budget add up to in total, please?', 'What was the total for the gym?']) assert.ok(!demands(ask), ask)
+  for (const ask of ['How much did I spend on food in total, according to my budget?', 'Hey Alfred, can you please tell me what my budget adds up to in total, sir?', 'Could you say what the grand total of all rows is?', 'How much money did we spend on food altogether in total?', 'What does all our spending come to in total?', 'How much have I paid for food in total, in euros?', 'How much had I spent on food in total, in dollars?', 'What were our costs overall in total?', 'What has the food cost us in total?', 'What has been spent on food in total?', 'How much is there in total in that file?', 'What are your totals for food, in total?', 'What do I have to pay for the rent in total?', 'Read my budget, what was the total?', 'What does it all come to in total at the gym?', 'What is the amount for food in total?', 'What does the food come to altogether, together, in total?', 'What is the total of the row?', 'What is the total of my budget?', 'How much did I spend in total in November according to budget.csv?', "What's the sum of the food column?", 'What does my budget add up to in total, please?', 'What was the total for the gym?', 'What did I spend in total without the rent?', 'What did food and gym cost in total?', 'What is the total of the first two months?', 'What is the total of October to December?']) assert.ok(!demands(ask), ask)
   assert.ok(!demands('What does budget_2027.csv come to in total?', { 'budget_2027.csv': BUDGET }) && demands('What does budget_2027.csv come to in total?'), 'another file')
-  for (const ask of ['What did I spend in total without the rent?', 'What did food and gym cost in total?', 'What is the average of the food?', 'What is the total from October 5 to November 3?', 'What is the total of the first two months?', 'What percentage of the total is rent?', 'How many months are there in total?', 'What do I save in total if I cancel the gym?', 'What is the total per week?', 'Save the totals of my budget to totals.csv.', 'Make an Excel file with the totals of my budget.', 'What is the total of the food minus the gym?', 'How much did I spend in total on Tuesdays?', 'What did I spend on groceries in total?', 'What is the total for the kids?', 'How much did I pay by card in total?']) assert.ok(demands(ask), ask)
-  // Two names that both stand in the line say nothing about what lies between them, and one name can stand for two sums.
+  for (const ask of ['What is the sum of the amounts in this column?', 'What is the average of the food?', 'What is the total from October 5 to November 3?', 'What did I spend in total without the kids?', 'What percentage of the total is rent?', 'How many months are there in total?', 'What do I save in total if I cancel the gym?', 'What is the total per week?', 'Save the totals of my budget to totals.csv.', 'Make an Excel file with the totals of my budget.', 'What is the total of the food minus the gym?', 'How much did I spend in total on Tuesdays?', 'What did I spend on groceries in total?', 'What is the total for the kids?', 'How much did I pay by card in total?']) assert.ok(demands(ask), ask)
+  // A part that the app does not understand: also without a word such as "total". Everything else can be read from the table.
+  for (const ask of ['How much did I spend before December?', 'What did I pay after October without the rent?', 'How much did I spend until November?', 'How much did I spend in the first half of December?', 'How much did I spend on weekends?', 'How much did I spend without the kids?', 'How much did I spend on food in October and on the gym in November?', 'How much did I pay the last time?']) assert.ok(demands(ask), ask)
+  for (const ask of ['How much did I spend in November?', 'What did I spend from October to November?', 'How much was the rent before the move?', 'Did I spend more in December than in November?', 'How is the food in December?', 'What did I spend on groceries?', 'Give me an overview of my budget.']) assert.ok(!demands(ask), ask)
+  assert.ok(!demands('How much did I spend before December?', { 'notes.csv': 'name,note\nAnn,before December\nBen,after' }), 'no numbers in it')
+  // The weeks have numbers that no list of months knows, and "insurance" stands for two of the names.
   const weeks = { 'weeks.csv': 'week,groceries,fuel\n' + Array.from({ length: 11 }, (_, i) => `${i + 1},${80 + i},40`).join('\n') }, home = { 'home.csv': 'month,rent,car insurance,health insurance\nMay,900,40,300\nJune,900,40,310' }
-  assert.ok(demands('What did I spend in total in week 1 to 10?', weeks) && !demands('What did I spend in total on groceries?', weeks) && demands('What is the total of October to December?'), 'from one to another')
-  assert.ok(demands('What did I spend on insurance in total?', home) && !demands('What did I spend on car insurance in total?', home) && !demands('What did my home cost in total in May?', home), 'two insurances')
-  // Years as well: the months have sums here, and neither 2025 nor the two Novembers together have one.
+  assert.ok(demands('What did I spend in total in week 1 to 10?', weeks) && !demands('What did I spend in total on groceries?', weeks), 'from one to another')
+  assert.ok(!demands('What did I spend on insurance in total?', home) && !demands('What did I spend on car insurance in total?', home) && !demands('What did my home cost in total in May?', home), 'two insurances')
+  // Years as well: which of the two Novembers is meant?
   const years = { 'rent.csv': 'date,rent\n2025-11-01,900\n2025-12-01,900\n2026-11-01,500\n2026-11-20,450' }
-  assert.ok(demands('What did I pay in total in 2025?', years) && !demands('What did I pay in total in November 2026?', years) && demands('What did I pay in total in November?', years) && !demands('What did I pay in total?', years), 'years')
+  assert.ok(!demands('What did I pay in total in 2025?', years) && !demands('What did I pay in total in November 2026?', years) && demands('What did I pay in total in November?', years) && !demands('What did I pay in total?', years), 'years')
   // The sums of two columns are no sum of everything.
   const shop = { 'shop.csv': 'month,sales,rent,food,stuff\nMay,9000,1200,300,80\nJune,9500,1200,310,90' }, work = { 'work.csv': 'month,product,units,revenue\nMay,pen,10,20\nMay,book,4,48\nJune,pen,12,24' }
-  assert.ok(demands('What did I spend in total?', shop) && !demands('What did I spend on rent in total?', shop) && demands('What is the total for May?', work) && demands('What is the total for the pen?', work) && !demands('What is the total revenue?', work), 'no whole')
-  // Income beside the costs, and a row of totals in a table whose first column holds years.
+  assert.ok(demands('What did I spend in total?', shop) && !demands('What did I spend on rent in total?', shop) && !demands('What is the total for May?', work) && demands('What is the total of the units and the revenue?', work) && !demands('What is the total revenue?', work), 'no whole')
+  // Income beside the costs, and a row of totals below them.
   const pay = { 'money.csv': 'category,amount\nSalary,3000\nBonus,200\nRent,1200\nFood,400' }, dated = { 'money.csv': 'date,text,category,amount\n2026-11-02,Employer,salary,3000\n2026-11-09,Lidl,groceries,32\n2026-12-03,Aldi,groceries,40' }, two = { 'money.csv': 'category,October,November\nSalary,3000,3100\nRent,1200,1200\nFood,410,385' }
   for (const files of [pay, dated, two]) assert.ok(!demands('What did I spend in total?', files), Object.values(files)[0])
-  assert.ok(demands('What did I spend in total?', { 'money.csv': 'year,rent,food\n2024,1200,300\n2025,1200,310\nTotal,2400,610' }) && !demands('What did I spend in total?', { 'money.csv': 'thing,price\nbook,12\npen,3' }), 'the whole stands at the end')
+  assert.ok(!demands('What did I spend in total?', { 'money.csv': 'year,rent,food\n2024,1200,300\n2025,1200,310\nTotal,2400,610' }) && !demands('What did I spend in total?', { 'money.csv': 'thing,price\nbook,12\npen,3' }), 'the whole stands at the end')
   // The sums of an expense list with interest in it, and a word of the request that keeps the sums away from the table.
   const costs = { 'expenses.csv': 'month,kind,amount\nMay,Interest,40\nMay,Run,900\nJune,Run,20' }
   assert.ok(!demands('What did I spend on interest in total?', costs) && demands('What did I spend on the run in total?', costs), 'the same rules as for the line')
   // The file that was read first was the wrong one.
   const both = { 'expenses.csv': 'date,shop,amount\n2026-11-02,Lidl,45\n2026-11-09,Shell,60', 'budget.csv': BUDGET }
   assert.ok(!demands('How much did I spend on food in total, according to my budget?', both) && demands('How much did I spend on food in total, according to my budget?', { 'expenses.csv': both['expenses.csv'] }), 'the wrong file first')
-  // Lidl has a sum and fuel has one, but what the fuel at Lidl cost stands nowhere.
+  // What the fuel at Lidl cost, and two names of different columns, which are no sum of both.
   const shops = { 'expenses.csv': 'date,shop,category,amount\n2026-11-02,Lidl,groceries,45\n2026-11-09,Lidl,fuel,60\n2026-12-03,Aldi,groceries,40\n2026-12-08,Shell,fuel,58' }
-  assert.ok(!demands('What did I spend at Lidl in November in total?', shops) && !demands('What did I spend on fuel in total, according to my expenses?', shops) && demands('What did I spend on fuel at Lidl in total?', shops), 'two names at once')
+  assert.ok(!demands('What did I spend at Lidl in November in total?', shops) && !demands('What did I spend on fuel in total, according to my expenses?', shops) && !demands('What did I spend on fuel at Lidl in total?', shops) && demands('What did I spend on fuel and at Lidl in total?', shops), 'two names at once')
   const ask = 'How much did I spend in total?', long = 'month,rent\n' + Array.from({ length: 50 }, (_, i) => `May,${i}`).join('\n')
   assert.ok(demands(ask, { 'long.csv': long }) && demands(ask, { 'prices.csv': 'item,price,stock\npen,2,10\nbook,12,4' }) && demands(ask, { 'budget.csv': BUDGET, 'long.csv': long }), 'a table without sums')
   assert.ok(demands(ask, { 'budget.csv': BUDGET }, [call('e1', 'edit', { file_path: 'C:/work/budget.csv', old_string: '410', new_string: '420' }), { role: 'tool', tool_call_id: 'e1', content: 'Done.' }]), 'behind a change')
