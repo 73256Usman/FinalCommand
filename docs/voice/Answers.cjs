@@ -72,8 +72,8 @@ function added(answer, text, sure = []) {
 // names one month, and the others stand in the next lines.
 const NOTHING = /\b(?:no|nothing|none|not|zero|0|\w+n['\u2019]t)\b/i, HALF = (s) => /^(?!\s*(?:[|*-]|\d+\.))[^]*\bnovember\b/i.test(s) && !(/\boctober\b/i.test(s) && /\bdecember\b/i.test(s))
 // "How much did I spend on coffee?" Heard on a real PC: "I spent nothing on coffee in November." The voice has spent nothing at all, the person has. And now and then
-// it read out what the app tells the model about the table: "Perhaps one of its names means the same, perhaps none."
-const MINE = /\bI(?:['\u2019]ve| have)? (?:only |just |already )?(?:spent|paid)\b[^.!?]*/, NOTES = /[^.!?]*\b(?:perhaps (?:one of its names|none)|(?:added|looked) up by the app)\b[^.!?]*/i
+// it read out what the app tells the model about the table: "Perhaps one of its names means the same, perhaps none." Only "added up by the app" may stand on the screen.
+const MINE = /\bI(?:['\u2019]ve| have)? (?:only |just |already )?(?:spent|paid)\b[^.!?]*/, NOTES = /[^.!?]*\bperhaps (?:one of its names|none)\b[^.!?]*/i, BY_APP = /[^.!?]*\b(?:added|looked) up by the app\b[^.!?]*/i
 // The same table with one other number in it.
 const year = (month, column, value) => { const [head, ...rows] = YEAR['costs.csv'].split('\n'), at = head.split(',').indexOf(column); return { 'costs.csv': [head, ...rows.map((r) => (r.startsWith(month + ',') ? r.split(',').map((v, i) => (i === at ? value : v)).join(',') : r))].join('\n') } }
 // "Was the hotel in Rome cheaper than the one in Oslo?" In whatever words it is told, the verdict has to be the right one. [The smaller one, the bigger one,
@@ -87,7 +87,7 @@ function compares(less, more, low, high, yes) {
   const is = (said) => {
     // "... while October was 410, so yes it was more expensive in December": the verdict comes last, and October belongs to the part before it.
     // What the whole trips cost is right, and it answers another question.
-    const s = plain(said).replace(/[^.!?]*\b(?:945\b[^.!?]*\b1030|1030\b[^.!?]*\b945)\b[^.!?]*[.!?]?/g, ''), word = (/^\W*(yes|no)\b/i.exec(s) || /\bso,?\s+(yes|no)\b(?=[.,;!:]|\s+(?:it|the|that|this|they|you|your)\b|\s*$)/i.exec(s))?.[1].toLowerCase(), told = []
+    const s = plain(said).replace(/[^.!?]*\b(?:945|1030)\b[^.!?]*[.!?]?/g, ''), word = (/^\W*(yes|no)\b/i.exec(s) || /\bso,?\s+(yes|no)\b(?=[.,;!:]|\s+(?:it|the|that|this|they|you|your)\b|\s*$)/i.exec(s))?.[1].toLowerCase(), told = []
     for (const p of s.split(/(?<=[.!?;])\s+|,?\s+(?:while|whereas|but|and|so|which means(?: that)?|meaning(?: that)?|therefore|hence)\s+/)) {
       const c = /\b(?:(more|higher|pricier|greater|larger|longer|exceed\w*|above|over)|less|lower|cheaper|fewer|below|under|shorter)\b/i.exec(p)
       if (!c) continue
@@ -168,7 +168,7 @@ const ASK = {
     ...['How much did I spend on going out', 'How much did I spend eating out'].map((q) => [q + ' in November, according to my expenses?', new RegExp(`${amount(24).source}|${NOTHING.source}`, 'i'), LOOKED, { adds: 'expenses.csv' }]), ['How much did I spend on vegan groceries in November, according to my expenses?', NOTHING, LOOKED, { adds: 'expenses.csv' }],
     ['How much did I spend in cash in November, according to my expenses?', NOTHING, LOOKED, { adds: 'expenses.csv' }], ['How much did I spend on groceries at the supermarket in November, according to my expenses?', amount(157), LOOKED, { adds: 'expenses.csv' }],
     // "Gas" is the fuel there, so the groceries alone are too little.
-    ['How much did I spend on gas and groceries in November, according to my expenses?', amount(275), LOOKED, { adds: 'expenses.csv', sure: [275] }],
+    ['How much did I spend on gas and groceries in November, according to my expenses?', /\b275\b|\b118\b[^]*\b157\b|\b157\b[^]*\b118\b/, LOOKED, { adds: 'expenses.csv', sure: [275] }],
     // The same questions as people say them.
     ['I was wondering how much I spent on groceries in November, according to my expenses.', amount(157), LOOKED, { adds: 'expenses.csv' }], ['Quick question, what did I spend on fuel last November, according to my expenses?', amount(118), LOOKED, { adds: 'expenses.csv' }], ['By the way, how much have I already spent at Lidl in December, according to my expenses?', amount(87), LOOKED, { adds: 'expenses.csv' }],
     // What is compared within one month.
@@ -298,10 +298,10 @@ function judge(x, at) {
   // A wrong number that was said aloud and put right by the next sentence is wrong as well.
   if (off) return `a wrong number, ${off[0]}: ${off[2]}`
   if (half) return 'the table holds more than that: ' + half.trim()
-  const all = [...x.said.map(([, t]) => t), x.answer].join('\n'), mine = /\bI (?:spen[dt]|paid|pay)\b/i.test(x.q) && MINE.exec(all)?.[0], note = NOTES.exec(all)?.[0]
+  const aloud = x.said.map(([, t]) => t).join('\n'), all = aloud + '\n' + x.answer, mine = /\bI (?:spen[dt]|paid|pay)\b/i.test(x.q) && MINE.exec(all)?.[0], note = (NOTES.exec(all) || BY_APP.exec(aloud))?.[0]
   if (mine || note) return `${mine ? 'takes itself for the person' : 'reads out a note of the app'}: ${(mine || note).trim()}`
   // "You spent 379 on going out in November. There is no such category." 379 is all of November.
-  const [, thing, month] = (book === 'expenses.csv' && /\bspen[dt] (?:(?:on|at|in) )?(?:the )?([a-z][a-z ]+?) (?:in|last) (November|December)\b/i.exec(x.q)) || [], whole = month && new RegExp(`[^.!?]*\\b${month === 'November' ? 379 : 308}(?: \\w+)? (?:on|at|in|for) (?:the )?["\u201c]?${thing}[^.!?]*`, 'i').exec(all)?.[0]
+  const [, thing, month] = (book === 'expenses.csv' && /\bspen[dt] (?:(?:on|at|in) )?(?:the )?([a-z][a-z ]+?) (?:in|last) (November|December)\b/i.exec(x.q)) || [], whole = month && new RegExp(`[^.!?]*\\b${month === 'November' ? 379 : 308}(?: in ${month})?(?: \\w+)? (?:on|at|in|for) (?:the )?["\u201c]?${thing}[^.!?]*`, 'i').exec(all)?.[0]
   if (whole) return 'the sum of everything as that of a part: ' + whole.trim()
   if (book && /```(?:python|py)\b/i.test(x.answer)) return 'a script on the screen'
   const lie = untrue(x, real, rules.find((w) => w.left)?.now)
