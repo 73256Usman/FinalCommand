@@ -171,3 +171,8 @@ has to fail.
 `docs/PhonePageChecks.cjs` opens the real page in a small separate copy of the window program. It has the size of an iPhone,
 fingers and Face ID, and behind it is a PC with chats that are made up (`docs/phone/pc.cjs`). A check can cut the connection,
 lose an answer or start FinalCommand anew. `FC_ONLY` runs only the checks with these words in their name.
+
+To see the page while working on it: `runtime\harness\node.exe docs\PhonePageChecks.cjs --look`. It opens the same page
+and the same made-up PC in a window, with the mouse as the finger. When a file in `app/phone` changes, it starts anew. It is Chromium
+in the size of an iPhone, so it does not show what only Safari does: its bars, the keyboard, sheets and the Home Screen.
+With `--remote-debugging-port=9333` as well, another program can look at the page and press its buttons.

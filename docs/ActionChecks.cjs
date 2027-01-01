@@ -107,6 +107,11 @@ test('The same error from a changed script is named with its line', () => {
   const r = repeats(m)
   assert.equal(r.size, 1)
   assert.match(r.get(m[4]), /2 times now[\s\S]*best = \[\(q, w\)[\s\S]*names its values k, w, but the line also uses q/)
+  // Errors of a library carry its name in front.
+  const lib = (line) => [{ role: 'user', content: 'go' }, ...fail('a', 'one', 'd = json.loads(s)', 'json.decoder.JSONDecodeError: Extra data'), ...fail('b', 'two', line, 'json.decoder.JSONDecodeError: Extra data')]
+  const same = lib('d = json.loads(s)')
+  assert.match(repeats(same).get(same[4]), /2 times now[\s\S]*d = json\.loads/)
+  assert.equal(repeats(lib('e = json.loads(t)')).size, 0, 'Another line is another mistake')
 })
 test('The same failed call is pointed out the second time', () => {
   const call = (id, code) => [
