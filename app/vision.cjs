@@ -33,7 +33,7 @@ const whole = (file, size) => {
 // The picture part that belongs to this model, or an empty string. The two verified models share one.
 function eyesOf(model) {
   if (!model) return ''
-  if (require('./model-library.cjs').profile(model)) return whole(location, projector.size) ? location : ''
+  if (require('./model-library.cjs').profile(model) && whole(location, projector.size)) return location
   const own = pairs()[model.id]
   if (!own || !/^mmproj-[a-f0-9]{24}\.gguf$/.test(own.name)) return ''
   const file = path.join(path.dirname(location), own.name)

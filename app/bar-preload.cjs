@@ -17,6 +17,7 @@ for (const n of [
   'saveMemory',
   'project',
   'storageInfo',
+  'storageUse',
   'lookForUpdate',
   'installUpdate',
   'stats',

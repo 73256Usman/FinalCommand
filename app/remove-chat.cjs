@@ -65,5 +65,5 @@ class RemovedChats {
   }
 }
 // What the question before deleting says. A backup is a copy of every chat of its day, so it still holds this one.
-const words = (backup) => 'The chat cannot be brought back. Files it made stay in your project. Files you added to it are kept, too. Temporary copies of long texts go within 30 days, and what the model stored for speed when it next starts.' + (backup ? ' Backups that you made before still hold the chat. To remove them too, open Settings, Storage and backup, Open backups.' : '')
+const words = (backup) => 'The chat cannot be brought back. Files it made stay in your project. The copies of files you added to it and of long texts go within 30 days, and what the model stored for speed when it next starts.' + (backup ? ' Backups that you made before still hold the chat. To remove them too, open Settings, Storage and backup, Open backups.' : '')
 module.exports = { RemovedChats, ID, words }

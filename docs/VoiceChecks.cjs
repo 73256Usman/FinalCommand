@@ -149,8 +149,10 @@ const until = async (f, ms = 5000) => { for (const end = Date.now() + ms; Date.n
   await p.fetch(false, undefined, (x) => told.push(x.done))
   assert.ok(p.all(false) && !p.all(true)); assert.deepEqual(asked, [['a.bin', ''], ['a.bin', 'bytes=100000-'], ['b.bin', '']]); assert.equal(told.at(-1), 305000)
   asked = []; await p.fetch(false); assert.equal(asked.length, 0, 'what is here is not fetched again')
-  list.name.files[1].sha256 = 'f'.repeat(64); assert.equal(p.ready('name'), false, 'a part that changed is fetched again')
+  const whole = list.name.files[1].sha256; list.name.files[1].sha256 = 'f'.repeat(64); assert.equal(p.ready('name'), false, 'a part that changed is fetched again')
   await assert.rejects(p.fetch(false), /damaged twice/); assert.equal(asked.filter(([n]) => n === 'b.bin').length, 2)
+  // A newer version of a part does not leave the files of the old one behind.
+  { const q = new Parts(path.join(dir, 'newer'), { get, free: async () => 9e9, pause: 5 }); list.name.files[1].sha256 = whole; await q.fetch(false); fs.writeFileSync(path.join(q.at('name'), 'old.bin'), 'x'); fs.writeFileSync(path.join(q.at('name'), 'done'), 'before'); await q.fetch(false); assert.ok(q.ready('name') && !fs.existsSync(path.join(q.at('name'), 'old.bin'))) }
   await assert.rejects(new Parts(path.join(dir, 'full'), { get, free: async () => 2.0001e9 }).fetch(false), /free up/)
   // Packed parts: the outermost folder is left out, and nothing gets beside the folder.
   const python = require('../app/platform-env.cjs').pythonBin(root), tarball = path.join(dir, 't.bz2')

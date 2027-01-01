@@ -414,18 +414,14 @@ if (!app.requestSingleInstanceLock()) {
     server?.kill()
     server = null
     bridge?.close()
-    require('./recovery.cjs').checkSpace(data)
-    // Reap stale dsh-* and temp directories left behind by previous crashes.
-    for (const tempRoot of [path.join(home, 'temp'), path.join(data, 'temp')]) {
-      try {
-        for (const entry of fs.readdirSync(tempRoot, { withFileTypes: true })) {
-          if (!entry.isDirectory() || !/^dsh-/.test(entry.name)) continue
-          const full = path.join(tempRoot, entry.name)
-          const st = fs.statSync(full)
-          if (Date.now() - st.mtimeMs > 60 * 60 * 1000) fs.rmSync(full, { recursive: true, force: true })
-        }
-      } catch {}
+    const spare = require('./spare-room.cjs'), cleared = spare.leftovers([path.join(home, 'temp'), path.join(data, 'temp')])
+    // On a full drive the app first gives back what it can spare. Otherwise it would not open, and nothing would ever be cleared.
+    if ((await spare.free(data).catch(() => Infinity)) < 1e9) {
+      await cleared
+      await spare.tidy({ root: at(), loading: setup?.store.wanted() }).catch(() => {})
     }
+    if (id !== bootId || closed) return
+    require('./recovery.cjs').checkSpace(data)
     // The chat server, the hardware check and the model get ready at the same time. The server starts
     // with the size from last time and hears the real one as soon as the model has loaded.
     options.ctx = require('./portable.cjs').lastStart(home).ctx || options.ctx
@@ -705,7 +701,6 @@ if (!app.requestSingleInstanceLock()) {
     .whenReady()
     .then(async () => {
       engine = new Engine(publish, () => powerMonitor.isOnBatteryPower())
-      setTimeout(() => require('./local-tools.cjs').tidyKept(), 60000).unref?.()
       powerMonitor.on('suspend', () => engine.stop('Sleeping'))
       engine.keep.sweep()
       async function behind(contents, still = () => true) {
@@ -1066,6 +1061,7 @@ if (!app.requestSingleInstanceLock()) {
           if (!closed && !busy() && !backingUp && !hub.writing) app.quit()
         }),
         storageInfo: () => require('./recovery.cjs').info(data),
+        storageUse: () => require('./spare-room.cjs').use(at()),
         openBackups: async () => {
           const r = require('./recovery.cjs'),
             info = await r.info(data)
@@ -1599,6 +1595,21 @@ if (!app.requestSingleInstanceLock()) {
         stay: { state: () => stay.state(), set: (p) => stay.set(p) },
       })
       const working = () => busy() || backingUp || !!hub.writing
+      // A minute after the start and then twice a day, because the app can run for weeks. It never takes the drive while somebody waits.
+      const clear = async () => {
+        if (closed) return
+        if (!online || working() || setup.store.working || updates.state().running) return void setTimeout(clear, 600000).unref()
+        try {
+          const spare = require('./spare-room.cjs'), { device } = bridge, still = voice.tidy()
+          const done = await spare.tidy({ root: at(), loading: setup.store.wanted(), voice: still, mine: ['voice', 'browser-' + device.id, 'local-workspace-' + device.id] })
+          require('./local-tools.cjs').tidyKept(7, Math.min(4 * 1024 ** 3, Math.max(5e8, done.left * 0.1)))
+          if (done.left < 5e9) engine.lighten()
+        } catch (e) {
+          require('./logger.cjs').logEvent('storage_tidy_failed', { error: String(e.message).slice(0, 200) })
+        }
+        setTimeout(clear, 12 * 36e5).unref()
+      }
+      setTimeout(clear, 60000).unref()
       // Films and music of the pages. The voice speaks from a page of its own.
       const hush = (on) => {
         side.browser.hush(on)
@@ -1732,6 +1743,7 @@ if (!app.requestSingleInstanceLock()) {
       })
       // Windows ends the app itself when the person signs out or turns the PC off.
       win.on('session-end', () => {
+        engine.keep.sweep()
         problems.end()
         drawing.left()
       })

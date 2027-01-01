@@ -38,7 +38,9 @@ class Parts {
     if (open.length && need > room) throw new Problem(`The voice needs about ${gb(need - KEEP)}, and this drive has ${gb(Math.max(0, room))} free. Please free up about ${gb(need - room)} (2 GB stay free for Windows).`)
     let before = 0
     for (const id of open) {
-      const to = this.at(id)
+      const to = this.at(id), packed = list[id].files.some((f) => f.unpack)
+      // A newer version of a packed part does not bring the files of the old one along.
+      if (packed && fs.existsSync(path.join(to, 'done'))) fs.rmSync(to, { recursive: true, force: true })
       fs.mkdirSync(to, { recursive: true })
       for (const f of list[id].files) {
         const part = path.join(this.dir, f.sha256.slice(0, 16) + '.part'), done = f.as && path.join(to, f.as)
@@ -52,6 +54,7 @@ class Parts {
         }
         before += f.size
       }
+      if (!packed) for (const n of fs.readdirSync(to)) if (!list[id].files.some((f) => f.as === n)) fs.rmSync(path.join(to, n), { recursive: true, force: true })
       fs.writeFileSync(path.join(to, 'done'), this.mark(id))
     }
   }
@@ -94,5 +97,14 @@ class Parts {
     }
   }
   drop() { fs.rmSync(this.dir, { recursive: true, force: true }) }
+  // The natural voice is the largest part. Who has chosen a light one for a month gets this room back, and choosing the natural one brings it again.
+  rest(main, now = Date.now()) {
+    const at = this.at('main'), unused = path.join(at, 'unused')
+    try {
+      if (main || !fs.existsSync(at)) fs.rmSync(unused, { force: true })
+      else if (!fs.existsSync(unused)) fs.writeFileSync(unused, String(now))
+      else if (now - Number(fs.readFileSync(unused, 'utf8')) > 30 * 864e5) fs.rmSync(at, { recursive: true, force: true })
+    } catch {} // A program still holds it.
+  }
 }
 module.exports = { Parts, list, needed }

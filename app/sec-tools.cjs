@@ -258,6 +258,8 @@ async function secCli(args = {}, cwd, signal) {
   const timeoutMs = Math.max(2000, Math.min(120000, Number(args.timeoutMs) || 60000))
   const started = Date.now()
   try { fs.mkdirSync(toolCacheDir, { recursive: true }) } catch {}
+  // The day of its last use. What a scanner downloaded goes a week after that, see spare-room.cjs.
+  try { fs.utimesSync(path.join(toolCacheDir, { trivy: 'trivy', grype: 'grype', 'osv-scanner': 'osv' }[toolName] || 'cache'), new Date(), new Date()) } catch {}
   let spawnExe = exePath
   let spawnArgs = quiet(toolName, cliArgs)
   if (/\.(?:bat|cmd)$/i.test(exePath)) {

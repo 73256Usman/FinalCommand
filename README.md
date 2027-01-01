@@ -96,6 +96,7 @@ We would rather tell you now than have you find out later.
 
 - **Interrupted?** Paste the same line again. It goes on where it stopped. The same line also repairs a broken installation.
 - **Updates:** a small **Update** button appears at the top when there is a new version. Your chats, projects, settings and models stay as they are, and if the new version does not start, you get the old one back. Before a new version opens your chats for the first time, it saves a copy of them in the folder `backups`.
+- **Storage:** the app clears its temporary files, old downloads and half finished ones by itself, and sooner when the drive gets full. Settings, Storage and backup shows what takes up space. Models take the most, and you can delete each one.
 - **Remove it:** Windows Settings, Apps, FinalCommand. Your projects stay.
 - **Your data:** chats, files and memories stay in the FinalCommand folder. Something leaves your PC only when it uses the web or a service you connected yourself.
 

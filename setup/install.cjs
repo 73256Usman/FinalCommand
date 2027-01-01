@@ -117,7 +117,8 @@ class Setup {
       this.say({ e: 'step', text: 'Checking that everything works' })
       await this.check()
     }
-    for (const d of ['files', 'new', 'old', 'gone']) fs.rmSync(path.join(this.work, d), { recursive: true, force: true })
+    // The new version is in place. A file that a virus scan still holds does not undo that, and the app clears it later.
+    for (const d of ['files', 'new', 'old', 'gone']) await patient(() => fs.promises.rm(path.join(this.work, d), { recursive: true, force: true }), 5).catch(() => {})
     if (todo.length) {
       this.say({ e: 'step', text: 'Making it start quickly' })
       await this.quick()

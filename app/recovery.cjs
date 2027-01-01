@@ -9,9 +9,7 @@ function free(root) {
 }
 function checkSpace(root, needed = 0) {
   if (free(root) < reserve + needed)
-    throw Error(
-      'The SSD needs more free space. Free at least 256 MiB in addition to the size of this operation.',
-    )
+    throw Object.assign(Error('The SSD needs more free space. Free at least 256 MiB in addition to the size of this operation.'), { code: 'ENOSPC' })
 }
 async function digest(file) {
   const hash = crypto.createHash('sha256')
