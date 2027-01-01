@@ -344,6 +344,12 @@ async function docAnalytics(args = {}, cwd, signal, wish = {}) {
     if (many.error) return many
     if (many.length) (payload.files = many), (payload.file = many[0])
   }
+  if (action === 'extract_doc' && !payload.file) {
+    const many = several(payload.files, base)
+    if (many.error) return { error: many.error.replace('written', 'read') }
+    if (many.length > 1) return { error: 'extract_doc reads one document at a time, so nothing was read. Call it once for each of them, with its path as file.' }
+    payload.file = many[0] ?? payload.files
+  }
   if (action === 'compare_files') {
     const two = pair(args)
     if (two.length !== 2) return { error: `compare_files needs two files and got ${two.length === 1 ? 'only one' : two.length || 'none'}: file is the older version and other the newer one.${two.length > 2 ? ' Compare more than two one pair after the other.' : ''}` }
