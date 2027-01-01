@@ -6,9 +6,9 @@
 const S = require('./spoken.cjs')
 // So many words are told at once. It is enough for the steps to jump start a car or to tie a bow tie. A first paragraph that is longer was no summary.
 const MOST = 100
-// In an emergency nobody has a hand free to read, so the steps below the first paragraph are told as well. That is a little more than a minute. Before dangerous
-// work it holds too: a warning was fifty words long once, and the second step, with the brake and the blocked wheel, had no room any more.
-const STEPS = 200
+// In an emergency nobody has a hand free to read, so the steps below the first paragraph are told as well. With 200 words the last warning about a seizure was cut off,
+// "Do not offer water or food until they are fully alert." So the limit is further away than any answer of a real model went. It only ends one that goes on and on.
+const STEPS = 300
 // Behind the steps stands the name of their page, for whoever wants to see it later. Read aloud it only holds up somebody who helps: "PSE and G Gas Leak Safety Page".
 const ITEM = /^\s*(?:[-*\u2022]|\d{1,2}[.)])\s/, PAGE = /^[\W\d]*(?:(?:sources?|page)\s*:|(?:the|this) (?:page|source) is\b)/i, ENDS = /[.!?:\u2026]["'*_)\u201d]*\s*$|(?:\p{L}{3}|\d)["'*_)\u201d]*[.!?\u2026]["'*_)\u201d]*\s/u, WARNS = /^[\W_]*(?:never|do not|don['\u2019]t|always|important|warning|caution|call)\b/i
 const unnamed = (t) => { let list = false; return t.split('\n').filter((l) => { const item = ITEM.test(l); list ||= item; return !list || !l.trim() || (!PAGE.test(l) && (item || /^\s/.test(l) || ENDS.test(l) || WARNS.test(l))) }).join('\n') }
@@ -64,7 +64,8 @@ class Flow {
       if (short && this.words && (this.steps ? S.offers(s) : S.idle(s))) continue
       // "Call 911 if the fire is large" was the first sentence and the ninth step.
       if ((this.steps || this.risk) && S.count(s) > 3 && (S.repeats(s, this.told) || S.echoes(s, this.told))) continue
-      if (short && this.words && this.words + S.count(s) > (this.risk ? STEPS : this.most)) {
+      // Behind a warning of fifty words the second step for a car jack, with the brake and the blocked wheel, had no room. So there is twice as much before dangerous work.
+      if (short && this.words && this.words + S.count(s) > this.most * (this.risk ? 2 : 1)) {
         // It belongs to the summary as well, so nobody may think that this was all of it.
         if (!this.cut && this.rest) { out.push(this.rest); this.told.push(this.rest) }
         this.cut = this.full = true
