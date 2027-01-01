@@ -281,7 +281,7 @@ const me = require('../app/about-me.cjs')
   }
   // The question before deleting says what is kept. A backup is a copy of every chat of its day, and it is named where there is one.
   { const { words } = require('../app/remove-chat.cjs')
-    check(!/gone for good/.test(words()) && /Files you added to it are kept/.test(words()) && /the model stored for speed when it next starts/.test(words()) && !/backup/i.test(words()) && /backups?[^]*still hold[^]*Storage and backup/i.test(words('chats-2026-12-01')), 'The question says what is kept, and names the backups that still hold the chat')
+    check(!/gone for good/.test(words()) && /copies of files you added to it[^.]* go within 30 days/.test(words()) && /the model stored for speed when it next starts/.test(words()) && !/backup/i.test(words()) && /backups?[^]*still hold[^]*Storage and backup/i.test(words('chats-2026-12-01')), 'The question says what is kept, and names the backups that still hold the chat')
     check(/hub\.confirm\('Delete “' \+ title \+ '”\?', words\(/.test(read('app', 'host.cjs')), 'And the window asks with these words') }
   // "Save" in Model and device stores what the lists show, so every value of the app has to be in them.
   { const bar = read('app', 'bar.js'), host = read('app', 'host.cjs'), start = require('../app/start-options.cjs')(), numbers = (s) => (s.match(/\d+/g) || []).map(Number)

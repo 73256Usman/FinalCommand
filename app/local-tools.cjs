@@ -364,7 +364,7 @@ function runPython({ code, file, args = [], cwd, root, protect = [], given = [],
             const run = noted(report + '.noted'), back = takeBack(run, kept, '')
             const open = whatHappened(run, workdir).filter(([file]) => !back.has(low(file))).map((r) => r[1])
             if (open.length) left = `The script was stopped on its way. What it changed in older files was taken back. This is left of it: ${open.slice(0, 10).join(', ')}.`
-            fs.rmSync(scratch, { recursive: true, force: true })
+            try { require('./spare-room.cjs').remove(scratch) } catch {}
             for (const f of [report, report + '.noted']) fs.rmSync(f, { force: true })
           }
           return resolve({ exitCode: 1, stdout: '', stderr: `${left} This script ${more[1] === 'reads' ? 'reads ' + more[2] + ', which is not open to it' : /^(?:changes|empties)$/.test(more[1]) ? more[1] + ' ' + more[2] : 'does more than calculate'}, and the user has to allow that. Send exactly the same script once more, then the user is asked.`, timedOut: false, durationMs: Date.now() - started })
@@ -391,7 +391,7 @@ function runPython({ code, file, args = [], cwd, root, protect = [], given = [],
         const past = quiet && !scratch ? { rows: [], said: [] } : unseen(run, kept, back, protect, workdir, started, chat)
         rows.push(...past.rows)
         for (const f of [report, report + '.noted']) try { fs.unlinkSync(f) } catch {}
-        if (scratch) try { fs.rmSync(scratch, { recursive: true, force: true }) } catch {}
+        if (scratch) try { require('./spare-room.cjs').remove(scratch) } catch {}
         const restored = [...new Set(back.values())].map((f) => near(f, workdir)), changed = rows.filter((r) => !/^created/.test(r[1])).map((r) => near(r[0], workdir))
         if (timedOut) errOut.text += `${errOut.text ? '\n' : ''}It was not done after ${Math.round(limitMs / 1000)} seconds and was stopped.${where ? ' ' + where : ''}`
         if (stopped === 'output') errOut.text += '\nIt was stopped because it printed more than 64 MB. Print only what is needed.'
@@ -628,14 +628,14 @@ function onlyChanged(file, kept) {
   const all = keptCopies(file), at = all.findIndex((e) => path.resolve(e.backupFile) === path.resolve(kept))
   return at >= 0 && all.slice(at).every((e) => e.read)
 }
+function each(dir, work) {
+  let names = []
+  try { names = fs.readdirSync(dir) } catch {}
+  for (const n of names) try { work(path.join(dir, n), n) } catch {}
+}
 // Copies that no list names any more, and long texts that were only put aside for a chat.
 function tidyRest() {
   const temp = path.join(homeDir(), 'temp'), old = (file, days) => Date.now() - fs.statSync(file).mtimeMs > days * 86400000
-  const each = (dir, work) => {
-    let names = []
-    try { names = fs.readdirSync(dir) } catch {}
-    for (const n of names) try { work(path.join(dir, n), n) } catch {}
-  }
   each(path.join(temp, 'undo'), (dir) => {
     // Without a readable list nobody knows what is still needed. The drive letter can change, so only the names count.
     const named = new Set(JSON.parse(fs.readFileSync(path.join(dir, 'stack.json'), 'utf8')).map((e) => path.win32.basename(e.backupFile || '')))
@@ -648,8 +648,19 @@ function tidyRest() {
   // The text of a document is read again when it is needed.
   each(path.join(homeDir(), 'cache', 'documents'), (file) => { if (old(file, 30)) fs.unlinkSync(file) })
 }
+// Together these files may take this much room. The oldest make way, and none of the last days.
+function within(most, days, files) {
+  const all = files.flatMap((file) => { try { const s = fs.statSync(file); return [{ file, size: s.size, at: Math.max(s.birthtimeMs, s.mtimeMs) }] } catch { return [] } })
+  for (const { file, size, at } of all.sort((a, b) => b.at - a.at)) if ((most -= size) < 0 && Date.now() - at > days * 86400000) try { fs.unlinkSync(file) } catch {}
+}
 function tidyKept(days = 7, most = 4 * 1024 ** 3) {
   tidyRest()
+  // The earlier versions of files stay as long as their chat. Ten chats about large workbooks and presentations can fill a small drive with them.
+  const own = [], texts = []
+  each(path.join(homeDir(), 'temp', 'undo'), (chat, n) => { if (n !== 'commands') each(chat, (file, x) => { if (/\.bak(?:-wal)?$/.test(x)) own.push(file) }) })
+  each(path.join(homeDir(), 'temp', 'spill'), (file) => texts.push(file))
+  within(most, days, own)
+  within(most / 4, 1, texts)
   const dir = keptDir(), aside = path.join(homeDir(), 'temp', 'unfinished')
   // The name of an unfinished version begins with its time.
   try { for (const x of fs.readdirSync(aside)) if (Date.now() - parseInt(x, 10) > days * 86400000) fs.unlinkSync(path.join(aside, x)) } catch {}

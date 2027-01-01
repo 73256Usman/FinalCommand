@@ -129,7 +129,7 @@ async function fill(file, signal, { limit = LIMIT, time = 25000 } = {}) {
   } catch {
     return 0
   } finally {
-    try { fs.rmSync(dir, { recursive: true, force: true }) } catch {}
+    try { require('./spare-room.cjs').remove(dir) } catch {}
   }
 }
 // The wrong formulas of a new workbook, where the right one is certain, are put right at once. Told of them, a small model writes the whole script anew

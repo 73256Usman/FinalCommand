@@ -140,6 +140,8 @@ function desk(host) {
     act: (what) => { if (what === 'talk') { if (voice?.ready) void voice.talk(); else host.win.webContents.send('fc-panel', 'voice') } else if (what === 'stop') voice?.stop() },
     show: () => voice?.show(),
     ready: () => !!voice?.ready,
+    // False while a part of the voice is on its way.
+    tidy: () => { const v = make(); if (!v.getting && !v.extra) v.parts.rest(options.voiceKind === 'natural'); return !v.getting && !v.extra },
     close: () => { if (key) globalShortcut.unregister(key); key = ''; voice?.close(); voice = undefined },
     calls: {
       voice: () => {

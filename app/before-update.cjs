@@ -2,7 +2,7 @@
 // Before a new version opens the chats for the first time, they are copied as the old version left them.
 // It happens at the start and not in the setup, so it also covers a repair, a way back to an older version and files that were copied by hand.
 const fs = require('node:fs'), path = require('node:path')
-const KEPT = 3, NAME = /^chats-[0-9TZ-]+-[0-9a-f]{6}$/
+const KEPT = 3, MOST = 1e9, NAME = /^chats-[0-9TZ-]+-[0-9a-f]{6}$/
 const place = (data) => path.join(data, 'last-version.json')
 function known(data) {
   try {
@@ -22,12 +22,24 @@ async function keepChats(data, version, recovery = require('./recovery.cjs')) {
   const old = known(data)
   if (old.version === version) return null
   if (!any(data)) return note(data, { version, kept: old.kept }), null
-  const { name } = await recovery.snapshot(data, { untouched: true })
-  const kept = [...old.kept, name]
-  note(data, { version, kept: kept.slice(-KEPT) })
-  // Only copies that were made here make room again. What the person saved stays.
-  const { backups } = await recovery.info(data)
-  for (const n of kept.slice(0, -KEPT)) await fs.promises.rm(path.join(backups, n), { recursive: true, force: true }).catch(() => {})
+  const { backups } = await recovery.info(data), { gone, size } = require('./spare-room.cjs'), here = old.kept.filter((n) => fs.existsSync(path.join(backups, n)))
+  let name
+  for (;;) {
+    try { name = (await recovery.snapshot(data, { untouched: true })).name; break } catch (e) {
+      // On a full drive the older copies make room for the new one. The newest of them stays until the new one is there.
+      if (e.code !== 'ENOSPC' || here.length < 2) throw e
+      await gone(path.join(backups, here.shift()))
+    }
+  }
+  // Only copies that were made here make room again. What the person saved stays. Each one holds every file that was sent in a chat, so
+  // with many of those the older copies would take several times the room of the chats.
+  const kept = [name]
+  let room = 0
+  for (const n of here.toReversed()) {
+    if (kept.length < KEPT && (room += await size(path.join(backups, n))) <= MOST) kept.unshift(n)
+    else { room = Infinity; await gone(path.join(backups, n)) }
+  }
+  note(data, { version, kept })
   return name
 }
 module.exports = { keepChats, due, any }

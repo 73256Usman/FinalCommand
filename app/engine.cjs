@@ -546,6 +546,13 @@ class Engine {
       this.slept = pack
     })().finally(() => (this.resting = null)))
   }
+  // The chat that waits in a file takes more than 1 GB. On a drive that is nearly full it goes, and the next question reads the chat again.
+  lighten() {
+    if (!this.slept || this.loading || this.busy) return false
+    this.keep.discard(this.slept)
+    this.slept = null
+    return true
+  }
   // A chat was deleted, or the app closes: nothing of it stays on the drive. One whose question was still open went on for a moment when it was closed
   // and woke the engine, so it is on its way back right now. Then the engine starts without it.
   forget(ids) {
@@ -810,7 +817,8 @@ class Engine {
     // A chat was deleted, and its words may stand in the saved prompts. No engine has them open now.
     if (fs.existsSync(kvCacheDir + '.old')) try { for (const x of [kvCacheDir, kvCacheDir + '.old']) fs.rmSync(x, { recursive: true, force: true }) } catch {}
     // Where chats are read in a moment, writing them to the drive costs more time than it ever saves (issue 365). What was kept there before is of no use then.
-    if (c.quick && !c.diskCacheCapMiB) try { fs.rmSync(kvCacheDir, { recursive: true, force: true }) } catch {}
+    // The same goes for a drive that got full: nothing is written there any more, and up to 4 GB from before stayed.
+    if (!c.diskCacheCapMiB && (c.quick || require('./platform-env.cjs').freeDiskMiB(path.dirname(kvCacheDir)) < 6144)) try { fs.rmSync(kvCacheDir, { recursive: true, force: true }) } catch {}
     const diskCap = Number(c.diskCacheCapMiB ?? 4096)
     let useDiskCache = !c.noDiskCache && (c.cacheRam ?? 4096) > 0 && diskCap >= 512
     if (useDiskCache) {

@@ -221,13 +221,15 @@ function create({ engine, library, options, data, hardware, busy, change, refres
       await release(library.filesFor(id))
       if (options.quant === id) options.quant = 'auto'
       choices.forget(id)
-      const eyes = require('./vision.cjs').pairs(library.dir)[id]
+      const vision = require('./vision.cjs'), { profile } = require('./model-library.cjs'), eyes = vision.pairs(library.dir)[id], shared = profile(library.models.find((m) => m.id === id))
       library.remove(id)
       await sweep(library.dir)
       if (eyes) {
-        require('./vision.cjs').pair(id, null, library.dir)
-        if (!Object.values(require('./vision.cjs').pairs(library.dir)).some((p) => p.name === eyes.name)) fs.rmSync(path.join(library.dir, path.basename(eyes.name)), { force: true })
+        vision.pair(id, null, library.dir)
+        if (!Object.values(vision.pairs(library.dir)).some((p) => p.name === eyes.name)) fs.rmSync(path.join(library.dir, path.basename(eyes.name)), { force: true })
       }
+      // The two verified models share a part for pictures of 0.9 GB. It goes with the last of them.
+      if (shared && !library.models.some(profile)) fs.rmSync(path.join(library.dir, vision.projector.name), { force: true })
       refresh()
       return true
     },

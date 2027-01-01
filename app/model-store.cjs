@@ -122,8 +122,8 @@ class Store {
   // Does the model with this id have all it needs to look at pictures? The two verified ones share a part of their own.
   sees(id) {
     if (!id) return false
-    const eyes = require('./vision.cjs').pairs(this.dir)[id]
-    return !!require('./model-library.cjs').profile(this.library.models.find((m) => m.id === id)) || (!!eyes?.name && fs.existsSync(path.join(this.dir, path.basename(eyes.name))))
+    const { pairs, projector } = require('./vision.cjs'), eyes = pairs(this.dir)[id], here = (name) => fs.existsSync(path.join(this.dir, path.basename(name)))
+    return (!!require('./model-library.cjs').profile(this.library.models.find((m) => m.id === id)) && here(projector.name)) || (!!eyes?.name && here(eyes.name))
   }
   partly(files) {
     return files.reduce((n, f) => {
@@ -177,6 +177,12 @@ class Store {
     if (!this.notes || this.closing) return
     if (offer) fs.writeFileSync(this.notes, JSON.stringify(offer))
     else fs.rmSync(this.notes, { force: true })
+  }
+  // The unfinished files that are still wanted: of the download that runs, and of one that goes on at the next start.
+  wanted() {
+    let noted
+    try { noted = JSON.parse(fs.readFileSync(this.notes, 'utf8')) } catch {}
+    return [this.job?.offer, noted].flatMap((o) => { try { return o ? pieces(o) : [] } catch { return [] } })
   }
   // A download that was running when the app was closed.
   resume() {

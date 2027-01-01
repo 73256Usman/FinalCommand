@@ -45,7 +45,8 @@ GOOD TO KNOW
   Remember      "Remember that I like short answers." It then knows this in
                 every chat. You can read and delete it in Settings, Memory.
   Delete a chat Right click it in the list and choose Delete chat. Files it
-                made stay in your project.
+                made stay in your project. Copies of files you added to it
+                go within 30 days.
   Stop          The stop button ends a reply at once.
   Slow?         Choose a smaller model. Settings, Model and device.
   Unload        Click "Ready" to free the memory of your PC. The model loads

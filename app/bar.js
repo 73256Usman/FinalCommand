@@ -105,12 +105,15 @@ async function deviceCheck() {
 }
 async function storagePanel() {
   try {
-    const i = await api.storageInfo()
+    const i = await api.storageInfo(),
+      gb = (n) => (n / 1073741824).toFixed(1) + ' GB'
     modal(
       'Storage and backup',
       '<div class="alertRows"><strong>' +
-        esc((i.free / 1073741824).toFixed(1)) +
-        ' GB free</strong>' + window.updateLine(conf) + '<p>A backup saves your chats with their files, your memories and settings. It is on this drive as well, so copy it to another drive with Open backups. Your project files are not part of it. Keep a copy of those too.</p><p>FinalCommand also makes one by itself before a new version opens your chats for the first time. It keeps the last three of those.</p><small id="savedBackup" role="status">' +
+        gb(i.free) +
+        ' free</strong><small id="storageUse" role="status">Measuring what FinalCommand uses…</small>' +
+        (i.free < 5368709120 ? '<small>This drive is nearly full. Models take the most space. Open Model and device, Manage models, and delete the ones you do not need.</small>' : '') +
+        window.updateLine(conf) + '<p>A backup saves your chats with their files, your memories and settings. It is on this drive as well, so copy it to another drive with Open backups. Your project files are not part of it. Keep a copy of those too.</p><p>FinalCommand also makes one by itself before a new version opens your chats for the first time. It keeps the last three of those, and fewer when they are large. The ones you make stay until you delete them.</p><small id="savedBackup" role="status">' +
         (i.last ? 'Last backup: ' + esc(i.last) : 'No backup yet') +
         '</small><details><summary>Bring a backup back</summary><small>1. Close FinalCommand and open its folder. With a connected phone, quit it near the clock too.<br>2. Rename the folder “data” to “data old”. If there is one already, call it “data old 2”.<br>3. Open “backups”. Copy the folder you want, its name starts with “chats-”, to where “data” was, and rename the copy to “data”.<br>4. Open FinalCommand. Everything is as it was on the day of the backup. What came later is still in “data old”.</small></details><small>Close FinalCommand before you unplug this drive.</small><button id="fcCheckStart">Check installation</button></div>',
       [
@@ -152,6 +155,15 @@ async function storagePanel() {
       'Storage and backup',
     )
     $('fcCheckStart').onclick = deviceCheck
+    void api.storageUse().then(
+      (u) => {
+        const line = $('storageUse')
+        if (line)
+          line.textContent =
+            'FinalCommand uses ' + gb(u.models + u.voice + u.chats + u.backups + u.temporary) + ' besides the program itself: models ' + gb(u.models) + ', voice ' + gb(u.voice) + ', chats and settings ' + gb(u.chats) + ', backups ' + gb(u.backups) + ', temporary files ' + gb(u.temporary) + '. Temporary files are cleared by themselves, sooner when the drive gets full.'
+      },
+      () => $('storageUse')?.remove(),
+    )
     window.updateLine.ready((change) => api.change(change))
   } catch (e) {
     toast(err(e))

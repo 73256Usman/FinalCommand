@@ -77,7 +77,7 @@ const answer = (x, ok = true) => async () => ({ ok, text: async () => (typeof x 
   for (const v of ['c', 'd', 'e', 'f']) { await new Promise((r) => setTimeout(r, 5)); await keepChats(data, '1 ' + v) }
   assert.equal(saved().length, 4); assert.ok(saved().includes(own) && !saved().includes(first)); pass()
   // A backup that failed is tried again at the next start, and an old one is not given up for it.
-  const had = saved(); await assert.rejects(keepChats(data, '2', { snapshot: async () => { throw Error('The drive is full.') } })); assert.ok(due(data, '2')); assert.deepEqual(saved(), had); assert.ok(await keepChats(data, '2')); pass()
+  const had = saved(); await assert.rejects(keepChats(data, '2', { ...require('../app/recovery.cjs'), snapshot: async () => { throw Error('The drive is full.') } })); assert.ok(due(data, '2')); assert.deepEqual(saved(), had); assert.ok(await keepChats(data, '2')); pass()
   put('last-version.json', '{"version":"2","kept":["../../x","chats-1-abcdef",7]}'); fs.mkdirSync(path.join(base, 'x'), { recursive: true }); for (const v of ['3', '4', '5', '6']) await keepChats(data, v); assert.ok(fs.existsSync(path.join(base, 'x'))); pass()
   console.log(`Updates: ${count} checks passed`)
 })().catch((e) => { console.error(e); process.exitCode = 1 }).finally(() => fs.rmSync(base, { recursive: true, force: true }))

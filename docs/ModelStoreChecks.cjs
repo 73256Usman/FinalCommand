@@ -242,6 +242,8 @@ process.on('exit', () => fs.rmSync(folder, { recursive: true, force: true, maxRe
   const shown = []
   const again = new Store({ library: library(p.root), notes: path.join(p.root, 'job.json'), hardware: async () => pc(8000, 20000), free: async () => 50e9, changed: (x) => shown.push(x.done) })
   const mark = seen.length
+  // The cleaning of the drive asks which half downloads still go on.
+  assert.ok(again.wanted().length && again.wanted().every((n) => fs.existsSync(path.join(p.dir, n))), 'the half of a download that goes on later is known'); pass()
   r = await again.resume(); assert.ok(r.ok, r.error); assert.equal(sha(fs.readFileSync(path.join(p.dir, 'Tiny-7-3B-Q8_0.gguf'))), sha(eight)); pass()
   assert.equal(seen.slice(mark).filter((s) => s.startsWith('files.')).length, 1); assert.equal(again.resume(), null); pass()
   // The part that is already here counts from the start, not from zero.
@@ -425,6 +427,7 @@ process.on('exit', () => fs.rmSync(folder, { recursive: true, force: true, maxRe
   // The chat: what a message leads to, with an engine that only pretends.
   const setting = (more = {}) => {
     const q = fresh(), asked = [], notes = [], used = []
+    if (more.before) { fs.mkdirSync(q.dir, { recursive: true }); more.before(q); q.lib = library(q.root) }
     const engine = { state: { loaded: false }, stop() {}, json: async (_, b) => ({ choices: [{ message: b.tools ? { tool_calls: [{ function: { name: 'weather' } }] } : { content: 'Red, green and blue.' } }], timings: { predicted_per_second: 40 } }), ...more.engine }
     const s = require('../app/model-setup.cjs').create({
       engine, library: q.lib, options: { quant: 'auto' }, data: q.root, hardware: async () => pc(8000, 20000), busy: more.busy || (() => false), refresh() {}, changed() {}, closed: () => false,
@@ -482,6 +485,11 @@ process.on('exit', () => fs.rmSync(folder, { recursive: true, force: true, maxRe
   c = setting()
   await c.say('install https://huggingface.co/unsloth/Tiny-7-3B-GGUF'); await c.settle()
   assert.equal(await c.s.calls.removeModel(c.lib.models[0].id), true); assert.equal(c.lib.models.length, 0); assert.ok(!fs.readdirSync(c.dir).some((x) => /gguf/.test(x))); assert.match(c.asked.at(-1)[0], /^Delete /); pass()
+  // The two verified models see with the same file of 0.9 GB. It stays for the other one and goes with the last.
+  { const rows = [['Q4_K_M', 'Vector.gguf', 5977979776, 'a289c02933eed000fbb233abefb22345c89a6b9d4888f054b16997553c33de4c'], ['Q6_K', 'Sentinel.gguf', 7930641280, '33f60b03529e2f58238bb90b288b5ff74432d9e87bee17035bdc9cbc7c68faf2']].map(([id, name, size, sha256]) => ({ id, name, size, sha256 }))
+    c = setting({ before: (q) => { for (const n of [...rows.map((r) => r.name), require('../app/vision.cjs').projector.name]) fs.writeFileSync(path.join(q.dir, n), 'x'); fs.writeFileSync(path.join(q.dir, 'manifest.json'), JSON.stringify(rows)) } })
+    const eyes = path.join(c.dir, require('../app/vision.cjs').projector.name); assert.equal(c.lib.models.length, 2)
+    await c.s.calls.removeModel('Q4_K_M'); assert.ok(fs.existsSync(eyes) && c.lib.models.length === 1); await c.s.calls.removeModel('Q6_K'); assert.ok(!fs.existsSync(eyes) && !c.lib.models.length); pass() }
 
   // Words for people: no long dashes, no paths of this PC, no loose ends.
   const texts = [begun(o), question(o).body, progress({ phase: 'download', name: 'A', done: 1e9, total: 5e9, speed: 2e7 }), progress({ phase: 'wait', name: 'A' }), progress(null, null), ended({ phase: 'done', name: 'A', speed2: 40, tools: false }), ended({ phase: 'done', name: 'A', kept: 'The memory was too small.' }), ended({ phase: 'failed', name: 'A', error: 'No room.' })]
