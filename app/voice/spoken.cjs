@@ -1,7 +1,7 @@
 'use strict'
 // What is said aloud. The full answer stands on the screen, and the voice tells it the way a person would:
 // the result first, everything important, no lists. What it says is checked against the answer before anybody hears it.
-const manner = require('./manner.cjs'), { STYLE } = manner, tables = require('../page-tables.cjs').HEAD
+const manner = require('./manner.cjs'), { STYLE } = manner, TABLES = require('../page-tables.cjs').HEAD
 const system = (name, style, call = '') => `You are ${name}, the voice of a computer assistant. Your character: ${STYLE[style] || STYLE.butler}.${call && style !== 'facts' ? `\nYou address the person as "${call}", once in a reply, where it falls naturally.` : ''}
 The person asked something aloud. The finished answer is on their screen. You now say it to them in character, the way one person tells another.
 
@@ -351,7 +351,7 @@ const REMARK = /^> \*\*(Not confirmed|This did not happen|Left unchanged|Look ag
 const clear = (t) => { for (let was; was !== t; ) { was = t; t = t.replace(/(?<!\s)\s*\([^()]*\)/g, '') } return t }
 function remarks(answer, said = '', far = '') {
   // "12 × 12 = 144, not 154": of these numbers only the 144 was not heard before, and just that has to be told. And the brackets of a sum are a part of it.
-  const found = [], rest = String(answer || '').split(tables)[0].replace(REMARK, (_, what, t) => { const sum = what === 'Recalculated'; if (what !== 'Added up by the app') found.push(...sentences(sayable(sum ? t : clear(t))).filter((s) => sum || heard(s, said) < 0.7)); return '' }).trimEnd()
+  const found = [], rest = String(answer || '').split(TABLES)[0].replace(REMARK, (_, what, t) => { const sum = what === 'Recalculated'; if (what !== 'Added up by the app') found.push(...sentences(sayable(sum ? t : clear(t))).filter((s) => sum || heard(s, said) < 0.7)); return '' }).trimEnd()
   const text = found.join(' ').replace(/^(?:The|This|That|These|Those|Every|No|It|In|There)\b/, (w) => w.toLowerCase())
   return { rest, but: !text ? '' : count(text) > 40 ? far : `But ${text}` }
 }
@@ -591,4 +591,4 @@ function glue(a, b) {
   if (!unfinished(a) && !bare(a) && !ONLY.test(a)) return (a + ' ' + b).trim()
   return (a.replace(/[\s,.!?\u2026-]+$/, '') + ' ' + b.replace(/^(?:To|The|A|An|And|Or|But|How|What|Where|When|Why|Who|If|In|On|At|For|From|With|My|Your|Some|About|It|That|This|Which|Of)\b/, (w) => w.toLowerCase())).trim()
 }
-module.exports = { idle, claims, stays, orders, another, stale, remarks, choices, repeats, retold, points, patience, STYLE, units, system, plain, sayable, sentences, numbers, opened, lead, heard, recital, missing, wantsAll, whether, apart, self, reads, checked, opening, spoken, aloud, LONG, size, pieces, enough, onward, unfinished, bare, hesitates, nod, bye, echo, person, glue, count }
+module.exports = { idle, claims, stays, orders, another, stale, remarks, choices, repeats, retold, points, patience, STYLE, units, system, plain, sayable, sentences, numbers, opened, lead, heard, recital, missing, wantsAll, whether, apart, self, reads, checked, opening, spoken, aloud, LONG, size, pieces, enough, onward, unfinished, bare, hesitates, nod, bye, echo, person, glue, count, TABLES }

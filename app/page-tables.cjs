@@ -44,19 +44,21 @@ function take(messages) {
   const since = messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
   let shown = ''
   messages.forEach((m, i) => {
-    if (m.role !== 'tool' || !text(m).includes(BELOW)) return
-    // Behind the result a note of the app can stand, see nameCheck in truth.cjs.
-    const [first, ...rest] = text(m).split('\n')
-    let content
-    try {
-      const got = JSON.parse(first), page = got.opened_page, lines = page.text.split('\n'), all = tables(page.text)
+    // The result is one line. Behind it a note of the app can stand, see nameCheck in truth.cjs.
+    const [first, ...rest] = m.role === 'tool' ? text(m).split('\n') : ['']
+    if (first[0] !== '{' || !first.includes(BELOW)) return
+    let got
+    try { got = JSON.parse(first) } catch {}
+    const page = got?.opened_page
+    if (got && !page) return
+    // The chat program cuts a long result when a chat gets full. Then nothing may say that the tables stand below.
+    let content = text(m).replace(BELOW, ALOUD)
+    if (page) {
+      const all = tables(page.text), lines = page.text.split('\n')
       for (const { from, to, own } of all.toReversed()) lines.splice(from, to - from + 1, `(${own && own.replace(/[.:]?$/, '. ')}This table stands below the answer.)`)
       page.text = lines.join('\n')
       content = [JSON.stringify(got), ...rest].join('\n')
       if (i > since) shown = block(page, all)
-    } catch {
-      // The chat program cuts a long result when a chat gets full. Then nothing may say that the tables stand below.
-      content = text(m).replace(BELOW, ALOUD)
     }
     messages[i] = { ...m, content: typeof m.content === 'string' ? content : [{ ...m.content[0], text: content }, ...m.content.slice(1)] }
   })

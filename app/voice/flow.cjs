@@ -30,7 +30,8 @@ class Flow {
   anew() { Object.assign(this, { all: true, steps: false, given: 0, words: 0, told: [], before: [] }) }
   // Only up to the last place where a sentence or a line is over. A block of code that is still open is left alone.
   whole(end) {
-    let t = this.text.replace(/<think>[\s\S]*?(?:<\/think>|$)/g, '')
+    // The tables that the app puts below dangerous steps are for the eyes, also when somebody wants to hear every word.
+    let t = this.text.replace(/<think>[\s\S]*?(?:<\/think>|$)/g, '').split(S.TABLES)[0]
     if ((t.match(/^\s*```/gm) || []).length % 2) t = t.slice(0, t.lastIndexOf('```'))
     if (end) return t
     const line = t.lastIndexOf('\n') + 1, rest = t.slice(line)

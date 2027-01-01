@@ -131,7 +131,8 @@ const dial = ['| Jar | Time | 0 - 2,000 ft | Above 2,000 ft |', '| Pints | 20 mi
   assert.equal(behind[0], shown); assert.deepEqual(behind[1][2].content, [{ type: 'text', text: got(place, BELOW).content + more }, { type: 'image' }], 'also with a note of the app behind the result')
   const last = gone(ask, call, got(one), { role: 'user', content: '<system-reminder>x</system-reminder>' }, got(['Weighted gauge [1]', weighted].flat().join('\n')), { role: 'tool', content: 'No JSON.' }, { role: 'tool', content: [] }, { role: 'user', content: [{ type: 'text', text: ' <system-reminder>y</system-reminder>' }] })
   assert.deepEqual([last[0], page(last[1][2]), page(last[1][4])], [`${head}**Weighted gauge \\[1\\]**\n\n${weighted[0]}\n${line}\n${weighted[1]}`, place, 'Weighted gauge [1]\n' + place], 'of the last page, with its name')
-  const copied = { role: 'assistant', content: BELOW }; assert.deepEqual(gone(ask, copied), ['', [ask, copied]])
+  // The words of the app in other results, such as its own file, stay as they are.
+  for (const other of [{ role: 'assistant', content: got(one).content }, { role: 'tool', content: `1: const BELOW = '${BELOW}'` }, { role: 'tool', content: JSON.stringify({ stdout: BELOW }) }]) assert.deepEqual(gone(ask, other), ['', [ask, other]])
   const next = gone(ask, call, got(one), { role: 'assistant', content: 'Done.' }, ask, call)
   assert.deepEqual([next[0], page(next[1][2])], ['', place], 'not for the next request, and what the model has read of this chat stays as it was')
   for (const told of ['This page is from another country.', ALOUD]) assert.deepEqual(gone(ask, call, got(one, told)), ['', [ask, call, got(one, told)]], 'not where the model was not told so')
@@ -139,7 +140,7 @@ const dial = ['| Jar | Time | 0 - 2,000 ft | Above 2,000 ft |', '| Pints | 20 mi
   assert.deepEqual(gone(ask, { role: 'tool', content: cut }), ['', [ask, { role: 'tool', content: cut.replace(BELOW, ALOUD) }]], 'a result without its middle promises no table')
   assert.deepEqual(tables('|A \\| B|1|')[0].rows, [['A | B', '1']])
   assert.deepEqual([note(one, 'risk'), note(one, 'alarm'), note('1. Wash the beans.', 'risk')], [BELOW, ALOUD, ''])
-  count += 23
+  count += 25
 }
 
 // ---- how the app hands it on
