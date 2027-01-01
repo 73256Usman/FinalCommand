@@ -280,6 +280,9 @@ const MILD = /\b(?:without|no)\s+(?:any\s+)?(?:penalt|risk|harm|danger)\w*|(?<=\
 const warns = (s) => CARE.test(s.replace(MILD, ''))
 // A small model passes over a warning now and then, even over "Never mix two of these cleaners".
 const PLAIN = /^(?:warning|caution|danger)\b\s*[:!.]|^never\b/i
+// What must not be done, in the words of the answer. "Do not let go before that" hangs on the words in front of it. So of a step only its first sentence counts, and
+// what stands further in belongs to the step above it. A paragraph speaks for itself.
+const bans = (answer) => answer.split('\n').flatMap((l) => sentences(sayable(l)).slice(0, /^ {0,2}(?:\d{1,2}[.)]|[-*\u2022])\s/.test(l) ? 1 : /^(?:\p{L}|\*\*)/u.test(l) ? Infinity : 0)).filter((s) => /^(?:do not|don['\u2019]t|avoid)\b.*[^:]$/i.test(s))
 // "If it was not you, call them" stands below a charge of a shop, and them is the bank. Whoever is to be called or paid has to be named so in the answer.
 const TOWARD = /\b([Cc]all|[Cc]ontact|[Pp]hone|[Pp]ay|[Ee]mail|[Aa]sk|[Tt]ell|[Nn]otify|[Ii]nform|[Ww]rite to|[Ss]end \w+ to)\s+(?:the\s+)?(\p{Lu}[\p{L}\p{N}]*)/gu
 const meant = (s, answer) => [...s.matchAll(TOWARD)].every(([, verb, who]) => new RegExp(`\\b${verb}[^.!?\\n]{0,40}\\b${who}\\b`, 'iu').test(answer))
@@ -395,11 +398,12 @@ async function missing({ question, answer, said, looked = true, cut = false, lis
   if (!looked && !left.some(warns)) return none
   // "Warning" often stands alone, as a heading or in bold letters, and what it warns of is the sentence below it. Heard on a real PC: "Warning." and nothing more.
   const below = (s) => { const x = all[all.indexOf(s) + 1] || ''; return count(x) > 1 && !idle(x) ? `${s} ${x}` : '' }
+  const not = listed ? bans(answer) : [], risks = left.filter((s) => PLAIN.test(s) || not.includes(s)).map((s) => (count(s) > 1 ? s : below(s))).filter((s) => count(s) <= 35 && heard(s, said) < 0.7)
   // Before dangerous work the warning and the first two steps were told. One more step that the model picks can be worse than none: "Park the donor car close but not touching, and
-  // start the good engine first" came without the clamps. So only a step that says what must not be done is added, as it stands there: "Do not apply a tourniquet, cut the wound, or
-  // suck out venom." stood in the fourth one behind a snake bite.
-  const bans = listed ? answer.split('\n').filter((l) => /^\s*\d{1,2}[.)]\W+(?:do not|don['\u2019]t|avoid)\b/i.test(l)).map((l) => sentences(sayable(l))[0]) : []
-  const plainly = left.filter((s) => PLAIN.test(s) || bans.includes(s)).map((s) => (count(s) > 1 ? s : below(s))).find((s) => count(s) <= 35 && heard(s, said) < 0.7)
+  // start the good engine first" came without the clamps. So only what must not be done is added, as it stands there. Of several it is the longest, because that one names the most:
+  // "Do not wait for symptoms before calling for help." stood in front of "Do not apply a tourniquet, cut the wound, or suck out venom."
+  if (listed) risks.sort((a, b) => count(b) - count(a))
+  const plainly = risks[0]
   if (listed) return plainly ? tidy(plainly) : none
   const text = shown.length > 7000 ? shown.slice(0, 4500) + '\n(\u2026)\n' + shown.slice(-2300) : shown
   const pair = (q, s, a) => `The person said: ${q}\n\nThe answer on the screen:\n${a}\n\nYou have already said: ${s}`

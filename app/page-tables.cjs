@@ -6,7 +6,7 @@
 const BELOW = 'The tables of this page are left out here, because their numbers hold only in their own row and column. The app puts them below your answer by itself, word for word. In the step that needs one, say that the numbers stand in the table below, and name no number of your own there.'
 // In an emergency the voice reads every step aloud, because nobody has a hand free to read. There the numbers have to be told.
 const ALOUD = 'The table of this page belongs to the steps. Copy it as it stands, because its numbers hold only in their own row and column.'
-const HEAD = '**Word for word from this page:**', HOLDS = 'A number holds only in its own row and column. If the text above says something else, the table is right.'
+const HEAD = '**Word for word from this page:**', HOLDS = 'A number holds only in its own row and column. If the text above says something else or leaves a step out, this page is right, so read it before you begin.'
 // A cell with more letters than this is a text, on a page that is laid out with the help of a table.
 const CELL = 120
 const text = (m) => (typeof m?.content === 'string' ? m.content : m?.content?.[0]?.text || '')

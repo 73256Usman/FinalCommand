@@ -4,7 +4,8 @@
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), assert = require('node:assert/strict'), child = require('node:child_process'), { execFileSync } = child
 const root = path.resolve(__dirname, '..'), app = (n) => require('../app/' + n), dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'fc-steps-')))
 process.on('exit', () => { try { fs.rmSync(dir, { recursive: true, force: true }) } catch {} })
-const run = (code) => JSON.parse(execFileSync(app('platform-env.cjs').pythonBin(root), ['-B', '-c', `import sys, json; sys.path.insert(0, ${JSON.stringify(path.join(root, 'runtime', 'python'))}); import fc_steps as s\n${code}`], { cwd: dir, encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' } }))
+// Windows allows about 32,000 letters on a command line, and one of these pages is longer. So Python reads the code from its input.
+const run = (code) => JSON.parse(execFileSync(app('platform-env.cjs').pythonBin(root), ['-B', '-'], { input: `import sys, json; sys.path.insert(0, ${JSON.stringify(path.join(root, 'runtime', 'python'))}); import fc_steps as s\n${code}`, cwd: dir, encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' } }))
 let count = 0
 const ok = (value, what) => { count++; assert.ok(value, what) }
 
