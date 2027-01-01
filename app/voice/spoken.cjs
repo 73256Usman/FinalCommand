@@ -396,8 +396,9 @@ async function missing({ question, answer, said, looked = true, cut = false, bef
   try {
     const got = sayable(await ask([{ role: 'system', content: LATER(name, style, call) }, ...MISSED.flatMap(([q, s, a, m]) => [{ role: 'user', content: pair(q, s, a) }, { role: 'assistant', content: m }]), { role: 'user', content: pair(String(question).slice(0, 1200), said || first, text) }], 110)).replace(/^["\u201c]([\s\S]*)["\u201d]$/, '$1').replace(/\n/g, ' ')
     if (/^\W*nothing\b/i.test(got)) return plainly ? tidy(plainly) : none
-    // It may use other words than the answer, but not words about something else. What the model knows by itself has to stand there nearly as it is said.
-    more = sentences(checked(got, question, answer, `${name} ${call}`).text).map((s) => [bound(s, all, answer), s]).filter(([s, t]) => count(s) > 1 && !known(s) && !idle(s) && news(s) && !(pick && s.includes('?')) && !twice(s) && meant(t, answer) && !/^\p{Ll}+ /u.test(s) && heard(s, answer) >= (looked ? 0.2 : 0.6) && (looked || warns(s) || warns(t))).map(([s]) => (kind === 'steps' ? whole(s, all) : s)).join(' ')
+    // It may use other words than the answer, but not words about something else. What the model knows by itself has to stand there nearly as it is said. So has a word about
+    // "the user", because that is mostly the person who listens: "The user asked "How do I can green beans?"" was said to them on a real PC.
+    more = sentences(checked(got, question, answer, `${name} ${call}`).text).map((s) => [bound(s, all, answer), s]).filter(([s, t]) => count(s) > 1 && !known(s) && !idle(s) && news(s) && !(pick && s.includes('?')) && !twice(s) && meant(t, answer) && !/^\p{Ll}+ /u.test(s) && heard(s, answer) >= (/^\W*the (?:user|person)\b/i.test(s) ? 0.7 : looked ? 0.2 : 0.6) && (looked || warns(s) || warns(t))).map(([s]) => (kind === 'steps' ? whole(s, all) : s)).join(' ')
     if (count(more) > 30) more = ''
   } catch (e) { if (e.name === 'AbortError') throw e; return kind === 'steps' ? none : tidy(manner.line('more', { style })) }
   return more || plainly ? tidy(more || plainly) : none
