@@ -37,6 +37,9 @@
       const gap = Math.max(b.left - a.right, a.left - b.right)
       return gap > 2 && gap > Math.min(sized(e), sized(p)) * ([e, p].every((x) => clean(x.textContent).length === 1) ? 0.3 : 0.2)
     }
+    // Where the words of a part run on in the next line, only the end of the one and the beginning of the other stand side by side.
+    const turned = (x, r) => r.height > sized(x) * 1.8 && !box(x), at = (x, i) => { const r = document.createRange(); r.selectNodeContents(x); return [...r.getClientRects()].filter((c) => c.width > 0).at(i) }
+    if (turned(p, a) || turned(e, b)) { const from = at(p, -1), to = at(e, 0); if (from && to && parted(from, to)) return true }
     // Words that are only read out loud reach further than the box in which they stand.
     return parted(a, b) || ([e, p].some((x) => box(x) && x.firstElementChild) && parted(...[p, e].map((x, i) => (box(x) ? x.getBoundingClientRect() : [a, b][i]))))
   }
@@ -900,8 +903,19 @@
     const b = n.getBoundingClientRect()
     return b.height > 1 && [n.previousElementSibling, n.nextElementSibling].every((x) => { const r = x?.getBoundingClientRect(); return !(r?.height > 1) || r.top >= b.bottom - 2 || r.bottom <= b.top + 2 }) && [...n.children].some(amid)
   }
-  // A link that is a whole card, such as the goods of a shop: a box with a name and a number on lines of their own, beside others like it.
-  const tile = (e, words) => /\d/.test(words) && /\p{L}{2}/u.test(words) && !!e.firstElementChild && getComputedStyle(e).display !== 'inline' && /\S\s*\n\s*\S/.test(e.innerText) && [e.previousElementSibling, e.nextElementSibling].some((x) => x?.tagName === e.tagName && /\d/.test(x.innerText) && /\S\s*\n\s*\S/.test(x.innerText))
+  // A link that is a whole card, such as the goods of a shop: a box with a name and a number on lines of their own, or with a picture or bold letters and a price on one line, beside others like it. Some of them have less to say, such as "Sold out" in the place of a price.
+  const nextTo = (x, way) => { do x = x?.[way]; while (x && x.nodeType !== 1 && !(x.nodeType === 3 && /\S/.test(x.data))); return x?.nodeType === 1 ? x : null }
+  const tile = (e, words) => {
+    const marked = (x) => x.querySelector('img,b,strong'), flowing = getComputedStyle(e).display === 'inline'
+    if (!/\p{L}{2}/u.test(words) || !e.firstElementChild || (flowing && !marked(e))) return false
+    const card = (x) => (!flowing && /\d/.test(x.innerText) && /\S\s*\n\s*\S/.test(x.innerText)) || (/[$€£¥₹]\s?\d|\d\s?(?:[$€£¥₹]|EUR|USD|GBP|CHF)/.test(x.innerText) && marked(x)), need = card(e) ? 1 : 2
+    for (let i = 0, n = 0, a = e, b = e; i < 4 && (a || b); i++) {
+      a = nextTo(a, 'previousSibling')
+      b = nextTo(b, 'nextSibling')
+      for (const x of [a, b]) if (x?.tagName === e.tagName && card(x) && ++n === need) return true
+    }
+    return false
+  }
   // A row of a table stays on one line, also where its cells are built of boxes. A row with whole parts of a page in it is only there to place them.
   const CELL = 'td,th,[role=cell],[role=gridcell],[role=columnheader],[role=rowheader]'
   // The parts of an entry from left to right, where they stand side by side.
@@ -1162,6 +1176,7 @@
         // Many links in a row stay on one line. Everything else gets its own.
         const stars = starsIn(n), also = [words && unsaid(n, k), !name(n).includes(stars) && stars].filter(Boolean).join(', '), whole = k === 'link' && words && !row && tile(n, words)
         if (whole) end()
+        const top = out.length
         // The stars of a shop are often a button as well. They stay beside the name and the price that they belong to.
         if ((k === 'link' || (k === 'button' && STARS.test(name(n)))) && line.length < 400) line += ` ${name(n) || leads(n) || (n.querySelector('img,svg') ? '(picture)' : '(link)')}[${id(n)}]${/ \([^()]*\)$/.exec(state(n))?.[0] || ''}${also && ` (${also})`} `
         else {
@@ -1173,7 +1188,7 @@
         }
         if (k !== 'link' && k !== 'button' && n.shadowRoot) for (const c of n.shadowRoot.childNodes) walk(c)
         else for (const c of inside(n, k)) walk(c)
-        if (whole) { end(); if (out.length > from && spans.length < 8000) spans.push({ n, from, to: out.length - 1 }) }
+        if (whole) { end(); if (out.length > top && spans.length < 8000) spans.push({ n, from: top, to: out.length - 1 }) }
         return
       }
       // A box can be hidden behind a drawn one. Then its label is what a person clicks.

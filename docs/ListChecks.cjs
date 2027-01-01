@@ -106,6 +106,378 @@ test('What a thing costs now counts, in the money of any country', () => {
   // "5 audio tracks" is no price in Australian dollars.
   const tours = cards(['Harbor tour', '5 audio tracks'], ['Hill walk', '3 audio tracks'], ['Old mills', '9 audio tracks'], ['Bridges', '7 audio tracks']); assert.equal(ranked(tours[0], 'the cheapest tour', [], tours[1]), '')
 })
+test('Of an old and a new price the new one counts, however the shop writes them', () => {
+  const goods = [['Fjord 2', 100, 60], ['Oslo 3', 0, 80], ['Bodo 3', 0, 70], ['Alta 2', 200, 150], ['Moss 1', 0, 90], ['Birch 4', 0, 75]], $ = (n) => `$${n}.00`, euro = (n) => `${n},00 €`
+  const forms = [
+    (old, now) => [`${old ? `~~${$(old)}~~ ` : ''}${$(now)}`], (old, now) => [`${old ? $(old) + ' ' : ''}${$(now)}`], (old, now) => [`${$(now)}${old ? ' ' + $(old) : ''}`], (old, now) => [...(old ? [$(old)] : []), $(now)], (old, now) => [$(now), ...(old ? [$(old)] : [])],
+    // Both ways to write it stand in the page, and only one of them is seen.
+    (old, now) => [`Regular price${$(now)}`, `Regular price${old ? `~~${$(old)}~~` : ''}Sale price${$(now)}`, 'Unit priceper'],
+    (old, now) => [old ? `Original price was: ${$(old)}.Current price is: ${$(now)}.` : $(now)], (old, now) => (old ? [`Regular price ${$(old)}`, `Sale price ${$(now)}`] : [`Regular price ${$(now)}`]), (old, now) => [...(old ? [`Was ${$(old)}`] : []), `Now ${$(now)}`],
+    (old, now) => (old ? [`Ursprünglicher Preis war: ${euro(old)}`, `Aktueller Preis ist: ${euro(now)}.`] : [euro(now)]), (old, now) => [$(now), `4 payments of $${(now / 4).toFixed(2)}`], (old, now) => [$(now), `$${(now / 40).toFixed(2)} per oz`],
+    // What is saved, the share and "Sale" may stand between the two.
+    (old, now) => [...(old ? [`List price: ${$(old)}`, `Save ${$(old - now)}`] : []), $(now)], (old, now) => [$(now), ...(old ? [`${Math.round(100 - (100 * now) / old)}% off`, $(old)] : [])], (old, now) => [...(old ? [$(old), `-${Math.round(100 - (100 * now) / old)}%`] : []), $(now)], (old, now) => [...(old ? [$(old), 'Sale'] : []), $(now)],
+    (old, now) => (old ? [$(old), `From ${$(now)}`] : [`From ${$(now)}`]), (old, now) => [`List price ${$(old || now + 5)}`, 'In stock', $(now)], (old, now) => [`RRP ${$(old || now + 5)} ${$(now)}`],
+  ]
+  const shelves = [...forms.flatMap((f) => [(n, ...x) => [`### ${n}`, ...f(...x)], (n, ...x) => [`-   [${n}](/p)`, ...f(...x).flatMap((l) => ['    ', '    ' + l])]]).map((card) => ['# Tents', ...goods.flatMap((g) => card(...g)), '', 'Help']), T('Tent | Price', ...goods.map(([n, old, now]) => `${n} | ${old ? $(old) + ' ' : ''}${$(now)}`))]
+  for (const page of shelves) {
+    const has = (row, n, now) => assert(row.includes(n) && new RegExp(`[: ]\\$?${now}[.,]00`).test(row) && !goods.some(([x]) => x !== n && row.includes(x)), `${page.slice(0, 8).join('\n')}\n${row}`)
+    has(top(ranked(page, 'which tent is the cheapest?'), /^- price[^,]*, lowest/i), 'Fjord 2', 60)
+    has(top(ranked(page, 'which tent is the most expensive?'), /^- price[^,]*, highest/i), 'Alta 2', 150)
+    counts(page, `which tents cost under ${page.join('').includes('€') ? '€' : '$'}78?`, 3)
+  }
+  // A small sum beside a price is none, and what is saved, comes on top or is paid each month is no old price.
+  const rows = (f) => ['# Tents', ...goods.map(([n, , now]) => `- ${n} ${f(now)}`)]
+  for (const f of [(now) => `${$(now)} $5.00`, (now) => `${$(now)} (save $20.00)`, (now) => `${$(now)} $12.00/month`, (now) => `${$(now)} $12.50 shipping`, (now) => `${$(now)} $20.00 deposit`]) names(rows(f), 'which tent is the cheapest?', 'price, lowest', `- Fjord 2 ${f(60)}`)
+})
+test('Of a price for the whole and one for a part the whole one counts, unless the request names the part', () => {
+  const bread = [['Rye bread', 3.2, 0.64, 4.1], ['Oat bread', 2.8, 0.7, 3.5], ['Spelt loaf', 4.5, 0.6, 5.9], ['Corn loaf', 3.9, 0.52, 4.4], ['Wheat rolls', 1.5, 0.75, 2.9], ['Barley bread', 5.2, 0.65, 6.1]], $ = (n) => `$${n.toFixed(2)}`, euro = (n) => `${n.toFixed(2).replace('.', ',')} €`
+  const forms = [
+    ['per 100 g', (n, all, bit) => [`### ${n}`, $(all), `${$(bit)} per 100 g`]], ['per 100 g', (n, all, bit) => [`### ${n}`, `${$(all)} (${$(bit)}/100g)`]], ['per ounce', (n, all, bit) => [`- ${n} ${$(all)}, ${$(bit)} / 100 g`]],
+    ['per count', (n, all, bit) => [`### ${n}`, $(all), `(${$(bit)}/Count)`]], ['per slice', (n, all, bit) => [`### ${n}`, `${$(bit)} / slice`, $(all)]], ['per slice', (n, all, bit) => [`- ${n} ${$(bit)} per slice · ${$(all)}`]], ['each', (n, all, bit) => [n, $(all), `${$(bit)} each`, 'Add to cart']],
+    ['per oz', (n, all, bit, old) => [`### ${n}`, $(old), $(all), 'Unit price', `${$(bit)} / per oz`]], ['per slice', (n, all, bit, old) => [`### ${n}`, `${$(old)} ${$(all)} (${$(bit)}/slice)`]],
+    ['per kg', (n, all, bit) => [`### ${n}`, euro(all), '500 g', `1 kg = ${euro(bit)}`], euro], ['per kg', (n, all, bit) => [`### ${n}`, euro(all), `Grundpreis: ${euro(bit)} / 1 kg`], euro],
+  ]
+  for (const [part, form, money = $] of forms) {
+    const page = ['# Bread', ...bread.flatMap((b) => form(...b)), 'Help'], is = (ask, key, n, much) => { const row = top(ranked(page, ask), key); assert(row.includes(n) && row.includes(`: ${money(much)}`.slice(row.startsWith('1.') ? 2 : 0)) && !bread.some(([x]) => x !== n && row.includes(x)), `${ask}\n${form(...bread[0]).join('\n')}\n${row}`) }
+    is('which one is the cheapest?', /^- price[^,]*, lowest/, 'Wheat rolls', 1.5)
+    is('which one is the most expensive?', /^- price[^,]*, highest/, 'Barley bread', 5.2)
+    counts(page, `which ones cost under ${money === $ ? '$' : '€'}3?`, 2)
+    counts(page, `which ones cost less than ${money(0.65).replace(',', '.')} ${part}?`, 3)
+    if (part === 'each') continue
+    is(`which one is the cheapest ${part}?`, /^- price[^,]*, lowest/, 'Corn loaf', 0.52)
+    is(`which one is the most expensive ${part}?`, /^- price[^,]*, highest/, 'Wheat rolls', 0.75)
+  }
+  // Some of the goods have a price for the pound only.
+  const fruit = [['Apples', '$1.99/lb'], ['Pineapple', '$3.50'], ['Bananas', '$0.59/lb'], ['Mango', '$1.25'], ['Kiwi', '$2.99'], ['Grapes', '$2.49/lb'], ['Melon', '$4.25']]
+  for (const page of [['# Fruit', ...fruit.flatMap(([n, p]) => [`### ${n}`, p, 'Add to cart'])], ['# Fruit', ...fruit.map(([n, p]) => `- ${n} ${p}`)]]) { counts(page, 'which ones cost under $2?', 3); assert.match(top(ranked(page, 'which one is the cheapest?'), /^- price[^,]*, lowest/), /\$0\.59\/lb: (?:- )?Bananas/) }
+  // Names over prices are no cards, and "Regular" can be one of these names.
+  assert.match(within(['# Plans', 'Alta', 'Boden', 'Fjord', 'Inari', 'Kemi', ...[9, 19, 49, 29, 99].map((n) => `$${n}.00`)], 'which plans cost under $30?'), /3 of 5 rows have price under \$30: \$9\.00 /)
+  assert.match(top(ranked(['# Tea', ...[['Small', 2.5], ['Regular', 3.5], ['Large', 4.5], ['Jug', 9]].flatMap(([n, p]) => [n, $(p)])], 'which tea is the most expensive?'), /^- price[^,]*, highest/), /\$9\.00: Jug/)
+  counts(['# Lamps', ...[32, 28, 45, 39].flatMap((p, i) => [`### Lamp ${'ABCD'[i]}`, `$${p} / ${[12, 100, 7, 10][i]} reviews`])], 'which lamps have more than 9 reviews?', 3)
+})
+test('Other lines between the two prices of a card do not part them, and goods with one price each keep it', () => {
+  const goods = [['Alta', 12.8, 0.64], ['Boden', 9.6, 0.8], ['Fjord', 7.4, 0.37], ['Inari', 14.2, 0.71], ['Kemi', 5.2, 0.65], ['Lofoten', 11.3, 0.45]], $ = (n) => `$${n.toFixed(2)}`, euro = (n) => `${n.toFixed(2).replace('.', ',')} €`
+  const lines = [(i) => [`Pack of ${i + 2}`], () => ['In stock'], () => ['Free shipping'], () => ['inkl. MwSt. zzgl. Versandkosten'], (i) => [`${4 + i / 10} out of 5 stars`], (i) => [`by ${i % 2 ? 'Halden' : 'Nordmark'}`], (i) => [`${i + 1} bds 2 ba ${900 + i} sq ft - House for sale`], (i) => [`[${i + 20}] button "Add to cart"`, `Ready in ${i + 1} days`]]
+  for (const between of lines) for (const name of [(n) => `### ${n}`, (n) => n]) for (const turned of [false, true]) for (const [each, count] of [[goods, 6], [goods.slice(0, 5).map((g, i) => (i === 1 ? [g[0], g[1]] : g)), 5]]) {
+    const cards = each.map(([n, all, bit], i) => { const two = [[$(all)], between(i), bit ? [`${$(bit)} per 100 g`] : []]; return [name(n), ...(turned ? two.reverse() : two).flat()] }), page = ['# Goods', ...cards.flat(), 'Help']
+    let at = 1
+    for (const known of [undefined, [cards.map((c) => [at, (at += c.length) - 1])]]) {
+      const text = `${known ? 'known' : 'unknown'}\n${cards.slice(0, 2).flat().join('\n')}`, low = (ask) => top(ranked(page, ask, [], known), /^- price[^,]*, lowest/)
+      assert.match(low('which one is the cheapest?'), /\$5\.20: Kemi/, text); assert.match(within(page, 'which ones cost under $9?', [], known), new RegExp(`the number is 2\\. Of ${count} rows`), text)
+      if (count === 6) assert.match(low('which one is the cheapest per 100 g?'), /\$0\.37 per 100 g: Fjord/, text)
+    }
+  }
+  // What is said behind a price is no fee. Of a price without the tax and one with it, people pay the second one.
+  for (const f of [(p) => [`${euro(p)} inkl. MwSt.`], (p) => [`ab ${euro(p)} zzgl. Versand`], (p) => [`${euro(p)} inkl. MwSt.`, `Grundpreis: ${euro(p / 2)} / 1 kg`], (p) => [`${euro(p)}`, `${euro(p / 2)}/kg inkl. MwSt. zzgl. Versand`]]) assert.match(top(ranked(['# Tee', ...goods.flatMap(([n, p]) => [`### ${n}`, ...f(p)])], 'which one is the cheapest?'), /^- price[^,]*, lowest/), /: 5,20 €: Kemi/, f(9)[0])
+  for (const f of [(p) => [`${$(p)} + shipping`], (p) => [`${$(p)} + $4.99 shipping`], (p) => [`${$(p)} (tax included)`], (p) => [`${$(p)} with free delivery`], (p) => [`${$(p)} per item`], (p) => [`${$(p / 1.2)} ex VAT`, `${$(p)} inc VAT`], (p) => [`${$(p)} incl. VAT`, `${$(p / 1.2)} excl. VAT`], (p) => [$(p), '+ $4.99 shipping incl. VAT']]) {
+    const page = ['# Tea', ...goods.flatMap(([n, p]) => [`### ${n}`, ...f(p)])]; assert.match(top(ranked(page, 'which one is the cheapest?'), /^- price[^,]*, lowest/), /\$5\.20(?: per item)?: Kemi/, f(9)[0]); counts(page, 'which ones cost under $9?', 2)
+  }
+  // Every second one of these is sold by weight, and none of them has two prices.
+  for (const name of [(n) => `### ${n}`, (n) => n]) counts(['# Market', ...[['Apples', 1.99, 1], ['Mango', 1.25], ['Bananas', 0.59, 1], ['Kiwi', 2.99], ['Grapes', 2.49, 1], ['Melon', 4.25], ['Plums', 1.89, 1], ['Lemon', 0.75]].flatMap(([n, p, by]) => [name(n), $(p) + (by ? '/lb' : ''), by ? 'Add 1 lb to cart' : 'Add to cart'])], 'which ones cost under $2?', 5)
+})
+test('Packs of two, cloth by the yard, and prices below one', () => {
+  const $ = (n) => `$${n.toFixed(2)}`, page = (f, rows) => ['# Goods', ...rows.flatMap((r, i) => f(['Alta', 'Boden', 'Fjord', 'Inari', 'Kemi', 'Lofoten'][i], ...r)), 'Help'], low = (p, ask, row) => assert.match(top(ranked(p, ask), /^- price[^,]*, lowest/), row, `${ask}\n${p.slice(0, 5).join('\n')}`)
+  // The price of one is half of the whole, a little more or less when it is rounded.
+  const packs = [[10.99, 5.5], [7.49, 3.75], [8.25, 4.13], [12.01, 6.01], [6.99, 3.5], [9.99, 5]]
+  for (const f of [(n, all, one) => [`### ${n}`, $(all), `(${$(one)}/Count)`], (n, all, one) => [`### ${n}`, `${$(all)} ${$(one)} each`]]) { counts(page(f, packs), 'which ones cost under $8?', 2); low(page(f, packs), 'which one is the cheapest?', /\$6\.99: Kemi/) }
+  for (const per of ['/yd', ' per foot', '/sq ft', '/m', ' / m²']) low(page((n, all, one) => [`### ${n}`, $(all), $(one) + per], [[9, 6], [14, 4], [7, 5.6], [20, 8], [6, 4.8]]), 'which one is the cheapest?', /\$6\.00: Kemi/)
+  const juice = page((n, all, cents) => [`### ${n}`, `current price ${$(all)}`, `${cents} ¢/fl oz`], [[3.94, 24.6], [2.98, 31.2], [5.12, 16], [1.98, 33], [6.5, 12.7]])
+  low(juice, 'which one is the cheapest?', /\$1\.98: Inari/); low(juice, 'on https://shop.example/juice, which one is the cheapest per fl oz?', /\$0\.127\/fl oz: Kemi/)
+  // Nobody has divided these prices by the sizes.
+  silent(page((n, gb, all) => [`### ${n}`, `${gb} GB`, $(all)], [[256, 99], [512, 149], [128, 79], [1000, 199], [500, 129]]), 'which drive is the cheapest per GB?')
+  const coins = (f, ...list) => T('Coin | Price', ...list.map((x, i) => `${['Alta', 'Boden', 'Fjord', 'Inari', 'Kemi'][i]} | ${f(x)}`))
+  sorts(coins((x) => '$' + x, '0.246', '1.05', '3.459', '0.0345', '12.5'), 'which coin is the cheapest?', 'Inari', 'Alta', 'Boden', 'Fjord'); sorts(coins((x) => x + ' €', '0,246', '1,05', '12,5', '0,0345'), 'which coin is the cheapest?', 'Inari', 'Alta', 'Boden', 'Fjord')
+  // "$3.5" tells that the dot of "$3.459" is no thousand.
+  low(page((n, p) => [`### ${n}`, `$${p}/gal`], [['3.459'], ['3.5'], ['3.299'], ['3.619'], ['3.389']]), 'which one is the cheapest?', /\$3\.299\/gal: Fjord/)
+  const sweets = page((n, p) => [`- ${n} ${p}`], [['99¢'], ['$1.25'], ['50¢'], ['$3.10'], ['75¢']]); low(sweets, 'which one is the cheapest?', /\$0\.50: - Fjord/); counts(sweets, 'which ones cost under $1?', 3)
+  // The size stands between the price of a flat and that of a square foot.
+  for (const size of ['sq ft', 'sqft', 'm²']) {
+    const flats = page((n, all, much, bit) => [`### ${n}`, `$${all},000`, `3 bds 2 ba ${much} ${size}`, `$${bit}/${size}`], [[450, 850, 529], [320, 700, 457], [610, 1400, 436], [275, 480, 573], [520, 1000, 520]])
+    low(flats, 'which one is the cheapest?', /\$275,000: Inari/); low(flats, `which one is the cheapest per ${size === 'm²' ? 'square metre' : 'square foot'}?`, /\$436\/[^:]*: Fjord/); counts(flats, `which ones cost under $500 per ${size}?`, 2)
+  }
+  const shirts = page((n, all) => [`- ${n} / ${$(all)} / ${{ Boden: 'Red', Inari: 'Blue' }[n] || 'White'}`], [[20], [12], [25], [9], [31], [14]])
+  sorts(shirts, 'which black/white shirt is the cheapest?', 'Inari', 'Boden', 'Lofoten', 'Alta')
+  // What comes every month counts, and not what a part costs.
+  low(page((n, a, b) => [`### ${n}`, `0,${a} €/kWh`, `${b},50 € / Monat`], [[2895, 12], [3120, 9], [2999, 11], [3350, 7], [2780, 14]]), 'which one is the cheapest?', /7,50 € \/ Monat: Inari/)
+})
+test('A table has a column for the price and one for the price of a part, and a request goes by one of them', () => {
+  const loaves = [['Rye', 12.8, 0.64], ['Oat', 9.6, 0.8], ['Spelt', 7.4, 0.37], ['Corn', 14.2, 0.71], ['Wheat', 5.2, 0.65], ['Barley', 11.3, 0.45]], $ = (n) => `$${n.toFixed(2)}`
+  const low = (page, ask, n, row) => assert.match(ranked(page, ask), new RegExp(`\\n(?:1\\.|- [^\\n]*, lowest:) ${plain(typeof n === 'string' ? n : $(n))}(?: [^:\\n]*)?: ${row} `), `${page[0]}: ${ask}\n${ranked(page, ask)}`)
+  for (const [all, bit, part] of [['Price', 'Per 100 g', 'per 100 g'], ['Cost', 'Price per 100 g', 'per 100 g'], ['Pack price', '$/100 g', 'per 100 g'], ['Price ($)', 'Unit price', 'per 100 g'], ['Preis', 'Grundpreis', 'per kg'], ['Total', 'Per slice', 'per slice'], ['Our price', 'Cost per slice', 'per slice']]) for (const turned of [false, true]) {
+    const page = T(`Bread | ${turned ? `${bit} | ${all}` : `${all} | ${bit}`}`, ...loaves.map(([n, a, b]) => `${n} | ${turned ? `${$(b)} | ${$(a)}` : `${$(a)} | ${$(b)}`}`))
+    low(page, 'which bread is the cheapest?', 5.2, 'Wheat'); low(page, `which bread is the cheapest ${part}?`, 0.37, 'Spelt'); low(page, 'which bread has the lowest unit price?', 0.37, 'Spelt')
+    counts(page, 'which breads cost under $10?', 3); counts(page, `which breads cost under $0.65 ${part}?`, 3)
+    // Both of them in one request.
+    low(page, `which bread over $8 is the cheapest ${part}?`, 0.45, 'Barley'); counts(page, `which breads cost under $12 and less than $0.65 ${part}?`, 2)
+  }
+  // In an order, the price of one and that of all of them are both prices.
+  const order = T('Item | Qty | Unit price | Total', 'Pens | 10 | $1.20 | $12.00', 'Lamps | 1 | $9.50 | $9.50', 'Mugs | 4 | $6.00 | $24.00', 'Pads | 2 | $3.10 | $6.20')
+  for (const k of ['Unit price', 'Total']) assert(ranked(order, 'which item is the most expensive?').includes(k), k)
+  const inns = T('Inn | Per night | Total', ...[['Fjord', 129, 387], ['Oslo', 249, 498], ['Alta', 99, 396], ['Narvik', 189, 189], ['Bodo', 79, 553]].map(([n, a, b]) => `${n} | $${a} | $${b}`))
+  low(inns, 'which inn is the cheapest per night?', '$79', 'Bodo'); low(inns, 'which inn is the cheapest in total?', '$189', 'Narvik'); counts(inns, 'which inns cost under $130 a night?', 3)
+})
+test('"The cheapest per ounce under $20" goes by two prices of a card', () => {
+  const beans = [['Yara roast', 18.4, 1.15], ['Orin roast', 24.9, 0.78], ['Pell blend', 15.2, 1.27], ['Suri blend', 19.6, 0.98], ['Vela dark', 11.5, 1.44], ['Moss light', 31.7, 0.99]], $ = (n) => `$${n.toFixed(2)}`
+  for (const form of [(n, all, bit) => [`### ${n}`, $(all), `(${$(bit)}/Ounce)`], (n, all, bit) => [`### ${n}`, `${$(all)} (${$(bit)} per oz)`], (n, all, bit) => [`- ${n}, ${$(all)}, ${$(bit)} / oz`]]) {
+    const page = ['# Coffee', ...beans.flatMap((b) => form(...b)), 'Help'], is = (ask, row) => { const t = ranked(page, ask); assert(t.split('\n').slice(0, 3).some((l) => row.test(l)), `${ask}\n${t}`) }
+    is('which coffee is the cheapest per ounce under $20?', /^(?:1\. |- price per ounce, lowest: )\$0\.98[^:]*: (?:- )?Suri blend/); is('which coffee under $1.20 per ounce costs less than $19?', /^$/)
+    counts(page, 'which ones cost under $20 and under $1.20 per ounce?', 2); counts(page, 'which ones have a price per ounce under $1?', 3)
+    is('which one costs the least per oz?', /^(?:1\. |- price[^,]*, lowest: )\$0\.78[^:]*: (?:- )?Orin roast/); is('which one is the cheapest?', /^(?:1\. |- price[^,]*, lowest: )\$11\.50: (?:- )?Vela dark/)
+  }
+  // Without such a price on the page, nothing is said.
+  silent(['# Coffee', ...beans.flatMap(([n, all]) => [`### ${n}`, '16 oz', $(all)])], 'which coffee under $20 is the cheapest per ounce?')
+})
+test('Where only some of the goods have a price per ounce, only these are compared by it', () => {
+  const goods = [['Yara', 18.4, 1.15], ['Orin', 24.9], ['Pell', 15.2, 1.27], ['Suri', 9.6, 0.98], ['Vela', 11.5], ['Moss', 31.7, 0.79], ['Birch', 8.2], ['Slate', 13.3, 1.33]], $ = (n) => `$${n.toFixed(2)}`
+  const forms = [(n, all, bit) => [...n, all, ...bit], (n, all, bit) => [...n, ...bit, all], (n, all, bit) => [...n, all, 'In stock', ...bit, 'Add to cart'], (n, all, bit) => [...n, 'by Halden', all, ...bit], (n, all, bit) => [...n, [all, ...bit].join(' ')], (n, all, bit) => [all, ...bit, ...n]]
+  for (const name of [(n) => `### ${n}`, (n) => n, (n) => `[${n}](https://halden.example/${n.toLowerCase()})`]) for (const part of [(n) => `(${$(n)}/Ounce)`, (n) => `${$(n)} per oz`, (n) => `${$(n)} / oz`]) for (const form of forms) {
+    const cards = goods.map(([n, all, bit]) => form([name(n)], $(all), bit ? [part(bit)] : [])), page = ['# Coffee', ...cards.flat(), 'Help']
+    let at = 1
+    for (const known of [undefined, [cards.map((c) => [at, (at += c.length) - 1])]]) {
+      // With the price above the name, "$1.15 per oz" may be the end of the card before. Then nothing is said rather than something wrong.
+      const loose = !known && form === forms.at(-1), say = `${known ? 'known' : 'unknown'}\n${cards.slice(0, 2).flat().join('\n')}`
+      const is = (ask, n) => { const t = ranked(page, ask, [], known), row = top(t, /^- price[^,]*, lowest/); if (!loose || t) assert(row.includes(n) && !goods.some(([x]) => x !== n && row.includes(x)), `${say}\n${ask}\n${t}`) }
+      const has = (ask, ...of) => { const t = within(page, ask, [], known); if (!loose || t) { assert(t.includes(`the number is ${of.length}.`), `${say}\n${ask}\n${t}`); assert.deepEqual(goods.map(([n]) => n).filter((n) => t.includes(n)), of, `${say}\n${ask}\n${t}`) } }
+      is('which one is the cheapest per ounce?', 'Moss'); is('which one is the cheapest?', 'Birch'); is('which one under $20 is the cheapest per ounce?', 'Suri')
+      has('which ones cost under $1 per ounce?', 'Suri', 'Moss'); has('which ones cost under $20 and under $1 per ounce?', 'Suri'); has('which ones cost under $14?', 'Suri', 'Vela', 'Birch', 'Slate')
+    }
+  }
+  // What comes on top of a price is none of its own.
+  const page = ['# Coffee', ...goods.filter((g) => g[2]).flatMap(([n, all, bit]) => [$(all), `### ${n}`, '+ $4.99 shipping', `${$(bit)} per oz`]), 'Help']
+  assert.match(top(ranked(page, 'which one is the cheapest per ounce?'), /^- price[^,]*, lowest/), /\$0\.79 per oz: Moss/); counts(page, 'which ones cost under $1 per ounce?', 2)
+  // One such price is no comparison, and beside "$95 per night" the "$79" of another inn may be for a night as well.
+  const plainly = (is) => ['# Coffee', ...goods.flatMap(([n, all], i) => [`### ${n}`, is(all, i)]), 'Shipping costs $2.00 per pound.']
+  silent(plainly((p, i) => `${$(p)}${i === 3 ? ', $0.98 per oz' : ''}`), 'which one is the cheapest per ounce?', 'which one is the cheapest per pound?'); silent(plainly((p, i) => `$${Math.round(p * 10)}${i % 2 ? '' : ' per night'}`), 'which one is the cheapest per night?', 'which ones cost under $130 per night?')
+  // Without a whole price "under $15" would be one for the ounce as well.
+  assert.equal(within(['# Coffee', ...goods.filter((g) => g[2]).flatMap(([n, , bit]) => [`### ${n}`, `${$(bit)} per oz`])], 'which ones cost under $15 and under $1 per ounce?'), '')
+  // Petrol has three digits behind the point, and no thousands.
+  for (const [cap, f] of [['$3.45', (n) => `$3.${n}`], ['€3.45', (n) => `3,${n} €`]]) counts(['# Petrol', ...[459, 299, 619, 389, 549].flatMap((n, i) => [`### ${goods[i][0]}`, f(n)])], `which ones cost under ${cap}?`, 2)
+})
+test('However often a card says its prices, and whatever it cost before, it has one price and one for the ounce', () => {
+  const goods = [['Yara', 18.4, 1.15], ['Orin', 24.9, 0.72], ['Pell', 15.2, 1.27], ['Suri', 9.6, 0.98], ['Vela', 11.5, 1.44], ['Moss', 31.7, 0.79], ['Birch', 8.2, 1.37], ['Slate', 13.3, 1.33]], $ = (n) => `$${n.toFixed(2)}`
+  // For screen readers a price stands there once more, its cents apart.
+  const whole = [(a) => [$(a) + $(a)], (a) => [`${$(a)} ${a.toFixed(2).replace('.', ' ')}`], (a) => [`${$(a)} $ ${a.toFixed(2).replace('.', ' . ')}`], (a) => [`Was ${$(a + 3)} Now ${$(a)}`], (a) => [`Was ${$(a + 3)}`, $(a)], (a) => [$(a), `Typical: ${$(a + 3)}${$(a + 3)}`], (a) => [$(a), `M.R.P.: ${$(a + 3)}`], (a) => [$(a + 3), $(a)]]
+  const part = [(b) => [`${$(b)} per oz`], (b) => [`(${$(b)}${$(b)}/Ounce)`], (b) => [`was ${$(b + 0.2)}/oz now ${$(b)}/oz`], (b) => [`~~${$(b + 0.2)}/oz~~ ${$(b)}/oz`]]
+  // And all of them can stand there twice, for small screens and for large ones, or once more below the button.
+  const order = [(n, a, b) => [n, ...a, ...b], (n, a, b) => [n, ...b, ...a], (n, a, b) => [...a, ...b, n], (n, a, b) => [...a, n, ...b], (n, a, b) => [n, ...a, 'In stock', ...b], (n, a, b) => [n, ...a, ...b, ...a, ...b], (n, a, b) => [n, ...a, ...b, 'Add to basket', ...a, ...b], (n, a, b) => [...a, ...b, n, 'Add to basket', ...a, ...b], (n, a, b) => [n, ...a, ...b, 'Add to basket', ...b]]
+  for (const [w, p] of [...whole.map((w, i) => [w, part[i % 4]]), ...part.slice(1).map((p) => [(a) => [$(a)], p])]) order.forEach((put, k) => {
+    const cards = goods.map(([n, a, b]) => put(k % 2 ? n : `### ${n}`, w(a), p(b))), page = ['# Coffee', ...cards.flat(), 'Help']
+    let at = 1
+    for (const known of [undefined, [cards.map((c) => [at, (at += c.length) - 1])]]) {
+      const say = `${known ? 'known' : 'unknown'}\n${cards.slice(0, 2).flat().join('\n')}`, has = (row, n) => assert(row.includes(n) && !goods.some(([x]) => x !== n && row.includes(x)), `${say}\n${row}`)
+      for (const [ask, n] of [['which one is the cheapest?', 'Birch'], ['which one is the cheapest per ounce?', 'Orin']]) has(top(ranked(page, ask, [], known), /^- price[^,]*, lowest/), n)
+      assert.match(within(page, 'which ones cost under $16 and under $1.30 per ounce?', [], known), /^Counted by the app: the number is 2\. /, say)
+    }
+  })
+  // Two rooms of a hotel can cost the same.
+  const inns = ['# Inns', ...[['Harbor Inn', 120, 120, 180], ['Quay Lodge', 95, 140, 140], ['Mill House', 210, 110, 110]].flatMap(([n, ...p]) => [`## ${n}`, ...p.flatMap((x, i) => [['Small room', 'Large room', 'Suite'][i], `$${x}`])])]
+  const hotels = [0, 1, 2].map((i) => [1 + i * 7, 7 + i * 7]), rooms = hotels.flatMap(([from]) => [0, 1, 2].map((i) => [from + 1 + i * 2, from + 2 + i * 2]))
+  assert.match(within(inns, 'which rooms cost under $130?', [], [hotels, rooms]), /^Counted by the app: (?:the number is )?5/)
+})
+test('A card can begin with its price, and some of them lack the one for the ounce', () => {
+  const goods = [['Yara', 18.4, 1.15], ['Orin', 24.9, 0.72], ['Pell', 15.2, 1.27], ['Suri', 9.6, 0.98], ['Vela', 11.5, 1.44], ['Moss', 31.7, 0.79], ['Birch', 8.2, 1.37], ['Slate', 13.3, 1.33]], $ = (n) => `$${n.toFixed(2)}`
+  let k = 0
+  // "$18.40", "Yara", "$1.15 per oz" and "Yara", "$1.15 per oz", "$18.40": the name above the first price tells them apart.
+  const order = [(x, a, b) => [...a, x, ...b], (x, a, b) => [...a, x, 'In stock', 'Add to cart', ...b], (x, a, b) => [x, ...b, ...a]]
+  for (const name of [(x) => `### ${x}`, (x) => x, (x) => `[${x}](/goods/${x.toLowerCase()})`, (x) => `**${x}**`]) for (const put of order) for (const old of [(a) => [$(a)], (a) => [`Was ${$(a + 3)}`, $(a)], (a) => [$(a), `~~${$(a + 3)}~~`]]) for (const lack of [[], [1], [7], [0, 7], [2, 4]]) {
+    const page = ['# Coffee', ...goods.flatMap(([x, a, b], i) => put(name(x), old(a), lack.includes(i) ? [] : [`${$(b)} per oz`])), ...(k++ % 2 ? ['Gift cards', 'from $10.00'] : []), 'Help']
+    for (const [ask, is] of [['which one is the cheapest?', 'Birch'], ['which one is the cheapest per ounce?', lack.includes(1) ? 'Moss' : 'Orin'], ['which ones cost under $16 and under $1.30 per ounce?', lack.includes(2) ? 'Suri' : 'Pell,Suri']]) {
+      const t = is.includes(',') || is === 'Suri' ? within(page, ask) : ranked(page, ask), row = /^Counted/.test(t) ? t : top(t, /^- price[^,]*, lowest/)
+      assert.equal(goods.map(([x]) => x).filter((x) => row.includes(x)).join(), is, `${page.slice(0, 9).join('\n')}\n${ask}\n${t}`)
+    }
+  }
+})
+test('What subscribers and members pay, and what used ones cost, is not the price of a card', () => {
+  const goods = [['Yara ground coffee', 18.4, 1.15, 16], ['Orin dark roast', 24.9, 0.72, 35], ['Pell house blend', 15.2, 1.27, 12], ['Suri morning cup', 9.6, 0.98, 10], ['Vela espresso beans', 11.5, 1.44, 8], ['Moss decaf', 31.7, 0.79, 40], ['Birch light roast', 8.2, 1.37, 6], ['Slate breakfast blend', 13.3, 1.33, 10], ['Fjord whole bean', 27.3, 1.14, 24]], $ = (n) => `$${n.toFixed(2)}`
+  const card = ([n, a, b, oz], i, name) => [
+    ...(i % 3 ? [] : ['Sponsored']), name(`${n}, ${oz} oz`), `${(4 + i / 10).toFixed(1)} out of 5 stars`, `(${1204 + i * 311})`, ...(i % 2 ? ['300+ bought in past month'] : []), `${$(a)}${$(a)} (${$(b)}${$(b)}/Ounce)`, ...(i % 2 ? [] : [`List: ${$(a + 5)}${$(a + 5)}`]),
+    ...(i % 3 === 1 ? [`${$(a * 0.95)} with Subscribe & Save discount`] : []), ...(i % 4 ? [] : ['Save $2.00 with coupon']), ...(i % 3 ? [] : [`or 4 payments of ${$(a / 4)}`]), ...(i % 2 ? ['FREE delivery Tue, Jan 6 on $35 of items shipped by Halden', 'Or fastest delivery Tomorrow, Jan 2'] : []),
+    ...(i % 5 ? [] : ['Only 3 left in stock - order soon.']), ...(i % 3 === 2 ? ['More Buying Choices', `${$(a * 0.7)}${$(a * 0.7)} (13 used & new offers)`] : []), 'Add to cart',
+  ]
+  const both = (cards, use) => { let at = 1; const page = ['# Results', ...cards.flat(), 'Help']; for (const known of [undefined, [cards.map((c) => [at, (at += c.length) - 1])]]) use(page, known) }, low = (page, ask, known, row) => assert.match(top(ranked(page, ask, [], known), /^- price[^,]*, lowest/), row, `${known ? 'known' : 'unknown'}\n${page.slice(0, 20).join('\n')}`)
+  const number = (page, ask, known, n) => assert.match(within(page, ask, [], known), new RegExp(`^Counted by the app: the number is ${n}\\. `), `${ask} ${known ? 'known' : 'unknown'}\n${page.slice(0, 20).join('\n')}`)
+  for (const name of [(n) => `## ${n}`, (n) => n]) {
+    both(goods.map((g, i) => card(g, i, name)), (page, known) => { low(page, 'which one is the cheapest?', known, /\$8\.20: Birch/); low(page, 'which one is the cheapest per ounce?', known, /\$0\.72\/Ounce: Orin/); number(page, 'which ones cost under $16?', known, 5) })
+    both(goods.map((g, i) => (i === 3 ? [name(g[0]), '4.3 out of 5 stars', 'Currently unavailable.'] : card(g, i, name))), (page, known) => { low(page, 'which one is the cheapest?', known, /\$8\.20: Birch/); number(page, 'which ones cost under $16?', known, 4) })
+    // Where a card has nothing but such an offer, that is its price. Without a heading above it, nothing tells that it is a card of its own, and the app asks its browser.
+    both(goods.map((g, i) => (i === 3 ? [name(g[0]), '4.3 out of 5 stars', 'No featured offers available', '$7.10 (4 used & new offers)'] : card(g, i, name))), (page, known) => {
+      if (known || name('').startsWith('#')) low(page, 'which one is the cheapest?', known, /\$7\.10: Suri/); else assert.match(ranked(page, 'which one is the cheapest?'), /^Checked by the app: these rows do not tell which name belongs/)
+    })
+  }
+  // Nor is it where all of them have only such a price, or where the request asks for it.
+  for (const words of ['Used from ', 'Members pay ']) both(goods.map(([n, a]) => [`### ${n}`, words + $(a)]), (page, known) => { low(page, 'which one is the cheapest?', known, /\$8\.20: Birch/); number(page, 'which ones cost under $16?', known, 5) })
+  both(goods.map(([n, a], i) => [`### ${n}`, $(a), `${$(a * (i === 7 ? 0.5 : 0.95))} with a subscription`]), (page, known) => {
+    low(page, 'which one is the cheapest?', known, /\$8\.20: Birch/); number(page, 'which ones cost under $9?', known, 1)
+    if (known) { low(page, 'which one is the cheapest with a subscription?', known, /\$6\.65: Slate/); number(page, 'which ones cost under $9 with a subscription?', known, 2) }
+  })
+})
+// Eight goods with their price and the one for the ounce. Each page is asked for the cheapest one, the dearest one, the cheapest one per ounce and those under $16. gone: which of them are sold out. may: whether the app can say that the page does not tell it. goods: the same ones with other names. How many times it did so is returned.
+const coffee = [['Yara', 18.4, 1.15], ['Orin', 24.9, 0.72], ['Pell', 15.2, 1.27], ['Suri', 9.6, 0.98], ['Vela', 11.5, 1.44], ['Moss', 31.7, 0.79], ['Birch', 8.2, 1.37], ['Slate', 13.3, 1.33]], usd = (n) => `$${n.toFixed(2)}`
+const asks = (page, known, { gone = [], part = true, may = false, goods = coffee } = {}) => {
+  let told = 0
+  const left = goods.filter((_g, i) => !gone.includes(i)), named = (s) => goods.filter(([n]) => new RegExp(`(?<![\\p{L}\\d])${plain(n)}(?![\\p{L}\\d])`, 'u').test(s)).map(([n]) => n).join(), least = (l, f) => l.reduce((a, b) => (f(b) < f(a) ? b : a))[0]
+  const is = (ask, text, row, want) => { if (may && /do not tell which name/.test(text)) told++; else assert.equal(named(row), want, `${ask} ${known ? 'known' : 'unknown'}\n${page.slice(0, 24).join('\n')}\n${text}`) }
+  for (const [ask, want, key] of [['which one is the cheapest?', least(left, (g) => g[1]), /^- price[^,]*, lowest/], ['which one is the most expensive?', least(left, (g) => -g[1]), /^- price[^,]*, highest/], ...(part ? [['which one is the cheapest per ounce?', least(left, (g) => g[2]), /^- price[^,]*, lowest/]] : [])]) { const t = ranked(page, ask, [], known); is(ask, t, top(t, key), want) }
+  const t = within(page, 'which ones cost under $16?', [], known); is('which ones cost under $16?', t, t, left.filter((g) => g[1] < 16).map(([n]) => n).join())
+  return told
+}
+// The page with these cards, and the lists that the app's browser tells with it. inner: the boxes of a card, from which to which of its lines each one goes.
+const grid = (cards, inner = () => []) => { let at = 2; const own = cards.map((c) => [at, (at += c.length) - 1]), boxes = cards.map((c, i) => inner(c, i).map((b) => b && b.map((x) => own[i][0] + x))); return [['# Coffee', '8 products', ...cards.flat(), 'Help'], [own, ...boxes[0].map((_b, j) => boxes.map((b) => b[j]).filter(Boolean)).filter((l) => l.length > 2)]] }
+test('All prices of a card can stand on one line, and a card can have boxes for its prices, its sizes and its facts', () => {
+  const lines = [
+    ['$A $O (crossed out) 14% off $B/oz'], ['$O (crossed out) $A $B/oz'], ['List price: $O (crossed out)', '$A incl. VAT', 'Unit price', '$B/oz'], ['$A Free shipping Save $3.00 $B/oz'], ['-14% $A $O (crossed out)', '1 oz = $B'], ['Was $O Now $A', '($B / Ounce)'], ['$A incl. VAT', '$B/oz', '$M with a subscription'],
+    ['$A $O (crossed out)', '$B/oz', '[12] button "Add to cart, $A $O"'], ['New', '$A', '$B/oz', 'New Add to basket'], ['$O (crossed out) $A', '$B/oz', '8 oz', '16 oz', '32 oz', '$O (crossed out) $A', '$B/oz'], ['$A', '$B/oz', '$M (4 used & new offers)'], ['Current price: $A', 'Typical: $O (crossed out)', '$B per oz'],
+  ]
+  const say = (l, a, b) => l.replaceAll('$O', () => usd(a + 3)).replaceAll('$M', () => usd(a * 0.7)).replaceAll('$A', () => usd(a)).replaceAll('$B', () => usd(b))
+  for (const [f, form] of lines.entries()) for (const [m, name] of [(n) => `### ${n}`, (n) => `${n}[12]`, (n) => n].entries()) for (const last of [false, true]) for (const [g, gone] of [[], [1], [0, 5, 6]].entries()) {
+    // A third of all these pages, so that any two of these things still meet.
+    if ((f + m + last + g) % 3) continue
+    const cards = coffee.map(([n, a, b], i) => { const own = gone.includes(i) ? ['Sold out'] : form.map((l) => say(l, a, b)); return last ? [...own, name(n)] : [name(n), ...own] })
+    asks(...grid(cards), { gone })
+    // The old price, the block of prices and the button have boxes of their own, and so have three facts on each card.
+    const facts = cards.map((c, i) => [...c, `${i + 2} cups`, `${i + 20} g per cup`, 'Whole beans'])
+    asks(...grid(facts, (c, i) => [!gone.includes(i) && [1, 1], !gone.includes(i) && [last ? 0 : 1, c.length - (last ? 5 : 4)], ...[3, 2, 1].map((k) => [c.length - k, c.length - k])]), { gone })
+  }
+})
+test('On a fetched page the prices can be bold, glued together or stand around the name, and some goods are sold out', () => {
+  const forms = [
+    [['**$A** ~~$O~~'], ['$B/oz']], [['Was$OSale$A$B/oz']], [['Current price:$A ~~$O~~(14% off)$B per oz']], [['$A incl. VAT~~$O~~(14% off)'], ['Unit price'], ['$B/oz']], [['\\-14%$A ($B / Ounce)']], [['$A Free shipping Save $3.00 $B/oz']], [['~~$O~~ $**A** $B/oz']],
+  ]
+  const say = (l, a, b) => l.replaceAll('$O', () => usd(a + 3)).replaceAll('$**A**', () => `$**${Math.floor(a)}**.${a.toFixed(2).split('.')[1]}`).replaceAll('$A', () => usd(a)).replaceAll('$B', () => usd(b)), wide = (l) => l.flatMap((x) => [x, ''])
+  const sizes = ['-   8 oz', '-   16 oz', '-   32 oz', '']
+  const order = [(n, p) => [...wide([n]), ...p], (n, p) => [...wide([n]), ...p, ...p], (n, p) => [...p, ...wide([n]), ...p], (n, p) => [...wide([n]), ...p, ...sizes, ...p], (n, p) => [...p, ...wide([n]), ...sizes, ...p], (n, p) => [...wide([n]), ...p, ...wide(['Add to cart']), ...p], (n, p) => [...wide(['[![' + n.replace(/\W*(\p{L}+).*/u, '$1') + '](/p.jpg)']), ...p, ...wide([n]), ...wide(['](/x/' + n.length + ')'])]]
+  let k = 0
+  for (const [f, form] of forms.entries()) for (const [m, name] of [(n) => `### [${n}](/goods/${n.toLowerCase()})`, (n) => `## ${n}`, (n) => n, (n) => `**${n}**`].entries()) for (const [o, put] of order.entries()) {
+    // A third of all these pages, so that any two of these things still meet.
+    if ((f + m + o) % 3) continue
+    // One of the goods is sold out, or the first two, or three of them in a row, or the last one. Then a line with a price below all of them is none of it.
+    for (const gone of [[], [[1], [0, 1], [2, 3, 4], [7]][k % 4]]) {
+      const cards = coffee.map(([n, a, b], i) => put(name(n), wide(gone.includes(i) ? ['Sold out'] : form.flat().map((l) => say(l, a, b))))), foot = k++ % 2 ? ['Gift cards from $5.00', '', 'Help'] : ['## Customer reviews', '', 'Great shop, paid $40.00 for three.', '', 'Help']
+      asks(['# Coffee', '', ...cards.flat(), ...foot], undefined, { gone, may: true })
+    }
+  }
+  // The stars of bold words help to tell the cards apart. The rows are shown without them, and "**All**" is still no region.
+  const shops = ranked(['| Region | Shops | Release |', '| --- | --- | --- |', ...[['Nord 1', 41, 1840], ['Ost 2', 18, 7], ['Mitte 3', 27, 90], ['West 4', 33, 12], ['All', 119, 1]].map(([a, b, c]) => `| **${a}** | ${b} | **next-${c}** |`)], 'which region has the most shops?')
+  assert.match(shops, /^Compared by the app over 4 rows without "All"[^]*\n- Shops, highest: 41: Nord 1 \| 41 \| next-1840$/); assert.doesNotMatch(shops, /\*\*|Release/)
+  for (const card of [([n, a]) => [`-   **${n} 5** ${usd(a)}`], ([n, a]) => [`**${n} 5** 4.2 out of 5 stars`, '', `**${usd(a)}** ~~${usd(a + 3)}~~`, '']]) { const t = ranked(['# Coffee', '', ...coffee.flatMap(card), '', 'Help'], 'which one is the cheapest?'); assert.match(t, /\n- price, lowest: \$8\.20: (?:- )?Birch 5 /); assert.doesNotMatch(t, /\*\*/) }
+})
+test('Each price of a fetched page goes to its own name, also where some of the goods have no price for a part or are sold out', () => {
+  const at = (n) => `/x/${n.toLowerCase().replace(/\W+/g, '-')}`, pic = (n) => `![${n}](/p.gif)`, wide = (l) => l.flatMap((x) => [x, '']), moved = ([first, ...rest]) => [`-   ${first}`, ...rest.flatMap((x) => ['    ', `    ${x}`])]
+  // n: the name, p: its price, o: the one before, u: the one for an ounce where it has one. The second function says how a good that is sold out looks.
+  const forms = [
+    [(n, p, o, u) => wide(u ? [`**${n}** ${u}/oz`, p] : [`**${n}**`, p]), (n) => wide([`**${n}**`, '**Sold out**'])],
+    [(n, p, o, u) => wide(u ? [`**[${n}](${at(n)})** ${p}`, `${u} per oz`] : [`**[${n}](${at(n)})** ${p}`]), (n) => wide([`**[${n}](${at(n)})** Sold out`])],
+    [(n, p, o, u) => (u ? [`[${pic(n)}**${n}**`, '', `_${u} per oz_`, '', `~~${o}~~ ${p}`, '', `](${at(n)})`, ''] : wide([`[${pic(n)}**${n}** ~~${o}~~ ${p}](${at(n)})`])), (n) => wide([`[${pic(n)}**${n}** Sold out](${at(n)})`])],
+    [(n, p, o, u) => wide([`[${pic(n)}${n}`, ...(u ? [`${u}/oz`] : []), `Was ${o} Now ${p}`, `](${at(n)})`]), (n) => wide([`[${pic(n)}${n} Sold out](${at(n)})`])],
+    [(n, p, o, u) => wide([`[Now ${p} ${pic(n)}**${n}**`, ...(u ? [`${u}/oz`] : []), `](${at(n)})`]), (n) => wide([`[Sold out ${pic(n)}**${n}**](${at(n)})`])],
+    [(n, p, o, u) => wide([`[View ${pic(n)} **${n}**`, `~~${o}~~ Now ${p}`, ...(u ? [`${u} per oz`] : []), `](${at(n)})`]), (n) => wide([`[View ${pic(n)} **${n}**`, 'Sold out', `](${at(n)})`])],
+    [(n, p, o, u) => wide([`[${pic(n)}${n} 4.2 out of 5 stars`, ...(u ? [`${u} / oz`] : []), p, `](${at(n)})`]), (n) => wide([`[${pic(n)}${n} 4.2 out of 5 stars`, '_Sold out_', `](${at(n)})`])],
+    [(n, p, o, u) => wide([`4.2 out of 5 stars${pic(n)}**${n}**`, `${p} ~~${o}~~`, ...(u ? [`${u}/oz`] : [])]), (n) => wide([`4.2 out of 5 stars${pic(n)}**${n}**`, '**Sold out**'])],
+    [(n, p, o, u) => wide(u ? [`**${p} ~~${o}~~**`, `${u}/oz`, `**[${n}](${at(n)})** In stock`] : [`**${p} ~~${o}~~** **[${n}](${at(n)})** In stock`]), (n) => wide([`Sold out **[${n}](${at(n)})**`])],
+    [(n, p, o, u) => moved(u ? [`**${p} ~~${o}~~**`, `${u}/oz`, `**[${n}](${at(n)})** In stock`] : [`**${p} ~~${o}~~** **[${n}](${at(n)})** In stock`]), (n) => moved(['**Sold out**', `**[${n}](${at(n)})**`])],
+    [(n, p, o, u) => moved([` [${n}](${at(n)})`, `Free shipping ~~${o}~~ **${p}**`, ...(u ? [`(${u}/oz)`] : [])]), (n) => moved([` [${n}](${at(n)})`, 'Sold out'])],
+    [(n, p, o, u) => [`**[${n}](${at(n)})**  `, ...(u ? [`${u}/oz  `] : []), `${p} ~~${o}~~`, ''], (n) => [`**[${n}](${at(n)})**  `, 'Sold out', '']],
+    [(n, p, o, u) => wide([`**${n}**, 16 oz, was ${o}`, ...(u ? [`${u}/oz Now ${p}`] : [`Now ${p}`])]), (n) => wide([`**${n}**, 16 oz`, 'Sold out'])],
+    [(n, p, o, u) => wide([`[${n}](${at(n)})`, 'Price', p, ...(u ? [`~~${o}~~`] : []), '16 oz', 'Price', p, ...(u ? [`~~${o}~~`] : [])]), (n) => wide([`[${n}](${at(n)})`, 'Sold out'])],
+    [(n, p, o, u) => wide(['16 oz', `${pic(n)} [${n}](${at(n)}) Now ${p}`, ...(u ? [`${u} per oz`] : [])]), (n) => wide(['16 oz', `${pic(n)} [${n}](${at(n)}) Sold out`])],
+    [(n, p, o, u) => wide(u ? [`[**${n}** 35 oz`, `(${u}/oz)`, `**Now ${p} ~~${o}~~**`, `](${at(n)}) Add to cart`] : [`[**${n}** 35 oz **Now ${p} ~~${o}~~**](${at(n)}) Add to cart`]), (n) => wide([`[**${n}** 16 oz **Sold out**](${at(n)}) Add to cart`])],
+    [(n, p, o, u) => wide(u ? [`[Was ${o} **${p}**`, `${u} per oz`, `**${n}**`, `](${at(n)})`] : [`[Was ${o} **${p}** **${n}**](${at(n)})`]), (n) => wide([`[**Sold out** **${n}**](${at(n)})`])],
+    [(n, p, o, u) => wide(u ? [`~~${o}~~ ${p}`, `${u} per oz [${n}](${at(n)}) 4.2 out of 5 stars`] : [`~~${o}~~ ${p} [${n}](${at(n)}) 4.2 out of 5 stars`]), (n) => wide([`Sold out [${n}](${at(n)}) 4.2 out of 5 stars`])],
+    [(n, p, o, u) => [...wide([n, `${p} ~~${o}~~(14% off)${u ? ` ${u} per oz` : ''}`]), '-   8 oz', '-   16 oz', '-   32 oz', ''], (n) => [...wide([n, 'Sold out']), '-   8 oz', '-   16 oz', '-   32 oz', '']],
+    [(n, p, o, u) => wide([`[${pic(n)}](${at(n)})`, n, '16 oz', u ? `${p} ${u}/oz` : p]), (n) => wide([`[${pic(n)}](${at(n)})`, n, '16 oz', 'Sold out'])],
+  ]
+  const feet = [['Help'], ['Gift cards from $5.00', '', 'Help'], ['## Customer reviews', '', 'Great shop, paid $40.00 for three.', '', 'Help']]
+  let all = 0, told = 0
+  // Every second good has a price for an ounce, or all but the first and the last one, or all of them.
+  for (const [f, [good, none]] of forms.entries()) for (const [h, has] of [(i) => i % 2, (i) => i && i < 7, () => true].entries()) for (const [g, gone] of [[], [5], [1, 5], [0, 1, 2, 7]].entries()) for (const [b, foot] of feet.entries()) {
+    // A third of all these pages, so that any two of these things still meet.
+    if ((f + h + g + b) % 3) continue
+    const cards = coffee.map(([n, a, b], i) => (gone.includes(i) ? none(n) : good(n, usd(a), usd(a + 3), has(i) && usd(b))))
+    all += 3; told += asks(['# Coffee', '', 'Free shipping $35+', '', ...cards.flat(), ...foot], undefined, { gone, part: false, may: true })
+  }
+  assert(told < all / 10, `${told} of ${all} answers say that the page does not tell it`)
+  // Names that differ only in a number, and some that have none. Names that hold a size, and some with several words.
+  const others = [
+    ['Room 1', 'Room 2', 'Room 3', 'Room 4', 'Room 5', 'Room 6', 'Suite', 'Loft'], ['Nova 5', 'Nova 6', 'Nova 7', 'Nova 8', 'Nova 9', 'Nova 10', 'Nova 11', 'Nova 12'], ['Nova 5 Pro', 'Nova 6 Pro', 'Nova 7 Max', 'Nova Fold', 'Nova 8 Pro', 'Nova 9 Lite', 'Nova Mini', 'Nova 10 Pro'],
+    ['Arabica 250 g', 'Robusta 500 g', 'Dark Roast 12 oz', 'House Blend 1 kg', 'Espresso 340 g', 'Mild 2 lb', 'Decaf 16 oz', 'Mocha 750 g'], ['Camping Lantern, Green', 'Yara & Orin Set', 'Pell No. 9', 'Suri (2-pack)', 'Vela – Light', 'Moss/Grey', "Birch's Best", 'Slate Classic'],
+  ]
+  all = told = 0
+  for (const [k, names] of others.entries()) for (const [f, [good, none]] of forms.entries()) for (const [gone, foot] of [[[], feet[1]], [[[5], [1, 5], [0, 1, 2], [7]][(k + f) % 4], feet[0]]]) {
+    const goods = coffee.map(([, a, b], i) => [names[i], a, b]), cards = goods.map(([n, a, b], i) => (gone.includes(i) ? none(n) : good(n, usd(a), usd(a + 3), (k + f) % 2 ? i % 2 && usd(b) : usd(b))))
+    all += 3; told += asks(['# Shop', '', ...cards.flat(), ...foot], undefined, { gone, part: false, may: true, goods })
+  }
+  assert(told < all / 10, `${told} of ${all} answers say that the page does not tell it`)
+})
+test('Goods that take one line each, goods with ten lines, and "Free shipping" in front of a price', () => {
+  const link = (n) => `[${n}](/x/${n.toLowerCase()})`, rows = (f, gone = []) => ['# Coffee', '', ...coffee.flatMap(([n, a, b], i) => [f(n, usd(a), usd(b), gone.includes(i), i), '']), 'Gift cards from $5.00', '', 'Help']
+  const lines = [
+    (n, a, b, out) => `![${n}](/p.gif)**${link(n)}** ${out ? 'Sold out' : a}`, (n, a, b, out) => (out ? `Sold out **${link(n)}**` : `**${a}** **${link(n)}** View`), (n, a, b, out) => `[${n} ${out ? 'Sold out' : a}](/x/${n.toLowerCase()})`,
+    (n, a, b, out, i) => `- ${n} 4.${i} out of 5 stars (1${i}0) ${out ? 'Sold out' : `${a} ${b}/oz`}[${i + 12}]`, (n, a, b, out) => `${link(n)} ${out ? 'Sold out' : `Free shipping ${a}`}`,
+  ]
+  for (const line of lines) for (const gone of [[], [2, 5], [0], [6, 7]]) asks(rows(line, gone), undefined, { gone, part: false })
+  // Each of the goods has ten lines. Where many are sold out, two cards stand between two prices.
+  const facts = ['250 g', 'Whole beans', 'Medium roast', 'From a small farm', 'Roasted each Monday', 'Notes of cocoa', 'Good for filters']
+  for (const gone of [[], [1, 2, 4, 6]]) for (const head of [(n) => `### ${link(n)}`, (n) => `**${n}**`]) asks(['# Coffee', '', ...coffee.flatMap(([n, a], i) => [head(n), ...facts, gone.includes(i) ? 'Sold out' : usd(a), '[Add to cart](/cart)'].flatMap((x) => [x, ''])), 'Help'], undefined, { gone, part: false })
+  // Every card says "from", the first one too.
+  const shows = [['Harbor Run', 28], ['Quay Night', 35], ['Mill Fair', 19], ['Moss Walk', 42], ['Hill Concert', 64], ['Lake Swim', 23]], page = (f) => ['# Events', '', ...shows.flatMap(([n, a], i) => [`### ${n}`, '', `Sat ${i + 7} March`, '', f(a), '']), 'Help']
+  for (const f of [(a) => `Tickets from ${usd(a)} incl. fees`, (a) => `From ${usd(a)}`, (a) => `from ${usd(a)} + fees`]) assert.match(top(ranked(page(f), 'which one is the cheapest?'), /^- price[^,]*, lowest/), /\$19\.00[^:]*: Mill Fair/, f(1))
+})
+test('Goods in a list of a fetched page, one below the other or each one on a line', () => {
+  const forms = [
+    ([n, a, b]) => [`-   ### [${n}](/goods/${n.toLowerCase()})`, '    ', `    ${usd(a)} ~~${usd(a + 3)}~~`, '    ', `    ${usd(b)} per oz`, '    ', '    Add to cart'], ([n, a, b]) => [`-   [${n}](/goods/${n.toLowerCase()}) New`, '    ', `    **${usd(a)}** ${usd(b)}/oz`, '    ', `    ${usd(a * 0.9)} with a subscription`, '    ', `    **${usd(a)}** ${usd(b)}/oz`],
+    ([n, a, b]) => [`-   ${n} ${usd(a)} ~~${usd(a + 3)}~~ ${usd(b)}/oz`], ([n, a, b]) => [`[${n} Was ${usd(a + 3)} Now ${usd(a)} ${usd(b)} per oz](/x/${n.toLowerCase()})`, ''], ([n, a, b]) => [`[${n} ${usd(a)} incl. VAT ${usd(b)} / oz In stock](/x/${n.toLowerCase()})`, ''],
+  ]
+  for (const form of forms) for (const foot of [['Help'], ['', 'Gift cards from $5.00', '', 'Help']]) asks(['# Coffee', '', ...coffee.flatMap(form), ...foot])
+  // Dr., feat. and "approx." end no sentence.
+  for (const name of [(n) => `Dr. ${n} feat. Halden`, (n) => `${n} vs. Nordmark, approx. 16 oz`]) asks(grid(coffee.map(([n, a, b]) => [`${name(n)} ${usd(a)} ${usd(b)}/oz`]))[0])
+})
+test('Rooms, tickets, cars, plans and phones each have their own way to write a price', () => {
+  const page = (...cards) => grid(cards), low = ([lines, ...known], ask, row) => { for (const lists of known) assert.match(top(ranked(lines, ask, [], lists), /^- price[^,]*, lowest/), row, `${lists ? 'known' : 'unknown'}\n${lines.slice(0, 9).join('\n')}\n${ranked(lines, ask, [], lists)}`) }, number = ([lines, ...known], ask, n) => { for (const lists of known) counts(lines, ask, n, lists) }
+  // With the cards that the browser has told, and without them.
+  const both = (...cards) => { const [lines, known] = page(...cards); return [lines, undefined, known] }
+  const inns = [['Fjord Inn', 140, 420], ['Quay Lodge', 95, 475], ['Mill House', 210, 210], ['Moss Hotel', 120, 360], ['Harbor Inn', 99, 594]]
+  for (const f of [(a, b) => [`$${a} night`, `$${b} total`], (a, b) => [`$${a} per night $${b} total`], (a, b) => [`$${a + 20} (crossed out) $${a} nightly`, `$${b} total incl. taxes & fees`], (a, b) => [`$${a} night · $${b} total`]]) { const p = both(...inns.map(([n, a, b]) => [`### ${n}`, '4.98 out of 5 average rating, 212 reviews', ...f(a, b)])); low(p, 'which one is the cheapest?', /\$95[^:]*: Quay Lodge/); number(p, 'which ones cost under $130 per night?', 3) }
+  for (const f of [(a) => [`£${a} pp`], (a) => [`from £${a} p.p.`], (a) => [`Was from £${a + 30}`, `Now from £${a}pp`]]) low(both(...inns.map(([n, a]) => [`### ${n}`, ...f(a)])), 'which one is the cheapest?', /£95[^:]*: Quay Lodge/)
+  // The miles of a car are no part of its price.
+  const cars = [['Halden 3', 8200, 110500], ['Nordmark E', 12900, 64200], ['Kiruna 1', 7450, 131000], ['Fjord 2', 15300, 38800], ['Oslo 5', 9990, 88100]], big = (n) => n.toLocaleString('en-US')
+  for (const f of [(a, m) => [`$${big(a)} ${big(m)} mi`], (a, m) => [`$${big(a)}`, `${big(m)} mi`], (a, m) => [`${big(m)} mi $${big(a)} $${Math.round(a / 60)}/mo est.`]]) { const p = both(...cars.map(([n, a, m]) => [`### ${n}`, ...f(a, m)])); low(p, 'which car is the cheapest?', /\$7,450: Kiruna 1/); number(p, 'which ones cost under $10,000?', 3) }
+  // What is billed each month is no price of the whole, and the whole price of a phone counts more than what it costs each month.
+  const plans = [['Starter', 5, 8], ['Team', 12, 15], ['Studio', 34, 41], ['Company', 59, 72], ['Campus', 119, 145]]
+  for (const f of [(a, b) => [`$${a} /month $${b} billed monthly`], (a, b) => [`$${a} per month`, `$${b} billed monthly`], (a) => [`$${a} per month`, `or $${a * 12 - 1} billed yearly`], (a, b) => [`$${b} (crossed out) $${a}/mo`, `$${a * 12} billed yearly`]]) { const p = page(...plans.map(([n, a, b]) => [`### ${n}`, ...f(a, b), '5 users'])); low(p, 'which plan is the cheapest?', /\$5[^:]*: Starter/); number(p, 'which ones cost under $14?', 2) }
+  const phones = [['Halden 8', 999.99, 41.67], ['Nordmark 12', 649, 27.05], ['Kiruna X', 1199.5, 49.98], ['Fjord Mini', 429, 17.88], ['Oslo Pro', 879, 36.63]]
+  for (const f of [(a, b) => [`$${b.toFixed(2)}/mo for 24 months`, `Full price: ${usd(a)}`], (a, b) => [`${usd(a)} or $${b.toFixed(2)}/month for 24 months`], (a, b) => [`$${b.toFixed(2)}/mo`, `or ${usd(a)}`]]) { const p = both(...phones.map(([n, a, b]) => [`### ${n}`, '128 GB', ...f(a, b)])); low(p, 'which phone is the cheapest?', /\$429\.00: Fjord Mini/); number(p, 'which ones cost under $900?', 3) }
+  // "18,– €", "bisher 11,20 €* 8,20 €*" and a label that stands behind the price before.
+  const teas = [['Assam', 18, 21], ['Darjeeling', 24, 29], ['Rooibos', 8, 11], ['Sencha', 15, 19], ['Earl Grey', 13, 16]]
+  for (const f of [(a) => [`${a},– €`], (a) => [`CHF ${a}.–`], (a, b) => [`bisher ${b},20 €* ${a},20 €*`], (a, b) => [`${a},20 €`, `Niedrigster Preis der letzten 30 Tage: ${b},20 €`, `1 kg = ${a * 4},80 €`], (a, b) => [`Statt ${b},20 €`, `Jetzt nur ${a},20 €`, 'inkl. MwSt. zzgl. Versand']]) low(both(...teas.map(([n, a, b]) => [`### ${n}`, ...f(a, b), 'In den Warenkorb'])), 'which tea is the cheapest?', /8[^:]*: Rooibos/)
+})
+test('One very long line, such as the data of a picture, does not hold up the comparison', () => {
+  const goods = ['Alta', 'Boden', 'Fjord', 'Inari', 'Kemi', 'Lofoten'].flatMap((n, i) => [`### ${n}`, `$${20 - i}.00`, `$0.${30 + i} per oz`])
+  for (const s of ['1', '1.', '12,15,', ' ', '(', '- ', 'and ', 'tax ', 'estand', '[', '山川草木', 'x', '$1 / 1 ']) for (const at of [1, 3]) {
+    const page = ['# Goods', ...goods.map((l, i) => (i === at ? `${l} ${s.repeat(40000 / s.length)}` : l)), 'Help'], from = Date.now()
+    ranked(page, 'which one is the cheapest per ounce?'); within(page, 'which ones cost under $18?')
+    assert(Date.now() - from < 5000, `${s} in line ${at}: ${Date.now() - from} ms`)
+  }
+})
+test('"Nova 2" and "Juno 3" are names, and "March 3" is a day', () => {
+  const page = (...at) => ['# Tents', ...at.flatMap((n, i) => [n, `Kite ${i + 4}`, `$${[252, 311, 199, 455][i]}`, 'Add to cart'])], first = (p) => top(ranked(p, 'which one is the cheapest?'), /^- price[^,]*, lowest/)
+  assert.match(first(page('Nova 2', 'Mars 5', 'Juno 3', 'Octavia 1')), /: Juno 3, Kite 6/); assert.match(first(page('March 3', 'May 5', 'Mai 12', '4 Dec')), /: Kite 6, Mai 12/); assert.match(first(page('12 octobre', '3 mars', '4 novembre', '9 juin')), /: Kite 6, 4 novembre/)
+})
+test('A night, a stay and a month have prices of their own', () => {
+  const inns = [['Fjord', 129, 387, 159], ['Oslo', 249, 498, 290], ['Alta', 99, 396, 120], ['Narvik', 189, 189, 219], ['Bodo', 79, 553, 99]], $ = (n) => `$${n}`
+  const forms = [(n, night, all) => [`### ${n}`, `${$(night)} per night`, `${$(all)} total`], (n, night, all, old) => [`### ${n}`, `${$(old)} ${$(night)} per night`, `${$(all)} total`], (n, night, all, old) => [n, $(old), `${$(night)} nightly`, `${$(all)} total`, 'Book']]
+  for (const form of forms) {
+    const page = ['# Inns', ...inns.flatMap((x) => form(...x)), 'Help'], is = (ask, row) => assert.match(top(ranked(page, ask), /^- price[^,]*, lowest/), row, `${ask}\n${form(...inns[0]).join('\n')}`)
+    is('which one is the cheapest?', /\$79 (?:per night|nightly): Bodo/); is('which one is the cheapest per night?', /\$79 (?:per night|nightly): Bodo/); is('which one has the lowest total price?', /\$189 total: Narvik/)
+    counts(page, 'which ones cost under $130 a night?', 3)
+  }
+  // Half the price, and the whole stay beside one night of it.
+  const half = (f) => top(ranked(['# Inns', ...[[200, 100], [150, 120], [180, 90], [300, 145], [110, 95]].flatMap(([old, now], i) => [`### ${inns[i][0]}`, ...f(old, now)])], 'which one is the cheapest?'), /^- price[^,]*, lowest/)
+  for (const f of [(old, now) => [`$${old} $${now} per night`], (old, now) => [`$${old}`, `$${now} per night`], (old, now) => [`$${old} $${now} per person`]]) assert.match(half(f), /\$90 per \w+: Alta/)
+  for (const month of [(p) => `${$(p)}/month`, (p) => `or ${$(p)}/mo. for 24 mo.`]) {
+    const page = ['# Phones', ...[['Kite 5', 411, 12], ['Nova 2', 252, 31], ['Pell 8', 301, 9], ['Suri 3', 455, 25]].flatMap(([n, all, p]) => [`### ${n}`, $(all), month(p)])]
+    assert.match(top(ranked(page, 'which one is the cheapest?'), /^- price[^,]*, lowest/), /\$252: Nova 2/); assert.match(top(ranked(page, 'which one is the cheapest per month?'), /^- price[^,]*, lowest/), /\$9\/mo[^:]*: Pell 8/)
+  }
+})
 test('Stars, and ages in words', () => {
   const rated = cards(['Fjord 2', '★ 4.2 (88)', '$199'], ['Oslo 3', '★ 4.9 (12)', '$149'], ['Alta 2', '★ 3.8 (240)', '$179'], ['Moss 1', '★ 4.4 (31)', '$99'], ['Birch 4', '★ 4.6 (57)', '$229'])
   best(rated, 'which tent has the best rating?', 'rating, highest: 4.9: Oslo 3'); best(rated, 'the cheapest tent with a rating over 4.3', 'price, lowest: $99: Moss 1')
@@ -212,14 +584,14 @@ test('A card that has a line more or less than the others keeps its own name, pr
   let all = 0, none = 0
   // odd: the cards that go without a rating, a sentence or a button, or are on sale. entry: on a fetched page "-   " tells where each one begins.
   for (const parts of layouts) for (const entry of [false, true]) for (const blank of [true, false]) for (const head of ['### ', '']) for (const [over, under] of around) for (const odd of [[], [0], [2, 9], [4], [9]]) {
-    // Half of all these pages, so that any two of these things still meet.
-    if ((entry + blank + (head > '') + around.findIndex(([x]) => x === over) + (odd[0] || 0) + odd.length) % 2) continue
+    // A third of all these pages, so that any two of these things still meet.
+    if ((entry + blank + (head > '') + around.findIndex(([x]) => x === over) + (odd[0] || 0) + odd.length + layouts.indexOf(parts)) % 3) continue
     const lines = goods.flatMap(([n, r, c, p], i) => parts.map((x) => ({ name: head + n, price: `$${p}.00`, stars: odd.includes(i) ? '' : `${r} out of 5 stars (${c})`, text: odd.includes(i) ? '' : 'It keeps out the rain', button: odd.includes(i) ? '' : 'Add to cart', sale: odd.includes(i) ? 'Sale' : '', maker: ['Nordmark', 'Westfell', 'Kaldor'][i % 3], left: i % 4 ? 'In stock' : `Only ${1 + (i % 5)} left`, post: 'Free delivery', open: `[![${n}](https://halden.example/${i}.jpg)`, close: `](https://halden.example/tents/${i})` })[x]).filter(Boolean).flatMap((l, k) => [(entry ? (k ? '    ' : '-   ') : '') + l, ...(blank ? [''] : [])]))
     const page = [...over.flatMap((l) => (blank ? [l, ''] : [l])), ...lines, ...under.flatMap((l) => (blank ? [l, ''] : [l]))]
     for (const [ask, [value, name]] of Object.entries(asks)) {
       // With the rating of the shop right above the first card, and none on the last one, nobody can tell whose the stars are.
       if (/rating/.test(ask) && (!parts.includes('stars') || (/12,000/.test(over) && odd.includes(9)))) continue
-      const text = ranked(page, ask), row = top(text, /cheapest/.test(ask) ? /^- price, lowest/ : /expensive/.test(ask) ? /^- price, highest/ : /^- star, highest/), say = `${parts} ${head}${blank} ${entry} ${odd} ${over}: ${ask}\n${text}`
+      const text = ranked(page, ask), row = top(text, /cheapest/.test(ask) ? /^- price[^,]*, lowest/ : /expensive/.test(ask) ? /^- price[^,]*, highest/ : /^- star, highest/), say = `${parts} ${head}${blank} ${entry} ${odd} ${over}: ${ask}\n${text}`
       all++; if (!text || /do not tell which (?:rating|name) belongs to which/.test(text)) none++; else assert(row.includes(value) && row.includes(name) && !goods.some(([n]) => n !== name && row.includes(n)), say)
       if (entry) assert(/^(?:Sorted|Compared)/.test(text), say)
     }
@@ -263,12 +635,80 @@ test('Shops, news and films of which each card has other lines, or lacks the ask
   })
   assert(none < all * 0.05, `${none} of ${all}`)
 })
+test('The best rated, the quickest and the most discussed one are found also where only some have a price, a rating or sizes', () => {
+  const ONE = ['Yara', 'Orin', 'Pell', 'Suri', 'Vela', 'Moss', 'Birch', 'Slate', 'Quill', 'Ember', 'Tansy', 'Wren', 'Kemi', 'Hazel', 'Cedar', 'Maple'], at = (n) => `/x/${n.toLowerCase().replace(/\W+/g, '-')}`
+  const called = [(n) => n, (n, i) => `Nova ${i + 12}`, (n, i) => `Nova ${i + 12} Pro`, (n, i) => (i % 4 === 3 ? n : `Nova ${n}`), (n, i) => `${n} Roast ${[8, 12, 16, 24][i % 4]} oz`]
+  const looks = [(n) => [`### ${n}`], (n) => [n], (n) => [`**${n}**`], (n) => [`### [${n}](${at(n)})`], (n) => [`[${n}](${at(n)})`], (n) => [`![${n}](/p/1.gif)`, `### ${n}`], (n) => [`![${n}](/p/1.gif)`, `**${n}**`]]
+  const rates = [(g) => [`${g.r} stars`], (g) => [`${g.r} stars${g.c % 3 ? '' : ` (${g.c})`}`], (g) => [`${g.r} stars${g.c % 3 ? '' : ` · ${g.c} reviews`}`], (g) => [`${g.r} out of 5 stars (${g.c})`], (g) => [`${g.r} stars`, `${g.c} reviews`], (g) => [`Rated ${g.r} out of 5 stars by ${g.c} people`], (g) => [`${g.r} stars`, `Rated ${g.r} of 5 stars by ${g.c} people`]]
+  const prices = [(g) => [usd(g.p)], (g) => [`from ${usd(g.p)}`], (g) => [`Was ${usd(g.p + 3)}`, usd(g.p)], (g) => [usd(g.p), '$1.15/oz']], instead = [[], ['Sold out'], ['See price in cart'], ['Currently unavailable']]
+  const sizes = [() => [], () => [], () => ['8 oz', '16 oz', '32 oz'], () => ['12 oz', '24 oz'], (i) => (i % 3 === 1 ? [] : ['8 oz', '16 oz', '32 oz']), (i) => ['8 oz', '12 oz', '16 oz', '32 oz'].slice(i % 2, 2 + (i % 3))]
+  const more = [() => [], (g) => [`${g.m} min`], (g) => [`Ready in ${g.m} minutes`], (g) => [`${g.k} comments`], (g) => [`${g.m} min`, `${g.k} comments`]], ends = [() => [], () => ['Add to cart'], (n) => [`View ${n}`], () => ['Read more']]
+  const orders = [['name', 'rate', 'more', 'size', 'price', 'end'], ['name', 'price', 'rate', 'size', 'more', 'end'], ['rate', 'name', 'more', 'price', 'size', 'end'], ['price', 'rate', 'more', 'name'], ['name', 'more', 'rate', 'price', 'size', 'end']]
+  const lacks = [() => false, (i) => i === 4, (i) => i % 3 === 1, (i) => i % 2 === 1, (i) => i % 3 > 0, () => true]
+  let all = 0, none = 0
+  for (let seed = 1; seed <= 110; seed++) {
+    const roll = dice(seed * 19001), int = (a, b) => a + Math.floor(roll() * (b - a + 1)), one = (l) => l[int(0, l.length - 1)], mix = (l) => [...l].map((x) => [roll(), x]).sort((a, b) => a[0] - b[0]).map(([, x]) => x)
+    const call = one(called), look = one(looks), rate = one(rates), price = one(prices), gone = one(instead), size = one(sizes), rest = one(more), end = one(ends), order = one(orders), lack = one(lacks), unrated = one([...lacks.slice(0, 3), () => false]), stars = one([() => +(3 + roll() * 1.7).toFixed(1), () => int(6, 9) / 2])
+    const goods = mix(ONE).slice(0, int(7, 16)).map((n, i) => ({ n: call(n, i), r: stars(), c: int(3, 900), m: int(5, 90), k: int(3, 300), p: int(500, 4500) / 100, no: lack(i), yet: unrated(i) })), rated = goods.filter((g) => !g.yet), [best, worst] = mix(rated), [first, last] = mix(goods)
+    Object.assign(best, { r: 4.9, c: 940 }); worst.r = 2.8; Object.assign(first, { m: 3, k: 400 }); last.m = 140
+    const cards = goods.map((g, i) => { const has = { name: look(g.n), rate: g.yet ? [] : rate(g), price: g.no ? gone : price(g), size: size(i), more: rest(g), end: end(g.n) }; return order.flatMap((x) => has[x]) }), known = seed % 3 === 0, over = ['# Kitchen', `${goods.length} things`]
+    let line = over.length
+    const lists = known ? [cards.map((c) => [line, (line += c.length) - 1])] : undefined, page = [...over, ...cards.flat(), 'Help'].flatMap((l) => (known ? [l] : [l, '']))
+    const named = (s) => goods.filter(({ n }) => new RegExp(`(?<![\\p{L}\\d])${n}(?![\\p{L}\\d])`, 'u').test(s)).map(({ n }) => n).join()
+    const is = (ask, key, want) => { const text = ranked(page, ask, [], lists), row = top(text, key).replace(/; then .*/, ''); all++; if (!named(row)) none++; else assert.equal(named(row), want, `${seed} ${known ? 'known' : 'unknown'}: ${ask}\n${text}\n\n${page.join('\n')}`) }
+    is('which one has the best rating?', /^- (?:star|rating), highest/, best.n); is('which one has the worst rating?', /^- (?:star|rating), lowest/, worst.n)
+    if (/min/.test(rest(first))) { is('which one takes the least time?', /^- min[a-z]*, (?:lowest|shortest)/, first.n); is('which one takes the longest?', /^- min[a-z]*, (?:highest|longest)/, last.n) }
+    if (/comments/.test(rest(first))) is('which one has the most comments?', /^- comment, highest/, first.n)
+    const text = within(page, 'which ones have at least 4.5 stars?', [], lists); all++; if (!named(text)) none++; else assert.equal(named(text), goods.filter((g) => !g.yet && g.r >= 4.5).map(({ n }) => n).join(), `${seed} ${known ? 'known' : 'unknown'}\n${text}\n\n${page.join('\n')}`)
+  }
+  assert(none < all * 0.08, `${none} of ${all}`)
+})
+test('What stands on a card twice, a long name behind "View", seven numbers, and the address of a link', () => {
+  const goods = [['Yara', 4.4, 31, 212], ['Orin', 3.9, 12, 87], ['Pell', 4.9, 44, 140], ['Suri', 3.1, 25, 305], ['Vela', 4.2, 9, 61], ['Moss', 2.8, 52, 18], ['Birch', 4.6, 38, 96], ['Slate', 3.6, 17, 143]], wide = (l) => l.flatMap((x) => [x, ''])
+  const is = (form, ask, key, want, lack = () => false) => { const page = wide(['# Kitchen', '8 things', ...goods.flatMap((g, i) => form(...g, i).filter((l) => !lack(l, i))), 'Help']), text = ranked(page, ask), row = top(text, key); assert.equal(goods.map(([n]) => n).filter((n) => row.includes(n)).join(), want, `${page.join('\n')}\n${ask}\n${text}`) }, best = /^- star, highest/, worst = /^- star, lowest/
+  for (const lack of [() => false, (l, i) => /^\$/.test(l) && i % 3 === 1, (l, i) => /^\$/.test(l) && i % 2 === 1]) {
+    // The size in a name stands on the picture, in the heading and on the button, and the rating once more in other words.
+    for (const form of [(n, r, k) => [`![${n} Roast 12 oz](/p.gif)`, `### ${n} Roast 12 oz`, `${r} stars`, `$${k}.00`, `View ${n} Roast 12 oz`], (n, r, k) => [`**${n}**`, `${r} stars`, `Rated ${r} of 5 stars by ${k} people`, `$${k}.00`, 'Add to cart'], (n, r, k) => [`${n}`, `$${k}.00`, `${r} stars`, `Rated ${r} out of 5 stars by ${k} people`]]) { is(form, 'which one has the best rating?', best, 'Pell', lack); is(form, 'which one has the worst rating?', worst, 'Moss', lack) }
+    // "View" in front of short and long names, and a name at the end of each card: "8 things" above the first one is none.
+    is((n, r, k, _c, i) => [`[View ![${n}](/p.gif)${n}${i % 3 ? '' : ' with two lids, a bag and a long wooden spoon'}`, `${r} stars`, `$${k}.00`, `](/x/${n.toLowerCase()})`], 'which one has the best rating?', best, 'Pell', lack)
+    is((n, r, k) => [`$${k}.00`, `${r} stars`, `${n}`], 'which one has the best rating?', best, 'Pell', lack)
+  }
+  // "View Yara" is no second name, some are sold out, only some ratings say how many people gave them, and most names begin with the same maker.
+  const at = (n) => `/x/${n.toLowerCase()}`, made = (n, i) => (i % 4 === 3 ? n : `Nova ${n}`)
+  for (const form of [
+    (n, r, k, c, i) => [...(i === 4 ? [] : [`${r} out of 5 stars (${c})`]), n, `${k} min`, i % 2 ? 'See price in cart' : `$${k}.00`, ...(i % 3 ? ['8 oz', '16 oz', '32 oz'] : []), `View ${n}`],
+    (n, r, k, c, i) => (i % 3 === 1 ? [n, 'Sold out', `View ${n}`] : [n, `${r} stars`, `Rated ${r} of 5 stars by ${c} people`, `from $${k}.00`, `View ${n}`]),
+    (n, r, k, c, i) => [...(i === 4 ? [] : [`${r} stars`, `Rated ${r} of 5 stars by ${c} people`]), `### [${n}](${at(n)})`, `${k} min`, ...(i % 2 ? ['Currently unavailable'] : [`Was $${k + 3}.00`, `$${k}.00`])],
+    (n, r, k, c, i) => [`${r} stars${i % 3 ? '' : ` (${c})`}`, `[${n}](${at(n)})`, `from $${k}.00`, ...(i % 3 ? ['8 oz', '16 oz', '32 oz'] : []), 'Add to cart'],
+    (n, r, k, c, i) => [made(n, i), `${r} stars`, `$${k}.00`, 'Add to cart'],
+    (n, r, k, c, i) => [`[${made(n, i)}](${at(n)})`, ...(i % 3 === 1 ? [] : [`${r} stars`]), `${k} min`, `$${k}.00`],
+  ]) { is(form, 'which one has the best rating?', best, 'Pell'); is(form, 'which one has the worst rating?', worst, 'Moss') }
+  // "4.5 stars" and "4.5 stars (716)" one after the other belong to two goods.
+  const mixed = [['Quill', '5 stars', 'Fjord'], ['Vela', '3.5 stars (96)', 'Halden'], ['Ember', '4.5 stars', 'Kiruna'], ['Wren', '4.5 stars (716)', 'Kiruna'], ['Pell', '3.5 stars', 'Fjord'], ['Yara', '3.5 stars (663)', 'Kiruna'], ['Orin', '2.5 stars (665)', 'Halden']]
+  assert.match(top(ranked(wide(['# Kitchen', '7 things', ...mixed.flatMap(([n, r, by]) => [`[${n}](${at(n)})`, r, `by ${by}`]), 'Help']), 'which one has the best rating?'), best), /: \[Quill\]/)
+  // The rating of the shop itself belongs to none of them.
+  for (const gone of [[], ['Sold out'], ['See price in cart'], ['Currently unavailable']]) {
+    const page = wide(['# Kitchen', '4.95 out of 5 stars (12,000)', ...goods.flatMap(([n, r, k], i) => [`### ${n}`, `${r} out of 5 stars (${k})`, ...(i === 5 ? gone : [`$${k}.00`])]), 'Help'])
+    for (const [ask, key, n] of [['which one has the best rating?', best, 'Pell'], ['which one has the worst rating?', worst, 'Moss']]) assert.match(top(ranked(page, ask), key), new RegExp(`: ${n}, `), `${gone} ${ask}\n${ranked(page, ask)}`)
+  }
+  // Above goods that end with their rating it can be the first one as well as the last one, and the other way round. One that looks like none of the others is that of the shop, and so is one that another line keeps apart from them. "8 things" below it is no name.
+  const starts = (n, r, k) => [`${r} stars`, `### ${n}`, `${k} min`], ends = (n, r, k) => [`### ${n}`, `${k} min`, `${r} stars`], some = (n, r, k, c, i) => [`${r} stars${i % 3 ? '' : ` (${c})`}`, n, `$${k}.00`]
+  for (const [above, form, below, sure] of [[['8 things'], starts, ['4.95 stars']], [['4.95 stars'], ends, []], [['4.95 stars (12,000)'], ends, [], true], [['4.95 stars', '8 things'], ends, [], true], [['4.95 stars (12,000)', '8 things'], some, [], true]]) {
+    const text = ranked(wide(['# Kitchen', ...above, ...goods.flatMap((g, i) => form(...g, i)), ...below, 'Help']), 'which one has the best rating?')
+    assert.match(sure ? top(text, best) : text, sure ? /: Pell, / : /do not tell which name belongs/, `${above} ${below}\n${text}`)
+  }
+  // The seventh number of a card counts as well, and "%2F12" in an address is none.
+  const comments = /^- comment, highest/
+  is((n, r, k, c) => [`### ${n}`, `$${k}.00`, '16 oz', `${r} stars`, `${k * 7} reviews`, `${k} min`, '4 people', `${c} comments`], 'which one has the most comments?', comments, 'Suri')
+  const news = goods.flatMap(([n, , k, c]) => [`[${n} opens again](https://halden.example/2030/${k}/${n.toLowerCase()})`, `[Archive](https://old.example/web/3/https%3A%2F%2Fhalden.example%2F2030%2F${k}%2F12-${n.toLowerCase()}-7-days)`, `${k} points by kite${k} 3 hours ago`, `[${c} comments](/item/${k})`]), text = ranked(wide(['# News', ...news, 'Help']), 'which story has the most comments?')
+  assert.match(text, /^(?:1\. |- comment, highest: )305 comments: \[Suri opens again\]/m)
+})
 test('Names that differ only by their number stay with their own price, also beside a card without one', () => {
   const goods = [['Slate 3', 48], ['Slate 7', 129], ['Slate 2', 19], ['Moss 6', 75], ['Moss 1', 230], ['Moss 9', 88]], untold = /^Checked by the app: these rows do not tell which name belongs to which of the numbers\./
   const write = [(n) => `### ${n}`, (n, i) => `[${n}](/p/${i})`, (n, i) => `${n}[${7 + 2 * i}]`, (n) => n, (n, i) => `[![${n}](/${i}.jpg)](/p/${i})`]
   for (const name of write) {
     const page = (card, over = [], under = []) => ['# Tents', ...over, ...goods.flatMap(([n, p], i) => card(name(n, i), `$${p}.00`, i)), ...under, 'Help']
-    const own = (lines, n = 'Slate 2') => { const row = top(ranked(lines, 'which tent is the cheapest?'), /^- price, lowest/); assert(row.includes(n) && !goods.some(([x]) => x !== n && row.includes(x)), `${lines.join('\n')}\n${row}`) }
+    const own = (lines, n = 'Slate 2') => { const row = top(ranked(lines, 'which tent is the cheapest?'), /^- price[^,]*, lowest/); assert(row.includes(n) && !goods.some(([x]) => x !== n && row.includes(x)), `${lines.join('\n')}\n${row}`) }
     own(page((n, p) => [n, p, 'Add to cart']))
     own(page((n, p) => ['![](/photo.jpg)', p, n, 'Room for 2 people']))
     own(page((n, p) => [n, 'It keeps out the rain and packs down small.', p]))
@@ -293,7 +733,7 @@ test('Names that differ only by their number stay with their own price, also bes
   // What only one card says is not told of the card beside it.
   const few = [['Fjord 2', 199], ['Oslo 3', 249], ['Kiruna 1', 99], ['Alta 4', 149], ['Pell 5', 129]]
   for (const extra of ['New', '4.8 stars', '12 reviews']) for (const at of [0, 1, 3, 4]) for (const card of [(n, p, l) => [n, p, ...l], (n, p, l) => [...l, p, n]])
-    assert.match(top(ranked(few.flatMap(([n, p], i) => card(n, `$${p}.00`, i === at ? [extra] : [])), 'which tent is the cheapest?'), /^- price, lowest/), /: Kiruna 1(?:, \$99\.00)?$/, `${extra} on card ${at + 1}`)
+    assert.match(top(ranked(few.flatMap(([n, p], i) => card(n, `$${p}.00`, i === at ? [extra] : [])), 'which tent is the cheapest?'), /^- price[^,]*, lowest/), /: Kiruna 1(?:, \$99\.00)?$/, `${extra} on card ${at + 1}`)
 })
 test('Goods that share the words of their names, and cards without a price, are told apart', () => {
   const STEMS = 'Fjord Oslo Bodo Alta Moss Birch Kiruna Slate Vela Suri Pell Orin Yara Halden Narvik Fern'.split(' '), MAKERS = ['Nordmark', 'Westfell', 'Kaldor']
@@ -311,7 +751,7 @@ test('Goods that share the words of their names, and cards without a price, are 
     const goods = [...names].map((n, i) => ({ n, i, p: [...prices][i], no: roll() < gap })), own = goods.filter((g) => !g.no).sort((a, b) => a.p - b.p)
     const other = { sale: () => 'Sale', maker: () => one(MAKERS), room: () => `Room for ${1 + up(6)} people`, stock: () => one(['In stock', 'In stock', `Only ${1 + up(5)} left`]), text: () => SAID.map(one).join(' ') + '.', post: () => 'Free delivery', colour: () => one(['Red', 'Green', 'Sand', 'Grey']), cart: () => 'Add to cart', brand: () => { const m = one(MAKERS); return `[${m}](/brand/${m.toLowerCase()})` }, quick: (i) => `[Quick view](/quick/${i})`, said: (i) => `[${2 + up(300)} reviews](/p/${i}#reviews)`, photo: (i) => `![](/photo/${i}.jpg)` }
     const page = [...over, ...goods.flatMap((g) => [...(parted && g.i % parted === 0 ? [`### ${['Small', 'Large', 'Light', 'Warm', 'Old', 'New', 'Wide'][g.i / parted]} ones`] : []), ...form.flatMap((x) => (x === 'NAME' ? [name(g.n, g.i)] : x === 'PRICE' ? (g.no ? (sold ? ['Sold out'] : []) : [`$${g.p}.00`]) : roll() < share ? [other[x](g.i)] : []))]), ...under]
-    for (const [ask, g, key] of [['which tent is the cheapest?', own[0], /^- price, lowest/], ['which tent is the most expensive?', own.at(-1), /^- price, highest/]]) {
+    for (const [ask, g, key] of [['which tent is the cheapest?', own[0], /^- price[^,]*, lowest/], ['which tent is the most expensive?', own.at(-1), /^- price[^,]*, highest/]]) {
       const text = ranked(page, ask), row = top(text, key).replace(/, under "[^"]*"$/, ''), has = (n) => new RegExp(`(?<![\\p{L}\\d])${n}(?![\\p{L}\\d])`, 'u').test(row), say = `${seed}: ${ask} It is ${g.n}, $${g.p}.\n${text}\n\n${page.join('\n')}`
       all++; if (goods.some((x) => x !== g && has(x.n))) wrong.push(say); else if (!has(g.n)) lost.push(say)
     }
@@ -321,7 +761,7 @@ test('Goods that share the words of their names, and cards without a price, are 
 })
 test('A link around the whole card, bold letters and a picture tell where a card ends', () => {
   const goods = [['Fjord Pell', 205], ['Pell Slate', 173], ['Harbor Tide', 234], ['Fjord Tide', 62], ['Birch Ember', 37], ['Vela Kiruna', 88]], ask = 'which tent is the cheapest?', to = (n) => `](https://halden.example/p/${n.toLowerCase().replace(' ', '-')})`
-  const is = (page, name) => { const text = ranked(page, ask), row = top(text, /^- price, lowest/); assert(new RegExp(`\\$37\\.00: (?:[^$]*, )?(?:\\*\\*)?${name}(?![^,|]*\\d)`).test(row) && !goods.some(([n]) => n !== name && row.includes(n)), `${text}\n\n${page.join('\n')}`) }
+  const is = (page, name) => { const text = ranked(page, ask), row = top(text, /^- price[^,]*, lowest/); assert(new RegExp(`\\$37\\.00: (?:[^$]*, )?(?:\\*\\*)?${name}(?![^,|]*\\d)`).test(row) && !goods.some(([n]) => n !== name && row.includes(n)), `${text}\n\n${page.join('\n')}`) }
   // "](address)[" stands between two cards. What stands below the last one, and a card without a price, change nothing.
   const joined = (list, form) => list.flatMap(([n, p], i) => [...(i ? [] : ['[']), ...form(n, p), to(n) + (i < list.length - 1 ? '[' : '')]), plain = (n, p) => [n, ...(p ? [`$${p}.00`] : [])]
   for (const form of [plain, (n, p) => plain(`### ${n}`, p), (n, p) => plain(n, p).reverse()]) for (const list of [goods, [...goods, ['Alta Cedar', 0]], [goods[0], ['Alta Cedar', 0], ...goods.slice(1)]]) is(['# Our shop', '6 products', ...joined(list, form), 'Oslo Moss', 'Help'], 'Birch Ember')
@@ -329,7 +769,7 @@ test('A link around the whole card, bold letters and a picture tell where a card
   for (const [over, under] of [[['Slate Cedar'], ['Help']], [['Free delivery'], ['Ember Moss', 'Help']], [['Slate Cedar'], ['Ember Moss', 'Help']]]) for (const form of [(n, p, i) => [`![](/${i}.jpg)`, `Room for ${1 + (i % 4)} people`, `$${p}.00`, `**${n}**`], (n, p, i) => [`![](/${i}.jpg)`, `**${n}**`, `$${p}.00`], (n, p) => [`**${n}**`, `$${p}.00`]]) is(['# Our shop', ...over, ...goods.flatMap(([n, p], i) => form(n, p, i)), ...under], 'Birch Ember')
   // Plain names right above the pictures: the card begins with the one or with the other, and only what stands around the list can tell which.
   const shown = (over, under) => ranked(['# Our shop', ...over, ...goods.flatMap(([n, p], i) => [`![](/${i}.jpg)`, `$${p}.00`, n]), ...under], ask)
-  assert.match(top(shown([], ['[Next page](/tents?page=2)']), /^- price, lowest/), /\$37\.00: Birch Ember/); assert.match(shown(['Slate Cedar'], ['Ember Moss', 'Help']), /^Checked by the app: these rows do not tell which name belongs to which of the numbers/)
+  assert.match(top(shown([], ['[Next page](/tents?page=2)']), /^- price[^,]*, lowest/), /\$37\.00: Birch Ember/); assert.match(shown(['Slate Cedar'], ['Ember Moss', 'Help']), /^Checked by the app: these rows do not tell which name belongs to which of the numbers/)
 })
 test('The entries of a fetched list keep their own name, day and price, and none of them is lost', () => {
   const entry = (...lines) => lines.flatMap((l, i) => [(i ? '    ' : '-   ') + l, '    ']), pictured = GOODS.flatMap(([n, , c, p]) => entry(`[![${n}](https://halden.example/${c}.jpg)`, `## ${n}`, `$${p}.00](https://halden.example/tents/${c}) [Add to cart](?add=${p})`))
@@ -351,11 +791,11 @@ test('What stands above, between and below the entries of a list is none of them
   const entry = (...lines) => lines.flatMap((l, i) => [(i ? '    ' : '-   ') + l, '    ']), url = 'https://halden.example/'
   // Every second one of these goods has other lines: only the marks tell where each one begins.
   const odd = GOODS.map(([n, r, c, p], i) => entry(...[i % 2 ? 'Sale' : '', i % 3 ? '' : 'Two poles and a bag', `## [${n}](${url}${i})`, `${r} out of 5 stars (${c})`, i % 2 ? '' : 'Room for 4 people', `$${p}.00`, i % 4 ? 'Add to cart' : ''].filter(Boolean))), pages = ['-   1', '-   [2](/tents/2)', '-   [→](/tents/2)', ''], note = ['-   New tents every week']
-  for (const [over, between, under] of [[[], [], []], [[], note, []], [pages, [], []], [[], [], pages], [pages, note, []]]) for (const [ask, key, row] of [['which tent is the cheapest?', /^- price, lowest/, '$19.00: [Bodo 3]'], ['which tent is the most expensive?', /^- price, highest/, '$230.00: [Moss 1]'], ['which tent has the best rating?', /^- star, highest/, '4.41 stars: [Oslo 3]']]) {
+  for (const [over, between, under] of [[[], [], []], [[], note, []], [pages, [], []], [[], [], pages], [pages, note, []]]) for (const [ask, key, row] of [['which tent is the cheapest?', /^- price[^,]*, lowest/, '$19.00: [Bodo 3]'], ['which tent is the most expensive?', /^- price[^,]*, highest/, '$230.00: [Moss 1]'], ['which tent has the best rating?', /^- star, highest/, '4.41 stars: [Oslo 3]']]) {
     const text = ranked(['# Tents', '', ...over, ...odd.slice(0, 3).flat(), ...between, ...odd.slice(3).flat(), '', ...under, 'Help'], ask); assert(top(text, key).includes(row), `${over.length} ${between.length} ${under.length} ${ask}\n${text}`); assert.doesNotMatch(text, /Help/)
   }
   // The last one is sold out, and what stands below the list has a price.
-  const gift = ['# Tents', '', ...odd.slice(0, 5).flat(), ...entry(`## [Birch 4](${url}5)`, '4.21 out of 5 stars (640)', 'Sold out'), 'Gift cards from $5.00', 'Help']; assert.match(top(ranked(gift, 'which tent is the cheapest?'), /^- price, lowest/), /\$19\.00: \[Bodo 3\]/); counts(gift, 'which tents cost under $50?', 2)
+  const gift = ['# Tents', '', ...odd.slice(0, 5).flat(), ...entry(`## [Birch 4](${url}5)`, '4.21 out of 5 stars (640)', 'Sold out'), 'Gift cards from $5.00', 'Help']; assert.match(top(ranked(gift, 'which tent is the cheapest?'), /^- price[^,]*, lowest/), /\$19\.00: \[Bodo 3\]/); counts(gift, 'which tents cost under $50?', 2)
   // What is told of a story, and what its picture shows, can name another day, or none.
   const news = [['The harbor opens again', 2, 14, 'A boat on 6 January 2026', 'On 24 January we meet there'], ['Kite 2.1 is out', 5, 88, 'A kite over the beach', 'The first one came in May 2019.'], ['A winter in Narvik', 9, 3, 'Snow on 3 March 2027', 'It began on 2 November'], ['Tents for the summer', 1, 41, 'Two tents', 'They are light and dry.'], ['What Yara learned', 7, 27, 'Yara on 3 May 2029', 'She went to sea in June 2028.'], ['Slate on every roof', 4, 60, 'A roof', 'The old one is from 1950.']]
   const forms = [(t, d, k, p, x) => [`## [${t}](/${k})`, x, `by Orin, 2030-12-0${d}`, `${k} comments`], (t, d, k, p, x) => [`[![${p}](${url}${k}.jpg)](/${k})`, `### [${t}](/${k})`, x, `${d} December 2030`], (t, d, k, p, x) => [`${d} December 2030`, `### [${t}](/${k})`, `[![${p}](${url}${k}.jpg)](/${k})`, x]]
@@ -495,9 +935,74 @@ test('Nothing is said where the list does not answer', () => {
   // The number of an order is none of its values.
   assert(!/Order/.test(ranked(orders, 'which order was the most expensive?')))
 })
+test('One thing on a list is unlike the others: a cart above the goods, one that is sold out, a name like a button', () => {
+  const goods = [['Yara', '$18.40', 4.4], ['Orin', '$12.90', 3.9], ['Pell', '$31.50', 4.9], ['Suri', '$9.60', 3.1], ['Vela', '$14.20', 4.2], ['Moss', '$7.30', 2.8], ['Birch', '$22.80', 4.6], ['Slate', '$16.50', 3.6]], link = (n) => `[${n}](/x/${n.toLowerCase()})`
+  const cheap = ['which one is the cheapest?', /^- price, lowest/, 'Moss'], best = ['which one has the best rating?', /^- star, highest/, 'Pell'], under = ['which ones cost under $10?', /^Counted/, 'Suri,Moss']
+  const is = (form, [ask, key, want], over = [], below = [], top = []) => {
+    const page = [...top, '# Kitchen', ...over, ...goods.flatMap(([n, price, r], i) => form(n, price, `${r} stars`, i)), ...below, 'Help'].flatMap((l) => [l, '']), text = /^which ones/.test(ask) ? within(page, ask) : ranked(page, ask), row = text.split('\n').find((l) => key.test(l)) || ''
+    assert.equal(goods.map(([n]) => n).filter((n) => row.includes(n)).join(), want, `${page.filter(Boolean).join('\n')}\n${ask}\n${text}`)
+    return row
+  }
+  // The amount in the cart is the price of nothing, whether it stands in the head of the page or right above the goods.
+  for (const form of [(n, price, r) => [`### ${n}`, r, price], (n, price, r) => [n, `Price: ${price}`, r], (n, price) => [link(n), price, 'Add to cart'], (n, price) => [price, `### ${n}`], (n, price, r) => [price, r, n]]) {
+    is(form, cheap, [], [], ['Menu', 'Cart', '$0.00']); is(form, cheap, [], [], ['$0.00', '0 items']); is(form, cheap, ['Cart', '$0.00'])
+    for (const ask of form.length > 2 ? [cheap, best] : [cheap]) for (const sum of [['Your cart', '$23.10', 'Checkout'], ['Subtotal', '$4.10', 'View cart']]) { is(form, ask, sum); is(form, ask, [], sum) }
+    is(form, cheap, [], [], ['Kitchen', '[Home](/) [Shop](/all)', 'Your cart', '$0.00', '[Checkout](/checkout)']); is(form, cheap, [], [], ['-   [$0.00 0 items](/cart/ "View your shopping cart")'])
+  }
+  // Three goods are no list, with a cart above them or not. "(0)" on each card says that nobody has rated it yet.
+  for (const top of [[], ['Cart', '$0.00'], ['Your cart', '$23.10', 'Checkout']]) assert(!/\$(?:0\.00|23\.10)|do not tell/.test(ranked([...top, '# Kitchen', ...goods.slice(0, 3).flatMap(([n, price]) => [`### ${n}`, price]), 'Help'], cheap[0])))
+  for (const none of ['(0)', '0', 'Checkout']) { is((n, price) => [`### ${n}`, none, price], cheap); is((n, price) => [link(n), price, none], cheap) }
+  // But "Basket" can be the name of a good, and a plan can be free.
+  assert.match(ranked(['# Bags', 'Tote', '$18.40', 'Basket', '$9.60', 'Shopping bag', '$31.50', 'Pouch', '$12.90', 'Help'], 'which one is the cheapest?'), /lowest: \$9\.60: Basket/)
+  assert.match(ranked(['# Plans', '### Free', '$0', '### Pro', '$12', '### Team', '$25', '### Scale', '$60', 'Help'], 'which one is the cheapest?'), /lowest: \$0: Free/)
+  // Sold out, in front of a link, twice on one card, and on three of the four goods of the first list.
+  is((n, price, r, i) => (i === 7 ? [`Sold out ${link(n)}`, r] : [link(n), r, price]), best)
+  is((n, price, r, i) => (i === 7 ? [n, 'Sold out', 'Add to list', 'Sold out'] : [n, price, 'Add to list', price]), cheap)
+  is((n, price, r, i) => [n, r, ...(i === 2 || i === 5 ? ['Sold out', 'Sold out'] : [price])], [...cheap.slice(0, 2), 'Suri'])
+  is((n, price, r, i) => [...(i ? i === 4 ? ['## Mains'] : [] : ['## Starters']), `-   ### ${n}`, `    ${i < 3 ? 'Sold out' : price}`], under)
+  // Names that begin like a button, one that is no link, a word that sticks to a picture, and the same rating twice in the same words.
+  is((n, price, r, i) => [`${['Extra Virgin ', 'Extra Strong ', 'Free Range ', 'See ', '', 'More ', '', ''][i]}${n}`, r, price], cheap)
+  is((n, price, r, i) => [i === 3 ? `${n} from ${price}` : `${link(n)} ${price}`], under)
+  assert.match(is((n, price, r, i) => [`${i % 2 ? 'New' : 'Sale'}![${n} lamp](/p.gif)`, price], cheap), /New Moss lamp/)
+  is((n, price, r, i) => [n, r, ...(i % 2 ? [] : [r]), price], best)
+  // "Tickets from" stands on every card, and "Gift cards from" once.
+  for (const foot of ['Gift cards from $5.00', 'Parking from $3.00 a day']) for (const at of [[[foot]], [[], [foot]]]) is((n, price, r) => [n, `Tickets from ${price}`, r], cheap, ...at)
+  // The price stands above each name, and nothing is crossed out beside the first one: it is no price of the page, also with one in the footer.
+  for (const old of ['~~$40.20~~ ', '']) is((n, price, r, i) => [`${i && old}${price}${i || old ? ' $1.40/oz' : ''}`.replace(/^0/, ''), `[![${n}](/p.gif)](/goods/${n.toLowerCase()})`, n, 'In stock'], cheap, [], ['Gift cards from $5.00'])
+  // Several goods can have the same name: their cards begin with it. "Add to cart" on every card is no name for those without one.
+  const lamp = (n) => ({ Yara: 'Trail Lamp', Pell: 'Trail Lamp', Vela: 'Trail Lamp', Orin: 'Camp Lamp', Birch: 'Camp Lamp' })[n] || n
+  for (const name of [(n) => n, (n) => `### ${n}`, link, (n) => `**${n}**`]) for (const more of [[], ['In stock']]) is((n, price) => [name(lamp(n)), ...more, price, 'Add to cart'], cheap)
+  assert.match(ranked(['# Kitchen', ...goods.flatMap(([n, price], i) => [...(i % 3 ? [`### ${n}`] : []), price, 'Add to cart']), 'Help'], cheap[0]), /do not tell which name/)
+  // Some have no price and others no rating: no row holds two of them.
+  for (const name of [(n) => n, (n) => `### ${n}`, link]) for (const [a, b, every] of [[2, 1, 4], [1, 0, 3], [3, 2, 5]]) {
+    const text = ranked(['# Kitchen', '8 things', ...goods.flatMap(([n, price, r], i) => [name(n), ...(i % every === a ? [] : [price]), ...(i % every === b ? [] : [`${r} stars`])]), 'Help'].flatMap((l) => [l, '']), 'which one has the best rating?')
+    for (const l of text.split('\n')) assert.ok(goods.filter(([n]) => l.replace(/, under ".*?"/, '').includes(n)).length < 2, text)
+  }
+})
+test('Many shops write the currency or a few words beside each price, the old one is still told from the new one', () => {
+  const goods = [['Yara', 18.4], ['Orin', 12.9], ['Pell', 31.5], ['Suri', 9.6], ['Vela', 14.2], ['Moss', 7.3], ['Birch', 22.8], ['Slate', 16.5]], usd = (n) => `$${n.toFixed(2)}`
+  const answer = (form, ask) => ranked(['# Kitchen', ...goods.flatMap(([n, price], i) => [`### ${n}`, ...form(price, price + 30 - 3 * i), 'Add to cart']), 'Help'].flatMap((l) => [l, '']), ask)
+  const right = (form, shown = usd) => {
+    for (const [ask, want] of [['which one is the cheapest?', `lowest: ${shown(7.3)}: Moss`], ['which one is the most expensive?', `highest: ${shown(31.5)}: Pell`]]) {
+      const text = answer(form, ask)
+      assert.ok(text.includes(want) && !/do not tell/.test(text), text)
+    }
+  }
+  // Two bare prices, each with its currency: the lower one counts. What is shown keeps a currency that is not the usual one.
+  for (const [one, shown] of [[(n) => `${usd(n)} USD`], [(n) => `US ${usd(n)}`], [(n) => `USD ${usd(n)}`], [(n) => `US${usd(n)}`, (n) => `US${usd(n)}`], [(n) => `€${n.toFixed(2)} EUR`, (n) => `€${n.toFixed(2)}`]]) right((price, old) => [one(old), one(price)], shown)
+  for (const one of [(n) => `${usd(n)} CAD`, (n) => `CA ${usd(n)}`]) { right((price, old) => [one(old), one(price)]); assert.ok(answer((price, old) => [one(old), one(price)], 'which one is the cheapest?').includes('Moss, $22.30 CAD, $7.30 CAD')) }
+  assert.match(answer((price, old) => [`${usd(price)} CAD`, `€${old.toFixed(2)}`, `${usd(price / 10)} CAD/oz`], 'which one is the cheapest?'), /Moss, \$7\.30 CAD, €22\.30, \$0\.73 CAD\/oz/)
+  // "CA" in a place is no currency, and neither is the "C" of a vitamin.
+  assert.match(answer((price) => [`Los Angeles, CA ${usd(price)}`], 'which one is the cheapest?'), /Moss, Los Angeles, CA \$7\.30/)
+  assert.doesNotMatch(ranked(['# Kitchen', 'Vitamin C $12.90', 'Vitamin D $9.60', 'Zinc $7.30', 'Iron $8.40', 'Magnesium $14.20', 'Help'], 'which one is the cheapest?'), /CAD/)
+  for (const form of [(a, b) => [`Original price was: ${usd(b)}. Current price is: ${usd(a)}.`], (a, b) => [`Price reduced from ${usd(b)} to ${usd(a)}`], (a) => [`As low as ${usd(a)}`], (a, b) => [`Regular price ${usd(b)} USD`, `Regular price ~~${usd(b)} USD~~ Sale price ${usd(a)} USD`], (a, b) => [`Your price: ${usd(a)}`, `List price: ${usd(b)}`]]) right(form)
+})
 test('Long lists are compared at once', () => {
   const many = T('Item | Weight | Price', ...Array.from({ length: 3000 }, (_x, i) => `Item ${i + 1}b | ${(i * 37) % 900} g | $${10 + ((i * 7919) % 4000)}`)), from = Date.now()
   assert.match(ranked(many, 'which item is the cheapest?'), /over 3000 rows/); assert(Date.now() - from < 5000)
+  // Cards of which some lack a part, with many names that differ in a number: "Yara Moss 12", "Yara Moss 48".
+  const words = ['Yara', 'Orin', 'Pell', 'Suri', 'Vela', 'Moss', 'Birch', 'Slate', 'Quill', 'Ember', 'Tansy', 'Wren'], goods = Array.from({ length: 560 }, (_x, i) => [`${words[(i * 5) % 12]} ${words[(i * 7 + (i >> 4)) % 12]} ${i}`, ...(i % 7 === 3 ? [] : [`$${5 + ((i * 37) % 200)}.00`]), ...(i % 8 === 5 ? [] : [`${(3 + ((i * 11) % 17) / 10).toFixed(1)} out of 5 stars (${i + 1})`]), ...(i % 9 === 2 ? [] : [`${5 + ((i * 29) % 90)} min`])]).flat().flatMap((x) => [x, '']), then = Date.now()
+  for (const ask of ['which one is the cheapest?', 'which one has the best rating?']) assert.match(ranked(goods, ask), /^(?:Compared|Sorted) by the app over (?:4|5)\d\d rows/); assert(Date.now() - then < 9000)
 })
 test('Boxes around the cards: a hotel has its name beside its rooms, and a shelf has none', () => {
   const [lines, [at]] = cards(['### Fjord 2', '$199'], ['### Oslo 3', '$149'], ['### Alta 2', '$179'], ['### Moss 1', '$99'], ['### Birch 4', '$229'], ['### Bodo 3', '$209'], ['### Narvik 2', '$159'], ['### Kiruna 1', '$89']), shelf = [0, 2, 4, 6].map((i) => [at[i][0], at[i + 1][1], 0])

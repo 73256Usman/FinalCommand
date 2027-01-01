@@ -690,6 +690,44 @@ test('What leads to the next page of a list is told from what only looks like it
     ['/lamps', 'Showing 3 of 24 reviews'], ['/lamps', 'Photo 1 of 12'], ['/lamps', 'Page 1 of 1'], ['/lamps', '1 - 6 of 6 results'], ['/lamps/manual', 'Page 1 of 3', 'Warm light.', 'Page 2 of 3', 'Cold light.', 'Page 3 of 3'], ['/lamps', 'On page 2 of 9 the manual says how a lamp is cleaned, and which cloth is the right one for it.'],
   ]) assert.equal(told(at, ...l), '', l.join(' '))
 })
+// What a page of the web becomes before the model reads it. This needs the libraries of the app, which lie in an installed copy.
+const harness = (...p) => require('node:path').join(__dirname, '../runtime/harness/node_modules', ...p)
+test('The prices of a fetched page keep their cents, and two parts that stand side by side are not glued together', { skip: !require('node:fs').existsSync(harness('turndown')) && 'the libraries of the app are not here' }, async () => {
+  const { formatFetchOutput } = await import(require('node:url').pathToFileURL(harness('@deepseek-ai/dsh-tool-web/lib/index.js')).href), { compared } = require('../app/list-part.cjs')
+  const made = (body) => formatFetchOutput({ url: 'https://halden.example/list', statusCode: 200, truncated: false, body: { kind: 'html', content: `<html><body>${body}</body></html>` } }, 200000).split('\n\n').slice(2).join('\n\n').trim()
+  for (const [html, text] of [
+    // Small digits behind a price are its cents, whatever sign of money the shop uses. Behind another number they are a power or a note.
+    ['$12<sup>99</sup>', '$12.99'], ['<sup>$</sup>12<sup>99</sup>', '$12.99'], ['12<sup>99</sup> €', '12.99 €'], ['$12\n      <sup>99</sup>', '$12.99'], ['<span>$</span><span>1.204</span><sup>99</sup>', '$1.204,99'], ['<span>$12</span><span class="price-cents">99</span>', '$12.99'],
+    ['10<sup>6</sup> fish', '10^6 fish'], ['$12.99<sup>1</sup>', '$12.99^1'], ['In 2019<sup>12</sup> it rained', 'In 2019^12 it rained'], ['<span>Room</span> <span class="price-cents">99</span>', 'Room 99'],
+    // What the page shows as two parts.
+    ['<span>$24.90</span><span>35 oz</span>', '$24.90 35 oz'], ['$12<sup>99</sup><span>35 oz</span>', '$12.99 35 oz'], ['<b>4.8</b><span>1,204 ratings</span>', '**4.8** 1,204 ratings'], ['<span>Free shipping</span><!-- x --><span>Save $3.00</span>', 'Free shipping Save $3.00'], ['<span>Was $21.40</span><span>Now $18.40</span><span>$1.15/oz</span>', 'Was $21.40 Now $18.40 $1.15/oz'],
+    ['<span>8,20&nbsp;€</span><span>11,20 €</span>', '8,20 € 11,20 €'], ['<span>18.40 CHF</span><span>21.40 CHF</span>', '18.40 CHF 21.40 CHF'], ['<span>14% off</span><span>Yara</span>', '14% off Yara'], ['<a href="/a">Tea</a><a href="/b">Coffee</a>', '[Tea](/a) [Coffee](/b)'],
+    // One word stays one, and code stays as it is.
+    ['<b>H</b><span>alden</span> is <i>un</i><b>folded</b>', '**H**alden is _un_**folded**'], ['<span>12</span><span>345</span>', '12345'], ['Use <code><span>get</span><span>Price</span></code>', 'Use `getPrice`'],
+  ]) assert.equal(made(`<p>${html}</p>`).replaceAll('\u00a0', ' '), text, html)
+  assert.match(made('<pre><span>let</span><span>Price</span><span>12</span><span>3.45</span>\n</pre><p><span>Sale</span><span>New</span></p>'), /letPrice123\.45[^]*Sale New/)
+  // Of two cards that are links and stand side by side, each one gets lines of its own. Sizes to choose from stay on their line.
+  const card = (n, rest) => `<a href="/x/${n}"><img src="/p.gif" alt="${n}"><b>${n}</b> ${rest}</a>`, tall = '<a href="/x/birch"><h3>Birch</h3><p>$8.20</p></a>'
+  for (const [html, text] of [
+    [card('yara', '$18.40') + card('orin', 'Sold out'), '[![yara](/p.gif)**yara** $18.40](/x/yara)\n\n[![orin](/p.gif)**orin** Sold out](/x/orin)'], [card('moss', 'Sold out') + tall, '[![moss](/p.gif)**moss** Sold out](/x/moss)\n\n[\n\n### Birch\n\n$8.20\n\n](/x/birch)'],
+    [tall + tall, '[\n\n### Birch\n\n$8.20\n\n](/x/birch)\n\n[\n\n### Birch\n\n$8.20\n\n](/x/birch)'], ['<a href="/s">S $12</a> <a href="/m">M $15</a>', '[S $12](/s) [M $15](/m)'],
+  ]) assert.equal(made(`<div>${html}</div>`), text, html)
+  // Thousands of tags that never end take no longer than others.
+  for (const tag of ['<code>', '<pre>']) { const at = performance.now(); made(tag.repeat(33000)); assert(performance.now() - at < 300, `${tag} ${performance.now() - at}`) }
+  // A whole shop, whose cards are links, entries of a list or boxes.
+  const goods = [['Yara', 18.4, 1.15], ['Orin', 24.9, 0.72], ['Pell', 15.2, 1.27], ['Suri', 9.6, 0.98], ['Vela', 11.5, 1.44], ['Moss', 31.7, 0.79]], usd = (n) => `$${n.toFixed(2)}`, raised = (n) => `<sup>$</sup><span>${Math.floor(n)}</span><sup>${n.toFixed(2).slice(-2)}</sup>`, wrap = { a: (s) => `<div>${s}</div>`, li: (s) => `<ul>${s}</ul>`, div: (s) => `<main>${s}</main>` }
+  for (const card of [
+    ([n, a, b]) => `<a href="/x/${n}"><img src="/i/${n}.jpg" alt="${n}"><h3>${n}</h3><div><span>${usd(a)}</span><del>${usd(a + 3)}</del></div><small>${usd(b)}/oz</small></a>`, ([n, a, b]) => `<a href="/x/${n}"><h3>${n}</h3><p><span>${raised(a)}</span><span>${usd(b)}/oz</span></p></a>`,
+    ([n, a, b]) => `<li><h3><a href="/x/${n}">${n}</a></h3><p><span>Was</span><span>${usd(a + 3)}</span><span>Now</span><span>${usd(a)}</span><span>${usd(b)} per oz</span></p><button>Add to cart</button></li>`, ([n, a, b]) => `<li><a href="/x/${n}">${n}</a><span>${raised(a)}</span><small>${usd(b)}/oz</small></li>`,
+    ([n, a, b]) => `<div><h3>${n}</h3><div><b>${raised(a)}</b><s>${raised(a + 3)}</s></div><div><span>${usd(b)}/oz</span><span>In stock</span></div></div>`, ([n, a, b]) => `<div><div><span>${usd(a)}</span><span>${usd(b)}/oz</span><span>Free shipping</span></div><h3>${n}</h3></div>`,
+  ]) {
+    const page = made(`<h1>Coffee</h1>${wrap[/\w+/.exec(card(goods[0]))[0]](goods.map(card).join(''))}<p>Gift cards from $5.00</p>`)
+    for (const [ask, price, name, key] of [['which one is the cheapest?', /\$9\.60/, 'Suri', 'lowest'], ['which one is the most expensive?', /\$31\.70/, 'Moss', 'highest'], ['which one is the cheapest per ounce?', /\$0\.72/, 'Orin', 'lowest']]) {
+      const row = compared(page, ask).split('\n').find((l) => l.startsWith('1. ') || l.startsWith(`- price, ${key}`)) || ''
+      assert(price.test(row) && goods.filter(([n]) => row.includes(n)).map(([n]) => n).join() === name, `${ask}\n${page.slice(0, 700)}\n${row}`)
+    }
+  }
+})
 test('Where a part of a long page is missing, the rows that are left are not taken for all of them', () => {
   const lost = '(Omitted 28708 bytes. Full formatted result stored at: C:\\spill\\web_fetch-01.txt. Use read with offset/limit, or grep this path to search within it.)', cut = '(Content truncated. Fetch a more specific URL or section for the full text.)'
   const go = `Seen by the app: only some of this page is shown here, the rest was left out. The request needs the rest too, so call web_browser with action "open", url "${SITE}/lamps" and all true, which reads the whole page.`, long = web('/lamps', LAMPS.slice(0, 15), '[...]', LAMPS.slice(15), lost)

@@ -1,6 +1,6 @@
 'use strict'
 // What a request says about the rows of a list: its limits ("not more than $10k"), its times ("last month"), and what is left of it when those are read.
-const { MONTH, MONTH_NAME, month, amount, day, yearless, NUM, SIGN, PER, MANY, HOURS, MINUTES, lasts } = require('./list-values.cjs')
+const { MONTH, MONTH_NAME, month, amount, day, yearless, NUM, SIGN, EACH, MANY, HOURS, MINUTES, lasts } = require('./list-values.cjs')
 // The day on which "yesterday" is read. A check can set another one.
 const clock = { now: () => new Date() }
 const MOST = /\b(?:most|least|best|worst|top|bottom|first|last|cheap(?:er|est)|expensive|minimum|maximum|min|max|(?!(?:west|east|test|rest|request|guest|interest|forest|harvest|invest|suggest|protest|contest|honest|modest|arrest|chest|nest|quest|digest|manifest|budapest|bucharest|earnest|midwest|northwest|southwest|everest|pest|vest|zest|conquest|bequest|inquest|priest|crest|breast|attest|infest|brest|ernest)\b)\w{2,}est)\b/i
@@ -75,8 +75,9 @@ const TURN = /(?:(?<!\p{L})(?:not|never|nothing|none|nobody)|n['’]t|(?<!\p{L})
 const T = String.raw`(${TIME}|${DATE}|${SHORT}|(?:19|20)\d{2}(?!\d))`
 const UP = 'more|higher|greater|above|over|better|up|upwards|longer|larger|bigger|heavier|newer|later|older', DOWN = 'less|fewer|lower|below|under|cheaper|earlier|shorter|smaller|lighter|younger'
 const cache = new Map(), VALUES = new RegExp(String.raw`(?<![\p{L}\d.,])${V}`, 'giu'), AFTER = new RegExp(String.raw`[.;?!,]|\s(?:and|or|but|which|with|in|on|${VERB}|(?:that|who|have|has|had|is|are|was|were)(?!(?:\s+(?:have|has|had|already))*\s+(?:rated|reviewed|scored|voted)))\s`, 'i')
+const BEHIND = new RegExp(`^(?:${EACH.source})`, 'iu')
 const BARE = /^\W*(?:(?:and|or|but|yet|also|not|no|with|at|the)(?:\W+|$))*$/i
-// list: the limits, each with its value and the words around it. rest: the request without them.
+// list: the limits, each with its value, the words around it, and what its price is for (" per 100 g"). rest: the request without them.
 function limits(want) {
   const key = String(want)
   if (cache.has(key)) return cache.get(key)
@@ -93,7 +94,7 @@ function limits(want) {
     let near = before.pop()
     while (before.length && BARE.test(near)) near = `${before.pop()}| ${near}`
     if (op === 'old' || op === 'new') op = (op === 'old') === (val.is === 'date') ? '<' : '>'
-    if (OPS[op]) list.push({ op, ok: OPS[op][0], by: OPS[op][1], v: said.trim(), val, near: near.split(/\s+/).slice(-7).join(' '), next: text.slice(at + all.length).split(AFTER)[0].split(/\s+/).slice(0, 4).join(' ') })
+    if (OPS[op]) list.push({ op, ok: OPS[op][0], by: OPS[op][1], v: said.trim(), val, near: near.split(/\s+/).slice(-7).join(' '), next: text.slice(at + all.length).split(AFTER)[0].split(/\s+/).slice(0, 4).join(' '), each: (val.money && BEHIND.exec(text.slice(at + all.length))?.[0]) || '' })
     return !!OPS[op]
   }
   // f gets the match, where it begins and the whole text. What it gives back takes the place of the match, and nothing leaves it as it is.
@@ -138,7 +139,7 @@ function limits(want) {
   sub(String.raw`(?<=(?<!\p{L})(?:make|cook|bake|prepare|do|finish|read|watch|learn|ready|done)(?:\s+(?:it|this|that|them|\p{L}+))?\s+)in\s+(?:only\s+|just\s+)?${long}`, (m, at, text) => put('<=', m[1], text, at, m[0]))
   // The words that turned a limit around belong to it, and so does "a month" behind a price.
   for (const t of turned) { const at = rest.indexOf(t.trimEnd()); if (at >= 0) rest = rest.slice(0, at) + ' ' + rest.slice(at + t.trimEnd().length) }
-  if (list.some((x) => x.val.money)) rest = rest.replace(new RegExp(`(?<=\\s\\s)${PER.source}`, 'iu'), ' ')
+  if (list.some((x) => x.val.money)) rest = rest.replace(new RegExp(`(?<=\\s\\s)(?:${EACH.source})`, 'giu'), ' ')
   rest = rest.replace(/[ \t]+/g, ' ').trim()
   const out = { list: list.slice(0, 4), rest, either }
   cache.set(key, out)
@@ -259,4 +260,4 @@ function tokens(text) {
   }
   return out
 }
-module.exports = { clock, plainer, MOST, SUM, ADDRESS, TAG, COUNTS, COUNT, MON, TIME, DATE, value, number, limits, times, inside, escape, forms, any, like, GRAMMAR, ASKING, OPENLY, DOES, DIDS, COMMANDS, EVENTS, JOINS, NOT, NTH, tokens }
+module.exports = { clock, plainer, MOST, SUM, ADDRESS, TAG, COUNTS, COUNT, MON, TIME, DATE, SHORT, value, number, limits, times, inside, escape, forms, any, like, GRAMMAR, ASKING, OPENLY, DOES, DIDS, COMMANDS, EVENTS, JOINS, NOT, NTH, tokens }
