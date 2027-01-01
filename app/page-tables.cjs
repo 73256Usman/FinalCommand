@@ -42,32 +42,29 @@ const note = (page, careful) => (!tables(page).length ? '' : careful === 'alarm'
 // measure of these tables that stands neither in the rest of the page nor in the question is not shown. What the page says about its tables takes its place, once.
 const ONES = 'one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ')
 const TENS = 'twenty thirty forty fifty sixty seventy eighty ninety'.split(' ')
-const NUMBER = String.raw`(?:\d+(?:,\d{3})*(?:\.\d+)?(?:/\d+| ?[½¼¾])?|[½¼¾]|(?:(?:${TENS.join('|')})(?:[ -](?:${ONES.slice(0, 9).join('|')}))?|${ONES.join('|')})(?: hundred| thousand)?)`
+// The long words come first, or "sixteen" is read as six.
+const UP = ONES.toReversed().join('|'), NUMBER = String.raw`(?:\d+(?:,\d{3})?(?:\.\d+)?(?:/\d+| ?[½¼¾])?|[½¼¾]|(?:(?:${TENS.join('|')})(?:[ -](?:${UP}))?|${UP})(?: hundred| thousand)?)`
 const UNITS = ['psi|lbs?|pounds?', 'min(?:ute)?s?', 'hrs?|hours?', 'ft|feet|foot', 'mg|milligrams?', 'ml|millilit(?:er|re)s?', 'tsps?|teaspoons?', 'tab(?:let)?s?']
-const MEASURE = new RegExp(String.raw`(?<![\p{L}\d.])(${NUMBER}(?:\s*(?:[-–—,]|to|or|and)\s*${NUMBER})*)[\s*_-]*(${UNITS.join('|')})(?![\p{L}\d])`, 'giu')
-const digits = (n) => (/\p{L}/u.test(n) ? n.toLowerCase().split(/[ -]/).reduce((sum, w) => (w === 'hundred' ? sum * 100 : w === 'thousand' ? sum * 1000 : sum + (ONES.indexOf(w) + 1 || (TENS.indexOf(w) + 2) * 10)), 0) : n.replaceAll(',', ''))
+const MEASURE = new RegExp(String.raw`(?<!\p{L})(${NUMBER}(?:\s*(?:[-–—,]|to|or|and)\s*${NUMBER})*)[\s*_-]*(${UNITS.join('|')})(?!\p{L})(\W+(?:of )?pressure)?`, 'giu')
 const unit = (word) => UNITS.findIndex((u) => new RegExp(`^(?:${u})$`, 'i').test(word))
+const digits = (n) => (/\p{L}/u.test(n) ? n.toLowerCase().split(/[ -]/).reduce((sum, w) => (w === 'hundred' ? sum * 100 : w === 'thousand' ? sum * 1000 : sum + (ONES.indexOf(w) + 1 || (TENS.indexOf(w) + 2) * 10)), 0) : n.replace(/[, ]/g, ''))
 // "14 pounds" of beans on the page are no pressure of 14 pounds.
-const measures = (s) => [...s.matchAll(MEASURE)].flatMap((m) => {
-  const of = unit(m[2]), press = /psi/i.test(m[2]) || /^\W*(?:of )?pressure/i.test(s.slice(m.index + m[0].length))
-  return m[1].match(new RegExp(NUMBER, 'gi')).map((n) => ({ of, is: `${digits(n)} ${of}`, press }))
-})
+const measures = (s) => [...s.matchAll(MEASURE)].flatMap(([, list, word, press = /psi/i.test(word)]) => list.match(new RegExp(NUMBER, 'gi')).map((n) => ({ of: unit(word), is: `${digits(n)} ${unit(word)}`, press })))
 const POINTS = /\btables? (?:\d|below)/i
 function cleaner(page, all, ask) {
-  const known = new Set(measures(`${page}\n${ask}`).flatMap(({ is, press }) => (press ? [is, is + ' pressure'] : [is])))
-  const kinds = new Set(all.flatMap((t) => t.rows.flat().join(' ').match(/\p{L}+/gu) || []).map(unit)), made = (s) => measures(s).some(({ of, is, press }) => kinds.has(of) && !known.has(press ? is + ' pressure' : is))
-  const own = page.split(/\n|(?<=[.!?])\s+/).find((s) => POINTS.test(s) && /^\p{Lu}.{30,250}\.$/u.test(s) && !TITLE.test(s) && !made(s))
-  const instead = own ? plain(own) : 'The numbers for this step stand in the table below.'
-  // "First": a line begins. "Mark": the number of a step whose first sentence was left out. "Over": here the tables of the app begin, and nothing below is the model's.
+  const known = new Set(measures(`${page}\n${ask}`).flatMap(({ is, press }) => (press ? [is, `${is} pressure`] : is)))
+  const kinds = new Set(all.flatMap((t) => t.rows.flat().join(' ').match(/\p{L}+/gu)).map(unit)), made = (s) => measures(s).some(({ of, is, press }) => kinds.has(of) && !known.has(press ? `${is} pressure` : is))
+  const own = page.split(/\n|(?<=[.!?])\s+/).find((s) => POINTS.test(s) && /^\p{Lu}.{30,}\.$/u.test(s)), instead = own ? plain(own) : 'The numbers for this step stand in the table below.'
+  // "First": a line begins. "Mark": the number of a step whose first sentence was left out. "Over": the tables of the app begin, and nothing below is the model's.
   let held = '', first = true, mark = '', told = false, over = false
   const show = (s) => {
-    const at = first, begin = at ? /^\s*(?:(?:[-*+]|\d{1,3}[.)])\s+)?/.exec(s)[0] : mark || /^\s*/.exec(s)[0], said = s.slice(at ? begin.length : 0).trimStart(), wrong = made(said)
+    const begin = first ? /^\s*(?:(?:[-*+]|\d{1,3}[.)])\s+)?/.exec(s)[0] : mark || /^\s*/.exec(s)[0], said = s.slice(first ? begin.length : 0).trimStart(), wrong = made(said)
     first = false
-    if ((over = at && s.startsWith(HEAD))) return s
-    if (wrong && told) { if (at) mark = begin; return '' }
+    if ((over = s.startsWith(HEAD))) return s
+    if (wrong && told) { mark = begin; return '' }
+    mark = ''
     // "Process as Table 1 below says" has pointed there already.
     told ||= wrong || POINTS.test(said)
-    mark = ''
     return begin + (wrong ? instead : said)
   }
   const run = (end) => {
@@ -77,7 +74,7 @@ function cleaner(page, all, ask) {
       if (!at && !end) return out
       const to = !at ? held.length : at[0] === '\n' ? at.index : at.index + at[0].length
       if (to) out += show(held.slice(0, to))
-      else { out += '\n'; first = true; mark = '' }
+      else { out += '\n'; first = true }
       held = held.slice(to || 1)
     }
     out += held
