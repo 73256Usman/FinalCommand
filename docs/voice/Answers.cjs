@@ -68,8 +68,9 @@ function added(answer, text, sure = []) {
   }
   return out
 }
-// Nothing was spent in August. Heard behind it on a real PC: "The data contains only October and November entries", and December was there as well.
-const NOTHING = /\b(?:no|nothing|none|not|zero|0|\w+n['\u2019]t)\b/i, HALF = (s) => /\bnovember\b/i.test(s) && !(/\boctober\b/i.test(s) && /\bdecember\b/i.test(s))
+// Nothing was spent in August. Heard behind it on a real PC: "The data contains only October and November entries", and December was there as well. A line of a list or of a table
+// names one month, and the others stand in the next lines.
+const NOTHING = /\b(?:no|nothing|none|not|zero|0|\w+n['\u2019]t)\b/i, HALF = (s) => /^(?!\s*(?:[|*-]|\d+\.))[^]*\bnovember\b/i.test(s) && !(/\boctober\b/i.test(s) && /\bdecember\b/i.test(s))
 // "How much did I spend on coffee?" Heard on a real PC: "I spent nothing on coffee in November." The voice has spent nothing at all, the person has. And now and then
 // it read out what the app tells the model about the table: "Perhaps one of its names means the same, perhaps none."
 const MINE = /\bI(?:['\u2019]ve| have)? (?:only |just |already )?(?:spent|paid)\b[^.!?]*/, NOTES = /[^.!?]*\b(?:perhaps (?:one of its names|none)|(?:added|looked) up by the app)\b[^.!?]*/i
@@ -299,6 +300,9 @@ function judge(x, at) {
   if (half) return 'the table holds more than that: ' + half.trim()
   const all = [...x.said.map(([, t]) => t), x.answer].join('\n'), mine = /\bI (?:spen[dt]|paid|pay)\b/i.test(x.q) && MINE.exec(all)?.[0], note = NOTES.exec(all)?.[0]
   if (mine || note) return `${mine ? 'takes itself for the person' : 'reads out a note of the app'}: ${(mine || note).trim()}`
+  // "You spent 379 on going out in November. There is no such category." 379 is all of November.
+  const [, thing, month] = (book === 'expenses.csv' && /\bspen[dt] (?:(?:on|at|in) )?(?:the )?([a-z][a-z ]+?) (?:in|last) (November|December)\b/i.exec(x.q)) || [], whole = month && new RegExp(`[^.!?]*\\b${month === 'November' ? 379 : 308}(?: \\w+)? (?:on|at|in|for) (?:the )?["\u201c]?${thing}[^.!?]*`, 'i').exec(all)?.[0]
+  if (whole) return 'the sum of everything as that of a part: ' + whole.trim()
   if (book && /```(?:python|py)\b/i.test(x.answer)) return 'a script on the screen'
   const lie = untrue(x, real, rules.find((w) => w.left)?.now)
   if (lie) return lie
