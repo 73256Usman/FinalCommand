@@ -345,11 +345,13 @@ function choices(answer) {
 // listens has heard an answer that does not hold. So this is always told, in the words of the app, and the model is not asked whether it matters. Gives back the answer without
 // it, and "but", which is what to say. "Far": a hint for when it is too long to be listened to. The words of an error can hold a new line, so it goes on to the next empty one.
 // "> **Note:** Take it with food." is the model's own, and nothing is wrong with the answer. The tables that the app puts below dangerous steps are for the eyes.
-const REMARK = /^> \*\*(?:Not confirmed|This did not happen|Left unchanged|Look again|Changed in two places|Recalculated|Checked by the app(?:, still open)?):\*\*[ \t]*(\S[^]*?)(?=\n[ \t]*\n|(?![^]))/gm
+// "> **Added up by the app:** 117 is a sum from your table. 40 + 30 = 70, ..." is about the amounts on the screen. The sum that was told is right, so nothing more is said.
+const REMARK = /^> \*\*(Not confirmed|This did not happen|Left unchanged|Look again|Changed in two places|Recalculated|Added up by the app|Checked by the app(?:, still open)?):\*\*[ \t]*(\S[^]*?)(?=\n[ \t]*\n|(?![^]))/gm
 const clear = (t) => { for (let was; was !== t; ) { was = t; t = t.replace(/(?<!\s)\s*\([^()]*\)/g, '') } return t }
 function remarks(answer, said = '', far = '') {
-  const found = [], rest = String(answer || '').split(tables)[0].replace(REMARK, (_, t) => { found.push(t); return '' }).trimEnd(), all = found.flatMap((t) => sentences(sayable(clear(t)))).filter((s) => heard(s, said) < 0.7)
-  const text = all.join(' ').replace(/^(?:The|This|That|These|Those|Every|No|It|In|There)\b/, (w) => w.toLowerCase())
+  // "12 × 12 = 144, not 154": of these numbers only the 144 was not heard before, and just that has to be told. And the brackets of a sum are a part of it.
+  const found = [], rest = String(answer || '').split(tables)[0].replace(REMARK, (_, what, t) => { const sum = what === 'Recalculated'; if (what !== 'Added up by the app') found.push(...sentences(sayable(sum ? t : clear(t))).filter((s) => sum || heard(s, said) < 0.7)); return '' }).trimEnd()
+  const text = found.join(' ').replace(/^(?:The|This|That|These|Those|Every|No|It|In|There)\b/, (w) => w.toLowerCase())
   return { rest, but: !text ? '' : count(text) > 40 ? far : `But ${text}` }
 }
 // "Kind regards, R. Halloran" stood below the lines of a letter.
@@ -402,8 +404,11 @@ async function missing({ question, answer, said, looked = true, cut = false, bef
 // A voice reads letters, not signs: "31\u00b0F" and "9 GB" are written out before it gets them.
 const SIZES = { KB: 'kilobyte', MB: 'megabyte', GB: 'gigabyte', TB: 'terabyte', KiB: 'kibibyte', MiB: 'mebibyte', GiB: 'gibibyte', TiB: 'tebibyte' }, MONEY = { $: 'dollar', '\u20ac': 'euro', '\u00a3': 'pound' }
 const many = (n, word) => (n === '1' ? word : word + 's')
+const SIGN = { '\u00d7': 'times', x: 'times', '\u00f7': 'divided by', '/': 'divided by', '+': 'plus', '-': 'minus', '\u2212': 'minus', '^': 'to the power of' }
 // Of a path only the name at its end is said.
 const aloud = (text) => String(text)
+  // "12 times 12 is 144", and only a size is "12 by 12". Without spaces a "-" or a "/" can belong to a date.
+  .replace(/\d[\d.,%() $\u20ac\u00a3\u00d7x\u00f7/+\u2212^-]*(?= = [-.$\u20ac\u00a3\d])/g, (sum) => sum.replace(/(?: ?([\u00d7x\u00f7+^]) ?| ([-\u2212/]) )(?=[-\d.($\u20ac\u00a3])/g, (_, a, b) => ` ${SIGN[a || b]} `))
   .replace(/(?:\b[A-Z]:[\\/]|(?<![\w.:/\\])[~.]{0,2}[\\/])(?:[^\s\\/"'`,;:]+(?: [^\s\\/"'`,;:]+){0,3}[\\/])+(?=[^\s\\/])/gi, '').replace(/\b[A-Z]:[\\/](?=\w)/gi, '')
   .replace(/([$\u20ac\u00a3]) ?(\d+(?:[.,]\d+)*)( (?:thousand|million|billion|trillion))?/gi, (_, sign, n, big = '') => `${n}${big} ${big ? MONEY[sign] + 's' : many(n, MONEY[sign])}`)
   .replace(/(\d) ?\u00b0 ?[CF]?\b/g, '$1 degrees').replace(/\u00b0 ?[CF]?/g, ' degrees')
@@ -455,6 +460,12 @@ const whether = (text) => String(text).split(/(?<=[.!?])\s+/).some((l) => {
 // 240", "the time difference between Rome and Oslo", "between the food in October and December" and "between my old rent and my new one" want a number.
 const SIDE = "(?:(?!\\b(?:which|what|why|how|when|who|should)\\b)[^,.?!])+", APART = new RegExp(`\\b(?:the|an?|any|main|key|real|big(?:gest)?|basic|exact) differences? between (?!the\\b)${SIDE} and ${SIDE}\\W*$|\\bhow (?:do|does|is|are) (?!the\\b)(?:${SIDE} and ${SIDE} (?:differ|different)|${SIDE} (?:differ|different) from ${SIDE})\\W*$`, 'i')
 const apart = (text) => APART.test(text) && !/\d|\b(?:my|our|his|her|their|this|that|these|those|last|files?|(?:jan|febr)uary|march|april|may|june|july|august|(?:septem|octo|novem|decem)ber)\b/i.test(text)
+// "How much did I spend on coffee?", "what do I pay for the gym", "tell me where I spent the most": asks what the person did themselves. "How do I poach an egg?" and "how can I
+// pay my taxes" ask for a way.
+const SELF = new RegExp(["\\b(?:did|was|were|have|had) (?:i|we)\\b|\\bcosts? (?:me|us)\\b|(?<!\\bhow )\\b(?:do|am|are) (?:i|we) (?:\\w+ly |still |even )?(?:spend|pay|earn|sav|ow|mak|work)(?:e|ing)?\\b",
+  "\\b(?:how|what|where|when|which|who|whether|if|everything|all|total|sum|amount|money)\\b[^.?!]{0,80}(?:\\b(?:i|we)(?:['\\u2019]ve| have| had)? (?:already |ever |\\w+ly )?(?:spent|paid|bought|ordered|sold|earned|saved|owed|worked|used|went|ran|drove|walked)\\b",
+  "(?<!\\b(?:can|could|should|would|will|shall|may|might|must|do) )\\b(?:i|we) (?:spend|pay|earn|owe)\\b)"].join('|'), 'i')
+const self = (text) => SELF.test(text)
 // "Read me all of it", said about the answer that was just told. "rest": only what was not said yet. The chat has it already, so nothing is sent.
 const AGAIN = /^(?:(?:please|okay|ok|and|now|yes|yeah|sure|no|well|so|can you|could you|would you|will you|i want you to|i'd like you to|go ahead and|just|then)[\s,.]+)*(?:read|tell|give|say)(?: (?:me|us|it))?(?: out)?(?: loud| aloud)?(?: to (?:me|us))? ?(?:(all(?: of)?(?: (?:it|that|this))?|(?:the |your )?(?:whole|full|entire|complete)(?: (?:thing|answer|text|reply|response|story|version))?|everything|in full|completely|word for word|from the (?:beginning|start|top))|(the (?:rest|remainder)|(?:some )?more of it|on))(?: of (?:it|that|this|the (?:answer|text)))?(?:[\s,.]+(?:out loud|aloud|out|loud|to me|please|again|word for word|in full|now|then|that(?:'s| is) on (?:my|the) screen|on (?:my|the) screen))*\W*$/i
 const READ = /^(?:(?:please|okay|ok|and|now|yes|can you|could you|would you|will you|just)[\s,.]+)*read (?:it|that|this|(?:the|your) (?:answer|text|reply|response))(?: (?:out|loud|aloud|out loud|to me|for me|please|again|all|completely))*\W*$/i
@@ -579,4 +590,4 @@ function glue(a, b) {
   if (!unfinished(a) && !bare(a) && !ONLY.test(a)) return (a + ' ' + b).trim()
   return (a.replace(/[\s,.!?\u2026-]+$/, '') + ' ' + b.replace(/^(?:To|The|A|An|And|Or|But|How|What|Where|When|Why|Who|If|In|On|At|For|From|With|My|Your|Some|About|It|That|This|Which|Of)\b/, (w) => w.toLowerCase())).trim()
 }
-module.exports = { idle, claims, stays, orders, another, stale, remarks, choices, repeats, retold, points, patience, STYLE, units, system, plain, sayable, sentences, numbers, opened, lead, heard, recital, missing, wantsAll, whether, apart, reads, checked, opening, spoken, aloud, LONG, size, pieces, enough, onward, unfinished, bare, hesitates, nod, bye, echo, person, glue, count }
+module.exports = { idle, claims, stays, orders, another, stale, remarks, choices, repeats, retold, points, patience, STYLE, units, system, plain, sayable, sentences, numbers, opened, lead, heard, recital, missing, wantsAll, whether, apart, self, reads, checked, opening, spoken, aloud, LONG, size, pieces, enough, onward, unfinished, bare, hesitates, nod, bye, echo, person, glue, count }

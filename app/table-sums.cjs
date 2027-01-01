@@ -17,16 +17,19 @@ const SPENT = word('costs?|expenses?|spent|spending|bills?|price|paid|ausgaben|k
 const NAME = (s) => s && s.length < 41 && !/:|\p{L}{4}[.!?] |[.!?] (?:\S+ ){2}\S/u.test(s)
 const month = (d) => Math.floor(d / 100) % 100, named = (d) => new Date(Date.UTC(2000, month(d) - 1)).toLocaleString('en', { month: 'long', timeZone: 'UTC' })
 // The cells of a column as the names of its groups: a date gives its month. Nothing where that cannot be told: 03/04 is in March or in April, unless
-// another day of the column tells.
+// another day of the column tells. "Torn": a date stands in some of the rows, and in the others none.
 function groups(list) {
   if (list.every((s) => /^(?:19|20)\d\d$/.test(s))) return { list, time: 'year', days: list.map((s) => s * 1e4) }
-  const read = [(s) => day(s, false), (s) => (/^\d+\./.test(s) ? NaN : day(s, true)), yearless].map((f) => list.map(f)).filter((l) => l.every(month))
-  if (!read.length || read.some((l) => l.some((d, i) => month(d) !== month(read[0][i])))) return list.every((s) => /^\d/.test(s)) ? null : { list }
+  const all = [(s) => day(s, false), (s) => (/^\d+\./.test(s) ? NaN : day(s, true)), yearless].map((f) => list.map(f)), read = all.filter((l) => l.every(month))
+  if (!read.length || read.some((l) => l.some((d, i) => month(d) !== month(read[0][i])))) return list.every((s) => /^\d/.test(s)) ? null : { list, torn: all.flat().some(month) }
   const years = new Set(read[0].map((d) => Math.floor(d / 1e4))).size > 1
   return { list: read[0].map((d) => named(d) + (years ? ' ' + Math.floor(d / 1e4) : '')), time: 'month', days: read[0] }
 }
 // What the columns and the rows of a small table are, and what of it adds up. Nothing where no sum would mean anything.
-function sorted(rows, file) {
+function sorted(lines, file) {
+  // Excel writes ",,," for the empty rows below a table.
+  const rows = lines.filter((r) => Object.values(r).some((v) => v.trim()))
+  if (rows.length < 2) return null
   const at = (r, h) => r[h].trim(), value = (r, h) => (at(r, h) ? Number(CELL.exec(at(r, h))?.[1]) : 0), said = (h) => h.replace(/_/g, ' '), heads = Object.keys(rows[0])
   const own = (h) => [COUNTED, APART].some((x) => x.test(said(h))), known = (h) => side(said(h)) || own(h) || (AMOUNTS.test(said(h)) && !/value/i.test(h))
   const names = heads.filter((h, i) => PERIOD.test(h) || !rows.some((r) => at(r, h)) || rows.some((r) => Number.isNaN(value(r, h))) || (!i && !known(h) && !UNIT.test(said(h)))), numbers = heads.filter((h) => !names.includes(h))
@@ -46,14 +49,14 @@ function sorted(rows, file) {
   const add = (list, hs) => list.flatMap((r) => hs.map((h) => value(r, h))).reduce((a, b) => a + b, 0).toFixed(Math.max(...list.flatMap((r) => hs.map((h) => /\.(\d+)/.exec(at(r, h))?.[1].length || 0))))
   // What came in is no cost (1), a row of totals stands in the table already (2), and of some money nobody can tell whether it came in (3).
   const kind = (r) => { const said = names.map((h) => at(r, h)), some = (...list) => said.some((s) => list.some((x) => x.test(s))); return some(SUMMARY, NET, LEFTOVER) ? 2 : some(BACK) ? 3 : said.some((s) => side(s) > 0) ? 1 : said.some(open) && !numbers.every(spent) ? 3 : 0 }
-  if (rows.length < 2 || !cols.length || !heads.every((h) => NAME(h) && (!/^\d+$/.test(h) || COUNTED.test(h))) || names.some((h) => /currency|währung|^\W*units?\W*$/i.test(h) && new Set(rows.map((r) => at(r, h))).size > 1)) return null
+  if (!cols.length || !heads.every((h) => NAME(h) && (!/^\d+$/.test(h) || COUNTED.test(h))) || names.some((h) => /currency|währung|^\W*units?\W*$/i.test(h) && new Set(rows.map((r) => at(r, h))).size > 1)) return null
   if (rows.some((r) => kind(r) === 1) && [file, ...numbers].some(spent)) return null
   return { rows, names, numbers, usable, cols, gap, beside, alike, all, key, when, at, said, own, add, split, kind }
 }
 // rows: [{ month: 'October', rent: '1200' }, ...] of this file. Gives one line, or nothing.
-function sums(rows, file = '', t = sorted(rows, file)) {
+function sums(lines, file = '', t = sorted(lines, file)) {
   if (!t) return ''
-  const { names, cols, beside, alike, all, key, when, add, split, kind } = t
+  const { rows, names, cols, beside, alike, all, key, when, add, split, kind } = t
   const each = (list) => cols.map((h) => `${h} ${add(list, [h])}`).join(', '), total = (list) => (alike ? add(list, beside) : cols.length < 2 ? add(list, cols) : `(${each(list)})`)
   const part = (list, only) => {
     const many = (h) => split(list, h).size, clear = when.length < 2 && when.every((h) => key.get(h) && split(rows, h).size < 13), first = (h) => alike && h === names[0]

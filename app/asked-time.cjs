@@ -35,6 +35,8 @@ function times(text, days, now) {
   s = s.replace(re(`\\bD([1-4]) quarter(?:${year})?`), (_, n, c) => part(n * 3 - 2, n * 3, c)).replace(re(`\\bD([12]) half${year}`), (_, n, c) => part(n * 6 - 5, n * 6, c)).replace(re(`\\bD1 ${some}${year}`), (_, n, c) => part(1, n, c)).replace(re(`\\blast ${some}${year}`), (_, n, c) => part(13 - n, 12, c))
   const yy = '(?:(?: ,)?(?: of)? Y(\\d+))?', dd = 'D(0?[1-9]|[12]\\d|3[01])\\b'
   s = s.replace(re(`\\b${dd} (?:of )?M(\\d+)${yy}`), (_, a, b, c) => P(a, b, c)).replace(re(`\\bM(\\d+) (?:the )?${dd}${yy}`), (_, b, a, c) => P(a, b, c)).replace(re(`\\bM(\\d+)${yy}`), (_, b, c) => P(0, b, c))
+  // "Last November" is over: in December that of this year, while "last December" is a year ago.
+  s = s.replace(/\b(?:last|this past) P(\d\d?)00\b/g, (_, n) => (n <= now.getMonth() ? P(0, n) : dated ? P(0, n, now.getFullYear() - 1) : '~'))
   s = s.replace(/\bthis month\b/g, back(0)).replace(/(?<!\bthe )\blast month\b/g, back(1)).replace(/\btoday\b/g, back(0, 1)).replace(/\byesterday\b/g, back(0, 2))
   // "December 1 to 10" and "the 1st to the 10th of December": one of the two has the month.
   const link = '(?:to|until|till|through|and|,)(?: and)? (?:the )?'
