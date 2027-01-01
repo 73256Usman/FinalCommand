@@ -254,7 +254,7 @@ function route(body, mode = 'chat', purpose = '', turn, ctxHint = 0) {
     turn.skippedCalls = undefined
   }
   if (!loopHint && body.tools?.some((t) => t.function?.name === 'run_python')) {
-    loopHint = require('./harness-intel.cjs').calculationHint(question, calls, results)
+    loopHint = require('./harness-intel.cjs').calculationHint(question, calls, results, body.messages)
     // An answer now would be added up in the head. Other lookups stay possible, an answer without a script does not.
     if (loopHint && turn && (turn.calculate = (turn.calculate || 0) + 1) <= 3) body.tool_choice = 'required'
   }

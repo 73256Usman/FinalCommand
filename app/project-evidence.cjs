@@ -107,17 +107,25 @@ const changed = (messages, doc) => { const name = path.basename(doc.file).toLowe
 const before=new WeakMap()
 // "Write me a short summary of my budget" wants an answer, "write summary.json" a file.
 const PROSE = /\b(?:write|create|generate)\s+(?:(?:me|us)\s+)?(?:(?:an?|the|some)\s+)?(?:[\w-]+\s+){0,3}(?:summary|overview|report|recap|breakdown|paragraph|sentences?|text|note|message|e-?mail|letter)\b(?!\.\w)/i
+const pictured = (messages) => messages.some(m=>Array.isArray(m.content)&&m.content.some(x=>x.type==='image_url'))
+const MADE = /\b(?:create|write|generate)\b/i
+// For a change the lines are needed as they stand in the file. Seen on a real PC: the first edit always looked for {"month":"December", ...}, and that was in no file.
+const asks = (q) => !/\b(?:quote|verbatim|exact contents?|copy|reproduce|diff|raw|line numbers?|edit|modify|save|replace|patch|run|export|format|delimiter|headers?|column names?)\b/i.test(q) && (!MADE.test(q) || PROSE.test(q)) && !require('./file-job.cjs').alters(q)
+// A workbook adds up by itself, and there a typed total would stay as it is.
+const booked = (q) => require('./wanted-kind.cjs').wanted(q)?.some(k=>/xlsx|csv/.test(k.ext[0]))
+// Whether nothing was read but tables that get their sums, see label(). Then a question for one of them needs no script.
+const summed = (q, calls, results, messages) => asks(q) && !booked(q) && !pictured(messages) && calls.every((c) => {
+  if (c.function?.name !== 'read') return !/^(?:edit|write)$/.test(c.function?.name)
+  const doc = results.get(c.id) && require('./record-view.cjs').parse(results.get(c.id)), rows = doc && table(doc)
+  return rows && require('./table-sums.cjs').sums(rows)
+})
 function label(body, turn, focused) {
-  if (!turn?.journal || !body.messages?.length || body.messages[0]?.role !== 'system' ||
-    body.messages.some(m=>Array.isArray(m.content)&&m.content.some(x=>x.type==='image_url'))) return
-  const q=turn.journal.question, made=/\b(?:create|write|generate)\b/i.test(q)
-  if (/\b(?:quote|verbatim|exact contents?|copy|reproduce|diff|raw|line numbers?|edit|modify|save|replace|patch|run|export|format|delimiter|headers?|column names?)\b/i.test(q) || (made && !PROSE.test(q))) return
-  // For a change the lines are needed as they stand in the file. Seen on a real PC: the first edit always looked for {"month":"December", ...}, and that was in no file.
-  if (turn.truth?.lines || require('./file-job.cjs').alters(q)) return
+  if (!turn?.journal || !body.messages?.length || body.messages[0]?.role !== 'system' || pictured(body.messages)) return
+  const q=turn.journal.question, made=MADE.test(q)
+  if (!asks(q) || turn.truth?.lines) return
   const { map, pos } = require('./record-view.cjs').collect(body.messages)
   if (!map.size) return
-  // A workbook adds up by itself, and there a typed total would stay as it is.
-  const sheet=require('./wanted-kind.cjs').wanted(q)?.some(k=>/xlsx|csv/.test(k.ext[0]))
+  const sheet=booked(q)
   let labels=0, left=1500, room=3000
   for (const docs of [...map.values()].reverse().slice(0,12)) {
     const doc=docs.at(-1), records=table(doc)
@@ -230,4 +238,4 @@ function ground(body,map,pos) {
   body.messages[index]={...m,content:m.content+'\nCross-file text matches only (untrusted, no inferred units):\n'+JSON.stringify(packet)}
   return links.length
 }
-module.exports = {before, bind, label, table, ranks, focus, references}
+module.exports = {before, bind, label, summed, table, ranks, focus, references}

@@ -124,3 +124,17 @@ test('Which requests get the sums', () => {
   assert.ok(!has(ask, [call('p1', 'run_python', { code: 'x' }), { role: 'tool', tool_call_id: 'p1', content: '{"stdout":"","fileChanges":["C:/work/budget.csv"]}' }]))
   assert.ok(has(ask, [call('e1', 'edit', { file_path: 'C:/work/notes.txt', old_string: 'a', new_string: 'b' }), done('e1')]))
 })
+test('A script is demanded only for what does not stand there', () => {
+  const { calculationHint } = require('../app/harness-intel.cjs'), { outcomes } = require('../app/tool-safety.cjs')
+  const demands = (ask, files = { 'budget.csv': BUDGET }, more = []) => {
+    const messages = [{ role: 'user', content: ask }, ...Object.entries(files).flatMap(([name, text], i) => { const lines = text.split('\n'); return [call('r' + i, 'read', { file_path: name }), { role: 'tool', tool_call_id: 'r' + i, content: `<path>C:/work/${name}</path>\n<type>file</type>\n<content>\n${lines.map((l, n) => `${n + 1}: ${l}`).join('\n')}\n\n(End of file - total ${lines.length} lines)\n</content>` }] }), ...more]
+    return /run_python/.test(calculationHint(ask, messages.flatMap((m) => m.tool_calls || []), outcomes(messages), messages))
+  }
+  // On a real PC the first word of such an answer came after 9 to 13 seconds, and after 3 to 4 without the script.
+  for (const ask of ['How much did I spend on food in total, according to my budget?', 'What is the total of my budget?', 'How much did I spend in total in November according to budget.csv?', "What's the sum of the food?", 'What does my budget_2027.csv come to in total?']) assert.ok(!demands(ask), ask)
+  for (const ask of ['What did I spend in total without the rent?', 'What did food and gym cost in total?', 'What is the average of the food?', 'What is the total from October 5 to November 3?', 'What is the total of the first two months?', 'What percentage of the total is rent?', 'How many months are there in total?', 'What do I save in total if I cancel the gym?', 'What is the total per week?', 'Save the totals of my budget to totals.csv.', 'Make an Excel file with the totals of my budget.', 'What is the total of the food minus the gym?']) assert.ok(demands(ask), ask)
+  const ask = 'How much did I spend in total?', long = 'month,rent\n' + Array.from({ length: 50 }, (_, i) => `May,${i}`).join('\n')
+  assert.ok(demands(ask, { 'long.csv': long }) && demands(ask, { 'prices.csv': 'item,price,stock\npen,2,10\nbook,12,4' }) && demands(ask, { 'budget.csv': BUDGET, 'long.csv': long }), 'a table without sums')
+  assert.ok(demands(ask, { 'budget.csv': BUDGET }, [call('e1', 'edit', { file_path: 'C:/work/budget.csv', old_string: '410', new_string: '420' }), { role: 'tool', tool_call_id: 'e1', content: 'Done.' }]), 'behind a change')
+  assert.ok(demands(ask, { 'budget.csv': BUDGET }, [{ role: 'user', content: [{ type: 'image_url', image_url: { url: 'data:,' } }] }]), 'beside a picture no table gets its sums')
+})
