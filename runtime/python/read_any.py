@@ -7,6 +7,7 @@ table("sales.xlsx")           [{"Name": "Ann", "Amount": 12.5}, ...]  one dict p
 find("rules.pdf", "pets")     [("page 9", "Dogs are welcome ...")]  the sentences that say it, also in other words
 """
 import os
+import re
 import sys
 
 _PACKED = {".gz": "gzip", ".bz2": "bz2", ".xz": "lzma"}
@@ -51,7 +52,8 @@ def parts(path):
 
 
 def text(path):
-    return "\n\n".join(body for _, body in parts(path))
+    # A picture that was not read is named, so that a script does not take the text for all there is.
+    return "\n\n".join(f"[{place}]" if re.match(r"picture.*, not read$", place) else body for place, body in parts(path))
 
 
 def find(path, words):
@@ -102,8 +104,6 @@ def _names(rows, i, first):
 
 def _word(c):
     """A word, no number and no date, also not one written as text: "12,50", "2026-05-01"."""
-    import re
-
     return isinstance(c, str) and not re.fullmatch(r"[\s\d.,:/+\-€$£%]*\d[\s\d.,:/+\-€$£%]*[A-Za-z]{0,3}", c.strip())
 
 

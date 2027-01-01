@@ -68,7 +68,8 @@ function parts(file, signal) {
       } catch {}
       if (/\.msg$/i.test(file) && r?.error) return reject(Error(`"${path.basename(file)}": ${r.error.replace(/^\w+: /, '')}`))
       if (!Array.isArray(r?.parts)) return reject(Error(`"${path.basename(file)}" could not be opened${r?.error ? ': ' + r.error : ''}. It may be damaged or locked with a password.`))
-      if (!r.parts.some(([, t]) => t.trim())) return reject(Error(`"${path.basename(file)}" has no text inside, also not in its pictures.`))
+      // A Word file with nothing but pictures that were not read: their names say so.
+      if (!r.parts.some(([place, t]) => t.trim() || /^picture.*, not read$/.test(place))) return reject(Error(`"${path.basename(file)}" has no text inside, also not in its pictures.`))
       resolve({ left: r.left, links: r.links || [], marked: r.marked || [], list: r.parts.map(([place, t]) => ({ place, text: t.replace(/\r\n?/g, '\n').replace(/[\ufffe\uffff]/g, '').trim(), ...(r.columns?.[place] && { columns: r.columns[place] }) })) })
     }),
   )
@@ -100,7 +101,7 @@ const places = (list) => list.filter((p) => p.columns).map((p) => `[${p.place}] 
 const columns = (list) => (places(list) ? `\n[Not part of the text: ${LETTERS}\n${places(list)}]\n` : '')
 // A link in a PDF or Word file can show one address and lead to another.
 const targets = (links) => (links.length ? `\n[Not part of the text: links whose address the text does not show, as shown text -> real address]\n${links.join('\n')}\n` : '')
-const unread = (left) => (left ? `\n${left} page${left > 1 ? 's are pictures and were' : ' is a picture and was'} not read in time. Open the file again to go on.\n` : '')
+const unread = (left) => (left ? `\n${left} picture${left > 1 ? 's or scanned pages were' : ' or scanned page was'} not read in time. Open the file again to go on.\n` : '')
 // The text of an Office file has none of its looks, and read_any gives the same text. A model that does not know it asks read_any again and again
 // for borders or colors that carry the meaning.
 const LOOKS = {

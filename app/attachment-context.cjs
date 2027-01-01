@@ -254,7 +254,7 @@ async function gather(home, frame, choice, capacity, signal) {
       if (looks) row.looks = looks
       if (painted) row.coloredCells = `The text does not show colors. The app looked them up in the file. Other looks, such as bold and borders, are not listed.\n${painted}`
       if (data.links?.length) row.hiddenLinks = data.links.slice(0, 20)
-      if (data.left) row.unread = `${data.left} pages are pictures and were not read yet.`
+      if (data.left) row.unread = `${data.left} picture${data.left > 1 ? 's or scanned pages were' : ' or scanned page was'} not read yet.`
     } else {
       read++
       const part = excerpts(data.value, keys, max)
