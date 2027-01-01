@@ -23,7 +23,8 @@ class Flow {
   // "Wish": the request, when something is to be done.
   // "News": a step has changed something, and nobody has heard of it yet.
   // "Last": what was told of the answer before this one.
-  constructor({ most = MOST, all = false, rest = '', wish = '', last = '' } = {}) { Object.assign(this, { most, all, rest, wish, last, news: false, steps: false, risk: false, text: '', given: 0, words: 0, told: [], before: [], full: false, cut: false }) }
+  // "Listed": the first steps of a list were told as well, before dangerous work.
+  constructor({ most = MOST, all = false, rest = '', wish = '', last = '' } = {}) { Object.assign(this, { most, all, rest, wish, last, news: false, steps: false, risk: false, listed: false, text: '', given: 0, words: 0, told: [], before: [], full: false, cut: false }) }
   // Gives the sentences that became whole with these words.
   push(more) { this.text += more; return this.take(false) }
   end() { return this.take(true) }
@@ -51,15 +52,17 @@ class Flow {
     const t = this.whole(end), short = !this.all || this.steps, first = this.steps ? { text: unnamed(t) } : this.all ? { text: t } : this.risk ? ahead(t) : S.opened(t), all = S.sentences(S.sayable(first.text)), out = []
     // "Full": no other sentence of this answer will be told. The empty line below the first paragraph shows it, before anything else is written. Before dangerous
     // work the steps still come, but nobody waits for them in front of the first word.
+    this.listed = !!first.list
     this.full = !!(end || first.over || (!this.all && !first.list && first.text && /\n[ \t]*\n\s*$/.test(t)))
     for (; this.given < all.length; this.given++) {
       const s = all[this.given]
       // The number of a list is not a sentence.
       if (/^\d{1,2}[.)]$/.test(s) && (!end || this.given)) continue
       // An answer that is nothing but an offer is still an answer.
-      if (short && this.words && S.idle(s)) continue
+      // In an emergency "follow these steps" is no hint at the screen, because every step is read.
+      if (short && this.words && (this.steps ? S.offers(s) : S.idle(s))) continue
       // "Call 911 if the fire is large" was the first sentence and the ninth step.
-      if ((this.steps || this.risk) && S.count(s) > 3 && S.repeats(s, this.told)) continue
+      if ((this.steps || this.risk) && S.count(s) > 3 && (S.repeats(s, this.told) || S.echoes(s, this.told))) continue
       if (short && this.words && this.words + S.count(s) > this.most) {
         // It belongs to the summary as well, so nobody may think that this was all of it.
         if (!this.cut && this.rest) { out.push(this.rest); this.told.push(this.rest) }
