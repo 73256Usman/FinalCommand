@@ -734,7 +734,7 @@ class Voice {
       if (!part) continue
       const mine = this.mine.has(flat(part[key]))
       if (mine || !/^\s*</.test(part[key])) last = mine
-      if (mine) part[key] += manner.aloud(this.options.voiceStyle, this.call, speech.wantsAll(part[key]), speech.whether(part[key]), speech.apart(part[key]))
+      if (mine) part[key] += manner.aloud(this.options.voiceStyle, this.call, speech.wantsAll(part[key]), speech.whether(part[key]), speech.apart(part[key]), speech.self(part[key]))
     }
     return last
   }
