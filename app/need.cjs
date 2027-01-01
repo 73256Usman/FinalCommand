@@ -107,7 +107,7 @@ Letter: Y`
 // words, and it never counts. Seen on a fast PC: the first words came while the app still read its rules, and from then on nothing was sorted any more.
 const PATIENCE = 1500
 const slow = (engine) => engine.sortsSlowly || require('./read-ahead.cjs').slow(engine)
-const message = (ask) => 'Message: ' + String(ask).slice(0, 1200).replace(/^([^]{300})[^]+([^]{300})$/, '$1 … $2')
+const brief = (said) => String(said).slice(0, 1200).replace(/^([^]{300})[^]+([^]{300})$/, '$1 … $2'), message = (ask) => 'Message: ' + brief(ask)
 async function kind(engine, ask, signal, early = false) {
   if (slow(engine)) return null
   const late = AbortSignal.timeout(PATIENCE)
@@ -221,6 +221,47 @@ async function danger(engine, ask, signal) {
   return letters(engine, RISK, 'AYN', message(ask), signal ? AbortSignal.any([signal, late]) : late)
     .then((p) => (p.A > 0.7 ? 'alarm' : p.A + p.Y > 0.5 ? 'risk' : ''), (e) => { signal?.throwIfAborted(); if (!late.aborted) throw e; return '' })
 }
+// "And for beef?" behind "How do I can green beans at home?" is the same dangerous work once more, and by itself it says nothing: the real model took its steps from a shop then, with the
+// pressure of one kind of canner. "What about the weather?" is another matter, and no list of words can tell them apart.
+const GOES = `Somebody asked a computer assistant how something is done, and got the steps. Now the next message comes. Does it ask for the same work once more, only for another case? Reply with one letter.
+Y = yes: the same is to be done with another thing, person, place, size, number or under another condition, or it asks for a number of that work in such a case.
+N = no: it is about something else, or about the answer itself, or only thanks.
+Examples:
+Before: How do I paint a wooden fence?
+Now: And for a metal gate? = Y
+Before: How do I paint a wooden fence?
+Now: What about the news today? = N
+Before: How do I paint a wooden fence?
+Now: How many coats does a garage door need? = Y
+Before: How do I wash a wool sweater?
+Now: what if it is silk = Y
+Before: How do I wash a wool sweater?
+Now: What does linen need? = Y
+Before: How do I wash a wool sweater?
+Now: How about a joke? = N
+Before: How do I wash a wool sweater?
+Now: Where do sheep live? = N
+Before: How do I grill a salmon?
+Now: How long for trout? = Y
+Before: How do I grill a salmon?
+Now: Can you repeat the last step? = N
+Before: How do I grill a salmon?
+Now: And for two people? = Y
+Before: How do I grill a salmon?
+Now: What about my dentist on Monday? = N`
+// Only where the app has asked something back. Beside every question these lines blurred the others: "What does beef need?" fell from 0.86 to 0.11. With "I don't know" as the second one of
+// them "Set a timer for 25 minutes" counted as an answer too.
+const BACK = `
+Y is also the answer to what the assistant asked back:
+Before: How do I paint a wooden fence? (Asked back: How old is the fence?)
+Now: From 1990, I think. = Y
+Before: How do I paint a wooden fence? (Asked back: How old is the fence?)
+Now: It came with the house. = Y
+Before: How do I paint a wooden fence? (Asked back: How old is the fence?)
+Now: Wake me up at seven. = N
+Before: How do I paint a wooden fence? (Asked back: How old is the fence?)
+Now: Did my sister call? = N`
+const goes = async (engine, before, ask, signal) => ask.length < 200 && !AIMED.test(ask) && !greeting(ask) && !!(await verdict(engine, before.endsWith('?)') ? GOES + BACK : GOES, `Before: ${before}\nNow: ${ask}`, 0.5, signal))
 // Several sentences blur this: without any wish some scored 0.60 to 0.68, and "zero lookups" beside them no more. So each sentence is asked about on its
 // own, beside a plain question, because "leave Google out of it" alone says little. A list of words alone let most wishes go to the web, so here it only
 // makes the app more careful. Issue 261: with 0.5 for everything the model of the setup stopped 35 of 70 lookups that nobody wanted offline and missed 4 of
@@ -383,4 +424,4 @@ const search = (query, ask, before) => `${before ? `Before: ${plain(before)}\n` 
 const wished = (engine, query, ask, before, signal) => verdict(engine, ASKED, search(query, ask, before), 0.45, signal, 0.15)
 const beside = (engine, query, ask, before, told, signal) => verdict(engine, BESIDE, `File: ${told.join('\n')}\n${search(query, ask, before)}`, 0.6, signal)
 const single = async (engine, ask, { words, to, rows }, signal) => (await letters(engine, LEFT, 'YN', `Request: ${String(ask).slice(0, 4000)}\nChanged: "${words}" to "${to}"\nStill there: ${rows.slice(0, 5).map((r) => r.trim().slice(0, 160)).join(' / ')}`, signal)).N > 0.5
-module.exports = { kind, sort, soon, early, drop, works, question, acts, alone, leaves, topic, bare, danger, elsewhere, offline, answered, gives, wished, beside, single, greeting, ALARM }
+module.exports = { brief, kind, sort, soon, early, drop, works, question, acts, goes, alone, leaves, topic, bare, danger, elsewhere, offline, answered, gives, wished, beside, single, greeting, ALARM }
