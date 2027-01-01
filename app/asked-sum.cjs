@@ -150,8 +150,10 @@ function asked(question, t, file = '', { now = new Date(), talk = false } = {}) 
     if (!fits(across) && !others.length) return none
     // "Vegan groceries" are fewer than all groceries. Without a word about it, "You spent 157 on vegan groceries" was told. And "going out" was taken for the money that goes out:
     // "You spent 379 on going out", all of November, in 4 of 8 answers.
-    const lacks = !strange ? '' : given ? `the table does not say which of them are "${strange}". ` : `nothing in the table is called "${strange}"${/^going out$/i.test(strange) ? ' (an evening out)' : ''}. Perhaps one of its names means the same, perhaps none. `
-    return `${lacks && 'Looked up by the app for this question: ' + lacks}Added up by the app, ${lacks && given ? 'all' : 'only'} ${[given, rest].filter(Boolean).join(' ')}${fits(across) ? ': ' + show(across) : ''}${others.map(([h, l]) => `. By ${h}: ${show(l)}`).join('')}. Everything together: ${add(R, H)}.`
+    const lacks = !strange ? '' : given ? `the table does not say which of them are "${strange}". ` : `nothing in the table is called "${strange}"${/^going out$/i.test(strange) ? ' (restaurants, cinemas, bars)' : ''}. Perhaps one of its names means the same, perhaps none. `
+    const now = `${lacks && 'Looked up by the app for this question: ' + lacks}Added up by the app, ${lacks && given ? 'all' : 'only'} ${[given, rest].filter(Boolean).join(' ')}${fits(across) ? ': ' + show(across) : ''}${others.map(([h, l]) => `. By ${h}: ${show(l)}`).join('')}. Everything together: ${add(R, H)}.`
+    // Only to compare wordings, never to be merged.
+    return (process.env.FC_LINE && lacks && !given && require('./line-try.cjs')[process.env.FC_LINE](now, about)) || now
   }
   // What it is made of: the names or the months that were asked for, else the columns, the kinds of things, or the months.
   const pieces = [...cells(part).map((g) => by(g.col)), of(part, '') && across, (then || given) && months, (!time?.heads || then || given) && across, ...others.map(([, l]) => l), months].find(fits) || []
