@@ -124,7 +124,7 @@ function repeating() {
   ]) check(stuck([ask, ...between], call(args)) === want, '140: ' + what)
   for (const wait of ['keep refreshing until tickets are available', 'reload the page 5 times and tell me if it ever fails']) check(!stuck([user(wait), ...load(), ...load()], call({ action: 'reload' })), '140: ' + wait)
   const run3 = [1, 2, 3].flatMap(() => step('run_python', { code: 'print(1)' }, '{"exitCode":0,"stdout":"1"}')), again = { function: { name: 'run_python', arguments: JSON.stringify({ code: 'print(1)' }) } }
-  check(stuck([ask, ...run3], again) === true && stuck([ask, ...run3.slice(0, 4)], again) === false, '140: scripts are counted as before')
+  check(stuck([ask, ...run3], again) === true && stuck([ask, ...run3.slice(0, 4)], again) === true && stuck([ask, ...run3.slice(0, 2)], again) === false, '140: a script that brought the same twice is not run a third time, one that ran once is')
 }
 
 // The tools that a request is shown, as the app sends them.

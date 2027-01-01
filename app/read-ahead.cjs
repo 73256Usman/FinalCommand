@@ -106,6 +106,9 @@ class Ahead {
       try { if (await this.wake()) return true } catch { return false } finally { this.now = null }
     }
     if (key === this.done && !e.keep?.dropped) return false
+    // Somebody was faster, and the engine holds that chat now. It begins with the same rules, so they are read. Reading them again would take its place,
+    // and its next message would begin from the first word (issue 364).
+    if (e.keep?.main && !e.keep.gone && !e.keep.dropped && (e.keep.main.body.tools?.length || !e.keep.fits())) return (this.done = key), false
     const back = e.keep?.back && !e.keep.dropped
     if (e.keep) e.keep.dropped = false
     const head = pick(b.home, e.state.ctx)

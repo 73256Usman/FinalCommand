@@ -147,7 +147,13 @@ function track(state, messages) {
       loops.set(key, 1 + (loops.get(key) || 0))
       // The same step with the same error will not go well the fourth time either.
       const said = results.get(c.id)?.content, bad = /"exitCode":\s*-?[1-9]|\[exit code:\s*-?[1-9]|^\s*(?:<[a-z_]+>)?\s*Error\b|^\s*\{"error":/i.test(typeof said === 'string' ? said : (said || []).map((p) => p.text || '').join(''))
+      // A new step that changed a file is what a long job lives on, see aside().
+      if (count === 1 && !bad && (mutation(c) || /"(?:created|converted)"\s*:|"(?:created|changed|moved|deleted) [^"]/.test(typeof said === 'string' ? said : ''))) state.gain = state.ids.size
       if (failing(state, c, results.get(c.id), !!bad, count === 1)) {
+        state.limited = true
+        return true
+      }
+      if (circling(state, messages, c, key, said, !!bad, count === 1)) {
         state.limited = true
         return true
       }
@@ -180,33 +186,60 @@ function track(state, messages) {
   }
   return state.limited
 }
+// Scripts that go well and only bring what they brought before: the same one three times, or A, B, A, B, where each writes over what the other one saved.
+// Any other step in between may have changed something, so after it the same script is worth a run again. A look changes nothing.
+function circling(state, messages, call, key, said, bad, fresh) {
+  const name = call.function?.name
+  if (pure.has(name) || /^(?:more_tools|todo_write)$/.test(name) || glanced(call)) return false
+  if (name !== 'run_python' || bad) {
+    if (fresh || name !== 'run_python') state.idle = 0
+    return false
+  }
+  const back = require('./file-feedback.cjs'), value = typeof said === 'string' ? said : JSON.stringify(said ?? '')
+  if (!value || back.waiting(call.function) || back.waits(messages)) return false
+  const brought = key + require('node:crypto').createHash('sha256').update(back.settled(value)).digest('base64'), known = (state.brought ??= new Set())
+  state.idle = known.has(brought) || (!fresh && back.IDLE.test(value)) ? (state.idle || 0) + 1 : 0
+  known.add(brought)
+  return state.idle >= AGAIN
+}
+// A command that only shows something.
+const glanced = (call) => /^(?:pwsh|bash)$/.test(call.function?.name) && require('./harmless.cjs').glances(require('./file-feedback.cjs').code(call.function.arguments))
+const AGAIN = 2 // scripts in a row that brought nothing new
 // One new version of a script after the other, and each one fails. No two are the same letters, so the counts of equal steps never see it.
-// A script or another step that goes well ends the row, and so does a new file. A look at a file does neither: the script still fails after it.
+// The script that goes well at last ends the row, and so does a changed file or another step. A look at the data does not: the next version fails as before.
 const HINT = 3, // failed scripts in a row until the model is told to look at its data first
   LEAVE = 6, // until it is told to leave this part
   ROW = 10, // until the job ends, when at least half of the errors had been there before
-  ROWS = 20 // until it ends in any case. A new error each time may mean that the one before was solved.
+  ROWS = 20, // until it ends in any case. A new error each time may mean that the one before was solved.
+  SAME = 0.5 // lines that two versions of one script have in common
 function failing(state, call, result, bad, fresh) {
   if (!result) return false
   const name = call.function?.name, said = typeof result.content === 'string' ? result.content : (result.content || []).map((p) => p.text || '').join('')
   const row = (state.failed ??= { n: 0, known: 0, errors: new Set(), files: new Set() })
   row.last = false
-  if (name !== 'run_python' || !bad) {
-    if (!bad && fresh && !pure.has(name) && !/^(?:more_tools|todo_write|ask_user_question)$/.test(name)) row.n = row.known = 0, row.errors.clear()
-    return false
-  }
+  const over = () => { row.n = row.known = 0; row.look = row.looked = false; row.errors.clear() }, back = require('./file-feedback.cjs'), like = () => back.alike(back.code(call.function.arguments), back.code(row.script))
   let ran = {}
   try { ran = JSON.parse(said) || {} } catch {}
+  if (name !== 'run_python' || !bad) {
+    if (!row.n || bad || !fresh || pure.has(name) || /^(?:more_tools|todo_write|ask_user_question)$/.test(name)) return false
+    const saved = (Array.isArray(ran.fileChanges) ? ran.fileChanges : []).some((s) => !/NOTHING in it is different/.test(s))
+    if (glanced(call) || (name === 'run_python' && !saved && like() < SAME)) row.look = row.looked = true
+    else over()
+    return false
+  }
   // This script did not run yet. It comes once more, and then the person is asked.
   if (/the user has to allow that\. Send exactly/.test(said)) return false
   const made = (Array.isArray(ran.fileChanges) ? ran.fileChanges : []).map((s) => /^created (.+?)(?: \(|$)/.exec(s)?.[1]).filter((f) => f && !row.files.has(f))
   for (const f of made) row.files.add(f)
-  if (made.length) row.n = row.known = 0, row.errors.clear()
+  if (made.length) over()
   const report = String(ran.stderr || ran.stdout || said).replace(/\r/g, '')
   let error = report.match(/^[\w.]*(?:Error|Exception|Exit|Interrupt)\b.*$/gm)?.at(-1)?.trim() || report.trim().split('\n').at(-1).trim()
   // "AssertionError" alone is another one on each line.
   if (/^[\w.]+:?$/.test(error)) error += ' at ' + ([...report.matchAll(/File "[^"]+", line \d+.*\n\s+(\S.*)/g)].at(-1)?.[1].trim() || '')
   const again = row.errors.has(error)
+  // After a look another script with another error is the next piece of the work, and not the one that failed before.
+  if (row.look && !again && like() < SAME) over()
+  row.look = false
   row.errors.add(error)
   row.n++
   if (again) row.known++
@@ -218,7 +251,9 @@ function failing(state, call, result, bad, fresh) {
 function failedHint(state) {
   const row = state?.failed
   if (!row?.last || row.n < HINT) return ''
-  const begin = `${row.n} scripts in a row failed: ${[...row.errors].slice(-3).map((s) => s.slice(0, 120)).join(' | ')}. `
+  const begin = `${row.n} scripts ${row.looked ? 'for the same step' : 'in a row'} failed: ${[...row.errors].slice(-3).map((s) => s.slice(0, 120)).join(' | ')}. `
+  if (row.n < LEAVE && row.looked)
+    return begin + 'What you printed in between is above. Compare each name and each number in the error with it, and then write only the step that fails, in a script of a few lines, with exactly the names that stand there.'
   if (row.n < LEAVE)
     return begin + 'Do not send another version of the whole script. First run a script of a few lines that only prints what is really there: for a table its column names, the first two rows and the types. Then write the step with exactly the names that it shows.'
   const script = row.script.toLowerCase(), next = (state.wanted?.files || []).filter((f) => !state.savedFiles?.has(f) && !script.includes(f.split(/[\\/]/).at(-1).toLowerCase()))
@@ -227,31 +262,34 @@ function failedHint(state) {
     : 'This way does not work. Do only the smallest piece of it now, in a script of a few lines that uses nothing you have not printed before, and add the next piece when that one went well. If that is not possible, tell the person plainly what is missing.')
 }
 // A repeated step is a reason to do it differently or to leave it for later. It is no reason to give up the rest of a job.
-// Each notice has to lead to something new. After three in a row that did not, the job ends.
+// Each notice has to lead to something new. After three in a row that did not, the job ends, and after six without one new change to a file too.
 function aside(state, messages, calls, results, size = 0) {
   if (!state || state.userDenied || state.failed?.over) return ''
   const fresh = state.ids.size - (state.asideAt ?? -99)
   const news = state.counts.size - (state.asideKnown ?? 0)
   state.asides = state.asideAt !== undefined && (news < 3 || fresh < 4) ? (state.asides || 0) + 1 : 1
   state.asideTotal = (state.asideTotal || 0) + 1
+  state.asideDry = (state.gain || 0) > (state.asideAt || 0) ? 1 : (state.asideDry || 0) + 1
   // Told once, and since then the same steps again without a single new result: the next notice would not help either.
   if (size <= SHORT && state.asides > 1 && news === 0) return ''
   if (state.stubborn > (size <= SHORT ? 0 : 3)) return ''
   // One part that does not work must not end a long job whose other parts were never begun.
   const open = size > 1200 ? (state.wanted?.files || []).filter((f) => !state.savedFiles?.has(f)) : []
-  if (state.asides > (open.length ? 8 : 3) || state.asideTotal > (size > 1200 ? 40 : 6)) return ''
+  if (state.asides > (open.length ? 8 : 3) || state.asideDry > 6 || state.asideTotal > (size > 1200 ? 40 : 6)) return ''
   const last = calls.at(-1)
   state.asideAt = state.ids.size
   state.asideKnown = state.counts.size
   state.asideFrom = last?.id
+  const turned = state.idle >= AGAIN
   state.limited = state.stalled = false
+  state.idle = 0
   state.progress = state.ids.size
   state.loops?.clear()
   let args = String(last?.function?.arguments ?? '')
   if (args.length > 300) args = args.slice(0, 300) + '…'
   const said = results.get(last?.id)?.content
   const text = (typeof said === 'string' ? said : (said || []).map((p) => p.text || '').join('')).trim()
-  const begin = `You are going round in circles. ${last?.function?.name} with ${args} has already given the same result several times and will give it again: "${text.slice(0, 200).replace(/\s+/g, ' ')}${text.length > 200 ? '…' : ''}". Do not run it again. `
+  const begin = `You are going round in circles. ${turned ? 'The last scripts had all run before, and each of them only brought the same result again. The last one was ' : ''}${last?.function?.name} with ${args} ${turned ? 'and gave' : 'has already given the same result several times and will give it again'}: "${text.slice(0, 200).replace(/\s+/g, ' ')}${text.length > 200 ? '…' : ''}". Do not run ${turned ? 'any of them' : 'it'} again. `
   // The step went well each time. Nothing has to be found any more, and "could not be found" would be untrue.
   const well = text && !/"exitCode":\s*-?[1-9]|\[exit code:\s*-?[1-9]|^\s*(?:<[a-z_]+>)?\s*Error\b|"error"\s*:/i.test(text) && !pure.has(last?.function?.name) && /"created"|"fileChanges":\s*\["|has been (?:updated|created)/.test(text)
   if (well && !open.length)

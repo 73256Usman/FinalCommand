@@ -128,7 +128,8 @@ function appleUnifiedGpu(totalRamMiB, freeRamMiB, plat = platform, cpuArch = arc
 
 // Automatically compute optimal kvType, batch, ubatch, cacheRam, diskCacheCapMiB, and allowSpec
 // for ANY machine from a 4 GB VRAM / 8 GB RAM budget laptop to Apple Silicon & 48 GB multi-GPU workstations.
-function tuneForHardware(h, modelSizeMiB, effectiveGpuFree, rootPath) {
+// read: how many tokens of a chat this model reads in a second here, 0 if that was never measured. size: the whole model, also where only a part of it counts here.
+function tuneForHardware(h, modelSizeMiB, effectiveGpuFree, rootPath, { eco = false, spread = false, read = 0, size = modelSizeMiB } = {}) {
   const freeRam = h.freeRam || 0
   const totalRam = h.totalRam || freeRam
   const hasGpu = !!h.gpu && effectiveGpuFree >= 1800
@@ -177,8 +178,16 @@ function tuneForHardware(h, modelSizeMiB, effectiveGpuFree, rootPath) {
     cacheRam = 0
   }
 
+  // A graphics card reads a long chat in a few seconds. One chat of 500 to 900 MiB on the drive took up to six seconds, each time, and gigabytes a day (issue 365).
+  const quick = hasGpu && !isMetal && !h.gpu.shared && !spread && (read ? read >= 1500 : h.gpu.type === 'cuda' && (h.gpu.total || 0) >= 8000)
   // Disk KV cache requires cacheRam > 0 and at least 6 GB free on the portable drive.
-  const diskCacheCapMiB = cacheRam > 0 && diskFree >= 6144 ? Math.min(4096, Math.max(512, Math.floor(diskFree * 0.15))) : 0
+  const diskCacheCapMiB = !quick && cacheRam > 0 && diskFree >= 6144 ? Math.min(4096, Math.max(512, Math.floor(diskFree * 0.15))) : 0
+
+  // This memory fills up with every chat and every small question of the app, and stays full. So it is as large as it is useful, and not as large as the PC allows
+  // (issue 360): the engine held 5.6 GB for a model that lay on the card. The chat on screen is not in it. A long one takes about 1,400 MiB.
+  // Where a chat is read in seconds, short ones are enough. Where it takes minutes, two long ones have room, and more of them where the drive takes none.
+  const oneRam = Math.min(cacheRam, 4096), large = size > 10000 ? 4 : size > 4500 ? 1.5 : 1
+  cacheRam = Math.min(cacheRam, ((quick ? 1024 : diskCacheCapMiB ? 3072 : 4096) * large) / (eco ? 2 : 1))
 
   // Disable speculative decoding on ultra-tight VRAM/RAM so we never OOM on low-end GPUs.
   const allowSpec = hasGpu && !h.battery && effectiveGpuFree >= 6500 && headroom >= 900
@@ -190,7 +199,7 @@ function tuneForHardware(h, modelSizeMiB, effectiveGpuFree, rootPath) {
   else if (effectiveGpuFree >= 18000) tier = 'high-gpu'
   else if (effectiveGpuFree < 6800) tier = 'low-vram'
 
-  return { tier, kvType, batch, ubatch, cacheRam, diskCacheCapMiB, allowSpec, freeDiskMiB: diskFree }
+  return { tier, kvType, batch, ubatch, cacheRam, diskCacheCapMiB, allowSpec, quick, oneRam, freeDiskMiB: diskFree }
 }
 
 module.exports = {

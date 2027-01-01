@@ -135,9 +135,20 @@ function covered(file, folder, sheets) {
   } catch {}
   return '. If the total was written over the last entry, put it one row further down'
 }
+// "Put the result in F3", "make H2 to S28 green", "in columns K and L", "starting in H": a number there stands where the person wants it, also beside the table.
+const CELLS = /(?<![\p{L}\d_.$])\$?([A-Z]{1,3})\$?(\d{1,7})(?:\s*(?::|-|–|to|through|bis)\s*\$?([A-Z]{1,3})\$?(\d{1,7}))?(?![\p{L}\d_])/giu
+const COLUMNS = /\b(?:[Cc]olumns?|[Ss]palten?)\s+((?:[A-Z]{1,3}|[a-z])(?![\p{L}\d_])(?:\s*(?:[,:–-]|and|to|und|bis)\s*(?:[A-Z]{1,3}|[a-z])(?![\p{L}\d_]))*)/gu
+const ONWARD = /\b(?:[Ss]tart|[Bb]egin)\w*\s+(?:in|at|from)\s+(?:column\s+|cell\s+)?\$?([A-Z]{1,3})\$?\d*(?![\p{L}\d_])/gu
+function placed(asked) {
+  const text = String(asked || ''), n = (s) => [...s.toUpperCase()].reduce((sum, x) => sum * 26 + x.charCodeAt(0) - 64, 0), within = (x, a, b) => x >= Math.min(a, b) && x <= Math.max(a, b)
+  const cells = [...text.matchAll(CELLS)].map(([, a, r, b = a, q = r]) => [n(a), n(b), +r, +q]), onward = [...text.matchAll(ONWARD)].map((m) => n(m[1]))
+  const columns = [...text.matchAll(COLUMNS)].flatMap((m) => m[1].split(/\s*(?:,|and|und)\s*/).map((s) => s.match(/[A-Z]{1,3}\b|\b[a-z]\b/g).map(n))).map((x) => [x[0], x.at(-1)])
+  return (col, row, end) => cells.some(([a, b, r, q]) => within(col, a, b) && within(row, r, q)) || columns.some(([a, b]) => within(col, a, b)) || onward.some((a) => a > end && col >= a)
+}
 // A typed total that is not the sum of its column, and a number that landed beside the table.
-function miscounted(file, folder) {
+function miscounted(file, folder, asked, twin) {
   const out = [], sheets = grids(file), num = (c) => (c && !c.f && /^-?\d+(?:\.\d+)?(?:e-?\d+)?$/i.test(c.v) ? Number(c.v) : NaN)
+  const wanted = placed(asked), old = (() => { try { return twin ? grids(twin) : [] } catch { return [] } })()
   for (const { name, rows } of sheets) {
     const where = sheets.length > 1 ? ` on the sheet "${name}"` : '', top = [...rows].find(([, r]) => [...r.values()].filter((c) => /\p{L}/u.test(c.v)).length >= 2)
     for (const { at, col, said, sum, from, to } of require('./sheet-sums.cjs').mistyped(rows))
@@ -149,9 +160,9 @@ function miscounted(file, folder) {
     // 3200.00 as text under "Amount": a script that copies a .csv writes every number that way, and each sum over them is 0.
     const typed = words.length ? [] : require('./sheet-extras.cjs').texts(rows, top[0])
     if (typed.length >= 2) out.push(`has the numbers under "${top[1].get(typed[0][1])?.v}" as text (${few(typed.map(([r, c]) => letter(c) + r), 5)}${where}), so every sum over them is 0. Write them with float(...) or as plain numbers`)
-    const named = [...top[1].keys()], end = Math.max(...named)
+    const named = [...top[1].keys()], end = Math.max(...named), before = old.find((s) => s.name === name)?.rows
     for (const [at, row] of rows) for (const [col, cell] of row)
-      if (at > top[0] && col > end && !Number.isNaN(num(cell)) && [...rows.values()].filter((r) => r.has(col)).length <= 2) out.push(`has ${cell.v} in ${letter(col)}${at}${where}, beside the table in a column without a name. Put it into the cell where it belongs and empty this one`)
+      if (at > top[0] && col > end && !Number.isNaN(num(cell)) && !wanted(col, at, end) && !before?.get(at)?.has(col) && [...rows.values()].filter((r) => r.has(col)).length <= 2) out.push(`has ${cell.v} in ${letter(col)}${at}${where}, beside the table in a column without a name. Put it into the cell where it belongs and empty this one`)
   }
   out.push(...headless(file, sheets))
   return out.slice(0, 4)
@@ -625,7 +636,7 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
     if (ext === 'xlsx' && fresh && !none && info.size < 3e6) { const s = topless(grids(file), asked); if (s) out.push(s) }
     if (ext === 'xlsx' && fresh && info.size < 3e6) { const s = surplus(grids(file)); if (s) out.push(s) }
     if (ext === 'xlsx' && !none) { const s = unsummed(file, about, { fresh, asked }); if (s) out.push(ready(s)) }
-    if (/^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6) out.push(...miscounted(file, folder))
+    if (/^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6) out.push(...miscounted(file, folder, asked, twin))
     if (fresh && ext === 'xlsx' && info.size < 3e6) for (const { name, rows } of grids(file).slice(0, 8)) {
       const { products, letter } = require('./sheet-sums.cjs'), list = products(rows)
       if (list.length) { out.push(`has an empty column "${rows.get(Math.min(...rows.keys()))?.get(list[0].col)?.v || letter(list[0].col)}" on the sheet "${name}" although the numbers for it are there. Put in ${few(list.map((x) => `${letter(x.col)}${x.row} =${x.x}`), 12)}`); break }
