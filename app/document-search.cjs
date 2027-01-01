@@ -290,4 +290,6 @@ async function page(file, number, signal) {
     return { data: fs.readFileSync(out), pages: r.pages }
   } finally { fs.rmSync(out, { force: true }) }
 }
-module.exports = { OPENS, opens, search, near, describe, text, parts, view, whole, inside, member, page, places, LETTERS, unseen }
+// The colored cells of a workbook, when the question speaks of colors. The 4B looked for a yellow that no cell has, found none and wrote nothing.
+const colors = async (file, question, signal) => (/\.xls[xm]$/i.test(file) && COLORED.test(question) ? (await asked(['--colors', path.resolve(file)], signal).catch(() => { signal?.throwIfAborted() }))?.colors?.join('\n') || '' : '')
+module.exports = { OPENS, opens, search, near, describe, text, parts, view, whole, inside, member, page, places, LETTERS, unseen, colors }

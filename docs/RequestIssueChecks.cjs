@@ -1850,11 +1850,23 @@ w.save("zigzag.xlsx")`], { encoding: 'utf8', cwd: dir })
   const book = upload('gaps.xlsx', fs.readFileSync(at('gaps.xlsx'))), full = upload('full.xlsx', fs.readFileSync(at('full.xlsx'))), sent = async (ask, file, more) => (await chat(ask, [file], [], more)).messages.map(text).join('\n')
   const first = await whole(ask, [book]), all = first.sent.messages.map(text).join('\n')
   check(/rows 3 to 6: H/.test(all) && /Those cells and their columns exist all the same/.test(all), '379: the attached workbook shows its columns', all.slice(0, 900))
-  check(/"looks":"Bold[^"]*cell\.fill\.fgColor/.test(all), '379: and says that the colors have to be looked up', all.slice(0, 1500))
+  check(/\[sheet Data\] fill yellow \(FFFF00\): H2:H6/.test(all) && /fill green \(92D050\): Q2:V2/.test(all) && !/"looks":/.test(all), '379: and says which cells are yellow and green', all.slice(0, 1500))
+  check(/"looks":"Bold[^"]*cell\.font/.test(await sent('sum the bold numbers', book)) && /"looks":"Bold/.test(await sent('sum the yellow cells', full)), '379: looks that nobody looked up are said to be missing')
+  const hues = () => { const r = spawnSync(python, ['-c', `import openpyxl
+from openpyxl.styles import PatternFill as P, GradientFill as G, Font
+from openpyxl.styles.colors import Color as C
+from openpyxl.formatting.rule import CellIsRule
+w=openpyxl.Workbook(); s=w.active; s.title="T"
+for a,c in (("A1",C(theme=9)),("A2",C(theme=4,tint=0.6)),("C4",C(indexed=13)),("D5",C(theme=0,tint=-0.15)),("E1",C(rgb="FFC6EFCE")),("E2",C(rgb="FFC6EFCE")),("F2",C(rgb="FFC6EFCE")),("G1",C(rgb="FFFFFFFF"))): s[a].fill=P("solid",fgColor=c)
+s["B3"]=-4; s["B3"].font=Font(color="FF0000"); s["B4"].font=Font(color="FF0000"); s["H1"].fill=G(stop=("FF0000","00FF00"))
+s.conditional_formatting.add("A1:A3",CellIsRule(operator="lessThan",formula=["0"])); w.save("hues.xlsx")`], { encoding: 'utf8', cwd: dir }); return r.status ? r.stderr : docs.colors(at('hues.xlsx'), 'the green cells') }
+  const drawn = await hues()
+  check(drawn === ['fill orange (F79646): A1', 'fill light green (C6EFCE): E1, E2:F2', 'fill light blue (B9CDE5): A2', 'text red (FF0000): B3', 'fill yellow (FFFF00): C4', 'fill gray (D9D9D9): D5'].map((x) => '- [sheet T] ' + x).join('\n') + '\nColors that come from conditional formatting are not in this list.', '379: colors of the theme, of the old palette and of the text', drawn)
+  check(await docs.colors(at('hues.xlsx'), 'what is the total?') === '' && await docs.colors(at('missing.xlsx'), 'the green cells') === '', '379: no colors where nobody asks, or where no file is')
   check(first.truth?.books?.[0]?.name === 'gaps.xlsx' && first.truth.tool === 'run_python', '379: the attached workbook is what has to be changed', first.truth)
   const talk = await sent('Which yellow numbers are in it?', book, { mode: 'chat' })
-  check(/rows 3 to 6: H/.test(talk) && /Say so if the answer depends on them/.test(talk) && !/run_python/.test(talk), '379: in Chat nobody is sent to a script', talk.slice(0, 900))
-  check(!/"(?:columns|looks)":/.test(await sent('How much did Ann pay?', full)), '379: an ordinary question about an ordinary table stays as it was')
+  check(/rows 3 to 6: H/.test(talk) && /fill yellow/.test(talk) && /Say so if the answer depends on them/.test(await sent('Which bold numbers are in it?', book, { mode: 'chat' })) && !/run_python/.test(talk), '379: in Chat nobody is sent to a script', talk.slice(0, 900))
+  check(!/"(?:columns|looks|coloredCells)":/.test(await sent('How much did Ann pay?', full)), '379: an ordinary question about an ordinary table stays as it was')
 
   const seen = (q) => !!docs.unseen('a.xlsx', q, true), wants = (q) => !!app('attached-book.cjs').wanted(q, false, ['a.xlsx'], [], dir)
   for (const q of ['take the yellow values', 'which rows are marked red?', 'sum the green cells', 'add up what is highlighted in yellow', 'total of the numbers in red.', 'the values in bold', 'count by color', 'the grey rows are old', 'red and green ones', 'sum all red highlighted amounts', 'the cells i coloured', 'everything thats yellow', 'only the ones in light blue'])

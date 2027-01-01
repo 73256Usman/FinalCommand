@@ -294,6 +294,87 @@ def sheets(path):
         book.close()
 
 
+def hue(rgb):
+    """The everyday name of a color such as "FFFF00"."""
+    import colorsys
+
+    h, l, s = colorsys.rgb_to_hls(*(int(rgb[i : i + 2], 16) / 255 for i in (0, 2, 4)))
+    if l > 0.97 or l < 0.06 or s < 0.12:
+        return "white" if l > 0.97 else "black" if l < 0.06 else "gray"
+    if 15 <= h * 360 < 45 and l < 0.4:
+        return "brown"
+    name = next(n for n, end in (("red", 15), ("orange", 44), ("yellow", 70), ("green", 165), ("turquoise", 195), ("blue", 255), ("purple", 290), ("pink", 345), ("red", 361)) if h * 360 < end)
+    return ("light " if l > 0.8 else "dark " if l < 0.25 else "") + name
+
+
+def painted(path, most=3000):
+    """The cells of a workbook with a fill or a font color, as "- fill yellow (FFFF00): H2:H18". A small model guesses the code of a color and then finds no cell."""
+    import openpyxl
+    from openpyxl.styles.colors import COLOR_INDEX
+    from openpyxl.utils import get_column_letter as letter
+
+    with zipfile.ZipFile(path) as z:
+        pages = [n for n in z.namelist() if re.match(r"xl/worksheets/[^/]+\.xml$", n)]
+        if sum(z.getinfo(n).file_size for n in pages) > 8 << 20:
+            return []
+        rules = any(b"<conditionalFormatting" in z.read(n) for n in pages)
+    book = openpyxl.load_workbook(path, read_only=True)
+    theme = re.search(rb"<a:clrScheme.*?</a:clrScheme>", book.loaded_theme or b"", re.S)
+    theme = [x.decode() for x in re.findall(rb'(?:lastClr|srgbClr val)="(\w{6})"', theme[0])] if theme else []
+    theme[:4] = [theme[i] for i in (1, 0, 3, 2)] if len(theme) > 3 else theme[:4]
+
+    def code(c):
+        if c is None:
+            return ""
+        if c.type == "rgb":
+            return str(c.rgb)[-6:].upper()
+        if c.type == "indexed":
+            return COLOR_INDEX[c.indexed][-6:] if c.indexed < 64 else ""
+        if c.type != "theme" or c.theme >= len(theme):
+            return ""
+        # Excel makes a color of the theme lighter or darker by its tint.
+        return "".join(f"{round(v + (255 - v) * c.tint if c.tint > 0 else v * (1 + c.tint)):02X}" for v in bytes.fromhex(theme[c.theme]))
+
+    out = []
+    try:
+        for s in book.worksheets:
+            found = {}
+            for row in s.iter_rows():
+                for c in row:
+                    if not getattr(c, "has_style", False):
+                        continue
+                    fill, ink = c.fill, code(c.font.color) if c.value is not None else ""
+                    if fill.fill_type and (rgb := code(getattr(fill, "fgColor", None))) and hue(rgb) != "white":
+                        found.setdefault(("fill", rgb), []).append((c.row, c.column))
+                    if ink and hue(ink) != "black":
+                        found.setdefault(("text", ink), []).append((c.row, c.column))
+            for (what, rgb), cells in found.items():
+                blocks = []
+                for r, c in cells:
+                    # Cells of a row are joined first, then rows that reach from the same column to the same column.
+                    if blocks and blocks[-1][0] == r and blocks[-1][3] == c - 1:
+                        blocks[-1][3] = c
+                    else:
+                        blocks.append([r, c, r, c])
+                whole = {}
+                for r, a, _, b in blocks:
+                    runs = whole.setdefault((a, b), [])
+                    if runs and runs[-1][1] == r - 1:
+                        runs[-1][1] = r
+                    else:
+                        runs.append([r, r])
+                places = [f"{letter(a)}{r}" + (f":{letter(b)}{e}" if (a, r) != (b, e) else "") for (a, b), runs in whole.items() for r, e in runs]
+                out.append(f"- [sheet {s.title}] {what} {hue(rgb)} ({rgb}): {', '.join(places[:60])}" + (f" and {len(places) - 60} more places" if len(places) > 60 else ""))
+    finally:
+        book.close()
+    for i, x in enumerate(out):
+        most -= len(x)
+        if most < 0:
+            out[i:] = [f"and {len(out) - i} more, not shown here"]
+            break
+    return out + (["Colors that come from conditional formatting are not in this list."] if rules else [])
+
+
 def bare(parts):
     """The parts as [place, text]. Where the values of a sheet stand is kept beside them."""
     COLUMNS.clear()
@@ -523,9 +604,11 @@ def page(path, number, out):
 
 LEFT, END, COLUMNS = 0, 0, {}
 if __name__ == "__main__":
-    if sys.argv[1] in ("--page", "--member"):
+    if sys.argv[1] in ("--page", "--member", "--colors"):
         try:
-            if sys.argv[1] == "--page":
+            if sys.argv[1] == "--colors":
+                print(json.dumps({"colors": painted(sys.argv[2])}))
+            elif sys.argv[1] == "--page":
                 print(json.dumps({"pages": page(sys.argv[2], int(sys.argv[3]), sys.argv[4])}))
             else:
                 name, parts = member(sys.argv[2], sys.argv[3], sys.argv[4])
