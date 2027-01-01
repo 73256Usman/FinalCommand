@@ -45,22 +45,24 @@ const TENS = 'twenty thirty forty fifty sixty seventy eighty ninety'.split(' ')
 // The long words come first, or "sixteen" is read as six.
 const UP = ONES.toReversed().join('|'), NUMBER = String.raw`(?:\d+(?:,\d{3})?(?:\.\d+)?(?:/\d+| ?[½¼¾])?|[½¼¾]|(?:(?:${TENS.join('|')})(?:[ -](?:${UP}))?|${UP})(?: hundred| thousand)?)`
 const UNITS = ['psi|lbs?|pounds?', 'min(?:ute)?s?', 'hrs?|hours?', 'ft|feet|foot', 'mg|milligrams?', 'ml|millilit(?:er|re)s?', 'tsps?|teaspoons?', 'tab(?:let)?s?']
-const MEASURE = new RegExp(String.raw`(?<!\p{L})(${NUMBER}(?:\s*(?:[-–—,]|to|or|and)\s*${NUMBER})*)[\s*_-]*(${UNITS.join('|')})(?!\p{L})(\W+(?:of )?pressure)?`, 'giu')
+const MEASURE = new RegExp(String.raw`(?<!\p{L})(${NUMBER}(?:\s*(?:[-–—]|,\s|to|or|and)\s*${NUMBER})*)[\s*_-]*(${UNITS.join('|')})(?!\p{L})(\W+(?:of )?pressure)?`, 'giu')
 const unit = (word) => UNITS.findIndex((u) => new RegExp(`^(?:${u})$`, 'i').test(word))
 const digits = (n) => (/\p{L}/u.test(n) ? n.toLowerCase().split(/[ -]/).reduce((sum, w) => (w === 'hundred' ? sum * 100 : w === 'thousand' ? sum * 1000 : sum + (ONES.indexOf(w) + 1 || (TENS.indexOf(w) + 2) * 10)), 0) : n.replace(/[, ]/g, ''))
 // "14 pounds" of beans on the page are no pressure of 14 pounds.
 const measures = (s) => [...s.matchAll(MEASURE)].flatMap(([, list, word, press = /psi/i.test(word)]) => list.match(new RegExp(NUMBER, 'gi')).map((n) => ({ of: unit(word), is: `${digits(n)} ${unit(word)}`, press })))
 const POINTS = /\btables? (?:\d|below)/i
-function cleaner(page, all, ask) {
+function cleaner(page, all, ask, app) {
   const known = new Set(measures(`${page}\n${ask}`).flatMap(({ is, press }) => (press ? [is, `${is} pressure`] : is)))
   const kinds = new Set(all.flatMap((t) => t.rows.flat().join(' ').match(/\p{L}+/gu)).map(unit)), made = (s) => measures(s).some(({ of, is, press }) => kinds.has(of) && !known.has(press ? `${is} pressure` : is))
   const own = page.split(/\n|(?<=[.!?])\s+/).find((s) => POINTS.test(s) && /^\p{Lu}.{30,}\.$/u.test(s)), instead = own ? plain(own) : 'The numbers for this step stand in the table below.'
-  // "First": a line begins. "Mark": the number of a step whose first sentence was left out. "Over": the tables of the app begin, and nothing below is the model's.
-  let held = '', first = true, mark = '', told = false, over = false
+  // "First": a line begins. "Mark": the number of a step whose first sentence was left out. "Copy": the model writes such tables by itself, as it saw them in an
+  // earlier answer. Nobody knows whether those are right, and the real ones follow: the app adds them behind the answer, in one piece.
+  let held = '', first = true, mark = '', told = false, copy = false
   const show = (s) => {
     const begin = first ? /^\s*(?:(?:[-*+]|\d{1,3}[.)])\s+)?/.exec(s)[0] : mark || /^\s*/.exec(s)[0], said = s.slice(first ? begin.length : 0).trimStart(), wrong = made(said)
+    if (first) copy = s.startsWith(HEAD) || (copy && /^(?:\||\*\*|\\)/.test(s))
     first = false
-    if ((over = s.startsWith(HEAD))) return s
+    if (copy) return ''
     if (wrong && told) { mark = begin; return '' }
     mark = ''
     // "Process as Table 1 below says" has pointed there already.
@@ -69,19 +71,17 @@ function cleaner(page, all, ask) {
   }
   const run = (end) => {
     let out = ''
-    while (held && !over) {
+    while (held) {
       const at = /\n|(?<!^\s*\d{1,3})[.!?][\]*_)"'”]*(?=\s)/.exec(held)
       if (!at && !end) return out
       const to = !at ? held.length : at[0] === '\n' ? at.index : at.index + at[0].length
       if (to) out += show(held.slice(0, to))
-      else { out += '\n'; first = true }
+      else { out += copy ? '' : '\n'; first = true }
       held = held.slice(to || 1)
     }
-    out += held
-    held = ''
     return out
   }
-  return { push: (s) => ((held += s), run(false)), end: () => run(true) }
+  return { push: (s) => { const last = s.endsWith(app); held += last ? s.slice(0, -app.length) : s; return run(last) + (last ? app : '') }, end: () => run(true) }
 }
 
 // Takes the tables of such a page out of what the model gets, and leaves their names. Gives back the block that is put below the answer, with the tables of the
@@ -104,7 +104,8 @@ function take(messages) {
       for (const { from, to, own } of all.toReversed()) lines.splice(from, to - from + 1, `(${own && own.replace(/[.:]?$/, '. ')}This table stands below the answer.)`)
       page.text = lines.join('\n')
       content = [JSON.stringify(got), ...rest].join('\n')
-      if (i > since) shown = { block: block(page, all), guard: (stream) => require('./dashes.cjs').rewrite(stream, cleaner(page.text, all, text(messages[since]))) }
+      const app = block(page, all)
+      if (i > since) shown = { block: app, guard: (stream) => require('./dashes.cjs').rewrite(stream, cleaner(page.text, all, text(messages[since]), app)) }
     }
     messages[i] = { ...m, content: typeof m.content === 'string' ? content : [{ ...m.content[0], text: content }, ...m.content.slice(1)] }
   })
