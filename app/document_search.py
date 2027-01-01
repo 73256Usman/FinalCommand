@@ -1,6 +1,6 @@
 """Looks for a pattern in the text inside PDF, Word, Excel and PowerPoint files.
 
-Arguments: folder or file, regular expression, glob for names ("" for all), cache folder, seconds.
+Arguments: folder or file, regular expression, glob for names ("" for all), cache folder, seconds, and a pattern for names that are not opened (optional).
 Prints JSON: found = [{file, place, line}], looked, left (not reached in time), unread (no text or locked).
 The text of a file is kept in the cache folder until the file changes.
 """
@@ -748,7 +748,7 @@ if __name__ == "__main__":
         except re.error:
             pass
     docs, size = [], 0
-    todo = files(root, name)
+    todo = [f for f in files(root, name) if not re.search(sys.argv[6], f, re.I)] if len(sys.argv) > 6 else files(root, name)
     for i, path in enumerate(todo):
         if time.monotonic() > END or len(out["found"]) >= 60:
             out["left"] = len(todo) - i

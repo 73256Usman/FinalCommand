@@ -40,7 +40,8 @@ function makes(words, folder) {
   const from = given.literalpath ?? given.path ?? loose.shift()
   if (kind === 'new' || kind === 'dir') return !loose.length && (kind === 'dir' || /^(?:file|directory)$/i.test(given.itemtype || '')) && inProject(given.name === undefined ? from : path.join(from ?? '.', given.name), folder)
   const to = (kind === 'name' ? given.newname : given.destination) ?? loose.shift()
-  if (loose.length || !inProject(from, folder)) return false
+  // A key that a star takes along would carry a harmless name afterwards, and be read like any file.
+  if (loose.length || !inProject(from, folder) || calm.covers(from, folder)) return false
   if (kind === 'name') return !/[\\/]/.test(to ?? '/') && inProject(path.join(path.dirname(from), to), folder)
   if (!inProject(to, folder) && path.resolve(folder, to ?? '..') !== path.resolve(folder)) return false
   if (kind === 'move') return true

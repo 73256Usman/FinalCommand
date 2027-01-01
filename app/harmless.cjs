@@ -53,7 +53,8 @@ function mine(file, folder) {
   const fixed = text.split(/[*?[{]/)[0], whole = fixed === text ? text : fixed.slice(0, Math.max(fixed.lastIndexOf('/'), fixed.lastIndexOf('\\')) + 1)
   if (/(?:^|[\\/])\.\.(?:[\\/]|$)/.test(text.slice(whole.length))) return false
   const place = real(path.resolve(folder, whole || '.'))
-  if (SECRET.test(place) || SECRET.test(text)) return false
+  // Windows drops dots and spaces at the end of a name, so ".env." is the same file there.
+  if (SECRET.test(place) || SECRET.test(text) || SECRET.test(text.replace(/[. ]+(?=[\\/]|$)/g, ''))) return false
   return inside(place, top) || (process.env.DSH_HOME ? GIVEN.some((d) => inside(place, real(path.join(process.env.DSH_HOME, d)))) || (fixed === text && kept(place)) : false)
 }
 
@@ -102,10 +103,72 @@ function repository(a, folder) {
   }
 }
 
+// ---- Files that a command names without writing them out ----
+// A star stands for files, and a listing hands files on. When the next step shows what is in them, none of them may be a key.
+// shortcut: every file that a star could mean counts, not only those that PowerShell would take, so a question too many comes. Read the star as PowerShell does when that gets in the way.
+const STAR = /[*?[{]/, ending = (leaf) => /^\*\.(\w+)$/.exec(leaf)?.[1].toLowerCase()
+// Is a key among what lies in this folder, or a link that leads elsewhere? ends takes only names with such an ending, levels says how many folders deep.
+// shortcut: more than 20000 files are not looked at and the question comes, raise it when large projects are asked too often.
+function keyed(top, ends, levels, left = { n: 20000 }) {
+  let all
+  try { all = fs.readdirSync(top, { withFileTypes: true }) } catch { return true }
+  return all.some((e) => {
+    const at = path.join(top, e.name), dot = e.name.lastIndexOf('.')
+    // Windows takes "a.csvx" for "*.csv" as well. A folder with such a name is listed whole, and a listing that goes deep follows a link.
+    const fits = !ends || (dot >= 0 && ends.some((end) => low(e.name.slice(dot + 1)).startsWith(end)))
+    if (--left.n < 0 || (e.isSymbolicLink() && (fits || levels > 1)) || (fits && (SECRET.test(at) || (!!ends && e.isDirectory())))) return true
+    return levels > 1 && e.isDirectory() && keyed(at, ends, levels - 1, left)
+  })
+}
+// A word with a star: the folder up to the star, the ending that its last part asks for, and how many folders the rest spans.
+function starred(text, folder) {
+  const fixed = text.split(STAR)[0], cut = Math.max(fixed.lastIndexOf('/'), fixed.lastIndexOf('\\')) + 1, rest = text.slice(cut).split(/[\\/]+/), end = ending(rest.at(-1))
+  return [real(path.resolve(folder, text.slice(0, cut) || '.')), end && [end], rest.length]
+}
+// Can this word stand for a key?
+const covers = (text, folder) => STAR.test(text) && keyed(...starred(text, folder))
+// What the parameters of a listing take: a place, a pattern for names, another value, or nothing. A short form counts when everything it can mean takes the same.
+const TAKES = { place: 'path literalpath lp pspath', like: 'filter include', value: 'exclude depth attributes erroraction ea warningaction wa informationaction infa', none: 'recurse s force name file af directory ad d hidden ah h readonly ar system as followsymlink relative verbose debug' }
+const takes = (name) => { const kinds = Object.keys(TAKES).filter((k) => TAKES[k].split(' ').some((n) => n.startsWith(name))); return kinds.length === 1 ? kinds[0] : '' }
+// Can a listing hand on a key? said are its words, and fed says whether something is piped into it.
+function lists(name, said, fed, folder) {
+  // Only these list what lies in a folder. The others hand on what they are given.
+  const inside = /^(?:get-childitem|gci|ls|dir)$/.test(name), places = [], likes = []
+  let kind = 'none', first = true, named = false, deep = false, wide = inside && fed !== 'none'
+  for (const x of said) {
+    if (x.group) wide = true
+    else if (!x.quoted && /^-[a-z]/i.test(x.text)) {
+      const short = low(x.text.slice(1))
+      kind = takes(short)
+      first = true
+      deep = deep || (inside && /^[rsd]/.test(short))
+      wide = wide || !kind
+    } else {
+      // Behind the value of a parameter a second value can follow, or a place. Such a word is taken for both.
+      if (kind === 'like') likes.push(ending(x.text))
+      if (kind === 'none' || kind === 'place' || !first) places.push(x.text)
+      named = named || kind === 'none' || kind === 'place'
+      first = false
+    }
+  }
+  // A listing of what was piped in, or one that is not understood, can reach everything below the project.
+  if (wide) return keyed(real(folder), undefined, Infinity)
+  const like = likes.length && likes.every(Boolean) ? likes : undefined
+  if (inside && !named) places.push('.')
+  return places.some((text) => {
+    const [at, ends, levels] = STAR.test(text) ? starred(text, folder) : [real(path.resolve(folder, text)), undefined, 0]
+    // A folder that a star finds is listed as well, so that reaches one folder deeper.
+    if (levels) return keyed(at, ends || like, deep ? Infinity : levels + (inside && !ends ? 1 : 0))
+    return inside && !!fs.statSync(at, { throwIfNoEntry: false })?.isDirectory() && keyed(at, like, deep ? Infinity : 1)
+  })
+}
+
 // ---- Commands ----
 const LOOK = new Set('get-childitem gci ls dir get-content gc cat type select-string sls get-item gi test-path resolve-path measure-object measure select-object select sort-object sort group-object group format-table ft format-list fl format-wide fw get-date get-location gl pwd write-output echo get-filehash out-string import-csv convertfrom-csv convertto-csv convertfrom-json convertto-json compare-object compare diff get-unique'.split(' '))
 // These open or list what they are given. Only a name that stands in the command itself is known to lie inside the project.
 const OPENS = new Set('get-childitem gci ls dir get-content gc cat type get-item gi test-path resolve-path get-filehash import-csv select-string sls'.split(' '))
+// These show what is in the files. A listing may be handed to the others, also when a key is in it: they show its name at most.
+const SHOWS = new Set('get-content gc cat type select-string sls import-csv'.split(' '))
 // These hand on files of the project themselves, and these hand on unchanged what they were given.
 const LISTS = new Set('get-childitem gci ls dir get-item gi resolve-path get-location gl pwd'.split(' ')), KEEPS = new Set('sort-object sort get-unique'.split(' '))
 // Does every part of this command only show something? Rough on purpose: only to tell whether the state of the files may be another one now.
@@ -127,8 +190,10 @@ function looksOnly(command, folder, more) {
   // A line is a list of commands, each a chain of steps joined by "|". Brackets hold a line of their own.
   const read = (inner) => {
     const line = [[[]]]
+    // How much was left behind the last word. PowerShell joins a word with a quoted piece that touches it: .e''nv is .env.
+    let end = -1
     for (;;) {
-      let m
+      let m, word = false
       if (!rest || rest[0] === ')') return !rest === !!inner ? null : line
       if (rest[0] === '(') {
         rest = rest.slice(1)
@@ -144,16 +209,22 @@ function looksOnly(command, folder, more) {
       // "%" is a name only where a command begins.
       else if (more && !line.at(-1).at(-1).length && (m = /^%(?=\s*\{)/.exec(rest))) line.at(-1).at(-1).push({ text: '%' })
       else if ((m = /^\s*\|\s*/.exec(rest))) line.at(-1).push([])
-      else if ((m = /^'((?:[^'\r\n]|'')*)'/.exec(rest) || /^"([^"$`\r\n]*)"/.exec(rest))) line.at(-1).at(-1).push({ text: m[1], quoted: true })
+      else if ((m = /^'((?:[^'\r\n]|'')*)'/.exec(rest) || /^"([^"$`\r\n]*)"/.exec(rest))) word = !!line.at(-1).at(-1).push({ text: m[1], quoted: true })
       // PowerShell reads the long dashes of a text program as the start of a parameter, too.
-      else if ((m = /^[^\s|;(),'"`$&<>{}@[\]%#]+/.exec(rest))) line.at(-1).at(-1).push({ text: m[0].replace(/^[\u2013-\u2015]/, '-') })
+      else if ((m = /^[^\s|;(),'"`$&<>{}@[\]%#]+/.exec(rest))) word = !!line.at(-1).at(-1).push({ text: m[0].replace(/^[\u2013-\u2015]/, '-') })
       else if (!(m = /^[ \t,]+/.exec(rest))) return null
+      if (word && rest.length === end) return null
       rest = rest.slice(m[0].length)
+      end = word ? rest.length : -1
     }
   }
   const line = read(false)
-  // What a chain hands on at its end: 'files' are files of the project themselves, 'made' is anything that came out of
-  // what stands in files. A step that opens what it is given takes only the first.
+  // What a chain hands on at its end: 'files' are files of the project themselves, 'keys' are such files when a key can be among
+  // them, 'made' is anything that came out of what stands in files. A step that opens what it is given takes only the first two,
+  // and one that shows what is in them only the first.
+  const content = (l) => l.some((steps) => steps.some((w) => w.some((x, i) => (x.group ? content(x.group) : !i && SHOWS.has(low(x.text || ''))))))
+  // Only a command that shows what is in files has to know which files a listing finds.
+  const shown = !!line && content(line)
   const chain = (steps) => steps.reduce((fed, w) => fed && step(w, fed), 'none')
   const inner = (x) => { const got = x.group.length === 1 && chain(x.group[0]); return got && (x.part ? 'made' : got) }
   function step(w, fed) {
@@ -168,17 +239,18 @@ function looksOnly(command, folder, more) {
     if (more && fed !== 'none' && WHERE.test(name) && /^[A-Za-z]\w*$/.test(w[1]?.text || '') && !w[1].quoted && (w.length === 2 || (w.length === 4 && /^-[ci]?(?:eq|ne|gt|ge|lt|le|like|notlike|match|notmatch)$/i.test(w[2].text || '') && w[3].text !== undefined && (w[3].quoted || !/^-[a-z]/i.test(w[3].text))))) return fed
     if (w.some((x) => x.block)) return false
     if (!LOOK.has(name)) return /^-[a-z]+$/i.test(first.text) && w.every((x, i) => !x.group && fine(x, i, w)) && 'made'
-    const opens = OPENS.has(name), pattern = name === 'select-string' || name === 'sls'
+    const opens = OPENS.has(name), pattern = name === 'select-string' || name === 'sls', shows = SHOWS.has(name)
     // Lines of text that are searched are no places. Everything else that is piped into such a step would be opened.
-    if (opens && !pattern && fed !== 'none' && fed !== 'files') return false
-    const said = w.slice(1)
-    if (!said.every((x, i) => (x.group ? (opens ? inner(x) === 'files' : inner(x)) : fine(x, i, said, pattern)))) return false
-    if (LISTS.has(name)) return 'files'
+    if (opens && !pattern && !['none', 'files', 'keys'].includes(fed)) return false
+    if (shows && fed === 'keys') return false
+    const said = w.slice(1), taken = (got) => got === 'files' || (got === 'keys' && !shows)
+    if (!said.every((x, i) => (x.group ? (opens ? taken(inner(x)) : inner(x)) : fine(x, i, said, pattern, shows)))) return false
+    if (LISTS.has(name)) return shown && (fed === 'keys' || lists(name, said, fed, folder)) ? 'keys' : 'files'
     const same = KEEPS.has(name) || (/^select(?:-object)?$/.test(name) && said.every((x) => !x.group && !x.quoted && /^(?:-(?:first|last|skip|skiplast|unique|index)|\d+)$/i.test(x.text)))
     return same && fed !== 'none' ? fed : 'made'
   }
   return !!line && line.every((steps) => chain(steps))
-  function fine(x, i, all, pattern) {
+  function fine(x, i, all, pattern, shows) {
     if (!x.quoted && /^-[a-z]/i.test(x.text)) {
       const name = low(x.text.slice(1))
       // "-Path:..\x" would hide a place from the look at the words.
@@ -188,7 +260,7 @@ function looksOnly(command, folder, more) {
     // A star in the place of a folder also takes the folders that are links to somewhere else.
     const star = /^((?:.*[\\/])?)[^\\/]*[*?][^\\/]*[\\/]/.exec(x.text)
     try { if (star && fs.readdirSync(path.resolve(folder, star[1] || '.'), { withFileTypes: true }).some((d) => d.isSymbolicLink())) return false } catch { return false }
-    return mine(x.text, folder)
+    return mine(x.text, folder) && !(shows && covers(x.text, folder))
   }
 }
 
@@ -225,4 +297,4 @@ const atHome = (args, folder) => !args?.workdir || low(path.resolve(folder, Stri
 const quiet = (name, args, folder) => reads(name, args, folder) || searches(name, args) || looks(name, args, folder) || ((name === 'pwsh' || name === 'bash') && atHome(args, folder) && looksOnly(args?.command, folder))
 // The files that a query in Auto may read, see query() in auto-mode.cjs. Its engine opens no other.
 const only = new WeakMap(), again = (code, args) => refused.has(mark(code, args))
-module.exports = { reads, only, again, shown, show, quiet, silent, writing, stopped, script, kind, repository, atHome, real, refuse, mine, compares, looksOnly, glances, project, keptIn, KEPT, SECRET, GIVEN }
+module.exports = { reads, only, again, shown, show, quiet, silent, writing, stopped, script, kind, repository, atHome, real, refuse, mine, covers, compares, looksOnly, glances, project, keptIn, KEPT, SECRET, GIVEN }
