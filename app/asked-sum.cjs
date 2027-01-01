@@ -148,8 +148,9 @@ function asked(question, t, file = '', { now = new Date(), talk = false } = {}) 
     const one = `(?=\\S*(?<![\\p{L}\\p{N}])(?:${open.join('|')})(?![\\p{L}\\p{N}]))[^\\s,.;:?!"“”()[\\]]+`
     const strange = ![...labels.flatMap((l) => l.w), ...names.flatMap((h) => words(said(h)))].some((x) => open.some((w) => same(x, w))) && any(`(?:on|for|at|from|with|by|in(?! \\p{L}+ ${MONTH_NAME}\\b)|(?<!according )to(?= (?:the|my|our) )|spen(?:[dt]|ding)|pa(?:y|id|ying)|how much|did|do|does) (?:(?:the|my|our|your|an?|some|this|that|these|those|all|just|only|really) )*["“(]?(?!(?:by|from|may|must|might|should|shall) )(?<it>${one}(?:,? (?:and )?(?:${one}|out))*)`).exec(about)?.groups.it
     if (!fits(across) && !others.length) return none
-    // "Vegan groceries" are fewer than all groceries. Without a word about it, "You spent 157 on vegan groceries" was told.
-    const lacks = !strange ? '' : given ? `the table does not say which of them are "${strange}". ` : `nothing in the table is called "${strange}". Perhaps one of its names means the same, perhaps none. `
+    // "Vegan groceries" are fewer than all groceries. Without a word about it, "You spent 157 on vegan groceries" was told. And "going out" was taken for the money that goes out:
+    // "You spent 379 on going out", all of November, in 4 of 8 answers.
+    const lacks = !strange ? '' : given ? `the table does not say which of them are "${strange}". ` : `nothing in the table is called "${strange}"${/^going out$/i.test(strange) ? ' (restaurants, cinemas, bars)' : ''}. Perhaps one of its names means the same, perhaps none. `
     return `${lacks && 'Looked up by the app for this question: ' + lacks}Added up by the app, ${lacks && given ? 'all' : 'only'} ${[given, rest].filter(Boolean).join(' ')}${fits(across) ? ': ' + show(across) : ''}${others.map(([h, l]) => `. By ${h}: ${show(l)}`).join('')}. Everything together: ${add(R, H)}.`
   }
   // What it is made of: the names or the months that were asked for, else the columns, the kinds of things, or the months.
