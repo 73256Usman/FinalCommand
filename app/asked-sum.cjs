@@ -59,7 +59,8 @@ function signs(question, t, time, now) {
   return { text: times(` ${text.join(' ')} `.replace(OUT, 'X'), time?.days || [], now), picked, labels, sign }
 }
 // What is asked for and what is left out, each a list of { col, of }: '' stands for the heads over the numbers, "time" for a stretch of time. And the words that nobody here understands.
-function understood(question, t, time, file, now) {
+// "Beside": one of several things is not known, so the names of the others make no part either.
+function understood(question, t, time, file, now, beside = false) {
   const { text, picked, labels, sign } = signs(question, t, time, now), odd = (w) => LIMITS.test(w) || COMPARES.test(w)
   // The name of the file and of the columns say nothing about a part. But "before" and "2026" do, also where a file is called so.
   const title = words(file), plain = [...[...NOUNS, ...title, ...t.names.filter((h) => !PERIOD.test(h)).flatMap((h) => words(t.said(h)))].filter((w) => !odd(w)), ...(t.cols.length < 2 && !t.gap ? words(t.said(t.cols[0])) : [])]
@@ -67,10 +68,12 @@ function understood(question, t, time, file, now) {
     .replace(/\bnumber of\b/g, 'many').replace(/\bmany (?=(?:euro|dollar|buck|pound)s\b)/g, '').replace(any('as well as|along with|together with|plus|and', 'giu'), '&').replace(new RegExp(`& (?:, )?(?:${WAIT}) `, 'g'), '& ').replace(/[+/]/g, '&').replace(/\bboth (?=(?:the )?[NP]\d)/g, '').replace(/(\bN\d+) columns?\b|\b(?:columns?|from|by) (?=N\d)/g, '$1')
   // "By November" and "outside November" are another time than November. And "How much do I have?" does not ask what was spent.
   const part = [], left = [], open = /\b(?:to|from|by|as|around|outside|following|beyond) (?:(?:of|the) )?[PR]\d|\b(?:do|did) (?:i|we) have (?!to\b)/.test(s) ? ['~'] : THING.exec(s)?.slice(1).filter(Boolean) || []
-  let out = false, link = '', last = null, ended = false, many = false, before = '', vague = '', at = false, mixed = false, taken = false
+  let out = false, link = '', last = null, ended = false, many = false, before = '', vague = '', at = false, mixed = false, taken = false, shape = ''
   for (const w of s.split(' ').filter(Boolean)) {
     if (WAITS.test(w)) { taken = true; continue }
+    const known = open.length
     const hits = ASKS.has(w) || odd(w) ? [] : labels.filter((l) => l.w.some((x) => same(x, w))), noun = plain.some((x) => same(x, w)), is = hits.length && !noun && !VAGUE.test(w) ? sign(hits) : w
+    if (beside && /^N\d/.test(is)) { before = is; continue }
     if (/^[NPR]\d/.test(is)) {
       // "Groceries and fuel" are both of them, and "groceries in November" is less than the groceries.
       const one = is[0] === 'N' ? picked[is.slice(1)] : { col: 'time', of: new Set([is.slice(1).split(':').map((n) => (n ? +n : null))].map(([a, b]) => [a, b === undefined ? a : b])) }, group = out && !left.length ? left : part
@@ -91,23 +94,31 @@ function understood(question, t, time, file, now) {
     else if (many && /^(?:walk|r[ua]n|burn|dr[io]ve|sle[ep][pt]|work|ride|make|made)(?:ed|t|n)?$/.test(w)) continue
     else if (VAGUE.test(w) && !title.some((x) => same(x, w))) vague = w
     // "How much does a trip cost?" is no sum of all trips.
-    else if (/[\p{L}\p{N}~%]/u.test(w) && !ASKS.has(w) && (!noun || hits.length || /^an?$/.test(before))) open.push(w)
+    else if (/[\p{L}\p{N}~%]/u.test(w) && !ASKS.has(w) && (!noun || hits.length || /^an?$/.test(before))) {
+      open.push(w)
+      // "Groceries in November and gas in December" are two times.
+      if (last?.col === 'time') link = ''
+    }
     // "Without the rent, how much did I spend on food?": a word that asks ends the list of what is left out.
     if (/^(?:on|for|at|in)$/.test(w)) at = left.includes(last)
     else if (ASKS.has(w) && !/^(?:the|my|our|your)$/.test(w)) { mixed = false; if (left.includes(last)) last = null }
     // "Food expenses" are the food.
     if (!(noun && /^[NPR]\d/.test(before))) before = is
+    shape += /^N\d/.test(is) ? 'N' : /^[PR]\d/.test(is) ? 'T' : open.length > known ? 'U' : /^[&,]$/.test(w) ? w : /^(?:on|for|at|from)$/.test(w) ? 'p' : /^(?:the|my|our|your)$/.test(w) ? 't' : 'w'
   }
+  // "Gas and groceries", "groceries, gas and clothes" and "groceries in November, and how much on gas" ask for something else as well. "Vegan groceries", "groceries online and fuel" and
+  // "clothes and half the fuel" ask for less.
+  if (!beside && /(?:^|[^NTU])U+[,&]+[pt]*N|N[^U]*&[ptw]*U+(?!U|t*N)/.test(shape)) return understood(question, t, time, file, now, true)
   if (vague && part.every((g) => g.col === 'time')) open.push(vague)
   // "And what did I buy?" asks something else, "groceries and things" wants more than the groceries.
   if ((link === '&' && !/ & (?:what|how|tell|show|please)\b[^&]*$/.test(s)) || (out && !left.length)) open.push('~')
-  return { part, left, open, out, many, labels, timed: /\b[PR]\d/.test(s) }
+  return { part, left, open, out, many, labels, timed: /\b[PR]\d/.test(s), two: beside }
 }
 // The line for the part that this question asks for. '' if it asks for a part that is not understood: then the sums of the whole table only mislead. Nothing for every other question.
 function asked(question, t, file = '', { now = new Date(), talk = false } = {}) {
   // A long text is no such question.
   if (question.length > 500) return
-  const { rows, names, usable, cols, gap, beside, alike, all, key, when, said, split, add, kind, at } = t, about = plainly(question, file), time = clock(t), { part, left, open: odd, out, many, labels, timed } = understood(about, t, time, file, now), of = (l, col) => l.find((g) => g.col === col)?.of
+  const { rows, names, usable, cols, gap, beside, alike, all, key, when, said, split, add, kind, at } = t, about = plainly(question, file), time = clock(t), { part, left, open: odd, out, many, labels, timed, two } = understood(about, t, time, file, now), of = (l, col) => l.find((g) => g.col === col)?.of
   const open = of(part, 'time') ? odd.filter((w) => !SUMS_UP.test(w)) : odd, sum = out || TOTAL.test(about) || DID.test(about), none = out ? '' : !sum || COMPARES.test(about) ? undefined : timed || gap || LIMITS.test(about) ? '' : undefined
   // Where one of the names is "me", "my costs" may be only those.
   if (rows.some((r) => names.some((h) => /^(?:me|myself|we|us|i)$/i.test(at(r, h))))) return none
@@ -146,7 +157,7 @@ function asked(question, t, file = '', { now = new Date(), talk = false } = {}) 
     // behind the sums, a real PC told all of November for "the supermarket", or asked back which name was meant (16 to 19 of 24 answers right). In front of them it was 24 of 24, and
     // with the total at the end the model adds nothing up itself. "T-shirts" and "AT&T" are one word, as it was said.
     const one = `(?=\\S*(?<![\\p{L}\\p{N}])(?:${open.join('|')})(?![\\p{L}\\p{N}]))[^\\s,.;:?!"“”()[\\]]+`
-    const strange = ![...labels.flatMap((l) => l.w), ...names.flatMap((h) => words(said(h)))].some((x) => open.some((w) => same(x, w))) && any(`(?:on|for|at|from|with|by|in(?! \\p{L}+ ${MONTH_NAME}\\b)|(?<!according )to(?= (?:the|my|our) )|spen(?:[dt]|ding)|pa(?:y|id|ying)|how much|did|do|does) (?:(?:the|my|our|your|an?|some|this|that|these|those|all|just|only|really) )*["“(]?(?!(?:by|from|may|must|might|should|shall) )(?<it>${one}(?:,? (?:and )?(?:${one}|out))*)`).exec(about)?.groups.it
+    const strange = ![...labels.flatMap((l) => l.w), ...names.flatMap((h) => words(said(h)))].some((x) => open.some((w) => same(x, w))) && any(`${two ? '' : `(?:on|for|at|from|with|by|in(?! \\p{L}+ ${MONTH_NAME}\\b)|(?<!according )to(?= (?:the|my|our) )|spen(?:[dt]|ding)|pa(?:y|id|ying)|how much|did|do|does) (?:(?:the|my|our|your|an?|some|this|that|these|those|all|just|only|really) )*["“(]?(?!(?:by|from|may|must|might|should|shall) )`}(?<it>${one}(?:,? (?:and )?(?:${one}|out))*)`).exec(about)?.groups.it
     if (!fits(across) && !others.length) return none
     // "Vegan groceries" are fewer than all groceries. Without a word about it, "You spent 157 on vegan groceries" was told. And "going out" was taken for the money that goes out:
     // "You spent 379 on going out", all of November, in 4 of 8 answers.
