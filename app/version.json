@@ -1,10 +1,10 @@
 {
-  "version": "0.9.23",
+  "version": "0.9.24",
   "notes": [
-    "Sums from small tables, such as your budget, are added up by the app, also for just one month or one kind of cost.",
-    "On websites the best rated item is found by its rating, and two limits such as \"at least 4 stars and under $100\" work together.",
-    "Every price on a web page keeps the name it belongs to.",
-    "Voice: a question that names your file, such as \"according to my expenses\", gets that file.",
-    "A workbook that could not be saved leaves no temporary file behind."
+    "A new message in a long chat is answered sooner: what the model has read before is no longer read again.",
+    "The model uses up to half as much normal memory for older chats, and no longer starts again in the middle of most long jobs.",
+    "On a graphics card with enough room the model can look at pictures from the start, without a pause for the first one.",
+    "A job no longer repeats steps that bring nothing new.",
+    "Fewer false alarms about left-out names and numbers, which made the model do its work twice."
   ]
 }
