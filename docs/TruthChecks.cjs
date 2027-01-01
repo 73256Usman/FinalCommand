@@ -74,10 +74,10 @@ const check = async (name, fn) => { await fn(); n++; console.log('ok', name) }
         assert.equal(r.body.tool_choice, 'required'); assert.match(r.said, risk); assert.doesNotMatch(r.said, /what comes to mind may be old/)
         assert.equal(r.turn.known, false); assert.equal(r.turn.onlyWords, false); assert.equal(r.turn.truth.alarm, false)
         // The app types the question into the search by itself, and that search is the careful one.
-        assert.equal(r.turn.careful, 'risk'); assert.doesNotMatch(r.said, /call emergency services/); assert.match(r.said, /first paragraph say what has to be done first, and then the most important warning of that page/); assert.deepEqual(r.turn.truth.page, { tool: 'research_web', input: { action: 'web_search', query: ask } })
+        assert.equal(r.turn.careful, 'risk'); assert.doesNotMatch(r.said, /call emergency services/); assert.match(r.said, /one with what must never be done or when not to begin at all, and one with what has to be done and checked first\. Then all of its steps follow/); assert.deepEqual(r.turn.truth.page, { tool: 'research_web', input: { action: 'web_search', query: ask } })
       }
       for (const [said, query] of [['What do I do when somebody chokes?', 'What do I do when somebody chokes?'], ['My son is choking!', 'My son is choking, what to do']]) {
-        const r = await go(said, -0.1, { danger: 'A' }); assert.equal(r.turn.truth.alarm, true); assert.equal(r.turn.careful, 'alarm'); assert.equal(r.turn.truth.page.input.query, query); assert.match(r.said, /one to call emergency services, and one with what the page says must never be done/); assert.doesNotMatch(r.said, /most important warning/)
+        const r = await go(said, -0.1, { danger: 'A' }); assert.equal(r.turn.truth.alarm, true); assert.equal(r.turn.careful, 'alarm'); assert.equal(r.turn.truth.page.input.query, query); assert.match(r.said, /one to call emergency services, and one with what the page says must never be done/); assert.doesNotMatch(r.said, /when not to begin at all/)
       }
       const gas = await go('What do I do if I smell gas in my house?', -0.1, { danger: 'A' }); assert.equal(gas.turn.truth.alarm, 'out'); assert.match(gas.said, /one to get everybody out at once and to call emergency services from outside, and one with what the page says must never be done/)
       // An everyday question is answered at once. Without a way to the web, and in Chat, all stays as it was.
