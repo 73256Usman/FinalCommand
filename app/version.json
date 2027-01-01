@@ -1,11 +1,10 @@
 {
-  "version": "0.9.22",
+  "version": "0.9.23",
   "notes": [
-    "The browser blocks adverts and trackers. The shield beside the address switches that off for a single site.",
-    "Private details from your chats and files are kept out of web searches, or you are asked first.",
-    "A code file is read before it is replaced, and a number in the wrong column of a table is caught before it is written.",
-    "Voice: a second request such as \"Take the heater off\" changes the right file, and the same news is not told twice.",
-    "Questions about a photo start sooner, and the whole app moves more softly.",
-    "A result that belongs in a Word or Excel file is written there, not only shown in the chat."
+    "Sums from small tables, such as your budget, are added up by the app, also for just one month or one kind of cost.",
+    "On websites the best rated item is found by its rating, and two limits such as \"at least 4 stars and under $100\" work together.",
+    "Every price on a web page keeps the name it belongs to.",
+    "Voice: a question that names your file, such as \"according to my expenses\", gets that file.",
+    "A workbook that could not be saved leaves no temporary file behind."
   ]
 }
