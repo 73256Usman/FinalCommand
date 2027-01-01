@@ -162,6 +162,10 @@ function picture() {
   const one = rule([...chat, user('The picture', photo), user('And here', photo)])
   check(one[0].content === 'Rules.' && one.filter((m) => /Inspect attached images visually/.test(text(m))).length === 1 && /Inspect/.test(text(one[4])) && one[4].content.length === 3, '289: the first picture leaves the rules as they are', one.map(text))
   check(rule(chat) === chat && begins(chat, one), '289: a chat without one has no such line')
+  // Asked about "these two", the model took a photo of an earlier message for one of them.
+  const own = /The (\d* ?)pictures? in this message (?:is|are) new/, opened = user('<system-reminder>The picture from the result above: p.png</system-reminder>', photo)
+  const more = rule([...chat, user('The picture', photo), opened, user('These two', photo, photo), user('Thanks.')])
+  check(text(more.at(-2)).match(own)?.[1] === '2 ' && own.test(text(one[5])) && more.filter((m) => own.test(text(m))).length === 1, 'a message with photos says that they are new', more.map(text))
   const kept = new AsRead(), next = rule(order([...chat, user('The picture', photo), { role: 'assistant', content: 'A table.' }, user('Thanks, and page 3?')]))
   kept.keep('s', [...one.slice(0, 5), { role: 'assistant', content: 'A table.' }], true)
   check(begins(one.slice(0, 5), kept.again('s', next, 5000).messages), '289: and with the next message it stands where it stood')

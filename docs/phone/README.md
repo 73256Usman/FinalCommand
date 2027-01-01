@@ -95,6 +95,8 @@ gets them from the door and from nowhere else. Links lead out only with a tap, a
   the page smaller by itself. So the page remembers how tall it is without a keyboard, and only what can be seen counts. On its
   side the phone leaves about 110 points above the keyboard. The page then shows only the newest line and a box of one line, or
   the search and what it finds. The message box is one row on such a wide and low screen, also without a keyboard.
+  With several tabs open Safari shows them in a row of their own, and then only 26 points are left. It even says 17. The box
+  gives up its edges there, so that its one line and the button that sends still fit.
   A keyboard from outside brings only a narrow bar at the lower edge. iOS often says nothing about it, so on the Home Screen the
   page makes room for it by itself.
 - **A turned phone.** Every line gets longer or shorter, and iOS moves the lines by itself for a moment. For one second, or until a

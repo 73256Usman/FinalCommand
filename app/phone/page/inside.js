@@ -813,7 +813,8 @@ function menu() {
 // lines and the message box share that place. An app on the Home Screen keeps its size below the keyboard. Safari may make the
 // page smaller by itself and push it up as well. So the height without a keyboard is remembered, and what can be seen counts.
 // A keyboard from outside brings only a narrow bar. It covers the lowest 68 points, and often iOS says nothing about it.
-const view = window.visualViewport, BAR = 68
+// On its side and with a row of tabs Safari says that 17 points are left. Up to its own bar there are 26, enough for one line.
+const view = window.visualViewport, BAR = 68, LINE = 26
 let tall = 0, wide = 0, room = '', since = 0, glide
 const writes = () => !!document.activeElement?.matches('textarea, input')
 function fit() {
@@ -825,7 +826,7 @@ function fit() {
   tall = Math.max(tall, root.clientHeight, view.height)
   since = writes() ? since || performance.now() : 0
   const told = tall - view.height > 1 || view.pageTop > 1, bar = !told && host.fromHome && performance.now() - since > 1000
-  const over = writes() && (told || bar), high = bar ? tall - BAR : view.height
+  const over = writes() && (told || bar), high = bar ? tall - BAR : Math.max(LINE, view.height)
   if (!over && view.pageTop > 0) scrollTo(0, 0)
   box.style.top = over ? view.pageTop + 'px' : ''
   const now = over ? high + 'px' : ''
