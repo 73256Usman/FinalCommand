@@ -261,7 +261,8 @@ function sizes() {
 
 async function main() {
   for (const part of [again, turns, picture, beside, once, sizes]) try { await part() } catch (e) { failed.push(part.name + ': ' + e.stack) }
-  fs.rmSync(temp, { recursive: true, force: true })
+  // Windows deletes no file that is still open.
+  try { app('memory-db.cjs').openDb().close(); fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch {}
   if (failed.length) { console.error(failed.join('\n')); console.error(`${failed.length} of ${count} failed`); process.exitCode = 1 } else console.log(`KeptChatChecks: ${count} checks passed`)
   process.exit()
 }

@@ -88,6 +88,6 @@ async function main() {
     console.log(JSON.stringify({ memory: memory(engine.proc?.pid), drive: fs.existsSync(path.join(__dirname, '../data/cache/kv')) && fs.readdirSync(path.join(__dirname, '../data/cache/kv')).length }))
     const later = rows.slice(1).filter((x) => !x.synthetic && x.tokens)
     console.log(JSON.stringify({ steps: later.length, lowestKept: Math.min(...later.map((x) => x.kept)), readAgain: later.reduce((n, x) => n + x.tokens - x.known, 0), starts: rows.reduce((n, x) => n + x.starts, 0), packed: events.filter((e) => e.kind === 'chat_packed').length, seconds: Math.round((Date.now() - began) / 1000) }))
-  } finally { bridge.close(); await wait(1500); fs.rmSync(temp, { recursive: true, force: true }) }
+  } finally { bridge.close(); await wait(1500); try { app('memory-db.cjs').openDb().close(); fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) } catch { console.log(JSON.stringify({ left: temp })) } }
 }
 main().then(() => process.exit(), (e) => { console.error(e); process.exit(1) })
