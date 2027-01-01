@@ -65,6 +65,18 @@ function find(folder, names, { most = 6000, deep = 7, ms = 250 } = {}) {
   return Object.assign(found, Object.fromEntries([...best].map(([n, b]) => [n, b.file])))
 }
 
+/** The same, and a name that means a file attached in this chat leads to its stored copy. Of a copy in the folder and an upload the newer one wins. */
+async function named(folder, names, home, sid) {
+  const found = find(folder, names), bare = (Array.isArray(names) ? names : []).filter((n) => typeof n === 'string' && !/[\\/]/.test(n))
+  if (!bare.length || typeof sid !== 'string') return found
+  const files = await require('./chat-log.cjs').attached(home, sid).catch(() => new Map())
+  for (const name of bare) {
+    const file = files.get(name.toLowerCase())
+    if (file && isFile(file) && !(found[name] && fs.statSync(found[name]).mtimeMs >= fs.statSync(file).mtimeMs)) found[name] = file
+  }
+  return found
+}
+
 /** Files whose name or folder holds every word, the best and newest first. */
 function like(folder, words, { most = 12000, deep = 8, ms = 220, count = 8 } = {}) {
   const parts = String(words || '').toLowerCase().split(/\s+/).filter(Boolean).slice(0, 6)
@@ -98,4 +110,4 @@ function like(folder, words, { most = 12000, deep = 8, ms = 220, count = 8 } = {
   }
   return hits.sort((a, b) => a.rank - b.rank || a.name.length - b.name.length).slice(0, count).map(({ rank, ...hit }) => hit)
 }
-module.exports = { find, like }
+module.exports = { find, named, like }
