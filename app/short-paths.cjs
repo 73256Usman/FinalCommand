@@ -2,6 +2,7 @@
 // An answer names a file of the project by its name, and an attached one too. The model is told so (tidy.cjs), but a small one often copies
 // the whole Windows path that stands in its context, also as file://G:\... (issue 362). Here such a path is cut before it is shown.
 // Code blocks, commands, paths outside the project, and a chat whose person asked for paths or typed this one stay as they are.
+const fs = require('node:fs'), path = require('node:path')
 const { typed } = require('./places.cjs')
 const WANTED = /\b(?:file)?paths?\b|\b(?:which|what|whole|full|exact|file) (?:folder|directory|drive|location)\b|\bwhere\b[^.!?\n]{0,60}(?:\b(?:sav\w*|stored?|put|files?|folders?|documents?|located|kept|find|open|dis[ck]|drive|pc|computer|(?:is|was) (?:it|that)|(?:are|were) (?:they|those))\b|\w\.[a-z]\w{1,4}\b)/i
 const AGAINST = /\b(?:no|without|hide|skip|remove|drop|avoid|stop)\b[^.!?\n]{0,30}\bpaths?\b|\b(?:don['’]?t|do not|never)\b[^.!?\n]{0,15}\b(?:show|give|write|print|use|include|need|want|tell|put|list)\b[^.!?\n]{0,30}\bpaths?\b/i
@@ -13,8 +14,29 @@ const folder = (f) => (/^[\\/]/.test(f) ? SEP : '') + f.toWellFormed().split(/[\
   .map((part) => [...part].map((c) => (/[\w.-]/.test(c) ? safe(c) : `(?:${safe(c)}|${encodeURIComponent(c)})`)).join('')).join(SEP)
 const plain = (s) => { try { return decodeURIComponent(s) } catch { return s } }
 
+// A small model also drops or bends a folder on the way: "workspace\\Projects%203\\clean.csv" for "workspace\\Projects\\Office 3\\clean.csv" (issue 412).
+// Such a link leads nowhere. Where nothing lies at that place and the project has the file, it is meant. What exists elsewhere stays as it is.
+function strays(project, before) {
+  // The folder of the app, if the project lies in it, and the one that holds the project. A whole drive says nothing.
+  const parts = (f) => f.split(/[\\/]+/).filter(Boolean), up = project ? path.win32.dirname(project) : '', own = /^(.+)[\\/]workspace[\\/]/i.exec(project || '')?.[1]
+  const tops = [own, up].filter((f) => f && parts(f).length > 1).map(folder)
+  if (!tops.length) return null
+  const NAME = '[^\\\\/\\n<>"|?*:`]', re = new RegExp(before + `(?:${tops.join('|')})${SEP}(?:${NAME}{1,80}${SEP}){0,8}?${NAME}{1,120}?\\.[a-z]\\w{0,4}(?!\\w|[.-]\\w)`, 'gi')
+  const isFile = (f) => { try { return fs.statSync(f).isFile() } catch { return false } }
+  // The path inside the project, in the letters of the model, or undefined.
+  const find = (said) => {
+    const bare = said.replace(/^file:\/{0,3}/i, ''), local = /^[a-z]:/i.test(bare) ? bare : '/' + bare.replace(/^[\\/]+/, '')
+    if (isFile(plain(local))) return
+    const steps = bare.split(/[\\/]+/).filter(Boolean)
+    for (let i = 1; i < steps.length; i++) if (isFile(path.join(project, ...steps.slice(i).map(plain)))) return steps.slice(i).join('/')
+    const all = require('./file-place.cjs').all(project, plain(steps.at(-1)))
+    return all.length === 1 ? path.relative(project, all[0]).replaceAll('\\', '/') : undefined
+  }
+  return { re, find }
+}
+
 function cleaner(project, home) {
-  const before = '(?<![\\w:/\\\\.=-])(?:file:/{0,3})?'
+  const before = '(?<![\\w:/\\\\.=-])(?:file:/{0,3})?', stray = strays(project, before)
   const own = project && project.split(/[\\/]+/).filter(Boolean).length > 1 ? folder(project) : ''
   const inside = own && new RegExp(before + own + SEP + '(?=[^\\s\\\\/`\'")>*]|\\*[.\\w])', 'gi')
   // The folder itself. "...\Office" is also how "...\Office 2\plan.xlsx" begins, and that is another one.
@@ -26,7 +48,8 @@ function cleaner(project, home) {
   const cut = (s, back = '') => {
     const drop = (t, re, by = '') => t.replace(re, (m, at) => (at < back.length ? m : by))
     s = drop(back + s, upload)
-    return (own ? drop(drop(s, inside), itself, label) : s).slice(back.length)
+    if (own) s = drop(drop(s, inside), itself, label)
+    return (stray ? s.replace(stray.re, (m, at) => (at < back.length ? m : stray.find(m) || m)) : s).slice(back.length)
   }
   // What a link leads to, or undefined when the path is none of these. An upload does not lie in the project, so only its name is left,
   // in the form that the page finds and opens (workspace-preload.cjs).
@@ -37,6 +60,8 @@ function cleaner(project, home) {
     const rest = own ? first(s, inside) : s
     if (rest !== s) return { at: rest.replace(/\\+/g, '/') }
     if (s && own && first(s, itself) === '') return { at: './', name: label }
+    const [, file, line] = /^(.*?)((?:#.*|:\d+(?:[:-]\d+)?)?)$/.exec(s) || [], found = stray && file && first(file, stray.re) === '' && stray.find(file)
+    if (found) return { at: found + line }
   }
   // In code only a path that stands alone. With something behind it, it is a command.
   const whole = (s) => { const t = !/\s--?\w|\s["'&|>]|\.[a-z]\w{0,4}\s/i.test(s) && to(s); return t && (t.name || t.at) }
