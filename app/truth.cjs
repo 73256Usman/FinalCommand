@@ -507,6 +507,17 @@ function broke(steps, calls) {
   if (!last || own?.tool_calls.length !== 1 || own.tool_calls[0].function?.name !== 'run_python' || last.tool_call_id !== own.tool_calls[0].id || calls.filter((n) => n === 'run_python').length > 2) return ''
   try { const r = JSON.parse(text(last).slice(0, text(last).lastIndexOf('}') + 1)); return r.exitCode > 0 && !r.timedOut ? AGAIN : '' } catch { return /^\s*\{"exitCode":[1-9]/.test(text(last)) ? AGAIN : '' }
 }
+// The last requests of this chat whose answers rest on a page for dangerous work (fc_steps.py), or on its tables once more. "Okay, thanks" between them says nothing.
+function risked(before) {
+  const { typed } = require('./places.cjs'), { idle, pick, asksHeight } = require('./page-tables.cjs'), run = []
+  for (let end = before.length, at; run.length < 3 && (at = before.slice(0, end).findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))) >= 0; end = at) {
+    const said = typed(text(before[at]))
+    if (idle(before[at])) continue
+    if (!before.slice(at, end).some((m) => m.role === 'tool' && text(m).includes('"opened_page":')) && !pick(before.slice(0, at), said)) break
+    run.unshift(require('./need.cjs').brief(said))
+  }
+  return [...run, ...(asksHeight(before) ? ['(Asked back: How high above the sea do you live?)'] : [])].join(' ')
+}
 async function prepare({ engine, body, turn, ask, folder, mode, signal, used, selected, attached, partial, tables, level = 0 }) {
   if (!turn || !ask || (mode !== 'work' && mode !== 'chat')) return
   const start = body.messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
@@ -539,12 +550,15 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     const clock = !total && require('./clock.cjs').answer(ask)
     const lists = !total && !clock && mode === 'work' && ask.length < 2000 && folder && tools.has('run_python') ? require('./payment-list.cjs') : null, paid = lists?.first(ask, lists.named(ask, folder).map((file) => ({ file, as: path.relative(folder, file) })))
     const exact = !total && !clock && !paid ? await require('./quantitative.cjs').settled(ask, signal) : ''
+    const below = require('./page-tables.cjs').pick(before, ask)
     // What the app or the model knows at once. Somebody who talks is not kept waiting with a thought about it.
     turn.known = !paid && !!(clock || exact || total) && require('./need.cjs').question(ask)
     if (paid) turn.truth = paid
     else if (clock) turn.truth = { note: clock }
     else if (exact) turn.truth = { note: `The app calculated this exactly: ${exact}. Give this result, rounded as usual. Do not calculate it yourself.` }
     else if (total) turn.truth = { note: `The app calculated this ${total.exact ? 'exactly' : 'to 10 decimals'}: ${total.source} = ${total.value}. Use this number. Do not calculate it yourself.` }
+    // "And for quarts at 3,000 feet?" stands in the tables that the app has put below the answer before: nothing has to be looked up, and no thought comes before the first word.
+    else if (below) Object.assign(turn, { careful: 'risk', known: true, truth: { note: below } })
     else if (mode === 'work' && ask.length < 2000) {
       const names = [...new Set([...ask.matchAll(FILE)].map((m) => m[1]))]
       // "Open sales.xlsx in the browser and tell me which region is ahead": the first half needs no thought.
@@ -683,22 +697,25 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
       const find = async () => (tools.has('grep') ? seek(ask, folder, signal) : {})
       const begin = ({ pattern, own, table }) => (table?.short && tools.has('read') ? { tool: 'read', page: { tool: 'read', input: { file_path: own[0] } } } : pattern && !(table && require('./harness-intel.cjs').reckons(ask)) && { tool: 'grep', page: { tool: 'grep', input: { pattern } } })
       let at
-      // "Yorick doesn't have hooks": the answer before came from the model's own mind, so another one from there is no better.
-      const doubted = web && need !== 'look' && lookup.doubted(ask, before)
+      // "Yorick doesn't have hooks": the answer before came from the model's own mind, so another one from there is no better. One out of the tables of a page did not.
+      const doubted = web && need !== 'look' && !require('./page-tables.cjs').last(before) && lookup.doubted(ask, before)
       // "How do I jump start a car?": the model tells a dangerous step as calmly as a right one. So the steps come from a page.
-      const n = require('./need.cjs'), asks = web && !doubted && (!need || need === 'web') && n.acts(ask)
-      const danger = asks && ((await n.early(engine, ask)?.more)?.danger ?? (await n.danger(engine, ask, signal).catch(() => { signal.throwIfAborted() })))
+      const n = require('./need.cjs'), judged = (said) => n.danger(engine, said, signal).catch(() => { signal.throwIfAborted() })
+      const own = web && !doubted && (!need || need === 'web') && n.acts(ask) && ((await n.early(engine, ask)?.more)?.danger ?? (await judged(ask)))
+      // "And for a truck?" behind it asks for the same once more, so both are judged together. An emergency is one by itself, whatever stood before it.
+      const same = web && risked(before), goesOn = !!same && (await n.goes(engine, same, ask, signal)), whole = goesOn ? `${same} ${ask}` : ask
+      const danger = goesOn && own !== 'alarm' ? (await judged(whole)) || 'risk' : own
       if (doubted || danger) turn.known = false
       // "Wait, double check the minimum bandwidth": then the search is for what the message names.
       const point = doubted && lookup.checks(ask, before)
       if (doubted && ((await require('./need.cjs').sort(engine, doubted, signal).catch(() => { signal.throwIfAborted() })) === 'web' || factual(doubted))) turn.truth = await outside(lookup.AGAIN + JSON.stringify(doubted) + (point ? lookup.POINT + JSON.stringify(point) + '. Search for exactly that.' : ''))
       else if (danger) {
         turn.careful = danger
-        const out = danger === 'alarm' && n.leaves(ask), hurry = out ? lookup.LEAVE : lookup.ALARM
-        // "And which clamp comes off first?" may stand on the page that this chat has read already.
-        turn.truth = lookup.browsed(before) && lookup.covered(n.bare(ask), before, missingWords) ? { note: lookup.RISKY + (danger === 'alarm' ? hurry : '') } : { ...(await outside(lookup.RISK + (danger === 'alarm' ? hurry : lookup.WARN))), alarm: out ? 'out' : danger === 'alarm' }
+        const out = danger === 'alarm' && n.leaves(whole), hurry = out ? lookup.LEAVE : lookup.ALARM
+        // "And which clamp comes off first?" may stand on the page that this chat has read already. "And for beef?" does not, also where the word is in there.
+        turn.truth = !goesOn && lookup.browsed(before) && lookup.covered(n.bare(ask), before, missingWords) ? { note: lookup.RISKY + (danger === 'alarm' ? hurry : '') } : { ...(await outside(lookup.RISK + (danger === 'alarm' ? hurry : lookup.WARN))), alarm: out ? 'out' : danger === 'alarm' }
         // The app types the question into the search by itself, which saves the time of a step. One that leans on the chat is worded by the model.
-        const query = turn.truth.tool && (alone || !LEANS.test(ask.replace(/\bis it\b|\bthere(?: is|['’]s| are)\b/gi, ' '))) && n.topic(ask)
+        const query = turn.truth.tool && !goesOn && (alone || !LEANS.test(ask.replace(/\bis it\b|\bthere(?: is|['’]s| are)\b/gi, ' '))) && n.topic(ask)
         if (query) turn.truth.page = { tool: turn.truth.tool, input: { action: 'web_search', query } }
       }
       else if ((need === 'web' || (!need && sorted?.K < 0.5)) && !WORLD.test(ask) && !lookup.covered(ask, before, missingWords) && (at = await find()).own?.length && !(at.named && !/\b(?:my|our|i|we|me|us)\b/i.test(ask))) turn.truth = { act: true, note: ours(at), ...begin(at) }
