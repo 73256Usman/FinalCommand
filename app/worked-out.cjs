@@ -301,9 +301,9 @@ function apart(answer) {
 }
 // The sums that the app itself gave the model with a table, see asked-sum.cjs and table-sums.cjs. How many rows there were is none of them.
 const text = (m) => (typeof m?.content === 'string' ? m.content : (m?.content || []).map((p) => p.text || '').join('\n'))
-const added = (messages) => new Set(messages.flatMap((m) => [...text(m).matchAll(/\bAdded up by the app[^\n:]*:([^\n]*)/g)]).flatMap(([, l]) => l.replace(/\d+ rows?\b/g, '').match(DIGITS) || []).map(amount))
+const added = (messages) => new Set(messages.flatMap((m) => [...text(m).matchAll(/\bAdded up by the app[^\n:]*:([^\n]*)/g)]).flatMap(([, l]) => l.replace(/\d+ rows\b/g, '').match(DIGITS) || []).map(amount))
 function correct(answer, asked, messages = []) {
-  const sums = wrong(answer, asked).slice(0, 4).map((x) => ({ is: `${x.left} = ${commas(x.value)}`, said: x.said })), all = sums.length ? sums : apart(String(answer || '')), own = added(messages)
+  const sums = wrong(answer, asked).slice(0, 4).map((x) => ({ is: `${x.left} = ${commas(x.value)}`, said: x.said })), all = sums.length ? sums : apart(answer), own = added(messages)
   // "40 + 30 = 117", and 117 is what the app added up. So the sum is right, and a row was left out in front of it.
   const right = all.filter((x) => own.has(amount(x.said))), list = all.filter((x) => !right.includes(x))
   return (list.length ? `\n\n> **Recalculated:** ${list.map((x) => `${x.is}, not ${x.said}`).join('. ')}.${sums.length ? ` Results that build on ${list.length > 1 ? 'these numbers' : 'this number'} change too.` : ''}` : '') +
