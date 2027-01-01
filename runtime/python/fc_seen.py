@@ -777,6 +777,47 @@ def _each(path):
         return {s.title: (sum(c.data_type == "f" for c in s._cells.values()), len(s._charts)) for s in openpyxl.load_workbook(f).worksheets}
 
 
+# "Write the results as values" is about the results, "turn the formulas into values" and "values only" about all there is.
+_VALUES = r"(?i)\bas (?:plain |fixed |static )?values\b(?! (?:of|for|between)\b)"
+_ALL_VALUES = r"(?i)\bvalues only\b|\bformulas?(?: (?:in|on|of|from) [^.,;\n]{1,40}?)? (?:to|into|with) (?:their |plain |fixed |static )?values\b(?! (?:of|for|from|between)\b)|\b(?:everything|workbook|sheet|file) as (?:plain |fixed |static )?values\b"
+# "Write formulas, not as values."
+_NOT_SO = r"(?i)(?:\b(?:not|never|rather than|instead of)|n[\u2019']t)\s(?:(?!formula)[^.,;\n]){0,30}$"
+
+
+def _as_values(first, new, own):
+    """Whether the request wants values and only such formulas are gone that it means: those of a draft, and those in the cells that it names."""
+    import zipfile
+
+    from openpyxl.utils import column_index_from_string as number
+
+    # "formulas to values.xlsx" is a name and no wish.
+    ask = re.sub(r"\S+\.[A-Za-z]{2,5}\b", "it", os.environ.get("FC_ASK", ""))
+    wants = lambda what: any(not re.search(_NOT_SO, ask[: m.start()]) for m in re.finditer(what, ask))
+    every = wants(_ALL_VALUES)
+    if not every and not wants(_VALUES):
+        return False
+    # left, top, right, bottom
+    cells = [(number(a), int(b), number(c or a), int(d or b)) for a, b, c, d in re.findall(r"(?<![\w$])\$?([A-Za-z]{1,3})\$?(\d{1,7})(?:(?: ?[:-] ?| to )\$?([A-Za-z]{1,3})\$?(\d{1,7}))?\b", ask)]
+    cells += [(number(a), 1, number(a), 1 << 20) for a in re.findall(r"\b[Cc]olumn ([A-Z]{1,3})\b", ask)]
+    # In a file of this job nothing stood before the request.
+    if not cells and (every or own):
+        return True
+
+    def others(path):
+        """Formulas outside of these cells. Read as text, because openpyxl needs long for a large workbook."""
+        count = 0
+        with zipfile.ZipFile(path) as z:
+            for n in z.namelist():
+                if re.match(r"xl/worksheets/[^/]+\.xml$", n) and z.getinfo(n).file_size < 60 << 20:
+                    for about in re.findall(rb"<c\b([^>]*)>\s*<f[\s>/]", z.read(n)):
+                        at = re.search(rb'\br="([A-Z]+)(\d+)"', about)
+                        col, row = (number(at[1].decode()), int(at[2])) if at else (0, 0)
+                        count += not any(l <= col <= r and t <= row <= b for l, t, r, b in cells)
+        return count
+
+    return others(new) >= others(first)
+
+
 def lost(old, new, read=False, born=0):
     """What a workbook had before the script changed it and does not have any more."""
     if new.lower().endswith(PAPER):
@@ -795,13 +836,14 @@ def lost(old, new, read=False, born=0):
         except Exception:
             pass
     said = [f"the sheet {', '.join(gone[:4])}"] if gone else []
-    if left < formulas:
-        said.append(f"{formulas - left} of its {formulas} formulas")
-    if shown < charts:
-        said.append(f"{charts - shown} chart")
     # What was there before the request belongs to the person. A draft of the same job may have been wrong, so nobody is sent back to it.
     since = float(os.environ.get("FC_SINCE") or 0) or float("inf")
     own, first = os.path.getctime(new) >= since, _first(old, new, since)
+    flat = left < formulas and _as_values(first, new, own)
+    if left < formulas and not flat:
+        said.append(f"{formulas - left} of its {formulas} formulas")
+    if shown < charts:
+        said.append(f"{charts - shown} chart")
     rows, bare = [], []
     try:
         bare = [] if own else _stripped(old, new)
@@ -839,7 +881,7 @@ def lost(old, new, read=False, born=0):
         except Exception:
             pass
     if own:
-        return f" (gone since your own draft: {' and '.join(said)}. If the draft was wrong, stay with this file and write the right formulas into its cells instead of fixed numbers. Only if it was right, take it back: import shutil; shutil.copyfile({_said(old)}, {_said(new)}))"
+        return f" (gone since your own draft: {' and '.join(said)}. If the draft was wrong, stay with this file{'' if flat else ' and write the right formulas into its cells instead of fixed numbers'}. Only if it was right, take it back: import shutil; shutil.copyfile({_said(old)}, {_said(new)}))"
     return f" (LOST {' and '.join(said)}. The file on disk no longer has them, so do not go on with it. Put the kept original back: import shutil; shutil.copyfile({_said(old)}, {_said(new)}). Then make the changes with the edit tool on that file, line by line as read shows it: formulas and totals move along by themselves. pandas cannot change a workbook, it writes a new one.)"
 
 
@@ -1559,6 +1601,25 @@ def _boxes(error, scope):
         return []
 
 
+def _no_room(error):
+    """fpdf says only that one letter does not fit. Mostly the text before this one ended at the right edge and no new line was begun."""
+    if "Not enough horizontal space" not in str(error):
+        return []
+    spot, trace = None, error.__traceback__
+    while trace:
+        here = trace.tb_frame.f_locals
+        if trace.tb_frame.f_code.co_name == "multi_cell" and "prev_x" in here:
+            spot = here
+        trace = trace.tb_next
+    narrow = "The column"
+    if spot:
+        pdf, wide, x = spot["self"], spot["w"], spot["prev_x"]
+        if x > pdf.l_margin + 0.01 and abs(pdf.w - pdf.r_margin - x - wide) < 0.01:
+            return ["  The text before this one ended at the right edge, so multi_cell(0, ...) has no room left on that line. Begin a new line first: give the last cell() of each row, and each multi_cell() with nothing beside it, new_x='LMARGIN', new_y='NEXT'. set_x() alone is not enough after a cell(): the new text would stand on top of the old one."]
+        narrow = f"A width of {wide:.1f}"
+    return [f"  {narrow} is too narrow for one letter. Use fewer or wider columns, smaller text, or a page in landscape: FPDF(orientation='L')."]
+
+
 def help_for(error, line, scope):
     """How the failed function is really called, or which names the object really has."""
     import difflib
@@ -1591,6 +1652,7 @@ def help_for(error, line, scope):
     out += _database(error, line, scope)
     out += _names(error, line, scope)
     out += _boxes(error, scope)
+    out += _no_room(error)
     if isinstance(error, (TypeError, ValueError)) and re.search(r"\bdict\(\s*zip\(", line):
         out.append("  dict(zip(rows)) needs two lists. For rows of pairs write dict(rows).")
     reads = _reads_only(error, line)

@@ -81,6 +81,27 @@ function doubt({ ask, facts, folder, places, since, failed }) {
       'If a file is missing, was left out or is in the wrong place, repair that now with one tool call. Never move a file that is already right. If everything is right, reply only: OK',
   }
 }
+// A script that was to make the files of the request and failed, and "write" made them all afterwards: then nothing is open any more.
+// Only a script that surely did nothing else counts. Whatever is not known here (a test, a program of the project, a download) stays told.
+const PLAIN = /^(?:re|json|csv|os|sys|io|math|pathlib|collections|itertools|functools|datetime|time|statistics|decimal|fractions|string|textwrap|unicodedata|typing|dataclasses|random|hashlib|glob|pandas|numpy|openpyxl|docx|read_any)$/
+const MORE = /\b(?:assert|raise|exit|quit|eval|exec\w*|__import__|system|popen|spawn\w*|startfile|remove|unlink|rmdir|removedirs|renames?|touch)\b|\bos\.replace\b|\.replace\([^,\n]*\)/i
+function replaced(code, made, asked) {
+  // One call, one line.
+  code = code.replace(/([(,])[ \t]*\r?\n\s*/g, '$1')
+  if (!code || code.length > 20000 || MORE.test(code)) return false
+  for (const [, from, list] of code.matchAll(/(?:^|[;:])[ \t]*(?:from[ \t]+([\w.]+)[ \t]+import\b|import[ \t]+([^\n;#]+))/gm))
+    if (!(from || list).split(',').every((m) => PLAIN.test(m.trim().split(/[\s.]/)[0]))) return false
+  const names = [...asked], files = (s) => [...s.matchAll(/["']([^"'\n]*\.\w{1,5})["']/g)].map((m) => m[1].replace(/^.*\}/, ''))
+  // Where it writes to: the name itself, or the line that gives it to a variable.
+  for (const m of code.matchAll(/\bopen\(((?:(?!\bopen\()[^\n])*?),\s*(?:mode\s*=\s*)?["'][rbt+]*[wax][rbt+]*["']|([^\n]{0,200})\.(?:write_text|write_bytes|open\(\s*(?:mode\s*=\s*)?["'][rbt+]*[wax])|\.(?:save\w*|to_(?:csv|excel|json|html|markdown|string|parquet|pickle))\(([^\n]*)/g)) {
+    const where = m[1] ?? m[2] ?? m[3], here = files(where)
+    const to = here.length ? here : (where.match(/[A-Za-z_]\w*/g) || []).flatMap((v) => [...code.matchAll(new RegExp(`(?:^|;)[ \\t]*${v}[ \\t]*=([^\\n]*)`, 'gm'))].flatMap((x) => files(x[1])))
+    if (!to.length) return false
+    names.push(...to)
+  }
+  const flat = (s) => s.replace(/[\\/]+/g, '/').replace(/^(?:\.?\/)+/, '').toLowerCase()
+  return names.length > 0 && names.every((n) => made.some((f) => `/${flat(f)}`.endsWith(`/${flat(n)}`)))
+}
 // For the person, when the last step failed and the answer does not say so.
 function unfinished(said, failed) {
   if (!failed || !said || /\b(?:error|fail\w*|crash\w*|could(?:n['’]t| not)|can(?:['’]t|not)|did(?:n['’]t| not)|unable|(?:does|do|did|is|are|was|were) not\b|(?:does|do|is|are|was|were)n['’]t|no such|not (?:done|finished|complete\w*|found|there)|missing|nothing was|incomplete|stopped|problem)\b/i.test(said)) return ''
@@ -187,4 +208,4 @@ function openMerges(ask, calls, folder) {
   for (const x of at) try { const d = waiting(x); if (d) out.add(path.relative(folder, d).replaceAll('\\', '/') || '.') } catch {}
   return [...out]
 }
-module.exports = { saysMerged, openMerges, unread, unseen, git, uncommitted, doubt, unfinished, refused, recent }
+module.exports = { saysMerged, openMerges, unread, unseen, git, uncommitted, doubt, replaced, unfinished, refused, recent }

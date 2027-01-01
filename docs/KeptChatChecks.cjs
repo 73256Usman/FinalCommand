@@ -184,6 +184,13 @@ async function beside() {
   e.keep.hold(chat, 96000, 's')
   check(e.keep.apart(question) === question, '364: where the context has no room for both it stays as it was')
   for (const [what, state] of [['a processor', { backend: 'cpu' }], ['one place', { places: false }], ['a slow card', { read: 400 }]]) { const x = engine(state); x.keep.hold(chat, 9000, 's'); check(x.keep.apart(question) === question, '364: it also stays as it was on ' + what) }
+  // 380: a tool call that failed its check is asked for again at the end of the chat, and the engine still knows all of that.
+  const asked = [], own = engine(), body = { ...chat, messages: [...chat.messages, ...step('read', { file_path: 'a.csv' }, 'a,b')] }, reason = ['edit', 'invalid parameters', 'old_string is missing.']
+  own.json = async (_, b) => { asked.push(b); return {} }
+  own.keep.hold(body, 28000, 's')
+  await app('tool-gate.cjs').correction(own, body, {}, new AbortController().signal, () => true, 9000)(...reason)
+  const [again] = asked
+  check(again?.tools === body.tools && begins(body.messages, again.messages) && !own.keep.aside(again) && own.keep.before(again) === null, '380: a corrected call goes on behind the chat, with the same tools', again && names(again))
   // The end check itself: the chat is never asked to leave, and a look at the file does not read all tools again.
   const rows = (l) => 'name,fee\n' + l.join('\n') + '\n', file = path.join(dir, 'fees.csv')
   const end = async (x) => {
