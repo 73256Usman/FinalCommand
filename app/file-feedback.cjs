@@ -395,19 +395,25 @@ function remaining(after, oldText, newText) {
     '\nIf the request means these lines too, such as for a changed name, change them as well. If it is about one entry only, leave them as they are.'
 }
 // After replacing a whole file: name the lines that disappeared, so a loss is noticed.
-function replaced(before, after) {
+// A long code file written anew for a few lines costs minutes, so edit is named for the next change (issue 370).
+const LONG = 40
+function replaced(before, after, file = '') {
   if (typeof before !== 'string') return ''
-  const kept = new Map()
-  for (const row of after.split(/\r?\n/)) kept.set(row, (kept.get(row) || 0) + 1)
+  const kept = new Map(), old = before.split(/\r?\n/), now = after.split(/\r?\n/)
+  for (const row of now) kept.set(row, (kept.get(row) || 0) + 1)
   const gone = []
-  for (const row of before.split(/\r?\n/)) {
+  let same = 0
+  for (const row of old) {
     const n = kept.get(row) || 0
-    if (n) kept.set(row, n - 1)
+    if (n) kept.set(row, n - 1), same++
     else if (row.trim()) gone.push(row)
   }
-  if (!gone.length) return ''
+  const most = Math.max(old.length, now.length)
+  const hint = old.length >= LONG && same < most && same >= most * 0.7 && require('./file-access.cjs').CODE.test(file)
+    ? `\nThe file is saved. Most of its lines are the same as before. For the next small change to ${path.basename(file)} do not write the whole file again. Use edit: old_string holds only the lines to change, exactly as they stand in the file now, and new_string holds the new ones.` : ''
+  if (!gone.length) return hint
   return `\n${gone.length} earlier line${gone.length > 1 ? 's are' : ' is'} no longer in the file:\n` +
-    clip(gone.slice(0, 12).join('\n')) + (gone.length > 12 ? `\n[${gone.length - 12} more]` : '')
+    clip(gone.slice(0, 12).join('\n')) + (gone.length > 12 ? `\n[${gone.length - 12} more]` : '') + hint
 }
 
 function pairs(s) {
