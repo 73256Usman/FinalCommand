@@ -72,7 +72,7 @@ function leaves(name, args) {
 }
 // The window shows long values shortened. A phone, where the person can scroll, asks for more of them.
 function words(name, args, { one = 800, all = 4000 } = {}) {
-  const action = name === 'doc_analytics' ? require('./pro-workbench.cjs').meant(args) : String(args.action ?? '').trim(), known = (action === 'change_pdf' && own(PDF, require('./pro-workbench.cjs').pdfChange(args))) || own(own(DO, name), action === 'stash' && /^(?:pop|apply)$/i.test(args.op || args.name) ? 'stash_pop' : action.toLowerCase()) || own(ONE, name)
+  const action = name === 'doc_analytics' ? require('./pro-workbench.cjs').meant(args) : name === 'desktop_ide' ? require('./dev-workbench.cjs').ideAction(args) : String(args.action ?? '').trim(), known = (action === 'change_pdf' && own(PDF, require('./pro-workbench.cjs').pdfChange(args))) || own(own(DO, name), action === 'stash' && /^(?:pop|apply)$/i.test(args.op || args.name) ? 'stash_pop' : action.toLowerCase()) || own(ONE, name)
   const [, server, tool] = /^mcp__(.+?)__(.+)$/.exec(name) || []
   const spaced = (s) => plain(s, 80).replace(/[_-]+/g, ' ').trim()
   const title = known || (server ? `Use ${spaced(server)}: ${spaced(tool)}?` : `Use ${spaced(name)}?`)
