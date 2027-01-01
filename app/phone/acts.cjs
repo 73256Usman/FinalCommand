@@ -125,7 +125,6 @@ module.exports = (host) => {
         if (shots.length > PHOTOS) throw wrong('Only eight photos fit in one message.')
         if (!words && !shots.length) throw wrong('Write a message first.')
         if (words.length > LONGEST) throw wrong('This message is too long. Send it in two parts.')
-        if (shots.length && !host.state().photos) throw wrong('Your PC cannot look at photos. The part that does this is not installed there.')
         if (typeof req !== 'string' || !/^[0-9a-f-]{36}$/.test(req)) throw wrong('This message could not be sent.')
         const key = phone.id + ' ' + req
         if (sent.has(key)) return sent.get(key)

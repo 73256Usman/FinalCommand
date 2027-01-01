@@ -181,11 +181,6 @@ function engine({ answers, streams, calls = [] }) {
     close() { for (const s of sockets) s.destroy(); server.closeAllConnections(); server.close() },
   }
 }
-/** How wide and high a JPEG or a PNG is. */
-const shape = (b) => {
-  if (b[0] === 0x89) return { width: b.readUInt32BE(16), height: b.readUInt32BE(20) }
-  for (let i = 2; i < b.length; i += 2 + b.readUInt16BE(i + 2)) if (b[i + 1] >= 0xc0 && b[i + 1] <= 0xc2) return { width: b.readUInt16BE(i + 7), height: b.readUInt16BE(i + 5) }
-}
 const words = (m) => m.content.find((b) => b.type === 'text')?.text || ''
 /** Chats that live: whoever listens to one hears what is said in it, letter by letter, as from the engine. */
 class Chats {
@@ -193,7 +188,7 @@ class Chats {
   // shots: the photos, by their number. The engine keeps them by itself, and a chat only names them.
   constructor() { Object.assign(this, { all: new Map(), places: [], pinned: [], hears: new Set(), made: 0, reply: null, folder: '', open: new Map(), rings: new Set(), shots: new Map() }) }
   shot(data, mediaType = 'image/jpeg', size) {
-    const bytes = Buffer.from(data, 'base64'), attachment = { attachmentId: 'p' + ++this.made, mediaType, ...(size || shape(bytes)), bytes: bytes.length }
+    const bytes = Buffer.from(data, 'base64'), attachment = { attachmentId: 'p' + ++this.made, mediaType, ...(size || require('electron').nativeImage.createFromBuffer(bytes).getSize()), bytes: bytes.length }
     this.shots.set(attachment.attachmentId, data)
     return { type: 'image', attachment }
   }

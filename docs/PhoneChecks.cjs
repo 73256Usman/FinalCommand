@@ -491,9 +491,6 @@ async function chats() {
   for (const no of [Buffer.from('\x89PNG\r\n').toString('base64'), Buffer.from('<svg onload="x">').toString('base64'), 'C:\\secret.jpg', 'data:image/jpeg;base64,' + two[0], two[0] + '\n', two[0] + '!', two[0].slice(0, -1), '', null, 5, { data: two[0] }, [two[0]]]) await shoot([no], /photo could not be sent/)
   for (const no of ['x', two[0], {}, { 0: two[0], length: 1 }, null, 5]) await shoot(no, /photo could not be sent/)
   await shoot(Array(9).fill(two[0]), /Only eight photos/)
-  state.photos = false
-  await shoot(two, /cannot look at photos/)
-  state.photos = true
   assert.deepEqual([calls, chats.s8], [[], undefined], 'Nothing is asked or made for a message that cannot be sent')
   // The engine learns only when it starts whether the model can look at photos.
   const takes = answers['session/prompt']

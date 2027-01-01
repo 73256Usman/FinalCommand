@@ -95,21 +95,20 @@ class Door {
     const name = place.slice(5), address = req.headers['x-forwarded-for'], phone = this.book.at(address), act = Object.hasOwn(this.acts, name) && this.acts[name]
     // The app on the PC may be newer than the page that the phone kept. The page sees that here and loads itself anew.
     res.setHeader('x-finalcommand-page', this.version)
-    const locked = () => this.reply(res, 401, { error: 'Open the page with Face ID again.', locked: true })
     // Photos make a message large and slow. The PC takes that only from a phone that is signed in, and it knows this before they come.
     const large = act.size && this.session({ req, phone })
     setTimeout(() => req.complete || req.destroy(), large ? SLOW : QUICK).unref()
-    if (act.size && !large) return locked()
+    if (act.size && !large) return this.locked(res)
     const body = await this.read(req, act.size), ctx = { req, res, body, address, phone, owner, origin: guard.origin(owner), site: owner.name }
     if (Object.hasOwn(OWN, name)) return OWN[name].call(this, ctx)
     const session = this.session(ctx)
-    if (!session) return locked()
+    if (!session) return this.locked(res)
     if (!act) return this.refuse(req, res, 'not on the list', phone)
     if (act.use) session.used = this.now()
     if (act.live) return this.live(act, ctx, session)
     // The phone may be signed out while something else is waited for.
     const here = () => this.sessions.get(session.key) === session && !this.stale(session)
-    const shut = () => { if (here()) return false; locked(); return true }
+    const shut = () => { if (here()) return false; this.locked(res); return true }
     let about, value
     if (act.face) {
       // Such an act needs the face of the person each time. The first request gets a question for the phone, and the second one
@@ -125,6 +124,7 @@ class Door {
     if (act.note) this.book.note(act.note, phone)
     if (!shut()) this.reply(res, 200, value || {})
   }
+  locked(res) { this.reply(res, 401, { error: 'Open the page with Face ID again.', locked: true }) }
   // A stranger learns nothing, not even that this is FinalCommand.
   refuse(req, res, why, phone) {
     this.book.refused(why, phone?.name || req.headers['x-forwarded-for'] || req.socket?.remoteAddress)
@@ -228,6 +228,8 @@ class Door {
     write('\n'.repeat(1024) + first.join(''))
   }
 }
+// The half of the sign-in that the browser keeps goes away with this.
+const GONE = { 'set-cookie': `${COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0` }
 // What works before Face ID, and what ends it.
 const OWN = {
   state(ctx) {
@@ -266,17 +268,17 @@ const OWN = {
   lock(ctx) {
     const s = this.session(ctx)
     if (s) this.end(s)
-    this.reply(ctx.res, 200, {}, { 'set-cookie': `${COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0` })
+    this.reply(ctx.res, 200, {}, GONE)
   },
   /** Signs this phone out for good. It has to be paired again after that. */
   async leave(ctx) {
     const s = this.session(ctx)
-    if (!s) return this.reply(ctx.res, 401, { error: 'Open the page with Face ID again.', locked: true })
+    if (!s) return this.locked(ctx.res)
     this.shut(ctx.phone.id)
     await this.book.drop(ctx.phone.id)
     this.book.note('left', ctx.phone)
     this.changed()
-    this.reply(ctx.res, 200, {}, { 'set-cookie': `${COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0` })
+    this.reply(ctx.res, 200, {}, GONE)
   },
 }
 module.exports = { Door, IDLE, DAY, ASKED, COOKIE }

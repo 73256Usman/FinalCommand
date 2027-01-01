@@ -279,7 +279,7 @@ async function older() {
 function folded(id, node, text) {
   if (open.has(id) || (text.length < 700 && text.split('\n').length < 14)) return [node]
   node.classList.add('cut')
-  return [node, make('button', { type: 'button', textContent: 'Show all', onclick: (e) => { open.add(id); node.classList.remove('cut'); e.target.remove() } })]
+  return [node, button('Show all', (e) => { open.add(id); node.classList.remove('cut'); e.target.remove() })]
 }
 const rowsOf = {
   time: (x) => ({ key: 'w' + x.id, sign: full(x.at), make: () => make('p', { className: 'when' }), fill: (n) => (n.textContent = full(x.at)) }),
@@ -290,8 +290,8 @@ const rowsOf = {
       n.replaceChildren(...(photos.length ? [make('div', { className: 'pics' }, ...photos)] : []), ...(x.text ? folded(x.id, make('p', { dir: 'auto', textContent: x.text }), x.text) : []))
       for (const [one, count] of [['photo', photos.length ? 0 : x.photos?.length], ['file', x.files]]) if (count) n.append(make('small', { textContent: count === 1 ? 'With one ' + one : 'With ' + count + ' ' + one + 's' }))
       if (x.note) n.append(make('small', { textContent: x.note }))
-      if (x.back) n.append(make('button', { type: 'button', textContent: 'Take back', onclick: x.back }))
-      if (x.state === 'fail') n.append(make('button', { type: 'button', textContent: 'Send again', onclick: () => void post(x) }))
+      if (x.back) n.append(button('Take back', x.back))
+      if (x.state === 'fail') n.append(button('Send again', () => void post(x)))
     },
   }),
   say: (x, going, ends) => ({
@@ -586,7 +586,7 @@ function dress() {
   $('project').hidden = at !== '' || area !== 'work' || projects.length < 2 || posts.size > 0
   put('project', (projects.find((p) => p.id === first.project) || projects[0])?.title || '')
   $('full').hidden = !full
-  $('full').firstElementChild.textContent = mode === 'full' ? 'This chat has Full access. From your iPhone you can watch it and stop it. To write here, switch it to Ask.' : 'This chat has rules of its own. From your iPhone you can watch it and stop it. To write here, switch it to Ask.'
+  $('full').firstElementChild.textContent = 'This chat has ' + (mode === 'full' ? 'Full access' : 'rules of its own') + '. From your iPhone you can watch it and stop it. To write here, switch it to Ask.'
   const halt = runs && !ready
   $('box').hidden = full
   $('halt').hidden = !runs
@@ -634,7 +634,7 @@ async function post(x) {
   try {
     // Every message has a number of its own, so the PC takes it once, however often it arrives.
     const photos = own.get(x.req)?.map((p) => p.data) || []
-    const body = { text: x.text, ...(photos.length && { photos }), req: x.req, ...(x.chat ? { chat: x.chat } : { mode: x.mode, area: x.area, ...(x.area === 'work' && x.project && { project: x.project }) }) }
+    const body = { text: x.text, photos, req: x.req, ...(x.chat ? { chat: x.chat } : { mode: x.mode, area: x.area, ...(x.area === 'work' && x.project && { project: x.project }) }) }
     let r
     for (let go = 0; !r; go++) try { r = await host.ask('send', body, 30000 + 20000 * photos.length) } catch (e) {
       if (!e.away || go > 3 || !on) throw e
@@ -806,7 +806,7 @@ function menu() {
   const name = location.hostname.split('.')[0]
   sheet('FinalCommand on ' + name, note('Your chats stay on your PC. This iPhone only shows them.'), make('div', { className: 'choices' },
     make('button', { type: 'button', onclick: () => { shutSheet(); host.lock() } }, make('span', {}, make('b', { textContent: 'Lock now' }))),
-    make('button', { type: 'button', className: 'red', onclick: () => sheet('Sign out this iPhone?', note('To connect it again, you need to scan a new code at your PC.'), make('div', { className: 'pair' }, make('button', { type: 'button', textContent: 'Cancel', onclick: shutSheet }), make('button', { type: 'button', className: 'red', textContent: 'Sign out', onclick: () => { shutSheet(); host.leave().catch(slip) } }))) }, make('span', {}, make('b', { textContent: 'Sign out this iPhone' })))))
+    make('button', { type: 'button', className: 'red', onclick: () => sheet('Sign out this iPhone?', note('To connect it again, you need to scan a new code at your PC.'), make('div', { className: 'pair' }, button('Cancel', shutSheet), button('Sign out', () => { shutSheet(); host.leave().catch(slip) }, { className: 'red' }))) }, make('span', {}, make('b', { textContent: 'Sign out this iPhone' })))))
 }
 
 // ---- The keyboard lies on top of the page. What is left of it above the keyboard is measured here, and the head, the newest
