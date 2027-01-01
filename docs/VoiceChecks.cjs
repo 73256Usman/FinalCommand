@@ -375,7 +375,7 @@ t.close()`, tarball])
       for (const between of ['\n\n', '\n', '\n\nYou need stands and chocks.\n\n### Steps\n']) { const x = told(`${warn}${between}${list}\n\nSource: Car and Driver`, n); assert.deepEqual(x.out, [warn, ...two], `${n} letters at once`); assert.equal(x.early, 4); if (n < 9) assert.match(x.full, /nuts\.\n(?:4[^]?[^]?)?$/, 'and then no more is waited for') }
       assert.deepEqual(told(`1) Park it on level ground.\n2) ${warn}\n3) Lift it.`, n).out, ['Park it on level ground.', warn], 'without a first paragraph')
       // What was told already is not told twice, and where no list stands nothing is added.
-      assert.deepEqual(told(`Turn off the power at the breaker. It can kill you.\n\n1. Turn off the power at the breaker.\n2. Test the wires.\n3. Go on.`, n).out, ['Turn off the power at the breaker.', 'It can kill you.', 'Test the wires.'])
+      assert.deepEqual(told(`Turn off the power at the breaker. It can kill you.\n\n1. Turn off the power at the breaker.\n2. Test the wires.\n3. Go on.`, n).out, ['Turn off the power at the breaker.', 'It can kill you.', 'Test the wires.']); assert.deepEqual(told('Turn off the power. Set the brake.\n\n1. Turn off the power.\n2. Set the brake.\n3. Go on.', n).out, ['Turn off the power.', 'Set the brake.', 'Set the brake.'], 'a very short one is')
       for (const none of ['It makes a deadly gas.', 'It makes a deadly gas.\n\n- It burns the lungs.\n\nIn 2019 it killed a man.\n', 'It makes a deadly gas.\n\n| 1. | 2. |\n']) assert.deepEqual(told(none, n).out, ['It makes a deadly gas.'])
       assert.deepEqual(told(`${warn}\n\n1. Park on level ground.`, n).out, [warn, 'Park on level ground.'], 'a list of one')
       assert.equal(told(`${warn}\n\n${list}`, n, { all: true }).out.at(-1), 'Lift it.', 'who wants to hear all of it hears it')
@@ -383,7 +383,8 @@ t.close()`, tarball])
       assert.deepEqual(told(`${warn}\n\n1. Park it.\n2. Set the brake.\n\nSource: Car and Driver\n\nNever go under it.`, n).out, [warn, 'Park it.', 'Set the brake.', 'Never go under it.'], 'a short list, and what stands behind it')
     }
     // Nobody waits for the steps in front of the first word, as in every other answer.
-    for (const risk of [true, false]) { const f = new Flow(); f.risk = risk; f.push(warn); assert.ok(!f.full); f.push('\n\n'); assert.ok(f.full); f.push(list.slice(0, 50)); assert.equal(f.full, !risk); f.push(list.slice(50)); assert.ok(f.full) } }
+    for (const risk of [true, false]) { const f = new Flow(); f.risk = risk; for (const [more, full] of [['\n\n'], [warn], ['\n\n', true], ['1. Park it.\n\n', !risk], ['2. Stop.\n\n3. Go on.\n', true]]) { f.push(more); assert.equal(f.full, !!full, more) } }
+    { const f = new Flow({ all: true }); f.push('Once upon a time.\n\n'); assert.ok(!f.full); f.end(); assert.ok(f.full) } }
   // The names of sources are for the eye, and so is "here is how". Both were read out on a real PC.
   for (const [t, want] of [['Basil is harmed by cold [Serious Eats][Wedge Community Co-ops].', 'Basil is harmed by cold.'], ['It ended in 1945 [1]. It began in 1939[2, 3].', 'It ended in 1945. It began in 1939.'], ['It is 5% (see [Reuters](https://www.reuters.com/a), [BBC](https://bbc.com)). Good.', 'It is 5%. Good.'], ['It is cold. [Serious Eats] [BBC](https://bbc.com/x) Take a coat.', 'It is cold. Take a coat.'], ['It rains [Met Office].', 'It rains.'],
     ['Press [Enter].', 'Press Enter.'], ['You find it on [Reddit].', 'You find it on Reddit.'], ['Dear [Name], thank you.', 'Dear Name, thank you.'], ['Go to [your name] and then iCloud.', 'Go to your name and then iCloud.'], ['It is `list[0]`.', 'It is list[0].'], ['Use [VLC](https://vlc.org), [mpv](https://mpv.io).', 'Use VLC, mpv.'], ['The list [1, 2, 3] is sorted.'],
