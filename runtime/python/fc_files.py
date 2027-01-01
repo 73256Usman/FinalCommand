@@ -359,8 +359,17 @@ def _leftovers(module):
     """A save that fails halfway still holds its temporary file. openpyxl cannot delete that at the end, and its complaint
     with a new file name each time would stand below the error that counts."""
     import atexit
+    import gc
 
     def quiet():
+        # Windows deletes no file that is still open. In a sheet that is written row by row the rows end first, or lxml
+        # complains about them at the very end, below the error that counts.
+        for writer in [x for x in gc.get_objects() if type(x) is module.WorksheetWriter] if module.ALL_TEMP_FILES else ():
+            for part in (getattr(writer.ws, "_rows", None), writer):
+                try:
+                    part.close()
+                except Exception:
+                    pass
         for path in module.ALL_TEMP_FILES:
             try:
                 os.remove(path)
