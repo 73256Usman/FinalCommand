@@ -27,8 +27,9 @@ function collectFailures() {
     function (...a) {
       const note = (e) => {
         failed++
-        const line = (e.stack || '').split('\n').find((s) => /[\\/]docs[\\/]\w+\.cjs/.test(s) && !/\b(?:ok|check|pass|good)\b \(/.test(s))
-        console.log('FAILED ' + String(e.message).split('\n')[0].slice(0, 220) + '  @' + (line?.match(/(\w+\.cjs:\d+)/)?.[1] || '?'))
+        const line = (e.stack || '').split('\n').find((s) => /[\\/]docs[\\/](?!RunChecks)\w+\.cjs/.test(s) && !/\b(?:ok|check|pass|good)\b \(/.test(s))
+        // "Expected values to be strictly deep-equal:" says nothing alone. What differs stands in the lines below it.
+        console.log('FAILED ' + String(e.message).replace(/\s*\n\s*/g, ' ').slice(0, 500) + '  @' + (line?.match(/(\w+\.cjs:\d+)/)?.[1] || '?'))
       }
       try {
         const r = f.apply(this, a)
@@ -122,7 +123,7 @@ async function main() {
         const lines = r.out.split(/\r?\n/).filter((s) => s.trim() && !/^PASS|^ok  |node:internal/.test(s))
         const failures = lines.filter((s) => s.startsWith('FAILED '))
         const crash = lines.filter((s) => !s.startsWith('FAILED ')).slice(everything ? -8 : 0).slice(0, 8)
-        for (const s of [...failures, ...(failures.length && !/Error/.test(crash.join()) ? [] : crash)]) console.log('      ' + s.replaceAll(copy, '.').slice(0, 260))
+        for (const s of [...failures, ...(failures.length && !/Error/.test(crash.join()) ? [] : crash)]) console.log('      ' + s.replaceAll(copy, '.').slice(0, 600))
       }
     }
   }
