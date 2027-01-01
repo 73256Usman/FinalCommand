@@ -97,4 +97,4 @@ function document(s, ask = '') {
   }
   return parts.join('')
 }
-module.exports = { orders, sift, text, document, curious, NOTE, NUMBER }
+module.exports = { orders, rest, sift, text, document, curious, NOTE, NUMBER }
