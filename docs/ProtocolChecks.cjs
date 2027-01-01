@@ -386,7 +386,7 @@ async function benchmark() {
   let count = 0
   const engine = {
     json: async (route, payload) => {
-      assert.equal(payload.tools.length, 1)
+      assert.equal(payload.tools, tools)
       assert.equal(payload.stream, false)
       count++
       return retry()
@@ -422,6 +422,12 @@ async function benchmark() {
     const mixed = frame({ role: 'assistant' }) + frame({ tool_calls: [piece('a', 'read', '{"fi')] }) + frame({ tool_calls: [piece('b', 'write', 'le":"x"}')] }) + close
     const again = await run(mixed, { retry: async () => ({ choices: [{ finish_reason: 'tool_calls', message: { tool_calls: [good] } }] }) })
     pass(again.calls.length === 1 && again.marks.includes('corrected'), 'Two mixed up requests are asked for once more instead of ending the job')
+  }
+  {
+    // 380: the retry sees every tool, and a failed edit may become a look at the file first. Nothing else becomes another tool.
+    const all = [...tools, { ...tools[1], function: { ...tools[1].function, name: 'edit' } }], failed = (name) => proposal(piece('w', name, '{"file":"abc"')), retried = (name) => ({ tools: all, retry: async () => ({ choices: [{ finish_reason: 'tool_calls', message: { tool_calls: [piece('n', name, '{"file":"abc"}')] } }] }) })
+    const looks = await run(failed('edit'), retried('read')), others = [await run(failed('edit'), retried('write')), await run(failed('read'), retried('edit')), await run(failed('write'), retried('read'))]
+    pass(looks.calls.length === 1 && looks.calls[0].function.name === 'read' && looks.marks.includes('corrected') && others.every((r) => !r.calls.length), 'A failed edit may look at the file first, and nothing else becomes another tool')
   }
   for (let i = 0; i < 10000; i++) {
     const x = piece('n' + i, tools[i % 4].function.name, JSON.stringify({ file: 'input-' + i, limit: i }))

@@ -264,7 +264,7 @@ function still(ask, folder, turn, said) {
     const file = require('./file-place.cjs').place(folder, f, turn.at)
     if (!fs.existsSync(file) || !written(file, turn.at)) continue
     const about = require('./long-check.cjs').about(whole, f).join('\n')
-    let bad = wrong.defects(file, { about, twin: wrong.twin(file, whole, folder, turn.at), asked: whole })
+    let bad = wrong.defects(file, { about, twin: wrong.twin(file, whole, folder, turn.at), asked: whole, sources: turn.tables })
     if (bad.length && /\.html?$/i.test(file)) { const now = ofPage(file, turn), all = require('./page-script.cjs').faults(load(file) || '', path.dirname(file)); bad = bad.filter((s) => now.includes(s) || !all.includes(s)) }
     const typed = require('./step-notes.cjs').typedNumbers(file, turn)
     if (typed.length) bad.push(`holds ${typed.length > 1 ? 'numbers that were' : 'a number that was'} not calculated or found in a source: ${wrong.few(typed, 5)}`)
@@ -436,7 +436,7 @@ function question(messages, folder, turn, said = '') {
   const now = facts.filter((f) => /^changed .*\d rows?: /.test(f)).slice(-3)
   if (!changed.size && (now.length || turn.made?.size || turn.redone?.size || turn.vain?.size) && !failed && !ADVICE.test(ask) && !turn.defectsAsked) {
     const files = [...new Set(now.map((f) => /^changed (.+?\.(?:xlsx|csv|tsv|json)) \(/.exec(f)?.[1]).filter(Boolean))]
-    const wrong = files.map((f) => [f, require('./defects.cjs').defects(path.resolve(folder, f), { about: ask, twin: require('./defects.cjs').twin(path.resolve(folder, f), ask, folder, turn.at) })]).filter((x) => x[1].length)
+    const wrong = files.map((f) => [f, require('./defects.cjs').defects(path.resolve(folder, f), { about: ask, twin: require('./defects.cjs').twin(path.resolve(folder, f), ask, folder, turn.at), sources: turn.tables })]).filter((x) => x[1].length)
     for (const [f, day] of forgotten([...files.map((f) => path.resolve(folder, f)), ...(turn.redone?.keys() || []), ...(turn.made?.keys() || [])], done.before, ask)) wrong.push([path.relative(folder, f).replaceAll('\\', '/'), [day]])
     for (const [file, list] of faulty(turn, folder)) if (!files.some((f) => path.resolve(folder, f) === file)) wrong.push([path.relative(folder, file).replaceAll('\\', '/'), list])
     if (wrong.length) {

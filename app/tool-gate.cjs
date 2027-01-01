@@ -607,7 +607,8 @@ async function* gate(
       current() &&
       result?.choices?.[0]?.finish_reason === 'tool_calls' &&
       retryCall?.length >= 1 &&
-      (retryCall[0]?.function?.name === call?.function?.name || free) &&
+      // Now that the model sees all tools, it often looks at the file before it sends a failed edit again. Any other change of the tool is no correction.
+      (retryCall[0]?.function?.name === call?.function?.name || free || (call?.function?.name === 'edit' && retryCall[0]?.function?.name === 'read')) &&
       !seen?.has(retryCall[0].id) &&
       !check(retryCall[0], tools) &&
       !replay(retryCall[0]) &&
@@ -763,9 +764,9 @@ function correction(engine, body, turn, signal, current, room) {
           'Emit one valid function call matching its schema, or answer clearly in text if no tool is needed.</system-reminder>',
       },
     ]
+    // All tools stay, although one is meant. With that one alone the engine read the chat from its first word, and again for the next step (issue 380).
     const request = {
       ...body,
-      tools: tool ? [tool] : body.tools,
       messages,
       tool_choice: 'auto',
       parallel_tool_calls: false,

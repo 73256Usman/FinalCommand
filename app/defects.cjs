@@ -146,7 +146,7 @@ function placed(asked) {
   return (col, row, end) => cells.some(([a, b, r, q]) => within(col, a, b) && within(row, r, q)) || columns.some(([a, b]) => within(col, a, b)) || onward.some((a) => a > end && col >= a)
 }
 // A typed total that is not the sum of its column, and a number that landed beside the table.
-function miscounted(file, folder, asked, twin) {
+function miscounted(file, folder, asked, twin, had) {
   const out = [], sheets = grids(file), num = (c) => (c && !c.f && /^-?\d+(?:\.\d+)?(?:e-?\d+)?$/i.test(c.v) ? Number(c.v) : NaN)
   const wanted = placed(asked), old = (() => { try { return twin ? grids(twin) : [] } catch { return [] } })()
   for (const { name, rows } of sheets) {
@@ -164,7 +164,7 @@ function miscounted(file, folder, asked, twin) {
     for (const [at, row] of rows) for (const [col, cell] of row)
       if (at > top[0] && col > end && !Number.isNaN(num(cell)) && !wanted(col, at, end) && !before?.get(at)?.has(col) && [...rows.values()].filter((r) => r.has(col)).length <= 2) out.push(`has ${cell.v} in ${letter(col)}${at}${where}, beside the table in a column without a name. Put it into the cell where it belongs and empty this one`)
   }
-  out.push(...headless(file, sheets))
+  out.push(...headless(file, sheets).filter((s) => !had(columnsOf(s))))
   return out.slice(0, 4)
 }
 // Whole columns of numbers with an empty cell above them, beside others that have a heading: nobody can say what they are.
@@ -203,16 +203,38 @@ function nameless(name, rows, sheets) {
   return [`has no heading above the columns ${letter(cols[0])} to ${letter(cols.at(-1))}${sheets > 1 ? ` on the sheet "${name}"` : ''}, so nobody can say what the numbers are${after.length > 1 ? `. ${few(after.map((s) => `"${s.slice(0, 40)}"`), 5)} stand below each other in column A, as if they were rows` : ''}. The headings belong side by side in row ${r - 1}, ws.cell(row=${r - 1}, column=i, value=heading), and column A holds only the names below them`]
 }
 const joined = (file, row) => { const book = unzip(file); return !book || (book.names || []).filter((n) => /^xl\/worksheets\/[^/]+\.xml$/.test(n)).some((n) => new RegExp(`<mergeCell ref="[A-Z]+${row}:`).test(book.read(n) || '')) }
+// What a workbook brought along is no fault of this job (issue 380): a column of numbers without a heading, and formulas that count with an empty cell.
+// Only who wants mistakes found or gaps filled hears of them. origins: the workbooks it may come from, which are looked at once there is something to compare.
+const MISTAKES = /\b(?:fix|repair|correct|check|review|audit|wrong|errors?|mistakes?|broken|problems?|issues?|clean|fill|missing|empty|blank|complete)\w*\b/i
+const NOTHING = 'counts with a cell that holds no number', columnsOf = (s) => s.replace(/ \([A-Z]+\d+ is .*/, '')
+const bookOf = (sheets) => (sheets.length < 40 ? new Map(sheets.map((s) => [s.name.toLowerCase(), Object.assign(s.rows, { sheet: s.name })])) : null)
+const sumKey = (name, bad) => [name, bad.here, bad.x, bad.what].join('\n')
+function brought(file, origins, asked) {
+  let known
+  return (key) => {
+    if (!known) {
+      known = new Set()
+      if (!MISTAKES.test(asked)) for (const f of origins) try {
+        if (!/\.xls[xm]$/i.test(f) || path.resolve(f) === path.resolve(file) || fs.statSync(f).size > 3e6) continue
+        const sheets = grids(f), book = bookOf(sheets)
+        for (const s of headless(f, sheets)) known.add(columnsOf(s))
+        for (const { name, rows } of sheets) for (const bad of require('./sheet-sums.cjs').check(rows, name, book)) known.add(sumKey(name, bad))
+      } catch {}
+    }
+    return known.has(key)
+  }
+}
 // Formulas that add up the wrong cells, each with the right one where that is certain. And cells that show an error.
-function missummed(file, asked) {
+function missummed(file, asked, had) {
   const found = new Map(), put = [], typed = [], say = (key, one) => found.set(key, [...(found.get(key) || []), one]), sheets = grids(file)
   // grids shows the first 40 sheets, so of a longer book nobody knows here which ones are missing.
-  const book = sheets.length < 40 ? new Map(sheets.map((s) => [s.name.toLowerCase(), Object.assign(s.rows, { sheet: s.name })])) : null, strict = require('./sheet-sums.cjs').sourced(asked)
+  const book = bookOf(sheets), strict = require('./sheet-sums.cjs').sourced(asked)
   for (const { name, rows } of sheets) {
     const where = sheets.length > 1 ? ` on the sheet "${name}"` : ''
     for (const [r, row] of rows) for (const [c, { v, f }] of row) if (f && /^#(?:REF|DIV\/0|VALUE|NAME|N\/A|NUM|NULL)/.test(v)) say('shows an error', `${letter(c)}${r}${where} (${v})`)
     if (book && !/\b(?:values only|as (?:plain |fixed )?values|(?:no|without|remove|replace)(?: \w+){0,2} formulas?|formulas? (?:to|into|with) (?:plain |fixed )?values)\b/i.test(asked)) typed.push(...require('./sheet-sums.cjs').typedOver(rows, book).map((o) => ({ ...o, where })))
     for (const bad of require('./sheet-sums.cjs').check(rows, name, book, strict)) {
+      if (bad.what.startsWith(NOTHING) && had(sumKey(name, bad))) continue
       if (bad.right && bad.right !== bad.x) put.push(`${bad.here}${where} =${bad.right}`)
       if (bad.only) put.push(`${bad.here}${where} =${bad.only} ${bad.when || 'if only this name is meant'}`)
       // One line for all of them: with a line for each name the right formulas behind the last one were cut off.
@@ -589,6 +611,7 @@ const surplus = (all) => (all.some((s) => s.bare && s.name === 'Sheet') && all.s
 function defects(file, { about = '', twin = '', asked = about, part = about, fresh = false, folder = '', sources = [] } = {}) {
   if (twin && !/\.bak$/i.test(twin) && !madeFrom(twin, file)) twin = ''
   let out = []
+  const old = brought(file, [twin, ...sources].filter(Boolean), asked)
   try {
     const info = fs.statSync(file)
     if (!info.isFile() || info.size > 30e6) return []
@@ -636,7 +659,7 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
     if (ext === 'xlsx' && fresh && !none && info.size < 3e6) { const s = topless(grids(file), asked); if (s) out.push(s) }
     if (ext === 'xlsx' && fresh && info.size < 3e6) { const s = surplus(grids(file)); if (s) out.push(s) }
     if (ext === 'xlsx' && !none) { const s = unsummed(file, about, { fresh, asked }); if (s) out.push(ready(s)) }
-    if (/^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6) out.push(...miscounted(file, folder, asked, twin))
+    if (/^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6) out.push(...miscounted(file, folder, asked, twin, old))
     if (fresh && ext === 'xlsx' && info.size < 3e6) for (const { name, rows } of grids(file).slice(0, 8)) {
       const { products, letter } = require('./sheet-sums.cjs'), list = products(rows)
       if (list.length) { out.push(`has an empty column "${rows.get(Math.min(...rows.keys()))?.get(list[0].col)?.v || letter(list[0].col)}" on the sheet "${name}" although the numbers for it are there. Put in ${few(list.map((x) => `${letter(x.col)}${x.row} =${x.x}`), 12)}`); break }
@@ -655,7 +678,7 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
       if (bare.length && !out.some((s) => /empty column/.test(s))) out.push(`has nothing under ${few(bare, 4)}. Fill ${bare.length > 1 ? 'these columns' : 'this column'} from the request, or check whether the numbers stand under the wrong heading`)
     }
     if (fresh && folder && /^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6) { const s = unpriced(file, folder); if (s) out.push(s) }
-    if (ext === 'xlsx' && info.size < 3e6) out.push(...missummed(file, asked))
+    if (ext === 'xlsx' && info.size < 3e6) out.push(...missummed(file, asked, old))
     if (ext === 'xlsx' && info.size < 3e6 && fresh) { const own = require('./sheet-shown.cjs'), all = grids(file); out.push(...[own.hundredfold(file, all), own.winners(all, file), own.worded(all)].filter(Boolean)) }
     if (/^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6 && fresh) for (const { name, rows } of grids(file).slice(0, 8)) { const s = require('./sheet-form.cjs').misbalanced(rows); if (s) { out.push(s + (name ? ` (sheet "${name}")` : '')); break } }
     if (ext === 'xlsx' && info.size < 3e6 && fresh) {
