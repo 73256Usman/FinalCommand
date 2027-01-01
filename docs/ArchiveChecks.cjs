@@ -60,6 +60,17 @@ async function test(home) {
     'find in archive "**"',
   ])
     ok(!a.parse(t), 'Block invalid or ambiguous archive request ' + t)
+  // 407: what people really write. The saved pages were there, and nobody reached them in everyday words.
+  const page = 'https://www.iana.org/help/example-domains', by = (t) => { const x = a.parse(t); return x && w.intent(t).select === x.name ? [x.name, x.url || x.query].filter(Boolean).join(' ') : x && 'not routed' }
+  for (const t of ['save this page for me so i can read it later: ' + page, 'save page ' + page, `can you save this article for later ${page}.`, 'bookmark this link ' + page, `save ${page} for later`, `Save this page ${page} so that I can read it later please`, 'save this to my saved pages ' + page])
+    ok(by(t) === 'save_reference ' + page, 'Everyday words save a page: ' + t)
+  for (const t of ['what pages did i save', 'Which pages have I saved?', 'show me my saved pages', 'list all the pages i saved', 'what articles did i save so far?', 'do i have any saved pages', 'can i see my saved pages'])
+    ok(by(t) === 'list_references', 'Everyday words list the saved pages: ' + t)
+  for (const [t, q] of [['is there something about documentation in the pages i saved', 'documentation'], ['is there anything about retention maximum in my saved pages?', 'retention maximum'], ['find example domains in my saved pages', 'example domains'], ['check my saved pages for documentation', 'documentation'], ['do any of my saved pages mention documentation?', 'documentation'], ['did i save a page about example domains', 'example domains'], ['which of my saved pages mention "documentation"', 'documentation']])
+    ok(by(t) === 'find_reference ' + q, 'Everyday words search the saved pages: ' + t)
+  for (const t of ['save ' + page, `save ${page}/data.csv for later`, 'save this page as a pdf ' + page, `save this page ${page} and summarize it`, 'save this page', "don't save this page " + page, 'save this page http://example.org/a', `save these pages ${page} https://example.org/b`, 'save this page to notes.md ' + page, 'save this page https://example.org/?token=X',
+    'what pages did i save in report.docx', 'what files did i save', 'list the pages of the pdf', 'which pages are saved as pdf', 'how do i see my saved pages', 'is there something about documentation in the report', 'find invoices in the folder', 'is there something about cats and dogs in the pages i saved', 'did i save the report about sales', 'did i save anything about it in sales.xlsx', 'did i save a page about it', 'did i save a page about sales in report.docx'])
+    ok(!a.parse(t), 'Something else than the saved pages is meant: ' + t)
   ok(
     a.canonical(u + '?utm_source=source#id') === u,
     'Canonical address excludes tracking fields and fragment',
