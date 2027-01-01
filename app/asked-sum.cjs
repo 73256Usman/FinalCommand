@@ -140,7 +140,7 @@ function asked(question, t, file = '', { now = new Date(), talk = false } = {}) 
   if (guess) {
     // "At the supermarket in November" got all of November in 2 of 4 answers on a real PC, while nothing said that the table has no such name. Only what was bought, and where: "how much did I waste" wants them all.
     const strange = !labels.some((l) => l.w.some((x) => open.some((w) => same(x, w)))) && any(`(?:on|for|at|from|with|in(?= (?:the|my|our) )) (?:(?:the|my|our|your|an?|some|this|that|these|those|all|just|only|really) )*((?:${open.join('|')})(?: (?:${open.join('|')}))*)`).exec(about)
-    return fits(across) || others.length ? `Added up by the app, only ${[given, rest].filter(Boolean).join(' ')}${fits(across) ? ': ' + show(across) : ''}${others.map(([h, l]) => `. By ${h}: ${show(l)}`).join('')}. Everything together: ${add(R, H)}.${strange ? ` No row is called "${strange[1]}". Only a name that means the same counts for it.` : ''}` : none
+    return fits(across) || others.length ? `${strange ? `Looked up by the app for this question: nothing in the table is called "${strange[1]}". Perhaps one of its names means the same, perhaps none. ` : ''}Added up by the app, only ${[given, rest].filter(Boolean).join(' ')}${fits(across) ? ': ' + show(across) : ''}${others.map(([h, l]) => `. By ${h}: ${show(l)}`).join('')}. Everything together: ${add(R, H)}.` : none
   }
   // What it is made of: the names or the months that were asked for, else the columns, the kinds of things, or the months.
   const pieces = [...cells(part).map((g) => by(g.col)), of(part, '') && across, (then || given) && months, (!time?.heads || then || given) && across, ...others.map(([, l]) => l), months].find(fits) || []
