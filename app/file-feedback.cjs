@@ -49,7 +49,8 @@ function keyOf(f) {
 }
 // How long the tests took and where an object lay in memory is no news. A time that the script itself measured is.
 const TIMES = /(Ran \d+ tests? in |\d+ (?:passed|failed|skipped|errors?|warnings?|deselected|xfailed|xpassed)\b[^\r\n"\\]{0,120} in )[\d.]+s/g
-const steady = (value) => value.replace(TIMES, '$1#s').replace(/\bat 0x[0-9a-f]+/gi, 'at #')
+// A warning names the file that the script ran from, and the app gives that file a new name each time (issue 414).
+const steady = (value) => value.replace(TIMES, '$1#s').replace(/\bat 0x[0-9a-f]+/gi, 'at #').replace(/\brun-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.py\b/gi, 'run-#.py')
 // The result of a step without what is another one each time. The first run makes a file, the next ones change it.
 const settled = (value, as = steady) => as(value).replace(/\\?"(?:durationMs|elapsed\w*)\\?":\s*[\d.]+/g, '').replace(/"(?:created|changed) (?=[^"]*")/g, '"wrote ')
 const LOST = /^\s*(?:<[a-z_]+>)?\s*Error: old_string\b/
