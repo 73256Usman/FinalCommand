@@ -94,6 +94,11 @@ function untouched(done, folder, turn, said) {
     (into ? `The request wants the result in the file, so the work is not done yet: ${way}.` + (said.trim() && said.length <= 6000 ? `\nThe other assistant only answered this in chat, nothing was saved:\n<answer>\n${said.trim()}\n</answer>` : '')
       : `If the request asks you to change ${f}, the work is not done yet: ${way}. Only if the request does not ask for a change of that file itself, reply only: OK`)
 }
+/** For a job that is stopped: the files that the request wants changed and that are as they were, as a sentence for the person. */
+function unchanged(messages, folder, turn) {
+  const done = folder && !turn?.userDenied && work(standing(messages, turn), folder), { all } = done ? asBefore(done, folder, turn) : { all: [] }
+  return all.length ? ` ${all.join(', ')} ${all.length > 1 ? 'are' : 'is'} exactly as before.` : ''
+}
 // "created msa_edited.docx" next to msa.docx.
 const copyOf = (fact, all) => { const m = /^(?:created|changed) (.+?)(\.\w+)\b/.exec(fact); return !!m && all.some((f) => path.extname(f).toLowerCase() === m[2].toLowerCase() && path.basename(m[1]).toLowerCase().includes(path.basename(f, path.extname(f)).toLowerCase()) && path.basename(m[1] + m[2]).toLowerCase() !== path.basename(f).toLowerCase()) }
 // What this turn did: the changed files with their edits, and whether a script ran.
@@ -1070,4 +1075,4 @@ async function run(engine, body, sent, { folder, turn, signal, room, said, measu
   }
   return reply
 }
-module.exports = { early, falseNo, ORDER, uses0, HOLD, story, resume, question, peek, still, notice, explain, undoes, run }
+module.exports = { early, falseNo, ORDER, uses0, HOLD, story, resume, question, peek, still, notice, unchanged, explain, undoes, run }
