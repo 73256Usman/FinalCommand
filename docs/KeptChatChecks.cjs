@@ -56,6 +56,22 @@ function again() {
   const untouched = { messages: later }
   check(ready(untouched) === untouched, '364: without such thoughts nothing changes')
   check(/keep_thinking is defined and keep_thinking/.test(fs.readFileSync(path.join(__dirname, '../app/templates/qwen35-clean.jinja'), 'utf8')), '364: the template knows that word')
+  // A long result of an earlier request is cut down to its two ends with the next message. That was the biggest change in the middle of a chat with files.
+  const rows = (n) => Array.from({ length: 400 }, (_, i) => `2026-03-${n},branch ${i},${i * n}.50`).join('\n'), { budget } = app('turn-journal.cjs')
+  const steps = new Map([11, 12, 13].map((k) => [k, step('read', { file_path: k + '.csv' }, rows(k))]))
+  const files = (ask, ...n) => [system(), user('Who sold the most?'), ...n.flatMap((k) => steps.get(k)), ...(ask ? [{ role: 'assistant', content: 'South.' }, user(ask)] : [])]
+  const cut = (ask, ...n) => { const body = { messages: files(ask, ...n) }; budget(body, { journal: { question: ask } }); return body.messages }
+  const long = (list, was, whole) => { const r = new AsRead(); r.keep('s', was, true); return r.again('s', list, 5000, whole) }
+  const read = files('', 11, 12, 13), shorter = cut('And the least?', 11, 12, 13), gone = JSON.stringify(read).length - JSON.stringify(shorter.slice(0, read.length)).length
+  check(gone > 15000, '364: the long results are cut down for the next message', gone)
+  r = long(shorter, read, 60000)
+  check(begins(read.slice(0, -1).map(text), r.messages.map(text)) && text(r.messages[read.length - 1]) === rows(13) && r.more > 15000, '364: what the model has read of them stays whole', r.more)
+  r = long(shorter, read, 12000)
+  check(r.messages.slice(0, read.length).every((m, i) => text(m) === text(shorter[i])), '364: without room for all of them each one is cut down, so the next message finds them where they are')
+  check(begins(r.messages.map(text), long([...shorter, { role: 'assistant', content: 'North.' }, user('Why?')], shorter, 60000).messages.map(text)), '364: and they stay cut down')
+  check(text(long(files('Quote row 3 exactly', 11, 12, 13), shorter, 60000).messages[read.length - 1]) === rows(13), '364: a request that needs the exact text still gets all of it')
+  const other = shorter.map((m) => (m.role === 'tool' ? { ...m, content: m.content.replace('2026-03-11,branch 0,', '2026-03-11,branch 9,') } : m))
+  check(!JSON.stringify(long(other, read, 60000).messages).includes('branch 200,'), '364: a result that says something else now is given as it is now')
   const many = new AsRead()
   for (let i = 0; i < 30; i++) many.keep('s' + i, sent, true)
   check(many.chats.size === 20 && many.chats.has('s29'), '364: only the last chats are remembered')

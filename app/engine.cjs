@@ -1013,4 +1013,4 @@ class Engine {
     return res.json()
   }
 }
-module.exports = { chooseVulkan, devices, realMemory, Engine, contextFor, plan, available, at, ram, models }
+module.exports = { filled, chooseVulkan, devices, realMemory, Engine, contextFor, plan, available, at, ram, models }
