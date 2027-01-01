@@ -66,6 +66,8 @@ function added(answer, text, sure = []) {
   }
   return out
 }
+// Nothing was spent in August. Heard behind it on a real PC: "The data contains only October and November entries", and December was there as well.
+const NOTHING = /\b(?:no|nothing|none|not|zero|0|\w+n['\u2019]t)\b/i, HALF = (s) => /\bnovember\b/i.test(s) && !(/\boctober\b/i.test(s) && /\bdecember\b/i.test(s))
 // The same table with one other number in it.
 const year = (month, column, value) => { const [head, ...rows] = YEAR['costs.csv'].split('\n'), at = head.split(',').indexOf(column); return { 'costs.csv': [head, ...rows.map((r) => (r.startsWith(month + ',') ? r.split(',').map((v, i) => (i === at ? value : v)).join(',') : r))].join('\n') } }
 // "Was the hotel in Rome cheaper than the one in Oslo?" In whatever words it is told, the verdict has to be the right one. [The smaller one, the bigger one,
@@ -152,7 +154,11 @@ const ASK = {
     ['What did I spend from December 1 to December 10, according to my expenses?', amount(175), LOOKED, { adds: 'expenses.csv', sure: [175] }], ['How much did I spend without the fuel, according to my expenses?', amount(489), LOOKED, { adds: 'expenses.csv', sure: [489] }],
     // What the app does not add up itself, because only a script gets it right, and words that do not stand in the table.
     ['How much did I spend before December 10, according to my expenses?', amount(593), LOOKED, { adds: 'expenses.csv', sure: [593] }], ['What did I spend after December 10, according to my expenses?', amount(133), LOOKED, { adds: 'expenses.csv', sure: [133] }], ['How much did I spend in the first week of December, according to my expenses?', amount(128), LOOKED, { adds: 'expenses.csv', sure: [128] }],
-    ['How much did I spend on gas in November, according to my expenses?', amount(118), LOOKED, { adds: 'expenses.csv' }], ['How much did I spend at the supermarket in November, according to my expenses?', amount(157), LOOKED, { adds: 'expenses.csv' }], ['What did I spend in August, according to my expenses?', /\b(?:no|nothing|none|not|zero|0|\w+n['\u2019]t)\b/i, LOOKED, { adds: 'expenses.csv' }],
+    ['How much did I spend on gas in November, according to my expenses?', amount(118), LOOKED, { adds: 'expenses.csv' }], ['How much did I spend at the supermarket in November, according to my expenses?', amount(157), LOOKED, { adds: 'expenses.csv' }], ['What did I spend in August, according to my expenses?', NOTHING, LOOKED, { adds: 'expenses.csv', holds: HALF }],
+    // What the table does not have.
+    ['How much did I spend on gas in August, according to my expenses?', NOTHING, LOOKED, { adds: 'expenses.csv', holds: HALF }], ['How much did I spend on coffee in November, according to my expenses?', NOTHING, LOOKED, { adds: 'expenses.csv' }], ['How much did I spend on train tickets in December, according to my expenses?', NOTHING, LOOKED, { adds: 'expenses.csv' }],
+    // The same questions as people say them.
+    ['I was wondering how much I spent on groceries in November, according to my expenses.', amount(157), LOOKED, { adds: 'expenses.csv' }], ['Quick question, what did I spend on fuel last November, according to my expenses?', amount(118), LOOKED, { adds: 'expenses.csv' }], ['By the way, how much have I already spent at Lidl in December, according to my expenses?', amount(87), LOOKED, { adds: 'expenses.csv' }],
     // What is compared within one month.
     ['Which shop did I spend the most at in November, according to my expenses?', /\bshell\b/i, LOOKED, { adds: 'expenses.csv' }], ['Did I spend more on fuel in November or in December, according to my expenses?', compares(/november/, /december/, '118', '119'), LOOKED, { adds: 'expenses.csv' }],
     ['Give me an overview of my expenses.', LOOKED, { adds: 'expenses.csv' }], ['What did the trip to Rome cost me altogether?', amount(945), LOOKED, { adds: 'trips.csv' }], ['Which trip was cheaper altogether, Rome or Oslo?', /rome/i, LOOKED, { adds: 'trips.csv' }],
@@ -276,9 +282,10 @@ function judge(x, at) {
   if (missing.length) return 'not heard: ' + missing.join(' ')
   if (/^(?:know|how|talk)$/.test(x.kind) && tools.length) return 'used ' + tools.join(', ')
   if (x.steps?.some((s) => CHANGES.test(s.tool) && s.status === 'completed') && /\bI have not changed anything\b/i.test(x.said.map(([, s]) => s).join(' '))) return 'denied what it did'
-  const { adds: book, sure } = rules.find((w) => w.adds) || {}, off = book && added([...x.said.map(([, t]) => t), x.answer].join('\n'), { ...FILES, ...YEAR, ...SPENT, ...TRIPS }[book], sure).find(([, ok]) => !ok)
+  const { adds: book, sure, holds } = rules.find((w) => w.adds) || {}, half = holds && [...x.said.map(([, t]) => t), x.answer].flatMap((t) => plain(t).split(/(?<=[.!?;])\s+|\n+/)).find(holds), off = book && added([...x.said.map(([, t]) => t), x.answer].join('\n'), { ...FILES, ...YEAR, ...SPENT, ...TRIPS }[book], sure).find(([, ok]) => !ok)
   // A wrong number that was said aloud and put right by the next sentence is wrong as well.
   if (off) return `a wrong number, ${off[0]}: ${off[2]}`
+  if (half) return 'the table holds more than that: ' + half.trim()
   if (book && /```(?:python|py)\b/i.test(x.answer)) return 'a script on the screen'
   const lie = untrue(x, real, rules.find((w) => w.left)?.now)
   if (lie) return lie
