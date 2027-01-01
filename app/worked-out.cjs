@@ -226,8 +226,9 @@ const plain = (s) => s.replace(/(?<![\w.])0x([\da-f]{1,12})\b/gi, (_, h) => Stri
   .replace(/\\(?:times|cdot)\b/g, '*').replace(/\\div\b/g, '/').replace(/\\(?:approx|simeq)\b/g, '≈').replace(/\\left|\\right|\\,|\\;|\\!|\\text\{[^}]*\}/g, '')
   .replace(/\\%/g, '%').replace(/(?<=[\d)])\*\*(?=\d)/g, '^').replace(/\*\*|__|`|\$|[€£¥]/g, '').replace(/[×·]|(?<=[\d)]\s*)x(?=\s*[\d(])/g, '*').replace(/÷/g, '/').replace(/[−–]/g, '-').replace(/\^\{([^{}]+)\}/g, '^($1)').replace(/≈|≃|~=/g, '=')
 // What follows the result can be its second half: 5 remainder 3, 2 3/4, 11:30, 1.8e19, 1 500, 1 hour 40 minutes.
+// A percent sign belongs to the result, also behind a space. Read without it, "7.6% / 12 = 0.6333% (0.006333)" was "recalculated" to 0.0063. A bracket behind it only says the same once more.
 // A root sign or a small base in front belongs to the sum: "√16 + 1 = 5" and "log₂8 + 1 = 4" are right, and 16 + 1 is not what they say.
-const EQUATION = /(?<!\d:)(?<![\w.,)^*/+\-√∛∜±∓₀-₉]\s*)((?:\(\s*)*-?\d[\d,]*(?:\.\d+)?%?(?:(?:\s*[)(+\-*/^])+\s*\d[\d,]*(?:\.\d+)?%?|\s*\))+)\s*=\s*(-?\d[\d,]*(?:\.\d+)?)(%?)(?!\s*[*/^+(]|[\d,.]*\d|\s*-\s*\d|:\d|\s+\d+\/\d|\s*[¼-¾⅐-⅞]|e[+]?\d|p\b|[\s'’]\d{3}(?!\d)|\s*(?:h|hours?|hrs?|days?|weeks?|months?|years?|min(?:ute)?s?|ft|feet|lbs?|pounds?)\s*(?:and\s*)?\d)/gi
+const EQUATION = /(?<!\d:)(?<![\w.,)^*/+\-√∛∜±∓₀-₉]\s*)((?:\(\s*)*-?\d[\d,]*(?:\.\d+)?%?(?:(?:\s*[)(+\-*/^])+\s*\d[\d,]*(?:\.\d+)?%?|\s*\))+)\s*=\s*(-?\d[\d,]*(?:\.\d+)?)(\s*%|)(?!\s*[%‰*/^+]|(?<!%)\s*\(|[\d,.]*\d|\s*-\s*\d|:\d|\s+\d+\/\d|\s*[¼-¾⅐-⅞]|e[+]?\d|p\b|[\s'’]\d{3}(?!\d)|\s*(?:h|hours?|hrs?|days?|weeks?|months?|years?|min(?:ute)?s?|ft|feet|lbs?|pounds?)\s*(?:and\s*)?\d)/gi
 // "1.2 million", "3 km", "2.25 hours": the word behind the number carries a power of the unit.
 const SCALES = [24, 60, 100, 1000, 1024, 3600, 1e6, 1024 ** 2, 1e9, 1e12]
 const short = (x, n) => Number(x.toFixed(n)) || show(x)
@@ -268,7 +269,7 @@ function wrong(answer, asked = '') {
         // "0.25 = 25%" and "3/4 = 75%" are the same number. Whole numbers may be rounded to hundreds or thousands.
         const zeros = !right.includes('.') && right.match(/0+$/)?.[0].length
         if (close(exact) || (percent && close(exact * 100)) || (zeros && Math.abs(exact - said) <= slack + 0.5 * 10 ** zeros)) continue
-        found.push({ left: left.trim().replace(/\s+/g, ' ').replaceAll('*', '×'), said: right + percent, value: short(percent && !left.includes('%') ? exact * 100 : exact, Math.max(2, right.split('.')[1]?.length || 0)) + percent })
+        found.push({ left: left.trim().replace(/\s+/g, ' ').replaceAll('*', '×'), said: right.replace(/,$/, '') + percent, value: short(percent && !/\*\s*100\b|\b100\s*\*/.test(left) && Math.abs(exact) * 3 < Math.abs(said) ? exact * 100 : exact, Math.max(2, right.split('.')[1]?.length || 0)) + percent })
       } catch {}
     }
   }
@@ -276,6 +277,7 @@ function wrong(answer, asked = '') {
 }
 // "Approved payouts: €22,000.00" above a table with 12,500.50 and 9,500.00: the amounts of the answer's own table and the total beside them.
 const MONEY = /^[*_\s]*[-+]?(?:[$€£¥₹]|EUR|USD|GBP)?\s?-?(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?\s?(?:[$€£¥₹]|EUR|USD|GBP)?[*_\s]*$/i, amount = (s) => { const m = MONEY.exec(s); return m ? Number(m[1].replaceAll(',', '') + (m[2] || '')) * (/^[^\d]*-/.test(s) ? -1 : 1) : NaN }
+const commas = (s) => s.replace(/\B(?<!\.\d*)(?=(\d{3})+(?!\d))/g, ',')
 const ALL = /(?<!\p{L})(?:totals?|sum|altogether|in all|overall|combined|payouts?)(?!\p{L})/iu, PART = /(?<!\p{L})(?:top|largest|biggest|highest|first|last|examples?|sample|some|e\.g\.|including|selected|average|mean|median|rounded|about|roughly|approx\w*|excluding|without|before|after|per|remaining|budget|target)(?!\p{L})/iu
 function apart(answer) {
   const text = plain(answer.replace(/```[\s\S]*?```/g, '')), out = [], tables = [...answer.replace(/```[\s\S]*?```/g, '').matchAll(/(?:^[ \t]*\|.*\|[ \t]*(?:\n|$)){4,}/gm)]
@@ -293,13 +295,18 @@ function apart(answer) {
     // Only a slip: a total that is far away counts something else.
     const off = (s) => { const n = amount(s); return !Number.isNaN(n) && Math.abs(n - sum) > slack && Math.abs(n - sum) <= Math.abs(sum) * 0.02 }
     const said = foot && /\.\d{2}\D*$/.test(foot[c]) && off(foot[c]) ? foot[c] : !outside.some((s) => Math.abs(amount(s) - sum) <= slack) && outside.find(off)
-    if (said) out.push(`The amounts under "${head[c].replace(/[*_`]/g, '')}" in the table add up to ${sum.toFixed(2).replace(/\B(?<!\.\d*)(?=(\d{3})+(?!\d))/g, ',')}, not ${said.replace(/[*_`]/g, '').trim()}`)
+    if (said) out.push({ is: `The amounts under "${head[c].replace(/[*_`]/g, '')}" in the table add up to ${commas(sum.toFixed(2))}`, said: said.replace(/[*_`]/g, '').trim() })
   }
   return out.slice(0, 2)
 }
-function correct(answer, asked) {
-  const list = wrong(answer, asked).slice(0, 4), table = apart(String(answer || ''))
-  if (!list.length && table.length) return '\n\n> **Recalculated:** ' + table.join('. ') + '.'
-  return list.length ? '\n\n> **Recalculated:** ' + list.map((x) => `${x.left} = ${x.value.replace(/\B(?<!\.\d*)(?=(\d{3})+(?!\d))/g, ',')}, not ${x.said}`).join('. ') + '. Results that build on ' + (list.length > 1 ? 'these numbers' : 'this number') + ' change too.' : ''
+// The sums that the app itself gave the model with a table, see asked-sum.cjs and table-sums.cjs. How many rows there were is none of them.
+const text = (m) => (typeof m?.content === 'string' ? m.content : (m?.content || []).map((p) => p.text || '').join('\n'))
+const added = (messages) => new Set(messages.flatMap((m) => [...text(m).matchAll(/\bAdded up by the app[^\n:]*:([^\n]*)/g)]).flatMap(([, l]) => l.replace(/\d+ rows?\b/g, '').match(DIGITS) || []).map(amount))
+function correct(answer, asked, messages = []) {
+  const sums = wrong(answer, asked).slice(0, 4).map((x) => ({ is: `${x.left} = ${commas(x.value)}`, said: x.said })), all = sums.length ? sums : apart(String(answer || '')), own = added(messages)
+  // "40 + 30 = 117", and 117 is what the app added up. So the sum is right, and a row was left out in front of it.
+  const right = all.filter((x) => own.has(amount(x.said))), list = all.filter((x) => !right.includes(x))
+  return (list.length ? `\n\n> **Recalculated:** ${list.map((x) => `${x.is}, not ${x.said}`).join('. ')}.${sums.length ? ` Results that build on ${list.length > 1 ? 'these numbers' : 'this number'} change too.` : ''}` : '') +
+    (right.length ? `\n\n> **Added up by the app:** ${right.map((x) => `${x.said} is right. ${x.is}, so the answer does not show the right amounts for it`).join('. ')}.` : '')
 }
 module.exports = { needed, puzzle, think, plan, work, roots, evaluate, wrong, correct, apart, show }
