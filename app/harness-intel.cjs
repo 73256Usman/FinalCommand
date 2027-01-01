@@ -385,6 +385,17 @@ const DERIVES = [
 const derives = (ask) => DERIVES.slice(0, 2).some((r) => r.test(ask)) || (DERIVES.some((r) => r.test(ask)) && !JUDGES.test(ask))
 // The question wants something counted, added up, compared or picked from rows.
 const reckons = (ask) => CALCULATES.test(ask) || derives(ask) || (SEEKS.test(ask) && (!JUDGES.test(ask) || COUNTS.test(ask)))
+// The same about a picture. Most of what is asked there is only read off or counted by eye ("how many people are in it?", "what is the total on this receipt?"), so here
+// it takes a word that wants figures worked out: 2 of 3 runs added up the lines of a screenshot in the head, and wrongly (issue 406).
+const FIGURES = [
+  /\b(?:sub-?totals?|(?:add|added|adding|sum|summed|tally|total) (?:(?:it|them|this|these|those|all|everything|the \w+(?: \w+)?) (?:all |both )?)?(?:up|together)|sums?|averages?|median|standard deviation|variance|(?:the|a|and) mean\b(?! (?:of|for) (?:this|that|it|me)\b)|mean (?:value|of)|calculate|compute|subtract|multiply|multiplied|divided? (?:\w+ ){0,3}?by|split (?:\w+ ){0,3}?(?:bill|cost|check|total|tab|amount|receipt|evenly|equally|between|among|by)|(?:total|combined) (?:cost|price|amount|weight|hours|sales|spending|revenue|income|expenses?) (?:of|for)|totals? (?:of|for) (?:all|these|those|each|every|both|the)|totals\b|(?:in|as a|grand|final|new) total|altogether|all together|(?:per|each) (?:person|unit|item) (?:cost|price)|percent(?:age)? (?:change|increase|decrease|growth|difference|of)|how much (?:did|do|have|will|would|should|does|is) (?:\w+ ){0,3}?(?:spen[dt]|owe|left|save|altogether|each|per person)|how much (?:more|less)|differences? between (?:the )?(?:\w+ ){0,2}?(?:prices?|totals?|amounts?|values?|numbers?|figures|sales|costs?))\b/i,
+  // "the 8.5% tax", "with a 20% tip", "15% off"
+  /\d\s?(?:%|percent\b)\s*(?:\w+\s+){0,2}?(?:tax(?:es)?|vat|gst|tips?|discount|off|interest|fee|commission|mark-?up|surcharge|service|more|less|higher|lower)\b|\b(?:tax|vat|gst|tip|discount|interest|fee|commission|mark-?up|surcharge|gratuity) (?:of|at|rate of) \d/i,
+  /(?<!\p{L})(?:zwischensumme|gesamtsumme|summe|durchschnitt(?:lich)?|insgesamt|zusammen(?:rechnen|zählen)|addier\p{L}*|berechne\p{L}*|rechne|suma|promedio|calcula\p{L}*|somme|moyenne|sous-total|calcule\p{L}*|somma|media aritm\p{L}*)(?!\p{L})/iu,
+]
+// A guess about a photo, a picture that is to be made and words about the sum itself hold no figures to work with.
+const NO_FIGURES = /\b(?:estimate[ds]?|guess|roughly|approximately|calories|what does (?:the )?(?:\w+ )?(?:sub-?total|sum|average|mean|median) mean)\b/i
+const figures = (ask) => FIGURES.some((r) => r.test(ask || '')) && !NO_FIGURES.test(ask || '')
 // Small models add up long columns in their head and state the result as fact. Say so before they start.
 function calculationHint(question, calls, results, messages = []) {
   const packed = unpackHint(question, calls, results)
@@ -709,4 +720,4 @@ function shownPage(question, assistantText, tools, exists = () => false) {
   return exists(name) ? null : { file_path: name, content: page + '\n' }
 }
 
-module.exports = { delivered, fileDue, flat, fitting, noted, shownPage, shownCode, buildRepoMap, buildTurnContextReminder, needsCodeExecution, needsFileWrite, verifyTurnClaims, requestedFiles, requestedFolders, calculationHint, reckons, needsAll, unrunScript, onlyScript, shownScript, ownScript, afterLook, sameScript, writtenCall, ranAlready, mayAskToRun }
+module.exports = { delivered, fileDue, flat, fitting, noted, shownPage, shownCode, buildRepoMap, buildTurnContextReminder, needsCodeExecution, needsFileWrite, verifyTurnClaims, requestedFiles, requestedFolders, calculationHint, reckons, figures, needsAll, unrunScript, onlyScript, shownScript, ownScript, afterLook, sameScript, writtenCall, ranAlready, mayAskToRun }
