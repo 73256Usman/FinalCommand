@@ -328,11 +328,11 @@ function spillText(text, label) {
   }
 }
 // "Save that as a table" needs the results as they were. Where the chat has no room for them any more, those that had been cut down already stay that way (see stay),
-// and only a request for the exact words gets all of them.
+// and only a request for the exact words gets all of them. Those that the model has seen whole stay whole as long as there is room (see whole).
 const LOOSE = /\b(?:write|save|edit|export|replace)\b/gi
 // Keep prior oversized outputs bounded via spill-to-disk pointers instead of destructive slicing.
 // Never rewrite the active turn's messages in place (preserves KV cache across steps).
-function budget(body, turn, ctxHint = 0, stay) {
+function budget(body, turn, ctxHint = 0, stay, whole) {
   const j = turn?.journal
   if (!j || !body.messages?.length) return 0
   const exact = sensitive.test(j.question), only = exact && stay?.size && !sensitive.test(j.question.replace(LOOSE, '')) ? stay : null
@@ -350,7 +350,7 @@ function budget(body, turn, ctxHint = 0, stay) {
   if (current < 0) return 0
   for (const [idx, m] of ms.entries()) {
     if (idx >= current) break
-    if (m.role !== 'tool' || !calls.has(m.tool_call_id) || (only && !only.has(m.tool_call_id))) continue
+    if (m.role !== 'tool' || !calls.has(m.tool_call_id) || (only && !only.has(m.tool_call_id)) || whole?.has(m.tool_call_id)) continue
     if (m.isError || typeof m.content !== 'string' || m.content.length < thresh) continue
     if (m.content.includes('Full formatted result stored at:') || m.content.includes('Full output saved at:')) continue
     const fn = calls.get(m.tool_call_id), name = fn?.name || 'tool'
