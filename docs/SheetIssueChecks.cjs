@@ -613,6 +613,24 @@ t = w.create_sheet("Monthly Summary"); t.append(["Month","Total"]); t.append(["J
     check(/LOST 2 of its 5 formulas/.test(own), 'formulas of the person that a second script typed over are still lost', own)
   }
 }
+// 375: "Write the results as values". The warning about the formulas of the draft sent the model back to them, again and again.
+async function asValues() {
+  const change = async (code) => ((await app('local-tools.cjs').runPython({ code, root: dir, cwd: dir, chat: 'c375' })).fileChanges || []).join('; ')
+  const book = (own) => `import openpyxl\nw = openpyxl.Workbook(); s = w.active; s.title = "Rates"\ns.append(["Day", "Rate", "Cross", "Check"])\nfor r in range(2, 6): s.append([r, r * 2, ${own}, f"=B{r}+1"])\nw.save("rates.xlsx")`
+  const rates = async (ask, held, ...codes) => { py(book(held)); await new Promise((r) => setTimeout(r, 30)); app('wish.cjs').save(home, 'c375', ask); let last; for (const code of codes) { await new Promise((r) => setTimeout(r, 30)); last = await change(code) } return last }
+  const fill = (at, v) => `import openpyxl\nw = openpyxl.load_workbook("rates.xlsx"); s = w["Rates"]\nfor r in range(2, 6): s[f"${at}{r}"] = ${v}\nw.save("rates.xlsx")`, flat = book('r / 2').replace('f"=B{r}+1"', 'r * 2 + 1')
+  const made = fill('C', 'f"=1/B{r}"'), plain = fill('C', '1 / (r * 2)'), asked = 'How can I change the formula so that it goes on with each day? My formula is SUM(1/B2). Put the result in C2:C5 and save rates.xlsx.'
+  const quiet = await rates(asked + ' Write the results as values.', 'None', made, plain), named = await rates(asked + ' Please write the results as values.', 'f"=1/B{r}"', plain)
+  check(/^changed rates\.xlsx/.test(quiet) && !/gone since|LOST|right formulas/.test(quiet), '375: values that were asked for are no loss of the formulas in the draft', quiet)
+  check(!/gone since|LOST/.test(named), '375: nor of those that stood in the cells that the request names', named)
+  const first = await rates('Make a table of cross rates. Write the results as values.', 'None', 'import os\nos.remove("rates.xlsx")', book('f"=1/B{r}"').replaceAll('rates.xlsx', 'cross.xlsx'), flat.replaceAll('rates.xlsx', 'cross.xlsx'))
+  check(/cross\.xlsx/.test(first) && !/gone since|LOST/.test(first), '375: in a file of this job no cell has to be named', first)
+  for (const [ask, held, code] of [['Turn the formulas in rates.xlsx into values', 'f"=1/B{r}"', flat], ['Make rates.xlsx values only', 'f"=1/B{r}"', flat], ['Replace the formulas in column C of rates.xlsx with plain values', 'f"=1/B{r}"', plain]]) { const out = await rates(ask, held, code); check(!/gone since|LOST/.test(out), '375: ' + ask, out) }
+  for (const ask of [asked, asked + ' Write formulas, not as values.', 'Add a column to rates.xlsx. Use column B as values for the chart.', 'Do not turn the formulas in rates.xlsx into values. Put the result in C2:C5.']) { const out = await rates(ask, 'None', made, plain); check(/gone since your own draft: 4 of its 8 formulas.*right formulas/.test(out), '375: still said after: ' + ask, out) }
+  for (const ask of [asked + ' Write them as values.', 'Add a column Cross to rates.xlsx and write the results as values.', 'Replace the formulas in column C of rates.xlsx with values']) { const out = await rates(ask, 'f"=1/B{r}"', flat); check(/LOST 8 of its 8 formulas/.test(out), '375: the other formulas of the person are still a loss: ' + ask, out) }
+  const sheet = await rates(asked + ' Write the results as values.', 'None', made.replace('\nw.save', '\nw.create_sheet("Notes")["A1"] = "x"\nw.save'), plain.replace('\nw.save', '\ndel w["Notes"]\nw.save'))
+  check(/gone since your own draft: the sheet Notes\./.test(sheet) && !/right formulas/.test(sheet), '375: a sheet that went with them is named, without a word about formulas', sheet)
+}
 
 // 148: Word and PowerPoint files that were there before the request. "Rebuild my pitch.pptx in green" made a new deck, and the chart was gone without a word.
 async function papers() {
@@ -904,7 +922,7 @@ for f, total in (("said.xlsx", "=555.75"), ("live.xlsx", "=SUM(C2:C5)")):
 }
 async function run() {
   // Many scripts one after the other: a suite of its own, KeptBookChecks.cjs, runs them beside the rest.
-  if (process.env.FC_PART === 'saves') return saves()
+  if (process.env.FC_PART === 'saves') { await asValues(); return saves() }
   if (process.env.FC_PART === 'papers') return papers()
   formulas(); honest(); headings(); words(); later(); packed(); digits(); gate(); added(); links(); days()
   await built()
