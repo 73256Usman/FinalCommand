@@ -197,14 +197,20 @@ function circling(state, messages, call, key, said, bad, fresh) {
   }
   const back = require('./file-feedback.cjs'), value = typeof said === 'string' ? said : JSON.stringify(said ?? '')
   if (!value || back.waiting(call.function) || back.waits(messages)) return false
-  const brought = key + require('node:crypto').createHash('sha256').update(back.settled(value)).digest('base64'), known = (state.brought ??= new Set())
-  state.idle = known.has(brought) || (!fresh && back.IDLE.test(value)) ? (state.idle || 0) + 1 : 0
+  const digest = (s) => require('node:crypto').createHash('sha256').update(back.settled(s)).digest('base64'), brought = key + digest(value), known = (state.brought ??= new Set())
+  // Other letters that print the same are no new step either, when nothing was saved. "True" and "done" are said by many a script.
+  let ran = {}
+  try { ran = JSON.parse(value) || {} } catch {}
+  const printed = !ran.fileChanges?.length && String(ran.stdout || '').trim(), same = printed.length >= TELLS && digest(printed)
+  state.idle = known.has(brought) || known.has(same) || (!fresh && back.IDLE.test(value)) ? (state.idle || 0) + 1 : 0
   known.add(brought)
+  if (same) known.add(same)
   return state.idle >= AGAIN
 }
 // A command that only shows something.
 const glanced = (call) => /^(?:pwsh|bash)$/.test(call.function?.name) && require('./harmless.cjs').glances(require('./file-feedback.cjs').code(call.function.arguments))
-const AGAIN = 2 // scripts in a row that brought nothing new
+const AGAIN = 2, // scripts in a row that brought nothing new
+  TELLS = 40 // characters that two scripts do not print alike by chance
 // One new version of a script after the other, and each one fails. No two are the same letters, so the counts of equal steps never see it.
 // The script that goes well at last ends the row, and so does a changed file or another step. A look at the data does not: the next version fails as before.
 const HINT = 3, // failed scripts in a row until the model is told to look at its data first
@@ -289,7 +295,7 @@ function aside(state, messages, calls, results, size = 0) {
   if (args.length > 300) args = args.slice(0, 300) + '…'
   const said = results.get(last?.id)?.content
   const text = (typeof said === 'string' ? said : (said || []).map((p) => p.text || '').join('')).trim()
-  const begin = `You are going round in circles. ${turned ? 'The last scripts had all run before, and each of them only brought the same result again. The last one was ' : ''}${last?.function?.name} with ${args} ${turned ? 'and gave' : 'has already given the same result several times and will give it again'}: "${text.slice(0, 200).replace(/\s+/g, ' ')}${text.length > 200 ? '…' : ''}". Do not run ${turned ? 'any of them' : 'it'} again. `
+  const begin = `You are going round in circles. ${turned ? 'The last scripts only brought results that were there before. The last one was ' : ''}${last?.function?.name} with ${args} ${turned ? 'and gave' : 'has already given the same result several times and will give it again'}: "${text.slice(0, 200).replace(/\s+/g, ' ')}${text.length > 200 ? '…' : ''}". Do not run ${turned ? 'any of them' : 'it'} again. `
   // The step went well each time. Nothing has to be found any more, and "could not be found" would be untrue.
   const well = text && !/"exitCode":\s*-?[1-9]|\[exit code:\s*-?[1-9]|^\s*(?:<[a-z_]+>)?\s*Error\b|"error"\s*:/i.test(text) && !pure.has(last?.function?.name) && /"created"|"fileChanges":\s*\["|has been (?:updated|created)/.test(text)
   if (well && !open.length)

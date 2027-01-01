@@ -446,6 +446,16 @@ async function identical() {
     const looks = await most(`two looks in turn, request of ${size} characters,`, 6, (i) => py(`print(part[${i % 2}])`), (i) => good('part ' + (i % 2)), undefined, 'Fill the races. ', { size })
     check(looks.told.indexOf(true) === 3, '225: also when they only print', looks.told)
   }
+  // Seen on 0.9.24: seventeen scripts that only looked, each in other letters, and nobody said a word.
+  const view = (i) => py(`for p in parts[:${i + 9}]:\n    print(style(p))`), styles = 'List 1: bold, italic, underlined, bold, italic, bold'
+  for (const size of [100, 1600]) {
+    const other = await most(`other scripts with the same result, request of ${size} characters,`, 9, view, () => good(styles), undefined, 'Sort the lists. ', { size })
+    check(other.told.indexOf(true) === 2, '225: the model is told once two scripts brought nothing new', other.told)
+  }
+  await on('other scripts with another result each', view, (i) => good(styles + i))
+  await on('other scripts that only say that it went well', view, () => good('All checks passed.'))
+  await on('other scripts that save something each time', view, () => good(styles, ['changed lists.xlsx (5 rows)']))
+  await on('another look at the same state after each change', view, () => good(styles), (i) => step('edit', { file_path: 'app.py', old_string: 'x' + i, new_string: 'y' }, 'The file app.py has been updated successfully.'))
   const twice = [user('Fill the races'), ...[0, 1, 0, 1].flatMap((i) => step(...save(i), saved(i)))]
   check(/taken turns/.test(back.why(twice, call(...save(0)))) && back.fine(twice, call(...save(0))) && !back.fine([user('x'), ...step(...save(0), crash("KeyError: 'a'", 'fill(0)'))], call(...save(0))), '225: a script that took turns went well, and one that failed did not')
   const turned = await job((i) => save(i % 2), saved, undefined, 'Fill the races. ')
