@@ -837,7 +837,7 @@ class Bridge {
         attachments.insert(body, frame, selected, evidence)
         if (reviewing) require('./replies.cjs').style(body.messages, o.replyStyle, mode, o.max, o.level)
       }
-      const savedChars = mode === 'work' ? require('./turn-journal.cjs').budget(body, liveTurn, activeCtxHint) : 0
+      const savedChars = mode === 'work' ? require('./turn-journal.cjs').budget(body, liveTurn, activeCtxHint, this.read.short(session, this.contexts.get(session)?.used || 0, filled(activeCtxHint))) : 0
       const budgeted = require('./prompt-budget.cjs').fit(body, liveTurn, frame, mode)
       const focused = mode === 'work' && !compress && !planned && !structured && !selected &&
         require('./project-evidence.cjs').focus(body, liveTurn, guided, budgeted)

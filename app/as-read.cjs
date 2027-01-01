@@ -56,6 +56,11 @@ class AsRead {
     this.chats.set(session, own ? shown(messages) : messages)
     if (this.chats.size > MOST) this.chats.delete(this.chats.keys().next().value)
   }
+  // The results that the model has only seen cut down, where the chat has no room to bring them back. tokens: how long it was. most: how long it may get.
+  short(session, tokens, most) {
+    const cut = new Map((this.chats.get(session) || []).flatMap((m) => { const n = m.role === 'tool' && CUT.exec(text(m)); return n ? [[m.tool_call_id, Number(n[1])]] : [] }))
+    return cut.size && tokens + [...cut.values()].reduce((n, k) => n + k, 0) / 2 > most ? new Set(cut.keys()) : null
+  }
   // The same chat with everything before the newest request as it was sent before. room: how many characters that may add at most.
   // whole: long results that the model has read stay whole. What they add is given back in "kept", because only the engine knows how much room that takes: a table
   // of numbers has a word for each character or two. All of them stay whole, or none does: with a part of them, every message would move the place where the chat

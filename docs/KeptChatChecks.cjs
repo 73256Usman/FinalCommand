@@ -58,7 +58,7 @@ function again() {
   check(/keep_thinking is defined and keep_thinking/.test(fs.readFileSync(path.join(__dirname, '../app/templates/qwen35-clean.jinja'), 'utf8')), '364: the template knows that word')
   // A long result of an earlier request is cut down to its two ends with the next message. That was the biggest change in the middle of a chat with files.
   const rows = (n) => Array.from({ length: 400 }, (_, i) => `2026-03-${n},branch ${i},${i * n}.50`).join('\n'), { budget } = app('turn-journal.cjs')
-  const steps = new Map([11, 12, 13].map((k) => [k, step('read', { file_path: k + '.csv' }, rows(k))]))
+  const steps = new Map([11, 12, 13, 14].map((k) => [k, step('read', { file_path: k + '.csv' }, rows(k))]))
   const files = (ask, ...n) => [system(), user('Who sold the most?'), ...n.flatMap((k) => steps.get(k)), ...(ask ? [{ role: 'assistant', content: 'South.' }, user(ask)] : [])]
   const cut = (ask, ...n) => { const body = { messages: files(ask, ...n) }; budget(body, { journal: { question: ask } }); return body.messages }
   const long = (list, was, whole) => { const r = new AsRead(); r.keep('s', was, true); return r.again('s', list, 5000, whole) }
@@ -70,6 +70,13 @@ function again() {
   check(r.messages.slice(0, read.length).every((m, i) => text(m) === text(shorter[i])), '364: without room for all of them each one is cut down, so the next message finds them where they are')
   check(begins(r.messages.map(text), long([...shorter, { role: 'assistant', content: 'North.' }, user('Why?')], shorter, true).messages.map(text)), '364: and they stay cut down')
   check(text(long(files('Quote row 3 exactly', 11, 12, 13), shorter, true).messages[read.length - 1]) === rows(13), '364: a request that needs the exact text still gets all of it')
+  // "Save it" used to bring all of them back, also where the chat was full already. The next message cut them down again, and so on.
+  const last = new AsRead(), table = 'Write it down and save it as a table'
+  last.keep('s', shorter, true)
+  const stay = last.short('s', 30000, 39000), asked = (q, cut) => { const body = { messages: [...files('', 11, 12, 13), { role: 'assistant', content: 'South.' }, user('And the least?'), ...steps.get(14), { role: 'assistant', content: 'North.' }, user(q)] }; budget(body, { journal: { question: q } }, 0, cut); return body.messages.filter((m) => m.role === 'tool').map((m) => text(m).length > 8000) }
+  check(stay?.size === 3 && String(asked(table, stay)) === 'false,false,false,true', '364: results that were cut down stay that way where the chat is full, and a new one is whole', asked(table, stay))
+  check(last.short('s', 9000, 39000) === null && last.short('x', 90000, 39000) === null && String(asked(table, null)) === 'true,true,true,true', '364: with room for them they come back')
+  check(String(asked('Save it exactly as it was', stay)) === 'true,true,true,true', '364: and always for the exact words')
   const other = shorter.map((m) => (m.role === 'tool' ? { ...m, content: m.content.replace('2026-03-11,branch 0,', '2026-03-11,branch 9,') } : m))
   check(!JSON.stringify(long(other, read, true).messages).includes('branch 200,'), '364: a result that says something else now is given as it is now')
   const many = new AsRead()
@@ -242,6 +249,9 @@ function sizes() {
   check(ram(3954, pc(9300, { freeRam: 3600 })) === 512 && ram(3954, pc(9300, { freeRam: 3000 })) === 0, '360: with little of it there is less, as before')
   const bare = pc(0, { gpu: null, gpus: [], totalGpuFree: 0 }), tuned = tuneForHardware(bare, 3954, 0, temp)
   check(tuned.cacheRam === (tuned.diskCacheCapMiB ? 3072 : 4096) && ram(3954, { ...bare, freeRam: 9000 }) === 1024, '360: where reading takes minutes, two long chats have room', tuned)
+  // 364, 365: a chat gets more room, and its long results are cut down, one big step before the harness sums it up.
+  const { pressure } = app('session-context.cjs'), sums = (ctx) => { const p = pressure('finalcommand', ctx, 16384, 1024); return Math.min(ctx * 0.8, ctx - p.reserved - p.headroom) }
+  check([65536, 80896, 88576, 98304, 131072, 262144].every((c) => Math.round(sums(c) - filled(c)) === 9000) && filled(32768) === 16384, '364: that comes before the summary', [65536, 88576, 131072].map((c) => [sums(c), filled(c)]))
   // 365: the drive is for PCs that read slowly.
   const drive = (h, more) => tuneForHardware(h, 3954, h.gpu?.free || 0, temp, more).diskCacheCapMiB, room = tuned.diskCacheCapMiB > 0
   check(drive(pc(9300)) === 0 && drive(pc(9300), { read: 4200 }) === 0, '365: a fast card writes no chats to the drive')

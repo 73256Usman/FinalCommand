@@ -135,8 +135,10 @@ const ROOMY = 98304 // and where the model leaves much of the card free, so that
 // take 7.4 GB, and it took 6.7. With such a model these MiB less are enough: to spare beside a chat alone, and beside one with pictures. A MiB holds about 37 words.
 const SPARE = (size) => (size <= 4500 ? { chat: 800, eyes: -384 } : { chat: 1500, eyes: 350 })
 const enough = (needs) => Math.max(START, budget.align(Math.min((needs || 0) * 3.5, Math.max((needs || 0) * 2, 131072))))
-// A chat that is this long needs more room. The harness sums it up at about two thirds, and that has to come later.
-const filled = (ctx) => ctx * (ctx < START ? 0.5 : 0.62)
+// A chat that is this long needs more room. The harness sums a chat up at 80 percent, or where 16,384 words for the answer and 1,024 more are left (pressure() in
+// session-context.cjs). That has to come later, also when the next step brings a long result or writes a long file.
+const STEP = 9000
+const filled = (ctx) => (ctx < START ? ctx * 0.5 : Math.min(ctx * 0.8, ctx - Math.min(16384, ctx / 4) - 1024) - STEP)
 // Files that only make search lists often have the type of a chat model, so their name decides.
 const answers = (m) => !weights.unfit(weights.of(m)?.arch) && !/embedding|rerank/i.test(m.name)
 function plan(h, o, files = available()) {
@@ -579,7 +581,7 @@ class Engine {
       let to = await this.roomToGrow(o)
       if (before !== this.ver) return this.load({ ...o, allowGrow: false })
       let alone = turn === this.turn // Another chat may have begun its answer during the wait.
-      const wide = this.state.eyes === 'card' && !to && o.needs > this.state.ctx * 0.7
+      const wide = this.state.eyes === 'card' && !to && o.needs > Math.max(this.state.ctx * 0.7, filled(this.state.ctx) + 2000)
       const pack = (wide || to) && alone ? await this.keep.pack() : null
       if (before !== this.ver) return this.load({ ...o, allowGrow: false })
       alone &&= turn === this.turn
