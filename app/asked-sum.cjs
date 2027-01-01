@@ -28,6 +28,13 @@ const LIMITS = any('before|after|since|until|till|between|through|first|last|nex
 const COMPARES = any('more|less|most|least|fewer|than|(?:high|low|bigg|small|larg|cheap)est|expensive|cheaper|which|when|average|per|each|every|monthly|weekly|daily|compar\\w*|differen\\w*|versus|vs|or|percent\\w*|%|share|fraction|portion|ratio|left(?! out)|remain\\w*|sav(?:e|ed|ings)|earn\\w*|balance|profit|los[est]')
 const TOTAL = any('totals?|altogether|all|overall|combined|together|sums?|add(?:s|ed)? up|whole|entire|everything'), DID = /\b(?:spen[dt]|spending|paid|paying)\b|\b(?:did|do|does|have|has)\b.*\b(?:pay|cost)\b|\bcost (?:me|us)\b|\bhow (?:much|many|long|far)\b[^?]*\b(?:did|have|has|went|'ve)\b/i
 const OUT = any("(?:if (?:i|you|we) )?(?:(?:leave|leaving) out|(?:not|without|do not|don ' t) (?:count|counting|include|including))|except|with the exception of|exclud(?:e|ing)|without|(?<!N\\d+ )minus|besides|other than|on top of|in addition to|(?:apart|aside) from|ignoring|(?<=(?:everything|all|anything) )but", 'giu')
+// The shape of a question, one letter for each word: N a name of the table, T a time, U a word that nobody knows, S "in total", p "on", t "the", q "how", v "it", and "w" for any other.
+const SHAPES = [['N', /^N\d/], ['T', /^[PR]\d/], ['S', /^(?:total|altogether|overall|everything)$/], ['p', /^(?:on|for|at|from|in)$/], ['t', /^(?:the|my|our)$/], ['q', /^(?:how|what|why)$/], ['v', /^(?:it|that|this|them|me|an?)$/], [',', /^,$/], ['&', /^&$/]]
+// "Gas and groceries", "groceries in November, and how much on gas" and "in total and on groceries" ask for more than the names that are known. "Vegan groceries", "groceries online and
+// fuel" and "clothes and twice the fuel" ask for less. "My wife and I", "groceries, and why so much?" and "groceries, and send it to Anna" name no second thing.
+const MORE = /(?:^|,)[^N]*U[^N]*(?:,t*|&[pt]*)N|q[^N]*U[^N]*&q[^N]*N|N[^U]*&(?:q[^N]*p)?[pt]*U+(?![UNtv])|^[^N]*S[^N]*&(?:q.*|[pt]*)N|N[^U]*&(?:q[^Nv]*)?[pt]*S(?![UN])/
+// "Coffee in November and groceries in December" are two times, and "groceries in November and in total" may be.
+const APART = /T.*[NU].*T|N[^&]*T.*&.*S/
 const words = (s) => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) || []
 // "grocery" and "groceries", "tax" and "taxes", "shoe" and "shoes" are the same word.
 const forms = (w) => (w.length > 3 ? [w.replace(/s$/, ''), w.replace(/es$/, ''), w.replace(/ies$/, 'y')] : [w]), same = (a, b) => forms(a).some((x) => forms(b).includes(x))
@@ -59,21 +66,21 @@ function signs(question, t, time, now) {
   return { text: times(` ${text.join(' ')} `.replace(OUT, 'X'), time?.days || [], now), picked, labels, sign }
 }
 // What is asked for and what is left out, each a list of { col, of }: '' stands for the heads over the numbers, "time" for a stretch of time. And the words that nobody here understands.
-// "Beside": one of several things is not known, so the names of the others make no part either.
-function understood(question, t, time, file, now, beside = false) {
+// "More": more is asked for than the names that are known. Then these make no part, and "named" are the columns that they stand in.
+function understood(question, t, time, file, now, more = false) {
   const { text, picked, labels, sign } = signs(question, t, time, now), odd = (w) => LIMITS.test(w) || COMPARES.test(w)
   // The name of the file and of the columns say nothing about a part. But "before" and "2026" do, also where a file is called so.
   const title = words(file), plain = [...[...NOUNS, ...title, ...t.names.filter((h) => !PERIOD.test(h)).flatMap((h) => words(t.said(h)))].filter((w) => !odd(w)), ...(t.cols.length < 2 && !t.gap ? words(t.said(t.cols[0])) : [])]
   const s = text.replace(/^ (?:hey|hi|hello|ok|okay) (?:, )?\p{Ll}+ (?=[,.!] )/u, ' ').replace(/^ (?:(?:alright|all right|right|yeah|yes|yep|sure|cool|great|perfect|nice|good|awesome) [,.!] )+/, ' ').replace(ASIDE, '').replace(any('so far|until now|to date|(?:come|comes|came|adds|amounted) (?:out |up )?to|work out|(?<=how )(?:high|big|large)', 'giu'), '')
     .replace(/\bnumber of\b/g, 'many').replace(/\bmany (?=(?:euro|dollar|buck|pound)s\b)/g, '').replace(any('as well as|along with|together with|plus|and', 'giu'), '&').replace(new RegExp(`& (?:, )?(?:${WAIT}) `, 'g'), '& ').replace(/[+/]/g, '&').replace(/\bboth (?=(?:the )?[NP]\d)/g, '').replace(/(\bN\d+) columns?\b|\b(?:columns?|from|by) (?=N\d)/g, '$1')
   // "By November" and "outside November" are another time than November. And "How much do I have?" does not ask what was spent.
-  const part = [], left = [], open = /\b(?:to|from|by|as|around|outside|following|beyond) (?:(?:of|the) )?[PR]\d|\b(?:do|did) (?:i|we) have (?!to\b)/.test(s) ? ['~'] : THING.exec(s)?.slice(1).filter(Boolean) || []
+  const named = new Set(), part = [], left = [], open = /\b(?:to|from|by|as|around|outside|following|beyond) (?:(?:of|the) )?[PR]\d|\b(?:do|did) (?:i|we) have (?!to\b)/.test(s) ? ['~'] : THING.exec(s)?.slice(1).filter(Boolean) || []
   let out = false, link = '', last = null, ended = false, many = false, before = '', vague = '', at = false, mixed = false, taken = false, shape = ''
   for (const w of s.split(' ').filter(Boolean)) {
     if (WAITS.test(w)) { taken = true; continue }
     const known = open.length
     const hits = ASKS.has(w) || odd(w) ? [] : labels.filter((l) => l.w.some((x) => same(x, w))), noun = plain.some((x) => same(x, w)), is = hits.length && !noun && !VAGUE.test(w) ? sign(hits) : w
-    if (beside && /^N\d/.test(is)) { before = is; continue }
+    if (more && /^N\d/.test(is)) { named.add(picked[is.slice(1)].col); continue }
     if (/^[NPR]\d/.test(is)) {
       // "Groceries and fuel" are both of them, and "groceries in November" is less than the groceries.
       const one = is[0] === 'N' ? picked[is.slice(1)] : { col: 'time', of: new Set([is.slice(1).split(':').map((n) => (n ? +n : null))].map(([a, b]) => [a, b === undefined ? a : b])) }, group = out && !left.length ? left : part
@@ -94,38 +101,32 @@ function understood(question, t, time, file, now, beside = false) {
     else if (many && /^(?:walk|r[ua]n|burn|dr[io]ve|sle[ep][pt]|work|ride|make|made)(?:ed|t|n)?$/.test(w)) continue
     else if (VAGUE.test(w) && !title.some((x) => same(x, w))) vague = w
     // "How much does a trip cost?" is no sum of all trips.
-    else if (/[\p{L}\p{N}~%]/u.test(w) && !ASKS.has(w) && (!noun || hits.length || /^an?$/.test(before))) {
-      open.push(w)
-      // "Groceries in November and gas in December" are two times.
-      if (last?.col === 'time') link = ''
-    }
+    else if (/[\p{L}\p{N}~%]/u.test(w) && !ASKS.has(w) && (!noun || hits.length || /^an?$/.test(before))) open.push(w)
     // "Without the rent, how much did I spend on food?": a word that asks ends the list of what is left out.
     if (/^(?:on|for|at|in)$/.test(w)) at = left.includes(last)
     else if (ASKS.has(w) && !/^(?:the|my|our|your)$/.test(w)) { mixed = false; if (left.includes(last)) last = null }
     // "Food expenses" are the food.
     if (!(noun && /^[NPR]\d/.test(before))) before = is
-    shape += /^N\d/.test(is) ? 'N' : /^[PR]\d/.test(is) ? 'T' : open.length > known ? 'U' : /^[&,]$/.test(w) ? w : /^(?:on|for|at|from)$/.test(w) ? 'p' : /^(?:the|my|our|your)$/.test(w) ? 't' : 'w'
+    shape += SHAPES.find(([, like]) => like.test(is))?.[0] || (open.length > known ? 'U' : 'w')
   }
-  // "Gas and groceries", "groceries, gas and clothes" and "groceries in November, and how much on gas" ask for something else as well. "Vegan groceries", "groceries online and fuel" and
-  // "clothes and half the fuel" ask for less.
-  if (!beside && /(?:^|[^NTU])U+[,&]+[pt]*N|N[^U]*&[ptw]*U+(?!U|t*N)/.test(shape)) return understood(question, t, time, file, now, true)
+  if (MORE.test(shape)) { if (!APART.test(shape)) return understood(question, t, time, file, now, true); open.push('~') }
   if (vague && part.every((g) => g.col === 'time')) open.push(vague)
   // "And what did I buy?" asks something else, "groceries and things" wants more than the groceries.
-  if ((link === '&' && !/ & (?:what|how|tell|show|please)\b[^&]*$/.test(s)) || (out && !left.length)) open.push('~')
-  return { part, left, open, out, many, labels, timed: /\b[PR]\d/.test(s), two: beside }
+  if ((link === '&' && !more && !/ & (?:what|how|tell|show|please)\b[^&]*$/.test(s)) || (out && !left.length)) open.push('~')
+  return { part, left, open, out, many, labels, timed: /\b[PR]\d/.test(s), named }
 }
 // The line for the part that this question asks for. '' if it asks for a part that is not understood: then the sums of the whole table only mislead. Nothing for every other question.
 function asked(question, t, file = '', { now = new Date(), talk = false } = {}) {
   // A long text is no such question.
   if (question.length > 500) return
-  const { rows, names, usable, cols, gap, beside, alike, all, key, when, said, split, add, kind, at } = t, about = plainly(question, file), time = clock(t), { part, left, open: odd, out, many, labels, timed, two } = understood(about, t, time, file, now), of = (l, col) => l.find((g) => g.col === col)?.of
+  const { rows, names, usable, cols, gap, beside, alike, all, key, when, said, split, add, kind, at } = t, about = plainly(question, file), time = clock(t), { part, left, open: odd, out, many, labels, timed, named } = understood(about, t, time, file, now), more = named.size > 0, of = (l, col) => l.find((g) => g.col === col)?.of
   const open = of(part, 'time') ? odd.filter((w) => !SUMS_UP.test(w)) : odd, sum = out || TOTAL.test(about) || DID.test(about), none = out ? '' : !sum || COMPARES.test(about) ? undefined : timed || gap || LIMITS.test(about) ? '' : undefined
   // Where one of the names is "me", "my costs" may be only those.
   if (rows.some((r) => names.some((h) => /^(?:me|myself|we|us|i)$/i.test(at(r, h))))) return none
   const some = (k) => rows.filter((r) => kind(r) === k), cells = (l) => l.filter((g) => names.includes(g.col))
   // A word that nobody knows may be another word for a name of the table ("gas" for "fuel"). Then the sums of the time that is asked for are shown name by name.
-  const guess = open.length > 0 && none === '' && of(part, 'time') && !out && !some(1).length && open.every((w) => /^\p{Ll}+$/u.test(w) && !LIMITS.test(w))
-  if (!guess && (open.length || !(sum || of(part, 'time')))) return none
+  const guess = (more || open.length > 0) && none === '' && of(part, 'time') && !out && !some(1).length && open.every((w) => /^\p{Ll}+$/u.test(w) && !LIMITS.test(w))
+  if (!guess && (more || open.length || !(sum || of(part, 'time')))) return none
   // "And in December?", "How much was it in November?": of what stands in the question before.
   if (talk && part.length < 2 && /^\W*(?:and|also)\b|\b(?:it|that|this|these|there)\b(?! (?:i|we|month|year|file|table|list)\b)/i.test(about)) return none
   // The rows or the columns of a time. A table that has times which nobody can read is no table without them.
@@ -157,12 +158,15 @@ function asked(question, t, file = '', { now = new Date(), talk = false } = {}) 
     // behind the sums, a real PC told all of November for "the supermarket", or asked back which name was meant (16 to 19 of 24 answers right). In front of them it was 24 of 24, and
     // with the total at the end the model adds nothing up itself. "T-shirts" and "AT&T" are one word, as it was said.
     const one = `(?=\\S*(?<![\\p{L}\\p{N}])(?:${open.join('|')})(?![\\p{L}\\p{N}]))[^\\s,.;:?!"“”()[\\]]+`
-    const strange = ![...labels.flatMap((l) => l.w), ...names.flatMap((h) => words(said(h)))].some((x) => open.some((w) => same(x, w))) && any(`${two ? '' : `(?:on|for|at|from|with|by|in(?! \\p{L}+ ${MONTH_NAME}\\b)|(?<!according )to(?= (?:the|my|our) )|spen(?:[dt]|ding)|pa(?:y|id|ying)|how much|did|do|does) (?:(?:the|my|our|your|an?|some|this|that|these|those|all|just|only|really) )*["“(]?(?!(?:by|from|may|must|might|should|shall) )`}(?<it>${one}(?:,? (?:and )?(?:${one}|out))*)`).exec(about)?.groups.it
-    if (!fits(across) && !others.length) return none
-    // "Vegan groceries" are fewer than all groceries. Without a word about it, "You spent 157 on vegan groceries" was told. And "going out" was taken for the money that goes out:
-    // "You spent 379 on going out", all of November, in 4 of 8 answers.
-    const lacks = !strange ? '' : given ? `the table does not say which of them are "${strange}". ` : `nothing in the table is called "${strange}"${/^going out$/i.test(strange) ? ' (restaurants, cinemas, bars)' : ''}. Perhaps one of its names means the same, perhaps none. `
-    return `${lacks && 'Looked up by the app for this question: ' + lacks}Added up by the app, ${lacks && given ? 'all' : 'only'} ${[given, rest].filter(Boolean).join(' ')}${fits(across) ? ': ' + show(across) : ''}${others.map(([h, l]) => `. By ${h}: ${show(l)}`).join('')}. Everything together: ${add(R, H)}.`
+    const hit = open.length > 0 && ![...labels.flatMap((l) => l.w), ...names.flatMap((h) => words(said(h)))].some((x) => open.some((w) => same(x, w))) && any(`${more ? '' : `(?:on|for|at|from|with|by|in(?! \\p{L}+ ${MONTH_NAME}\\b)|(?<!according )to(?= (?:the|my|our) )|spen(?:[dt]|ding)|pa(?:y|id|ying)|how much|did|do|does) (?:(?:the|my|our|your|an?|some|this|that|these|those|all|just|only|really) )*["“(]?`}(?!(?:by|from|may|must|might|should|shall) )(?<it>${one}(?:,? (?:and )?(?:${one}|out))*)`).exec(about), strange = hit?.groups?.it
+    // "At Lidl and in total" needs the sum of Lidl, and a list with more than twelve shops is not shown.
+    if ((!fits(across) && !others.length) || [...named].some((col) => (col ? !others.some(([h]) => h === col) : !fits(across)))) return none
+    // "Vegan groceries" are fewer than all groceries. Without a word about it, "You spent 157 on vegan groceries" was told.
+    // "Nothing is called cash" made "You spent 379 in cash" of all of November (3 of 8 right), and "going out" was taken for the money that goes out (5 of 8). Both were 8 of 8 with "does
+    // not say how much of it was". For coffee, the supermarket or train tickets that was no better.
+    const evening = /^going out$/i.test(strange), way = /^(?:in|by|with) /i.test(hit?.[0]) ? hit[0].replace(/["“(]/, '') : evening || /\b(?:cash|cards?)$/i.test(strange) ? strange : ''
+    const lacks = !strange ? '' : (way ? `the table does not say how much of it was "${way}"` : given ? `the table does not say which of them are "${strange}"` : `nothing in the table is called "${strange}"`) + (evening ? ' (restaurants, cinemas, bars). ' : '. ') + (given ? '' : 'Perhaps one of its names means the same, perhaps none. ')
+    return `${lacks && 'Looked up by the app for this question: ' + lacks}Added up by the app, ${lacks && (given || way) ? 'all' : 'only'} ${[given, rest].filter(Boolean).join(' ')}${fits(across) ? ': ' + show(across) : ''}${others.map(([h, l]) => `. By ${h}: ${show(l)}`).join('')}. Everything together: ${add(R, H)}.`
   }
   // What it is made of: the names or the months that were asked for, else the columns, the kinds of things, or the months.
   const pieces = [...cells(part).map((g) => by(g.col)), of(part, '') && across, (then || given) && months, (!time?.heads || then || given) && across, ...others.map(([, l]) => l), months].find(fits) || []
