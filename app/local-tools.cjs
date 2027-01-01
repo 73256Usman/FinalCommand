@@ -364,7 +364,7 @@ function runPython({ code, file, args = [], cwd, root, protect = [], given = [],
             const run = noted(report + '.noted'), back = takeBack(run, kept, '')
             const open = whatHappened(run, workdir).filter(([file]) => !back.has(low(file))).map((r) => r[1])
             if (open.length) left = `The script was stopped on its way. What it changed in older files was taken back. This is left of it: ${open.slice(0, 10).join(', ')}.`
-            fs.rmSync(scratch, { recursive: true, force: true })
+            try { require('./spare-room.cjs').remove(scratch) } catch {}
             for (const f of [report, report + '.noted']) fs.rmSync(f, { force: true })
           }
           return resolve({ exitCode: 1, stdout: '', stderr: `${left} This script ${more[1] === 'reads' ? 'reads ' + more[2] + ', which is not open to it' : /^(?:changes|empties)$/.test(more[1]) ? more[1] + ' ' + more[2] : 'does more than calculate'}, and the user has to allow that. Send exactly the same script once more, then the user is asked.`, timedOut: false, durationMs: Date.now() - started })
@@ -391,7 +391,7 @@ function runPython({ code, file, args = [], cwd, root, protect = [], given = [],
         const past = quiet && !scratch ? { rows: [], said: [] } : unseen(run, kept, back, protect, workdir, started, chat)
         rows.push(...past.rows)
         for (const f of [report, report + '.noted']) try { fs.unlinkSync(f) } catch {}
-        if (scratch) try { fs.rmSync(scratch, { recursive: true, force: true }) } catch {}
+        if (scratch) try { require('./spare-room.cjs').remove(scratch) } catch {}
         const restored = [...new Set(back.values())].map((f) => near(f, workdir)), changed = rows.filter((r) => !/^created/.test(r[1])).map((r) => near(r[0], workdir))
         if (timedOut) errOut.text += `${errOut.text ? '\n' : ''}It was not done after ${Math.round(limitMs / 1000)} seconds and was stopped.${where ? ' ' + where : ''}`
         if (stopped === 'output') errOut.text += '\nIt was stopped because it printed more than 64 MB. Print only what is needed.'

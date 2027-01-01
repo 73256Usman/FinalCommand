@@ -26,6 +26,8 @@ function folder(name) {
     const room = await spare.gone(f.at('a/dsh-one'))
     check(!f.here('a/dsh-one') && f.here('mine/thesis.docx') && f.here('mine/twice'), 'A folder with protected files goes, and what a link leads to stays')
     check(room === 1500, 'A file that has a second name makes no room', room)
+    f.put('b/one/protected'); fs.chmodSync(f.at('b/one/protected'), 0o444); fs.symlinkSync(f.at('mine'), f.at('b/way'), 'junction'); spare.remove(f.at('b')); spare.remove(f.at('b'))
+    check(!f.here('b') && f.here('mine/thesis.docx'), 'The quick way does the same')
     check((await spare.gone(f.at('nothing'))) === 0 && (await spare.size(f.at('nothing'))) === 0, 'What is not there is no mistake')
   }
   // The chat program keeps its changes in folders of its own. 2,955 of them were left.
@@ -96,6 +98,13 @@ function folder(name) {
     check([kept, late, plain, seen, noted].every(has), 'What a chat or a note still names stays, also from the last part of a chat', [kept, late, plain, seen, noted].map(has))
     check(!has(lost) && !has(unseen) && r.what['files of deleted chats'] === 406, 'What no chat names is gone, with its second name', r.what)
   }
+  // A chat is deleted for good, also when it once changed a file that is protected against writing.
+  {
+    const f = folder('deleted'), { RemovedChats } = require('../app/remove-chat.cjs'), id = 'session-aaaaaaaa-1111', home = f.at('data/harness')
+    fs.chmodSync(f.put('data/harness/temp/undo/' + id + '/1-a.bak'), 0o444); f.put('data/harness/sessions/one/' + id + '/session.v4.jsonl')
+    new RemovedChats(home).add([id]); new RemovedChats(home).start()
+    check(!f.here('data/harness/temp/undo/' + id) && !f.here('data/harness/sessions/one/' + id) && !new RemovedChats(home).list().length, 'Nothing of it is left, and it is not tried again at every start')
+  }
   // What takes the room, for Settings.
   {
     const f = folder('use'), put = (x, n) => f.put(x, 'x'.repeat(n))
@@ -162,4 +171,4 @@ function folder(name) {
     check(/'storageUse'/.test(read('bar-preload.cjs')) && /storageUse: \(\) =>/.test(host) && /api\.storageUse\(\)/.test(read('bar.js')), 'Settings shows what takes the room')
   }
   console.log('PASS: ' + count + ' storage checks')
-})().catch((e) => { console.error(e); process.exitCode = 1 }).finally(() => fs.rmSync(base, { recursive: true, force: true }))
+})().catch((e) => { console.error(e); process.exitCode = 1 }).finally(() => spare.gone(base))

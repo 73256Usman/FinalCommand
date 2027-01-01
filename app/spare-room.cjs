@@ -7,8 +7,8 @@ const names = (dir) => p.readdir(dir).catch(() => [])
 const free = async (at) => { const s = await p.statfs(at); return s.bavail * s.bsize }
 
 // Deletes a file or a folder and returns how much room that made. A link goes itself, and never what it leads to. What another program
-// holds stays, and everything beside it goes all the same. The short way, fs.rmSync, ended at the first file that Git had protected
-// against writing: 2,950 folders of ten days were still there.
+// holds stays, and everything beside it goes all the same. The short way, fs.rmSync, ends with an error in Electron at the first file that
+// is protected against writing, as Git does with its own: 2,950 folders of ten days were still there.
 async function gone(at) {
   const s = await p.lstat(at).catch(() => null)
   if (!s) return 0
@@ -20,6 +20,20 @@ async function gone(at) {
   }
   const off = () => p.unlink(at).then(() => (s.nlink > 1 || s.isSymbolicLink() ? 0 : s.size))
   return off().catch(() => (s.isSymbolicLink() ? 0 : p.chmod(at, 0o600).then(off))).catch(() => 0)
+}
+// The same at once, for the places that cannot wait. What stays is an error.
+function remove(at) {
+  const s = fs.lstatSync(at, { throwIfNoEntry: false })
+  if (!s) return
+  if (s.isDirectory()) {
+    for (const n of fs.readdirSync(at)) remove(path.join(at, n))
+    return fs.rmdirSync(at)
+  }
+  try { fs.unlinkSync(at) } catch (e) {
+    if (s.isSymbolicLink()) throw e
+    fs.chmodSync(at, 0o600)
+    fs.unlinkSync(at)
+  }
 }
 // Was anything in there written or put there after this moment? A copy keeps the date of its original, so the day it came counts too.
 // With `read` a file that was only read counts as well, where Windows notes that.
@@ -149,4 +163,4 @@ async function use(root) {
   const sum = async (files, skip) => { let n = 0; for (const f of files) n += await size(f, seen, skip); return n }
   return { models: await sum([at('models')], [talk]), voice: await sum([talk]), chats: await sum([at('data')], spare), backups: await sum([at('backups')]), temporary: await sum(spare) }
 }
-module.exports = { tidy, leftovers, unsent, gone, since, size, free, use, FULL }
+module.exports = { tidy, leftovers, unsent, gone, remove, since, size, free, use, FULL }

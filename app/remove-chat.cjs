@@ -31,7 +31,8 @@ class RemovedChats {
   files() {
     let clean = true
     const gone = (at) => {
-      try { fs.rmSync(at, { recursive: true, force: true, maxRetries: 3, retryDelay: 60 }) } catch { clean = false }
+      // An earlier version of a file that was protected against writing is protected as well, and only the second way can delete that.
+      try { fs.rmSync(at, { recursive: true, force: true, maxRetries: 3, retryDelay: 60 }) } catch { try { require('./spare-room.cjs').remove(at) } catch { clean = false } }
     }
     const all = path.join(this.home, 'sessions')
     let folders = []
