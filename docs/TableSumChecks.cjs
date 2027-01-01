@@ -13,6 +13,16 @@ test('Costs beside each other: every column, every row, and all of it', () => {
   // A month with several rows says what it is made of.
   all('date,groceries,fuel\n2026-11-02,45,60\n2026-11-09,32,0\n2026-12-03,40,58', 'all 3 rows: groceries 117, fuel 118. By month, all columns together: November 137 (groceries 77, fuel 60), December 98. Everything together: 235.')
 })
+test('The lowest and the highest of many months', () => {
+  // Heard on a real PC: "Spending ranges from 1933 in January to 2250 in December." These were the first and the last month, and the highest was August.
+  const year = (...food) => 'month,rent,food\n' + food.map((n, i) => `${'January February March April May June'.split(' ')[i]},1200,${n}`).join('\n')
+  all(year(400, 380, 520, 410, 390), 'all 5 rows: rent 6000, food 2100. By month, all columns together: January 1600, February 1580, March 1720, April 1610, May 1590. Lowest month: February 1580. Highest month: March 1720. Everything together: 8100.')
+  // Two that are alike are neither, and up to four are seen at a glance.
+  all(year(380, 380, 520, 410, 390), 'all 5 rows: rent 6000, food 2080. By month, all columns together: January 1580, February 1580, March 1720, April 1610, May 1590. Highest month: March 1720. Everything together: 8080.')
+  assert.doesNotMatch(line(year(400, 380, 520, 410)), /owest|ighest/)
+  // The highest shop is not the dearest purchase.
+  all('date,shop,amount\n' + 'Lidl Aldi Shell Zara Cinema Lidl'.split(' ').map((s, i) => `2026-11-0${i + 1},${s},${20 + i * 3}`).join('\n'), 'all 6 rows: amount 165. By shop: Lidl 55, Aldi 23, Shell 26, Zara 29, Cinema 32.')
+})
 test('A list of purchases: every shop and every kind of thing has its months beside it', () => {
   all('date,shop,category,amount\n2026-11-02,Lidl,groceries,45\n2026-11-09,Shell,fuel,60\n2026-12-03,Lidl,groceries,40\n2026-12-08,Shell,fuel,58',
     'all 4 rows: amount 203. By month: November 105, December 98. By shop: Lidl 85 (November 45, December 40), Shell 118 (November 60, December 58). By category: groceries 85 (November 45, December 40), fuel 118 (November 60, December 58).')
@@ -67,11 +77,15 @@ test('Sums of tables that are made by chance are right to the cent', () => {
         if (inside) for (const part of inside.split(', ')) { const [other, n] = part.split(' '); assert.equal(cents(n), total(name, other), name + ' ' + other + '\n' + said); seen++ }
       }
     } else {
-      const months = ['August', 'October', 'November', 'December'].slice(any(3)), heads = ['rent', 'food', 'fuel', 'gym', 'travel'].slice(any(4)), rows = months.map(() => heads.map(value))
+      const months = 'January February March April May June July August September October November December'.split(' ').slice(any(11)), heads = ['rent', 'food', 'fuel', 'gym', 'travel'].slice(any(4)), rows = months.map(() => heads.map(value))
       const said = line(['month', ...heads].join() + '\n' + months.map((m, r) => [m, ...rows[r].map(money)].join()).join('\n')), n = (name) => cents(new RegExp(name + ' ([\\d.]*\\d)').exec(said)[1])
       heads.forEach((h, c) => assert.equal(n(h), of(sum(rows.map((r) => r[c]))), h + '\n' + said))
       months.forEach((m, r) => assert.equal(n(m), of(sum(rows[r])), m + '\n' + said))
       assert.equal(n('Everything together:'), of(sum(rows.flat())), said); seen += 3
+      for (const [w, f] of [['lowest', Math.min], ['highest', Math.max]]) {
+        const sums = rows.map(sum), at = sums.flatMap((x, r) => (x === f(...sums) ? [months[r]] : [])), [, name, x] = new RegExp(w + ' month: (\\w+) ([\\d.]*\\d)', 'i').exec(said) || []
+        assert.deepEqual([name, x && cents(x)], months.length < 5 || at.length > 1 ? [undefined, undefined] : [at[0], of(f(...sums))], w + '\n' + said)
+      }
     }
   }
   assert.ok(seen > 2000, String(seen))
@@ -109,4 +123,18 @@ test('Which requests get the sums', () => {
   assert.ok(!has(ask, [call('e1', 'edit', { file_path: 'C:/work/budget.csv', old_string: '410', new_string: '420' }), done('e1')]))
   assert.ok(!has(ask, [call('p1', 'run_python', { code: 'x' }), { role: 'tool', tool_call_id: 'p1', content: '{"stdout":"","fileChanges":["C:/work/budget.csv"]}' }]))
   assert.ok(has(ask, [call('e1', 'edit', { file_path: 'C:/work/notes.txt', old_string: 'a', new_string: 'b' }), done('e1')]))
+})
+test('A script is demanded only for what does not stand there', () => {
+  const { calculationHint } = require('../app/harness-intel.cjs'), { outcomes } = require('../app/tool-safety.cjs')
+  const demands = (ask, files = { 'budget.csv': BUDGET }, more = []) => {
+    const messages = [{ role: 'user', content: ask }, ...Object.entries(files).flatMap(([name, text], i) => { const lines = text.split('\n'); return [call('r' + i, 'read', { file_path: name }), { role: 'tool', tool_call_id: 'r' + i, content: `<path>C:/work/${name}</path>\n<type>file</type>\n<content>\n${lines.map((l, n) => `${n + 1}: ${l}`).join('\n')}\n\n(End of file - total ${lines.length} lines)\n</content>` }] }), ...more]
+    return /run_python/.test(calculationHint(ask, messages.flatMap((m) => m.tool_calls || []), outcomes(messages), messages))
+  }
+  // On a real PC the first word of such an answer came after 9 to 13 seconds, and after 3 to 4 without the script.
+  for (const ask of ['How much did I spend on food in total, according to my budget?', 'What is the total of my budget?', 'How much did I spend in total in November according to budget.csv?', "What's the sum of the food?", 'What does my budget_2027.csv come to in total?']) assert.ok(!demands(ask), ask)
+  for (const ask of ['What did I spend in total without the rent?', 'What did food and gym cost in total?', 'What is the average of the food?', 'What is the total from October 5 to November 3?', 'What is the total of the first two months?', 'What percentage of the total is rent?', 'How many months are there in total?', 'What do I save in total if I cancel the gym?', 'What is the total per week?', 'Save the totals of my budget to totals.csv.', 'Make an Excel file with the totals of my budget.', 'What is the total of the food minus the gym?']) assert.ok(demands(ask), ask)
+  const ask = 'How much did I spend in total?', long = 'month,rent\n' + Array.from({ length: 50 }, (_, i) => `May,${i}`).join('\n')
+  assert.ok(demands(ask, { 'long.csv': long }) && demands(ask, { 'prices.csv': 'item,price,stock\npen,2,10\nbook,12,4' }) && demands(ask, { 'budget.csv': BUDGET, 'long.csv': long }), 'a table without sums')
+  assert.ok(demands(ask, { 'budget.csv': BUDGET }, [call('e1', 'edit', { file_path: 'C:/work/budget.csv', old_string: '410', new_string: '420' }), { role: 'tool', tool_call_id: 'e1', content: 'Done.' }]), 'behind a change')
+  assert.ok(demands(ask, { 'budget.csv': BUDGET }, [{ role: 'user', content: [{ type: 'image_url', image_url: { url: 'data:,' } }] }]), 'beside a picture no table gets its sums')
 })

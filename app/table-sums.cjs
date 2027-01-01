@@ -42,7 +42,12 @@ function sums(rows) {
     const by = !clear ? [] : [...when, ...names.filter((h) => !when.includes(h))].filter((h) => many(h) > 1 && many(h) < 13 && (many(h) < list.length || when.includes(h) || own(h)) && [...split(list, h).keys()].every((k) => k && k.length < 41))
     // "Groceries in November": the sum of the groceries has its months beside it, or the model takes that of the whole month.
     const inside = (l, h) => (h !== by[0] ? [...split(l, by[0])].map(([k, x]) => `${k} ${total(x)}`).join(', ') : alike && l.length > 1 ? each(l) : '')
-    const line = (h) => `By ${key.get(h).time || h}${alike ? `, ${all ? 'all columns' : beside.join(' + ')} together` : ''}: ${[...split(list, h)].map(([k, l]) => `${k} ${total(l)}${inside(l, h) && ` (${inside(l, h)})`}`).join(', ')}`
+    // Of twelve months the model told the first and the last one as the lowest and the highest. "Highest: Shell" it could take for the dearest purchase, so only months have that.
+    const ends = (time, l) => (!time || l.length < 5 || !(alike || cols.length < 2) ? [] : [['Lowest', Math.min], ['Highest', Math.max]].flatMap(([w, f]) => { const at = l.filter(([, n]) => +n === f(...l.map((x) => +x[1]))); return at.length > 1 ? [] : `. ${w} ${time}: ${at[0].join(' ')}` }))
+    const line = (h) => {
+      const l = [...split(list, h)], { time } = key.get(h)
+      return `By ${time || h}${alike ? `, ${all ? 'all columns' : beside.join(' + ')} together` : ''}: ${l.map(([k, x]) => `${k} ${total(x)}${inside(x, h) && ` (${inside(x, h)})`}`).join(', ')}${ends(time, l.map(([k, x]) => [k, total(x)])).join('')}`
+    }
     return [...(only || list.length < 2 ? [] : [each(list)]), ...by.filter((h) => (many(h) < list.length || own(h)) && (alike || cols.length < 2 || h === by[0])).map(line), ...(alike && !only ? [`${all ? 'Everything' : beside.join(' + ')} together: ${total(list)}`] : [])].join('. ')
   }
   // A row of totals stands in the table already, and what came in is no cost.

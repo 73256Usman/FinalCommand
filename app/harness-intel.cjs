@@ -385,8 +385,11 @@ const DERIVES = [
 const derives = (ask) => DERIVES.slice(0, 2).some((r) => r.test(ask)) || (DERIVES.some((r) => r.test(ask)) && !JUDGES.test(ask))
 // The question wants something counted, added up, compared or picked from rows.
 const reckons = (ask) => CALCULATES.test(ask) || derives(ask) || (SEEKS.test(ask) && (!JUDGES.test(ask) || COUNTS.test(ask)))
+// "How much did I spend on food in total?" asks for one sum and nothing else. "In total without the rent" and "for food and gym" ask for more than the app adds up.
+const SUMS = /\b(?:in total|(?:sum |grand )?totals?|sums?)\b/gi, LIMITS = /\d|\b(?:and|or|plus|both|from|between|until|till|since|before|after|during|except|excluding|without|besides|apart|others?|first|last|past|next|over|under|above|below|more|less|than|if|would|left|sav(?:e[ds]?|ing)|weeks?|weekends?|each|every|per|also|only|not)\b/i
+const addsUp = (ask) => { const rest = ask.replace(/[\w-]+\.\w{2,5}\b/g, ' ').replace(SUMS, ' '); return !LIMITS.test(rest) && !CALCULATES.test(rest) && !derives(rest) }
 // Small models add up long columns in their head and state the result as fact. Say so before they start.
-function calculationHint(question, calls, results) {
+function calculationHint(question, calls, results, messages = []) {
   const packed = unpackHint(question, calls, results)
   if (packed) return packed
   const large = require('./long-request.cjs'), rows = large.pasted(question), own = rows?.data || rows?.numbers || rows?.listed ? rows : null, ask = own ? own.rest : question || ''
@@ -400,6 +403,8 @@ function calculationHint(question, calls, results) {
   if (own) return `The ${own.count} pasted lines are in ${large.keepRows(own.rows)} without the question. Count, add up, sort and compare with a run_python script that reads this file, and let it print what the answer needs. Do not count anything yourself, not even in your thoughts: with so many lines that takes minutes and goes wrong.`
   // Sorting, matching and removing duplicates by hand goes wrong even in short tables.
   const table = calls.some((c) => c.function?.name === 'read' && /\.(?:csv|tsv|jsonl?)"/i.test(c.function.arguments || '') && results.has(c.id))
+  // The sums stand behind the table already, see table-sums.cjs. With a script the first word of the answer came eight seconds later, and a guess was said before it.
+  if (table && addsUp(ask) && require('./project-evidence.cjs').summed(ask, calls, results, messages)) return ''
   if (table) return 'Do the calculation, sorting or matching with run_python. It reads the file exactly. If a result file is requested, let the same script write it and print what it wrote. Do not work the values out yourself.' +
     (/\b(?:mm|cm|km|kg|grams?|lit(?:er|re)s?|ml|cubic|square|met(?:er|re)s?|inch(?:es)?|feet|miles?|pounds?|minutes|hours|celsius|fahrenheit)\b/i.test(question) ? ' Convert each value to the base unit of the answer before you multiply, and check that the size of the result is plausible.' : '')
   const long = calls.some((c) => {
