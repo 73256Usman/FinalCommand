@@ -29,10 +29,13 @@ const TITLE = /(?<!\p{L})(?:Mr|Mrs|Ms|Dr|Prof|Mt|Gen|Sen|Gov|Rev|Capt|Sgt|Lt|vs)
 const SHORT = [/(?:^|(?<!\p{L})\p{Lu}[\p{L}'’-]+\s+|\p{Lu}\.\s?)["“(]?\p{Lu}\.$/u, /(?:^\s*\p{L}+\s+|(?<![\p{L}'’-])\p{Ll}[\p{L}'’-]*\s+|^)St\.$/u, /(?<!\p{L})(?:Jr|Sr)\.$/u]
 const BEGINS = /^["“(]?(?:What|Who|Whom|Whose|Which|When|Where|Why|How|The|This|That|These|Those|It|Its|He|She|They|We|I|You|In|On|At|Is|Are|Was|Were|Did|Do|Does|Has|Have|Had|Can|Could|A|An|And|But|So|If|My|Our|His|Her|Their|Then|There|After|Before|As|For|From|By|To|Please|Tell|Name)\b/
 const goesOn = (front, next) => TITLE.test(front) || (NUMBER.test(front) && /^\d/.test(next)) || (SHORT.some((r) => r.test(front)) && !BEGINS.test(next))
+// "who is that song about, and where is he from? then the mayor of ..., who is the mayor married to": typed in a hurry, the next question begins small.
+const NEXT = '(?:then|and|also|so|who|whom|whose|what|which|when|where|why|how)\\b'
+const SPLIT = new RegExp(`(?<=[.?!]["”)]?)\\s+(?=["“(]?[\\p{Lu}\\p{N}])|(?<=\\?["”)]?)\\s+(?=${NEXT})|\\n+`, 'gu')
 function parts(text) {
   const s = String(text).trim(), out = []
   let from = 0
-  for (const m of s.matchAll(/(?<=[.?!]["”)]?)\s+(?=["“(]?[\p{Lu}\p{N}])|\n+/gu)) {
+  for (const m of s.matchAll(SPLIT)) {
     const end = m.index + m[0].length
     if (!m[0].includes('\n') && goesOn(s.slice(Math.max(from, m.index - 60), m.index), s.slice(end, end + 12))) continue
     out.push(s.slice(from, m.index))
@@ -41,6 +44,20 @@ function parts(text) {
   return [...out, s.slice(from)].filter((x) => /\p{L}/u.test(x))
 }
 const asks = (s) => /\?["”)]?\s*$/.test(s.trim())
+// Without the question mark it still asks where a part of the sentence begins with the word that asks, and no full stop ends it.
+const wonders = (s) => asks(s) || (!/[.!:;]["”)]?\s*$/.test(s) && /(?:^|[?,]\s)\W*(?:(?:and|so|then|now|also|please|ok|hey)\s+)*(?:(?:in|at|on|for|from|of|to|by)\s+)?(?:who|whom|whose|which|what|when|where|how (?:old|long|many|much|tall|far|big|large|high|deep))\b/i.test(s))
+// The last question of a message. One that begins small, or asks behind "Then", goes on with the question before it ("that country"), so both count as one.
+const SMALL = new RegExp(`^${NEXT}`)
+function final(list) {
+  let i = list.length - 1
+  while (i > 0 && asks(list[i - 1]) && (SMALL.test(list[i]) || (/^Then\b/.test(list[i]) && wonders(list[i])))) i--
+  return list.slice(Math.max(i, 0)).join(' ')
+}
+// "the us" is the country, and in "not like us" and "among us" somebody names a song and a game. "Who told us", "the last of us to leave" and "people not like us" stay
+// words about the person.
+const ABROAD = /\bU\.?S\b\.?(?!\w)/g, THE_US = /(?<=\bthe )us\b/g
+const TITLE_US = /(?<=(?<!\b(?:am|is|are|was|were|be|been|people|persons?|someone|anyone|those|others?|they|who|and|but) )\bnot like) us\b|(?<=\bthe last of) us\b(?! (?:to|who|that|leaves?|left|arrived?|goes|go|went|gets?|got|pays?|paid|finish(?:es|ed)?|in|at|on|here)\b)|(?<=\b(?:made|makes|created|developed|published|designed|released|invented|did|does|play|plays|game|of|about) among) us\b/gi
+const abroad = (s) => s.replace(ABROAD, 'USA').replace(THE_US, 'usa').replace(TITLE_US, '')
 // "There is a novel that was published in 2010. ... Which city was its author living in?", "Name of the landmark based on the following details": several clues
 // to one public thing that is not named, often a page of them and without a question mark. An account of the person names its people or says "my" and "our".
 const THING = 'novels?|books?|poems?|plays?|films?|movies?|documentar(?:y|ies)|series|shows?|songs?|albums?|symphon(?:y|ies)|operas?|paintings?|sculptures?|statues?|monuments?|landmarks?|museums?|galler(?:y|ies)|buildings?|bridges?|towers?|castles?|church(?:es)?|cathedrals?|temples?|stadiums?|airports?|libraries|library|parks?|cit(?:y|ies)|towns?|villages?|islands?|mountains?|rivers?|lakes?|countr(?:y|ies)|universit(?:y|ies)|colleges?|authors?|writers?|novelists?|poets?|singers?|bands?|musicians?|composers?|artists?|painters?|sculptors?|architects?|actors?|actress(?:es)?|directors?|scientists?|physicists?|chemists?|mathematicians?|inventors?|explorers?|athletes?|footballers?|wrestlers?|politicians?|battles?|festivals?|species'
@@ -139,15 +156,15 @@ const ANYONE = /\b(?:if|when) (?:you|we|one|i) (?:(?:were to|then|also|first) )*
 const REACHED = /\b(?:subtract\w*|minus|multipl\w+|times|divid\w+|add(?:ed|ing)?|plus|deduct\w*|combined?|sum of|difference between)\b/i
 const PUBLIC = /\b(?:elevations?|altitudes?|populations?|summits?|mountains?|volcano(?:es)?|rivers?|lakes?|islands?|countr(?:y|ies)|cantons?|provinces?|capitals?|administrative|presidents?|prime ministers?|chancellors?|emperors?|popes?|kings?|queens?|sworn in|inaugurat\w+)\b/i
 function worked(ask) {
-  const s = core(ask).replace(/\bU\.?S\b\.?(?!\w)/g, 'USA'), bare = s.replace(ANYONE, ' ')
+  const s = abroad(core(ask)), bare = s.replace(ANYONE, ' ')
   return bare !== s && asks(s) && REACHED.test(s) && names(bare).length + years(bare).length > 1 && (PUBLIC.test(bare) || SHOWN.test(bare) || bare.search(WORLD) >= 0) && !PERSONAL.test(bare) && !HERE.test(bare) && !PRIVATE.test(bare) && !AFFAIRS.test(bare) && !problem(s)
 }
 // "The birthplace of the composer of the anthem of the country that won in 1994" is four questions in one.
 function chained(said) {
-  const ask = core(said), whole = shaped(said)
+  const ask = abroad(core(said)), whole = shaped(said)
   if (riddle(ask)) return names(whole).length + years(whole).length > 0
-  const last = parts(ask).at(-1) || '', links = (last.replace(/^\W*(?:(?:in|at|on|for|from|of|to|by)\s+)?\p{L}+/iu, '').match(LINK) || []).length, known = names(whole).length + years(whole).length
-  return !story(ask) && asks(last) && (worked(ask) || joined(last) || (links > 1 && known > 1) || (links > 2 && known > 0))
+  const last = final(parts(ask)), links = (last.replace(/^\W*(?:(?:in|at|on|for|from|of|to|by)\s+)?\p{L}+/iu, '').match(LINK) || []).length, known = names(whole).length + years(whole).length
+  return !story(ask) && wonders(last) && (worked(ask) || joined(last) || (links > 1 && known > 1) || (links > 2 && known > 0))
 }
 // "Ben has 14 coins worth 22 euros. How many of them are 2 euro coins?": all that is needed stands in the message, also where it says "now".
 const DATED = new RegExp(`\\b${MONTH}\\s+\\d{1,2}(?:st|nd|rd|th)?\\b|\\b\\d{1,2}(?:st|nd|rd|th)?\\s+${MONTH}|\\b(?:1\\d|20)\\d\\d(?:s\\b)?|\\b\\d+(?:st|nd|rd|th)\\b`, 'g')
@@ -268,4 +285,4 @@ function hint(messages, start) {
     if (m.role === 'tool' && typeof m.content === 'string' && m.content.length < 1500 && !m.content.includes(NOHOST) && /\bENOTFOUND\b|could not resolve the host name/i.test(m.content) && /\bweb fetch failed|WebError|WEB_FETCH|fetch/i.test(m.content)) messages[i] = { ...m, content: m.content + NOHOST }
   }
 }
-module.exports = { WEB, CHAIN, RISK, RISKY, WARN, ALARM, LEAVE, AGAIN, POINT, STRANDED, names, years, parts, asks, riddle, clued, core, worked, ANYONE, LEAD, story, chained, problem, specs, foreign, lacks, showed, browsed, readPc, covered, doubted, checks, stranded, hint }
+module.exports = { WEB, CHAIN, RISK, RISKY, WARN, ALARM, LEAVE, AGAIN, POINT, STRANDED, names, years, parts, asks, final, abroad, riddle, clued, core, worked, ANYONE, LEAD, story, chained, problem, specs, foreign, lacks, showed, browsed, readPc, covered, doubted, checks, stranded, hint }
