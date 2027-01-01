@@ -438,6 +438,9 @@ async function first() {
     const r = await look(ask)
     check(r.must && r.page === 'read ' + file && r.text.includes(`The request names the file ${file}.`), 'the file that the request names is read at once: ' + ask, r.page + ' | ' + r.text)
   }
+  // As people say it aloud, without a question mark. A wish with "if" is no question.
+  for (const say of ['I was wondering', "I'm wondering", 'I’m just wondering', 'I am wondering', 'I wonder', "I'd like to know", 'I would like to know', 'By the way, tell me', 'Hey, I was just wondering']) { const r = await look(say + ' how much I spent in November, according to my expenses.'); check(r.must && r.page === 'read expenses.csv', 'read at once: ' + say, r.page + ' | ' + r.text) }
+  for (const ask of ['I was wondering if you could add milk to my to-do list.', "I'd like to add milk to my to-do list.", 'I want to delete my letter.']) { const r = await look(ask); check(!r.page, 'no question: ' + ask, r.page + ' | ' + r.text) }
   const world = await start('What did I spend in November, according to my expenses?', { folder: desk })
   // There the question has to speak of the person.
   for (const ask of ['What did my budget say about November?', 'What did our budget say about food?', 'What did I pay for the rent in the budget?', 'What did we pay for the rent in the budget?', 'What did the letter say about me and the rent?', 'What did the letter say about us and the rent?']) { const r = await start(ask, { folder: desk }); check(/^read (?:budget\.csv|letter\.txt)$/.test(r.page) && /names the file/.test(r.text), 'about the person: ' + ask, r.page + ' | ' + r.text) }

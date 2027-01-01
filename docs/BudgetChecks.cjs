@@ -313,6 +313,8 @@ async function main() {
   lastLine(); unquoted(); source(); belowTotal(); signs(); await charts()
   wishes(); empties(); parts(); summaries(); await beside(); await bank(); await hidden(); await apart(); await stubborn()
   fs.rmSync(temp, { recursive: true, force: true })
+  // Node cuts a list that it prints, and then the first long line hides all the others.
+  for (const f of failed) console.log('FAILED ' + f)
   assert.deepEqual(failed, [])
   console.log(`BudgetChecks: ${count} checks passed`)
 }

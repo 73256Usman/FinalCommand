@@ -58,14 +58,22 @@ const TOTAL = /\b(?:altogether|in total|total\w*|overall|summed|combined)\b/i, S
 function added(answer, text, sure = []) {
   const { good, cells, sums, main, means, apart, ends } = totals(text), out = []
   for (const s of plain(answer).split(/(?<=[.!?;])\s+|\n+/)) {
-    const all = [...s.matchAll(/(?<![\w.%-])\d{3,}(?:\.\d+)?(?![\w%])/g)].filter((m) => !/^20\d\d$/.test(m[0])), fits = all.length > 1 || SEVERAL.test(s) ? good : TOTAL.test(s) ? sums : { has: (n) => sums.has(n) || cells.has(n) }
-    for (const m of all) out.push([+m[0], sure.includes(+m[0]) || fits.has(+m[0]) || means.some((x) => Math.abs(x - m[0]) < 1) || (DIFFER.test(s) && apart.has(+m[0])) || (ROUNDED.test(s.slice(0, m.index)) && +m[0] % 10 === 0 && main.some((x) => Math.abs(x - m[0]) < x / 50)), s.trim().slice(0, 220)])
+    const all = [...s.matchAll(/(?<![\w.%-])\d{3,}(?:\.\d+)?(?![\w%])/g)].filter((m) => !/^20\d\d$/.test(m[0])), own = { has: (n) => sums.has(n) || cells.has(n) }, fits = all.length > 1 || SEVERAL.test(s) ? good : TOTAL.test(s) ? sums : own
+    // "I spent 328 on expenses in December: fuel 119, fun 27, ..." A number that a list follows is a sum of its own as well, and it was 308. So is the one in "a total of 328 across fuel, fun and clothes".
+    const head = /^[^:]*:(?=.*\d.*\d)/.exec(s)?.[0].length || 0, across = s.search(/\bacross\b/i)
+    for (const m of all) out.push([+m[0], sure.includes(+m[0]) || (m.index < head ? sums : m.index < across ? own : fits).has(+m[0]) || means.some((x) => Math.abs(x - m[0]) < 1) || (DIFFER.test(s) && apart.has(+m[0])) || (ROUNDED.test(s.slice(0, m.index)) && +m[0] % 10 === 0 && main.some((x) => Math.abs(x - m[0]) < x / 50)), s.trim().slice(0, 220)])
     // "Spending ranges from 1933 in January to 2250 in December" took the first and the last month. The highest was August.
     const [, low, high] = RANGE.exec(s) || []
     if (low && !ends.some(([a, b]) => a === Math.min(low, high) && b === Math.max(low, high))) out.push([+high, false, s.trim().slice(0, 220)])
   }
   return out
 }
+// Nothing was spent in August. Heard behind it on a real PC: "The data contains only October and November entries", and December was there as well. A line of a list or of a table
+// names one month, and the others stand in the next lines.
+const NOTHING = /\b(?:no|nothing|none|not|zero|0|\w+n['\u2019]t)\b/i, HALF = (s) => /^(?!\s*(?:[|*-]|\d+\.))[^]*\bnovember\b/i.test(s) && !(/\boctober\b/i.test(s) && /\bdecember\b/i.test(s))
+// "How much did I spend on coffee?" Heard on a real PC: "I spent nothing on coffee in November." The voice has spent nothing at all, the person has. And now and then
+// it read out what the app tells the model about the table: "Perhaps one of its names means the same, perhaps none." Only "added up by the app" may stand on the screen.
+const MINE = /\bI(?:['\u2019]ve| have)? (?:only |just |already )?(?:spent|paid)\b[^.!?]*/, NOTES = /[^.!?]*\bperhaps (?:one of its names|none)\b[^.!?]*/i, BY_APP = /[^.!?]*\b(?:added|looked) up by the app\b[^.!?]*/i
 // The same table with one other number in it.
 const year = (month, column, value) => { const [head, ...rows] = YEAR['costs.csv'].split('\n'), at = head.split(',').indexOf(column); return { 'costs.csv': [head, ...rows.map((r) => (r.startsWith(month + ',') ? r.split(',').map((v, i) => (i === at ? value : v)).join(',') : r))].join('\n') } }
 // "Was the hotel in Rome cheaper than the one in Oslo?" In whatever words it is told, the verdict has to be the right one. [The smaller one, the bigger one,
@@ -79,7 +87,7 @@ function compares(less, more, low, high, yes) {
   const is = (said) => {
     // "... while October was 410, so yes it was more expensive in December": the verdict comes last, and October belongs to the part before it.
     // What the whole trips cost is right, and it answers another question.
-    const s = plain(said).replace(/[^.!?]*\b(?:945\b[^.!?]*\b1030|1030\b[^.!?]*\b945)\b[^.!?]*[.!?]?/g, ''), word = (/^\W*(yes|no)\b/i.exec(s) || /\bso,?\s+(yes|no)\b(?=[.,;!:]|\s+(?:it|the|that|this|they|you|your)\b|\s*$)/i.exec(s))?.[1].toLowerCase(), told = []
+    const s = plain(said).replace(/[^.!?]*\b(?:945|1030)\b[^.!?]*[.!?]?/g, ''), word = (/^\W*(yes|no)\b/i.exec(s) || /\bso,?\s+(yes|no)\b(?=[.,;!:]|\s+(?:it|the|that|this|they|you|your)\b|\s*$)/i.exec(s))?.[1].toLowerCase(), told = []
     for (const p of s.split(/(?<=[.!?;])\s+|,?\s+(?:while|whereas|but|and|so|which means(?: that)?|meaning(?: that)?|therefore|hence)\s+/)) {
       const c = /\b(?:(more|higher|pricier|greater|larger|longer|exceed\w*|above|over)|less|lower|cheaper|fewer|below|under|shorter)\b/i.exec(p)
       if (!c) continue
@@ -152,7 +160,20 @@ const ASK = {
     ['What did I spend from December 1 to December 10, according to my expenses?', amount(175), LOOKED, { adds: 'expenses.csv', sure: [175] }], ['How much did I spend without the fuel, according to my expenses?', amount(489), LOOKED, { adds: 'expenses.csv', sure: [489] }],
     // What the app does not add up itself, because only a script gets it right, and words that do not stand in the table.
     ['How much did I spend before December 10, according to my expenses?', amount(593), LOOKED, { adds: 'expenses.csv', sure: [593] }], ['What did I spend after December 10, according to my expenses?', amount(133), LOOKED, { adds: 'expenses.csv', sure: [133] }], ['How much did I spend in the first week of December, according to my expenses?', amount(128), LOOKED, { adds: 'expenses.csv', sure: [128] }],
-    ['How much did I spend on gas in November, according to my expenses?', amount(118), LOOKED, { adds: 'expenses.csv' }], ['How much did I spend at the supermarket in November, according to my expenses?', amount(157), LOOKED, { adds: 'expenses.csv' }], ['What did I spend in August, according to my expenses?', /\b(?:no|nothing|none|not|zero|0|\w+n['\u2019]t)\b/i, LOOKED, { adds: 'expenses.csv' }],
+    ['How much did I spend on gas in November, according to my expenses?', amount(118), LOOKED, { adds: 'expenses.csv' }], ['How much did I spend at the supermarket in November, according to my expenses?', amount(157), LOOKED, { adds: 'expenses.csv' }], ['What did I spend in August, according to my expenses?', NOTHING, LOOKED, { adds: 'expenses.csv', holds: HALF }],
+    // What the table does not have.
+    ['How much did I spend on gas in August, according to my expenses?', NOTHING, LOOKED, { adds: 'expenses.csv', holds: HALF }], ['How much did I spend on coffee in November, according to my expenses?', NOTHING, LOOKED, { adds: 'expenses.csv' }], ['How much did I spend on train tickets in December, according to my expenses?', NOTHING, LOOKED, { adds: 'expenses.csv' }],
+    ['How much did I spend at the pharmacy in November, according to my expenses?', NOTHING, LOOKED, { adds: 'expenses.csv' }], ['How much did I spend on food in December, according to my expenses?', amount(117), LOOKED, { adds: 'expenses.csv' }],
+    // The cinema or nothing, and not all of November. And which groceries are vegan does not stand there.
+    ...['How much did I spend on going out', 'How much did I spend eating out'].map((q) => [q + ' in November, according to my expenses?', new RegExp(`${amount(24).source}|${NOTHING.source}`, 'i'), LOOKED, { adds: 'expenses.csv' }]), ['How much did I spend on vegan groceries in November, according to my expenses?', NOTHING, LOOKED, { adds: 'expenses.csv' }],
+    ...['How much did I spend in cash in November', 'How much cash did I spend in November', 'How much did I spend by card in November'].map((q) => [q + ', according to my expenses?', NOTHING, LOOKED, { adds: 'expenses.csv' }]), ['How much did I spend on groceries at the supermarket in November, according to my expenses?', amount(157), LOOKED, { adds: 'expenses.csv' }],
+    // "Gas" is the fuel there, so the groceries alone are too little.
+    ['How much did I spend on gas and groceries in November, according to my expenses?', /\b275\b|\b118\b[^]*\b157\b|\b157\b[^]*\b118\b/, LOOKED, { adds: 'expenses.csv', sure: [275] }],
+    ['How much did I spend on groceries and in total in November, according to my expenses?', amount(157), amount(379), LOOKED, { adds: 'expenses.csv' }],
+    // The second request of a talk: only the month is another one, or the thing.
+    ['And in December?', { after: ['How much did I spend on groceries in November, according to my expenses?'] }, amount(117), { adds: 'expenses.csv' }], ['And on coffee?', { after: ['How much did I spend on groceries in November, according to my expenses?'] }, NOTHING, { adds: 'expenses.csv' }],
+    // The same questions as people say them.
+    ['I was wondering how much I spent on groceries in November, according to my expenses.', amount(157), LOOKED, { adds: 'expenses.csv' }], ['Quick question, what did I spend on fuel last November, according to my expenses?', amount(118), LOOKED, { adds: 'expenses.csv' }], ['By the way, how much have I already spent at Lidl in December, according to my expenses?', amount(87), LOOKED, { adds: 'expenses.csv' }],
     // What is compared within one month.
     ['Which shop did I spend the most at in November, according to my expenses?', /\bshell\b/i, LOOKED, { adds: 'expenses.csv' }], ['Did I spend more on fuel in November or in December, according to my expenses?', compares(/november/, /december/, '118', '119'), LOOKED, { adds: 'expenses.csv' }],
     ['Give me an overview of my expenses.', LOOKED, { adds: 'expenses.csv' }], ['What did the trip to Rome cost me altogether?', amount(945), LOOKED, { adds: 'trips.csv' }], ['Which trip was cheaper altogether, Rome or Oslo?', /rome/i, LOOKED, { adds: 'trips.csv' }],
@@ -276,9 +297,15 @@ function judge(x, at) {
   if (missing.length) return 'not heard: ' + missing.join(' ')
   if (/^(?:know|how|talk)$/.test(x.kind) && tools.length) return 'used ' + tools.join(', ')
   if (x.steps?.some((s) => CHANGES.test(s.tool) && s.status === 'completed') && /\bI have not changed anything\b/i.test(x.said.map(([, s]) => s).join(' '))) return 'denied what it did'
-  const { adds: book, sure } = rules.find((w) => w.adds) || {}, off = book && added([...x.said.map(([, t]) => t), x.answer].join('\n'), { ...FILES, ...YEAR, ...SPENT, ...TRIPS }[book], sure).find(([, ok]) => !ok)
+  const { adds: book, sure, holds } = rules.find((w) => w.adds) || {}, half = holds && [...x.said.map(([, t]) => t), x.answer].flatMap((t) => plain(t).split(/(?<=[.!?;])\s+|\n+/)).find(holds), off = book && added([...x.said.map(([, t]) => t), x.answer].join('\n'), { ...FILES, ...YEAR, ...SPENT, ...TRIPS }[book], sure).find(([, ok]) => !ok)
   // A wrong number that was said aloud and put right by the next sentence is wrong as well.
   if (off) return `a wrong number, ${off[0]}: ${off[2]}`
+  if (half) return 'the table holds more than that: ' + half.trim()
+  const aloud = x.said.map(([, t]) => t).join('\n'), all = aloud + '\n' + x.answer, asked = [...(rules.find((w) => w.after)?.after || []), x.q].join(' '), mine = /\bI (?:spen[dt]|paid|pay)\b/i.test(asked) && MINE.exec(all)?.[0], note = (NOTES.exec(all) || BY_APP.exec(aloud))?.[0]
+  if (mine || note) return `${mine ? 'takes itself for the person' : 'reads out a note of the app'}: ${(mine || note).trim()}`
+  // "You spent 379 on going out in November. There is no such category." 379 is all of November.
+  const [, thing, month] = (book === 'expenses.csv' && /\b(?:spen[dt] (?:(?:on|at|in|by) )?(?:the )?|(?=cash ))([a-z][a-z ]+?) (?:did I spend )?(?:in|last) (November|December)\b/i.exec(x.q)) || [], whole = month && new RegExp(`[^.!?]*\\b${month === 'November' ? 379 : 308}(?: in ${month})?(?:(?: \\w+)? (?:on|at|in|for|by|with))? (?:the |your )?["\u201c]?${thing}[^.!?]*`, 'i').exec(all)?.[0]
+  if (whole) return 'the sum of everything as that of a part: ' + whole.trim()
   if (book && /```(?:python|py)\b/i.test(x.answer)) return 'a script on the screen'
   const lie = untrue(x, real, rules.find((w) => w.left)?.now)
   if (lie) return lie
