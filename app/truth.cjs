@@ -131,9 +131,9 @@ function factual(given) {
   // A lead-in and "end with one line: Answer: ..." are no part of the question, see look-up.cjs.
   const ask = lookup.core(given)
   // "US" is a country and not a word for this person.
-  const line = ask.trim().replace(/\bU\.?S\b\.?(?!\w)/g, 'USA')
+  const line = lookup.abroad(ask.trim())
   if (!line || line.length > 1200 || given.match(FILE) || line.includes('```') || /[a-z]:[\\/]|https?:|(?:^|\s)[\\/~]\w/i.test(line)) return false
-  const list = lookup.parts(line), last = (list.findLast(lookup.asks) || (list.length === 1 ? line : '')).replace(lookup.LEAD, ''), chain = lookup.chained(line)
+  const list = lookup.parts(line), end = lookup.final(list), last = (lookup.asks(end) || list.length === 1 || end !== list.at(-1) ? end : list.findLast(lookup.asks) || '').replace(lookup.LEAD, ''), chain = lookup.chained(line)
   if (lookup.story(line) || lookup.problem(line) || (list.length > 1 && list.some((s) => TASK.test(s))) || (line.length > 300 && !chain)) return false
   // "Name of the landmark based on the following details" and "I am searching for the name of a museum that ..." ask without a question mark.
   if (!lookup.asks(last) && lookup.clued(line)) return true

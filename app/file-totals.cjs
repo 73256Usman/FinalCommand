@@ -87,6 +87,10 @@ function tables(sheets) {
   }
   return out
 }
+// "3.7x higher than the median amount of 1,115": that is what the row is compared with, and not its own amount. In "above the rest with an
+// amount of 1,115" the figure belongs to the row again.
+const AGAINST = /\b(?:median|mean|averages?|avg|typical|usual|normal|baseline|benchmark|threshold|limit|target|than|above|below|versus|vs|against|compared|exceeds?|beats?)\b/
+const BESIDE = new RegExp(AGAINST.source + '(?: (?!(?:with|at|it|its)\\b)\\S+)*$')
 function crossed(said, sheets, file) {
   const out = [], all = tables(sheets), add = (row, head, shown, o) => {
     const v = Number(o?.v)
@@ -118,9 +122,15 @@ function crossed(said, sheets, file) {
         if (named.length !== 1) continue
         for (const m of s.matchAll(FIGURE)) {
           // The words right behind the figure, up to the next one, or the words right before it.
-          const after = bare(low.slice(m.index + m[0].length).split(/[,;.(]|\d|\band\b/)[0]), before = bare(low.slice(0, m.index).split(/[,;(]|\d\S*|\band\b/).at(-1).replace(/\s*(?::|=|\bis\b|\bof\b|\bat\b)\s*$/, ''))
+          const after = bare(low.slice(m.index + m[0].length).split(/[,;.(]|\d|\band\b/)[0]), lead = low.slice(0, m.index).split(/[,;(]|\d\S*|\band\b/).at(-1), front = lead.replace(/\s*(?::|=|\bis\b|\bof\b|\bat\b)\s*$/, ''), before = bare(front)
           const h = heads.filter(([, x]) => x === after || (!after && (before === x || before.endsWith(' ' + x))))
-          if (h.length === 1) add(named[0], h[0][1], m[1], named[0][1].get(h[0][0]))
+          if (h.length !== 1) continue
+          // Only what follows the name of the row: "compared to the Exec amount of 1,115" is about the row itself, and so is "an above average rent".
+          const [[name, r]] = named, [[c, head]] = h, o = r.get(c), last = (x) => bare(x.split(':').at(-1)), words = after ? last(lead) : last(front).slice(0, -head.length).trim()
+          if (BESIDE.test(words.split(name).at(-1).replace(/\b(?:above|below) average\b/g, ''))) continue
+          // "Exec has 48,500, far above the rest, whose amount is 1,115": its own figure stands there too.
+          if (AGAINST.test(low) && o?.v && [...s.matchAll(FIGURE)].some((x) => near(x[1], Number(o.v)))) continue
+          add(named[0], head, m[1], o)
         }
       }
     }
