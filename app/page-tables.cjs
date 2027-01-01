@@ -56,7 +56,8 @@ const unit = (word) => UNITS.findIndex((u) => new RegExp(`^(?:${u})$`, 'i').test
 const digits = (n) => (/\p{L}/u.test(n) ? n.toLowerCase().split(/(?: and)?[ -]/).reduce(([all, part], w) => (w === 'thousand' ? [all + part * 1000, 0] : [all, w === 'hundred' ? part * 100 : part + (ONES.indexOf(w) + 1 || (TENS.indexOf(w) + 2) * 10)]), [0, 0]).reduce((a, b) => a + b) : n.replace(/[, ]/g, ''))
 // "14 pounds" of beans on the page are no pressure of 14 pounds.
 const measures = (s) => [...s.matchAll(MEASURE)].flatMap(([, list, word, press = /psi/i.test(word)]) => list.match(new RegExp(NUMBER, 'gi')).map((n) => ({ of: unit(word), is: `${digits(n)} ${unit(word)}`, press })))
-const POINTS = /\btables? (?:\d|below)/i
+// On a real PC one table of its own came as "<table><caption>Table 1. ...".
+const POINTS = /\btables? (?:\d|below)/i, TAG = /^\s*<\/?(?:table|caption|t(?:head|body|foot|r|h|d))\b/i
 // "Given" is what the model got for a question that goes on with these tables. A number in its columns is right, mostly without a unit there, and a height is no advice. At 9,000 feet the model told
 // 14 pounds for a canner whose table ends at 8,000. The rest of the page does not count then: it says how many pounds of beans fit in, and these were 14 as well.
 function cleaner(page, all, ask, app, given = '') {
@@ -73,7 +74,7 @@ function cleaner(page, all, ask, app, given = '') {
     if (first) {
       const inside = row
       row = /^\s*\|/.test(s)
-      if (!row || !inside) own = row ? !/\bstep/i.test(s) : /^[\s#*]*table \d+[.:]/i.test(s) || names.includes(flat(s))
+      if (!row || !inside) own = row ? !/\bstep/i.test(s) : /^[\s#*]*table \d+[.:]/i.test(s) || names.includes(flat(s)) || (!!given && TAG.test(s))
     }
     first = false
     // The model wrote the sentence of the app once more behind its answer.
