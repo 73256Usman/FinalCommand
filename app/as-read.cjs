@@ -25,11 +25,11 @@ function added(was, now) {
   return at === rest.length ? more : -1
 }
 
-// A long result of an earlier request is shown as its beginning and its end only. Did the model read all of it before? Gives the length of what would be missing.
+// A long result of an earlier request is shown as its beginning and its end only. Did the model read all of it before? Gives the part that would be missing.
 const CUT = /\n\n\[\.\.\. (\d+) chars omitted \(\d+ total lines\)\.[^\n]* \.\.\.\]\n\n/
 function missing(was, now) {
   const cut = CUT.exec(now), end = cut ? cut.index + cut[0].length : 0
-  return cut && was.length === now.length - cut[0].length + Number(cut[1]) && was.startsWith(now.slice(0, cut.index)) && was.endsWith(now.slice(end)) ? was.length - now.length : 0
+  return cut && was.length === now.length - cut[0].length + Number(cut[1]) && was.startsWith(now.slice(0, cut.index)) && was.endsWith(now.slice(end)) ? was.slice(cut.index, cut.index + Number(cut[1])) : ''
 }
 
 // The template of Qwen shows the thoughts of the steps behind the last request and leaves out all earlier ones. A request that begins with a note of the app is
@@ -57,19 +57,17 @@ class AsRead {
     if (this.chats.size > MOST) this.chats.delete(this.chats.keys().next().value)
   }
   // The same chat with everything before the newest request as it was sent before. room: how many characters that may add at most.
-  // whole: how many more for long results that the model has read. All of them stay whole, or none does: with a part of them, every message would move the
-  // place where the chat becomes another one.
-  again(session, messages, room, whole = 0) {
-    return this.match(session, messages, room, whole) || this.match(session, messages, room, 0)
-  }
-  match(session, messages, room, whole) {
-    const old = this.chats.get(session), same = { messages, more: 0 }
+  // whole: long results that the model has read stay whole. What they add is given back in "kept", because only the engine knows how much room that takes: a table
+  // of numbers has a word for each character or two. All of them stay whole, or none does: with a part of them, every message would move the place where the chat
+  // becomes another one.
+  again(session, messages, room, whole = false) {
+    const old = this.chats.get(session), same = { messages, more: 0, kept: '' }
     if (!old || old[0]?.role !== 'system' || messages[0]?.role !== 'system' || text(old[0]) !== text(messages[0])) return same
     // The notes in front of the newest request belong to it.
     let end = messages.findLastIndex(asks)
     while (end > 0 && messages[end - 1].role === 'user') end--
     const out = [messages[0]], run = (list, from) => { let to = from; while (list[to]?.role === 'user') to++; return to }
-    let i = 1, j = 1, more = 0, kept = 0
+    let i = 1, j = 1, more = 0, kept = ''
     while (i < end) {
       const a = run(messages, i), b = run(old, j), now = messages.slice(i, a), was = old.slice(j, b)
       if (a >= end || JSON.stringify(now.flatMap(pictures)) !== JSON.stringify(was.flatMap(pictures))) break
@@ -81,18 +79,17 @@ class AsRead {
         if (was.some(asks) && more + extra <= room) { more += extra; out.push(...was); i = a }
         break
       }
-      const rest = x.role === 'tool' ? missing(text(y), text(x)) : 0, said = rest ? 0 : added(text(y), text(x))
+      const rest = x.role === 'tool' ? missing(text(y), text(x)) : '', said = rest ? 0 : added(text(y), text(x))
       if (said < 0 || x.role !== y.role || x.tool_call_id !== y.tool_call_id || calls(x) !== calls(y) || JSON.stringify(pictures(x)) !== JSON.stringify(pictures(y))) break
       const next = more + extra + said + Math.max(0, (y.reasoning_content || '').length - (x.reasoning_content || '').length)
       if (next > room || (rest && !whole)) break
       kept += rest
-      if (kept > whole) return
       more = next
       out.push(...was, y.role === 'assistant' && y.reasoning_content ? { ...y, [KEPT]: true } : y)
       i = a + 1
       j = b + 1
     }
-    return i > 1 ? { messages: [...out, ...messages.slice(i)], more: more + kept } : same
+    return i > 1 ? { messages: [...out, ...messages.slice(i)], more, kept } : same
   }
 }
 module.exports = { AsRead, added, missing, shown, ready, KEPT }

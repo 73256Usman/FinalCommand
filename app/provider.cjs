@@ -1307,7 +1307,13 @@ class Bridge {
         sent.messages = require('./ask-order.cjs').order(sent.messages)
         // What the engine has read of this chat stays as it is, so a new message only adds to it.
         // Long results that it has read stay whole too, until the chat fills so much of the context that the shorter ones are worth the reading.
-        const left = capacity - used - cap - 256, old = this.read.again(session, sent.messages, 3 * Math.min(capacity / 10, left), 3 * Math.max(0, Math.min(filled(capacity) - used, left - capacity / 10)))
+        const room = 3 * Math.min(capacity / 10, capacity - used - cap - 256)
+        let old = this.read.again(session, sent.messages, room, used < filled(capacity))
+        if (old.kept) {
+          const long = (await eng.json('/tokenize', { content: old.kept, add_special: false }, signal).catch(() => signal?.throwIfAborted()))?.tokens?.length || Infinity
+          if (used + long > filled(capacity) || used + long + capacity / 10 + cap + 256 > capacity) old = this.read.again(session, sent.messages, room)
+          else used += long
+        }
         sent.messages = old.messages
         used += Math.ceil(old.more / 3)
       }

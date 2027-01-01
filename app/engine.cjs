@@ -131,7 +131,9 @@ function available() {
 const valid = (x, arr, d) => (arr.includes(x) ? x : d)
 const START = 65536 // words of a chat that have room from the start on, on a card of a normal size
 const ROOMY = 98304 // and where the model leaves much of the card free, so that a long job needs no new start in its middle (issue 365)
-const SPARE = 1500 * 37 // such a start leaves 1.5 GB for everything else, and a MiB holds about 37 words
+// Such a start leaves 1.5 GB for everything else. The sizes worked out here are careful ones: a model of 4B with 73,728 words and the part for pictures was said to
+// take 7.4 GB, and it took 6.7. With such a model these MiB less are enough: to spare beside a chat alone, and beside one with pictures. A MiB holds about 37 words.
+const SPARE = (size) => (size <= 4500 ? { chat: 800, eyes: -384 } : { chat: 1500, eyes: 350 })
 const enough = (needs) => Math.max(START, budget.align(Math.min((needs || 0) * 3.5, Math.max((needs || 0) * 2, 131072))))
 // A chat that is this long needs more room. The harness sums it up at about two thirds, and that has to come later.
 const filled = (ctx) => ctx * (ctx < START ? 0.5 : 0.62)
@@ -220,9 +222,9 @@ function plan(h, o, files = available()) {
   // so it is used while enough is left for this chat.
   let eyes = o.vision ? 'cpu' : undefined, along = false
   const beside = (more) => devicesKnown.limit(contextFor(h, model, margin + EYES + more, true, tuning.kvType), devicesKnown.recall(h, model), effectiveSpace)
-  const alone = !!gpu && !gpu.shared && !gpu.unified && !useMultiGpu && !spread
+  const alone = !!gpu && !gpu.shared && !gpu.unified && !useMultiGpu && !spread, spare = SPARE(size)
   if (o.vision && o.eyes !== 'cpu' && !eco && alone) {
-    const near = beside(0)
+    const near = beside(Math.min(0, spare.eyes))
     if (o.autoContext ? near >= 32768 && near * 0.7 > (o.needs || 0) : near >= ctx) {
       eyes = 'card'
       if (o.autoContext) ctx = Math.min(ctx, near)
@@ -230,9 +232,10 @@ function plan(h, o, files = available()) {
   }
   // A model that can read pictures has that part from the start on, where a long chat and other programs still have room beside it. Any job may want to
   // look at a page or a chart in its middle, and to load the part then takes a new start of the engine (issue 289).
-  if (!o.vision && o.autoContext && o.able?.(model) && o.eyes !== 'cpu' && !eco && alone && free >= 5000 && !o.resize && (!o.grow || o.grow.eyes)) {
-    const near = beside(o.grow ? 0 : 350)
-    if (near >= Math.max(START, (o.needs || 0) * 1.6)) {
+  if (!o.vision && o.autoContext && o.able?.(model) && o.eyes !== 'cpu' && !eco && alone && free >= 5000 && !o.resize) {
+    const near = beside(o.grow ? Math.min(0, spare.eyes) : spare.eyes)
+    // A longer chat that makes a new start anyway takes the part along as well, so that a picture needs no second one.
+    if (near >= Math.max(START, (o.needs || 0) * 1.6, o.grow && !o.grow.eyes ? o.grow.prior * 1.25 : 0)) {
       along = true
       eyes = 'card'
       ctx = Math.min(ctx, near)
@@ -241,7 +244,7 @@ function plan(h, o, files = available()) {
   // Room for a chat that is far from needing it takes the last graphics memory away from everything else. Windows then
   // moves parts of the model out of it, and every answer becomes slow. The room grows with the chat instead.
   if (o.autoContext && gpu && !gpu.shared && !gpu.unified && !spread && cardFree < 15000)
-    ctx = Math.min(ctx, Math.max(enough(o.needs), Math.min(ROOMY, eyes === 'card' ? beside(350) : budget.align(ctx - SPARE))))
+    ctx = Math.min(ctx, Math.max(enough(o.needs), Math.min(ROOMY, eyes === 'card' ? beside(spare.eyes) : budget.align(ctx - spare.chat * 37))))
   if (caps?.ctxTrain > 0) ctx = Math.min(ctx, caps.ctxTrain)
   const cap = Math.max(1, Math.min(16, Math.floor(h.logical / 2)))
   const threads =
@@ -669,7 +672,9 @@ class Engine {
     if (o.grow) {
       // The earlier size was running a moment ago, so it is always a safe minimum. The larger one was worked out from
       // the memory that is really free. Forgetting it here would start the same size again and again.
-      first.ctx = Math.max(first.ctx, o.grow.prior, (first.backend !== 'cpu' && o.grow.to) || 0)
+      // That was without the part for pictures, where it only comes along now.
+      const measured = first.backend !== 'cpu' && (!first.along || o.grow.eyes)
+      first.ctx = Math.max(first.ctx, o.grow.prior, (measured && o.grow.to) || 0)
       first.reason = 'More room for a longer chat'
     }
     if (o.resize?.model === first.quant && o.resize.target < o.resize.prior) {

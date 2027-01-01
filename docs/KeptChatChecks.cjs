@@ -64,14 +64,14 @@ function again() {
   const long = (list, was, whole) => { const r = new AsRead(); r.keep('s', was, true); return r.again('s', list, 5000, whole) }
   const read = files('', 11, 12, 13), shorter = cut('And the least?', 11, 12, 13), gone = JSON.stringify(read).length - JSON.stringify(shorter.slice(0, read.length)).length
   check(gone > 15000, '364: the long results are cut down for the next message', gone)
-  r = long(shorter, read, 60000)
-  check(begins(read.slice(0, -1).map(text), r.messages.map(text)) && text(r.messages[read.length - 1]) === rows(13) && r.more > 15000, '364: what the model has read of them stays whole', r.more)
-  r = long(shorter, read, 12000)
+  r = long(shorter, read, true)
+  check(begins(read.slice(0, -1).map(text), r.messages.map(text)) && text(r.messages[read.length - 1]) === rows(13) && r.kept.length > 15000 && rows(11).includes(r.kept.slice(0, 2000)), '364: what the model has read of them stays whole', r.kept.length)
+  r = long(shorter, read, false)
   check(r.messages.slice(0, read.length).every((m, i) => text(m) === text(shorter[i])), '364: without room for all of them each one is cut down, so the next message finds them where they are')
-  check(begins(r.messages.map(text), long([...shorter, { role: 'assistant', content: 'North.' }, user('Why?')], shorter, 60000).messages.map(text)), '364: and they stay cut down')
-  check(text(long(files('Quote row 3 exactly', 11, 12, 13), shorter, 60000).messages[read.length - 1]) === rows(13), '364: a request that needs the exact text still gets all of it')
+  check(begins(r.messages.map(text), long([...shorter, { role: 'assistant', content: 'North.' }, user('Why?')], shorter, true).messages.map(text)), '364: and they stay cut down')
+  check(text(long(files('Quote row 3 exactly', 11, 12, 13), shorter, true).messages[read.length - 1]) === rows(13), '364: a request that needs the exact text still gets all of it')
   const other = shorter.map((m) => (m.role === 'tool' ? { ...m, content: m.content.replace('2026-03-11,branch 0,', '2026-03-11,branch 9,') } : m))
-  check(!JSON.stringify(long(other, read, 60000).messages).includes('branch 200,'), '364: a result that says something else now is given as it is now')
+  check(!JSON.stringify(long(other, read, true).messages).includes('branch 200,'), '364: a result that says something else now is given as it is now')
   const many = new AsRead()
   for (let i = 0; i < 30; i++) many.keep('s' + i, sent, true)
   check(many.chats.size === 20 && many.chats.has('s29'), '364: only the last chats are remembered')
@@ -227,7 +227,7 @@ async function once() {
 
 // 360, 365, 289: what a start takes of the card and of the memory.
 function sizes() {
-  const { plan } = app('engine.cjs'), { tuneForHardware } = app('platform-env.cjs'), known = app('device-tuning.cjs')
+  const { plan, filled } = app('engine.cjs'), { tuneForHardware } = app('platform-env.cjs'), known = app('device-tuning.cjs')
   const card = (free, total = 10240) => ({ id: 'CUDA0', name: 'Card', type: 'cuda', total, free })
   const pc = (free, more = {}) => ({ logical: 16, totalRam: 32000, freeRam: 20000, battery: false, cpu: 'Sizes', gpu: card(free), gpus: [card(free)], totalGpuFree: free, ...more })
   const nine = { id: 'Q4_K_M', name: 'Vector.gguf', size: 5977979776, sha256: 'a289c02933eed000fbb233abefb22345c89a6b9d4888f054b16997553c33de4c' }
@@ -255,6 +255,13 @@ function sizes() {
   check(wide.ctx === 98304 && !wide.along, '365: a card with much left gives a long job its room from the start', wide.ctx)
   check(!plan(pc(11500, { freeRam: 4000 }), { ...o, ...eyes }, [nine]).along && !plan(pc(11500, { battery: true }), { ...o, ...eyes }, [nine]).along && !plan(pc(11500), { ...o, ...eyes, eyes: 'cpu' }, [nine]).along, '289: not with little memory, on battery or where the processor shall read them')
   check(!plan(pc(11500), { ...o, ...eyes, needs: 90000 }, [nine]).along && !plan(pc(11500), { ...o, ...eyes, needs: 60000, grow: { eyes: false } }, [nine]).along, '289: nor where the chat needs the room itself')
+  // A model of 4B beside a browser and a few other programs, on a card of 10 GB: 8.1 and 8.5 GB were free there. A job of 48,000 words has room in it with pictures.
+  const four = { id: 'four', name: 'four.gguf', size: 3954 * 1048576, header: { arch: 'qwen35', ctxTrain: 262144, isQwen35: true } }, job = (free, more) => plan(pc(free), { ...o, ...eyes, ...more }, [four])
+  check([8065, 8534].every((f) => job(f).along && filled(job(f).ctx) > 48100) && job(8065).ctx < 84000 && job(9900).ctx === 98304, '365: a model of 4B has room for a long job from the start, with the part for pictures', [8065, 8534, 9900].map((f) => job(f).ctx))
+  check(!job(7200).along && job(7200).ctx >= 65536, '365: with less room it waits, and the chat has what it had', [job(7200).along, job(7200).ctx])
+  const grown = job(8900, { needs: 48100, grow: { prior: 69120, eyes: false } })
+  check(grown.along && grown.ctx >= 69120 * 1.25, '289: a chat that makes a new start for its length takes that part along', [grown.along, grown.ctx])
+  check(!job(8100, { needs: 48100, grow: { prior: 69120, eyes: false } }).along, '289: but not where the chat would hardly get longer then')
   check(!plan(pc(11500), { ...o, ...eyes, autoContext: false }, [nine]).along, '289: a size that the person chose stays')
   known.reset()
 }
