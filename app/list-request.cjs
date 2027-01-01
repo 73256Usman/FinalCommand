@@ -4,6 +4,15 @@ const { MONTH, MONTH_NAME, month, amount, day, yearless, NUM, SIGN, PER, MANY, H
 // The day on which "yesterday" is read. A check can set another one.
 const clock = { now: () => new Date() }
 const MOST = /\b(?:most|least|best|worst|top|bottom|first|last|cheap(?:er|est)|expensive|minimum|maximum|min|max|(?!(?:west|east|test|rest|request|guest|interest|forest|harvest|invest|suggest|protest|contest|honest|modest|arrest|chest|nest|quest|digest|manifest|budapest|bucharest|earnest|midwest|northwest|southwest|everest|pest|vest|zest|conquest|bequest|inquest|priest|crest|breast|attest|infest|brest|ernest)\b)\w{2,}est)\b/i
+// "The highest-rated one", "which one is rated the highest?", "the most positive reviews" and "which one sells best?" ask for the highest rated, the best reviewed and the best selling one.
+const HOW = '(best|top|highest|most|worst|lowest|least|fewest)', TWISTED = [
+  [new RegExp(String.raw`(?<!\p{L})${HOW}-(?=\p{L}{4})`, 'giu'), '$1 '],
+  [/(?<!\p{L})most (?:highly|positively|favou?rably) (?=rated|reviewed)|(?<!\p{L})most (?:positive|favou?rable) (?=reviews|ratings)/giu, 'best '],
+  [/(?<!\p{L})(?:least (?:highly|well|positively|favou?rably)|most (?:poorly|badly|negatively)) (?=rated|reviewed)|(?<!\p{L})most (?:negative|critical|bad) (?=reviews|ratings)/giu, 'worst '],
+  [/(?<!\p{L})(rated|reviewed) by (?:the )?(most|fewest|least) (?:people|customers|buyers|users|guests|readers|players)(?!\p{L})/giu, '$2 $1'],
+  [new RegExp(String.raw`(?<!\p{L})(rate|review|sell|sold)(?:s|d|ed)? (?:the )?${HOW}(?: often)?(?=\s*(?:$|[?.!,;:)]|(?:by|on|in|for|from|here|there|of|overall|among|under|over|with|at|and|or|right)(?!\p{L})))`, 'giu'), (_m, w, how) => `${how} ${{ rate: 'rated', review: 'reviewed' }[w.toLowerCase()] || 'sold'}`],
+]
+const plainer = (want) => TWISTED.reduce((t, [re, to]) => t.replace(re, to), want)
 // "How much did we spend on travel in March": adding up by eye goes wrong, so the app does it.
 const SUM = /\b(?:total|sum|altogether|combined|in all|adds? up|add(?:ed|ing)? up|average|(?<!\b(?:does|do|did|you|it|that|this|i|they|we|he|she|not|to|could|would|might|may)\b[^?.,;]{0,60})mean(?! by)|how (?:much|many)(?: (?:money|dollars|euros))? (?:did|have|has|do|does|was|were|is|are)\b[^?.]{0,60}\b(?:spen[dt]|paid|pay|cost|earn\w*|made|make|sold|sell|owe\w*|received?|due|overdue))\b/i
 // Where to look is not what to look for: "on example.com/tents".
@@ -22,10 +31,10 @@ const DATE = String.raw`\d{4}-\d{2}(?:-\d{2})?|\d{1,2}[/.]\d{1,2}[/.]\d{4}|(?:\d
 // "3 March" and "Dec 14", which have no year.
 const SHORT = String.raw`\d{1,2}(?:st|nd|rd|th)?\.?\s+(?:of\s+)?${MONTH_NAME.replace('(', '(?:').replace(/\((?!\?)/g, '(?:')}(?!\p{L})|${MONTH_NAME.replace('(', '(?:').replace(/\((?!\?)/g, '(?:')}\s+\d{1,2}(?:st|nd|rd|th)?(?![\d:])`
 // Such a word behind a number belongs to what follows: "over 500 in March".
-const SMALL = 'in|on|at|of|to|by|or|and|is|are|was|were|be|per|since|until|than|each|during|only|but|please|here|now|today|sorted|before|after|between|via|as|if|then|also|still|an?|the|for|with|without|from|this|that|which|who|what|have|has|had|do|does|did|will|would|can|could|should|not|no|it|its|they|we|you|i|he|she|my|your|together|total|in total|overall|altogether|combined|max|maximum|minimum|tops|most|least|cheapest|best|under|over|above|below'
+const SMALL = 'in|on|at|of|to|by|or|and|is|are|was|were|be|per|since|until|than|each|during|only|but|please|here|now|today|sorted|before|after|between|via|as|if|then|also|still|an?|the|for|with|without|from|this|that|which|who|what|have|has|had|do|does|did|will|would|can|could|should|not|no|it|its|they|we|you|i|he|she|my|your|together|total|in total|overall|altogether|combined|max|maximum|minimum|tops|most|least|cheapest|best|under|over|above|below|rated|reviewed|priced', VERB = 'costs?|weighs?|lasts?|holds?|fits?|takes?|sells?|contains?|includes?'
 const COIN = String.raw`(?:${SIGN})(?!\p{L})|(?:euros?|dollars?|bucks|pounds?(?! of)|francs?|kr|zł)(?!\p{L})`
 const MULT = String.raw`(?:[km](?![\p{L}²³/])|bn?(?![\p{L}/])|(?:hundred|thousand|million|billion|mio|mln|mrd|tsd)(?!\p{L})\.?)`
-const UNIT = String.raw`(?:%|°[CF]?|(?!(?:${SMALL})(?!\p{L}))\p{L}[\p{L}²³/]*)`
+const UNIT = String.raw`(?:%|°[CF]?|(?!(?:${SMALL}|${VERB})(?!\p{L}))\p{L}[\p{L}²³/]*)`
 const N = String.raw`(?:(?:${NUM})|(?:${COUNT}|a hundred|a thousand|an?(?=\s+(?:hour|minute|day|week|month|year|mile|kilometer|kilometre|kilo|dollar|euro)s?(?!\p{L})))(?!\p{L}))`
 const LONG = String.raw`\d{1,3}\s?${HOURS}[\s,]*(?:and\s+)?\d{1,2}\s?${MINUTES}`
 const V = String.raw`(${TIME}|${DATE}|${SHORT}|${LONG}|(?:${SIGN})\s?${N}(?:\s?${MULT})?|${N}(?:\s?${MULT})?(?:\s?(?:${COIN})|[\s-]?${UNIT}(?:\s(?:old|long|high|tall|wide|deep|away)(?!\p{L}))?)?)`
@@ -65,20 +74,26 @@ const TURNED = { '<': '>=', '<=': '>', '>': '<=', '>=': '<' }
 const TURN = /(?:(?<!\p{L})(?:not|never|nothing|none|nobody)|n['’]t|(?<!\p{L})cannot)\s+(?:(?:be|being|been|is|are|was|were|cost(?:s|ing)?|want(?:s|ed)?|like|wish|to|spend|spending|pay|paying|have|has|had|having|take|takes|taking|last|lasts|weigh|weighs|go|goes|going|need|needs|leave|leaves|arrive|arrives|start|starts|run|runs|get|require|requires|sleep|contain|any|much|priced|rated|anything|something|that|it)\s+){0,4}$|(?<!\p{L})no\s+$/iu
 const T = String.raw`(${TIME}|${DATE}|${SHORT}|(?:19|20)\d{2}(?!\d))`
 const UP = 'more|higher|greater|above|over|better|up|upwards|longer|larger|bigger|heavier|newer|later|older', DOWN = 'less|fewer|lower|below|under|cheaper|earlier|shorter|smaller|lighter|younger'
-const cache = new Map()
+const cache = new Map(), VALUES = new RegExp(String.raw`(?<![\p{L}\d.,])${V}`, 'giu'), AFTER = new RegExp(String.raw`[.;?!,]|\s(?:and|or|but|which|with|in|on|${VERB}|(?:that|who|have|has|had|is|are|was|were)(?!(?:\s+(?:have|has|had|already))*\s+(?:rated|reviewed|scored|voted)))\s`, 'i')
+const BARE = /^\W*(?:(?:and|or|but|yet|also|not|no|with|at|the)(?:\W+|$))*$/i
 // list: the limits, each with its value and the words around it. rest: the request without them.
 function limits(want) {
   const key = String(want)
   if (cache.has(key)) return cache.get(key)
   const list = [], turned = []
-  let rest = key.replace(ADDRESS, ' ')
+  // "Over 4 stars or under $20" lets in more than the rows that keep to both, and so does "in Halden or under $20".
+  let either = false
+  let rest = key.replace(ADDRESS, ' ').replace(/(?<=\d)\s?(?:per\s?cent|prozent)(?!\p{L})/giu, '%').replace(/[ \t]+/g, ' ')
   for (const [re, to] of HALVES) rest = rest.replace(re, to)
   const put = (op, said, text, at, all) => {
     const val = value(said)
     if (!val || Number.isNaN(val.n)) return null
-    const sentence = text.slice(0, at).split(/[.;?!]\s|\n/).at(-1)
+    // Only the words since the limit before it, and those before that one too where nothing else stands in between: in "a score over 80 and a battery over 30", the 30 has nothing to do with the score, and in "a score over 80 and under 90" the 90 has. A "|" stands for that limit.
+    const before = text.slice(0, at).split(/[.;?!]\s|\n/).at(-1).replace(VALUES, '|').split(/\||\s{2,}/)
+    let near = before.pop()
+    while (before.length && BARE.test(near)) near = `${before.pop()}| ${near}`
     if (op === 'old' || op === 'new') op = (op === 'old') === (val.is === 'date') ? '<' : '>'
-    if (OPS[op]) list.push({ op, ok: OPS[op][0], by: OPS[op][1], v: said.trim(), val, near: sentence.split(/\s+/).slice(-7).join(' '), next: text.slice(at + all.length).split(/[.;?!,]|\s(?:and|or|but|which|that|with|in|on)\s/)[0].split(/\s+/).slice(0, 4).join(' ') })
+    if (OPS[op]) list.push({ op, ok: OPS[op][0], by: OPS[op][1], v: said.trim(), val, near: near.split(/\s+/).slice(-7).join(' '), next: text.slice(at + all.length).split(AFTER)[0].split(/\s+/).slice(0, 4).join(' ') })
     return !!OPS[op]
   }
   // f gets the match, where it begins and the whole text. What it gives back takes the place of the match, and nothing leaves it as it is.
@@ -96,7 +111,8 @@ function limits(want) {
   sub(String.raw`(?<!\p{L})from\s+${V}\s+(?:to|until|till|through|up to)\s+${V}`, (m, at, text) => both(m[1], m[2], at, m[0], text))
   sub(String.raw`(?<![\p{L}\d.,:/-])(?:for\s+|of\s+|within\s+)?${V}\s?(?:[-–—]|to)\s?${V}(?![\d/:-])`, (m, at, text) => { const [x, y] = [value(m[1]), value(m[2])]; return x && y && (x.money || y.money || y.unit || x.unit || (x.year && y.year)) && !(x.unit && y.unit && x.unit !== y.unit) ? both(m[1], m[2], at, m[0], text) : null })
   // "8 or higher", "4 or more stars", "2+ bedrooms", "$200 max".
-  sub(String.raw`${V}\s+(?:or|and)\s+(${UP}|${DOWN})(?!\p{L})(?:\s+(${UNIT}))?`, (m, at, text) => {
+  // In "4 stars and under $100", the second half is a limit of its own.
+  sub(String.raw`${V}\s+(?:or|and)\s+(${UP}|${DOWN})(?!\p{L}|\s+than(?!\p{L}))(?<!(?:above|over|below|under)(?=\s+(?:(?:about|around|only|just)\s+)?(?:(?:${SIGN})\s?)?\d))(?:\s+(${UNIT}))?`, (m, at, text) => {
     const w = m[2].toLowerCase(), v = value(m[1]), date = v?.is === 'date', up = w === 'older' ? !date : w !== 'younger' && new RegExp(`^(?:${UP})$`).test(w), bare = v?.is === 'number' && !v.unit && !v.money && m[3]
     return put(up ? '>=' : '<=', bare ? `${m[1].trim()} ${m[3]}` : m[1], text, at, m[0]) && (bare || !m[3] ? '' : m[3])
   })
@@ -108,6 +124,7 @@ function limits(want) {
   for (const [re, op, timely] of LIMITS) sub(String.raw`(?<![\p{L}\d])(?:${re})\s*(?:the\s+(?:year\s+)?)?${timely ? T : V}`, (m, at, text) => {
     const turn = TURN.exec(text.slice(0, at)), done = put(turn && OPS[op] ? TURNED[op] : op, m[1], text, at, m[0])
     if (!done) return null
+    either ||= /(?<!\p{L})or\s+(?:(?:with|has|have|costs?|is|are|for|rated)\s+)*$/iu.test(text.slice(0, at))
     if (turn && !OPS[op]) { const l = list.at(-1); l.op = TURNED[l.op]; [l.ok, l.by] = OPS[l.op] }
     if (turn) turned.push(turn[0])
     return ''
@@ -123,7 +140,7 @@ function limits(want) {
   for (const t of turned) { const at = rest.indexOf(t.trimEnd()); if (at >= 0) rest = rest.slice(0, at) + ' ' + rest.slice(at + t.trimEnd().length) }
   if (list.some((x) => x.val.money)) rest = rest.replace(new RegExp(`(?<=\\s\\s)${PER.source}`, 'iu'), ' ')
   rest = rest.replace(/[ \t]+/g, ' ').trim()
-  const out = { list: list.slice(0, 4), rest }
+  const out = { list: list.slice(0, 4), rest, either }
   cache.set(key, out)
   if (cache.size > 40) cache.delete(cache.keys().next().value)
   return out
@@ -242,4 +259,4 @@ function tokens(text) {
   }
   return out
 }
-module.exports = { clock, MOST, SUM, ADDRESS, TAG, COUNTS, COUNT, MON, TIME, DATE, value, number, limits, times, inside, escape, forms, any, like, GRAMMAR, ASKING, OPENLY, DOES, DIDS, COMMANDS, EVENTS, JOINS, NOT, NTH, tokens }
+module.exports = { clock, plainer, MOST, SUM, ADDRESS, TAG, COUNTS, COUNT, MON, TIME, DATE, value, number, limits, times, inside, escape, forms, any, like, GRAMMAR, ASKING, OPENLY, DOES, DIDS, COMMANDS, EVENTS, JOINS, NOT, NTH, tokens }

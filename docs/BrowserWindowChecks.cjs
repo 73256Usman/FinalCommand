@@ -171,6 +171,20 @@ const PAGES = {
   '/shelf': `<title>Shelf</title><div style="height:1500px">Open from ten to six</div><div id=b><form action="/none"><input id=q placeholder="Search the shelf"><button>Search</button></form></div><p id=o></p><script>let d;const s=(ms)=>{if(!d){d=1;setTimeout(()=>{const f=document.activeElement===q;b.innerHTML='<div><form id=f><input id=z placeholder="Search the shelf"><button>Search</button></form></div>';if(f)z.focus();document.getElementById('f').onsubmit=()=>{o.textContent='On the shelf: '+z.value;return false}},ms)}};if(location.search)onscroll=()=>s(0);else q.onfocus=()=>s(300)</script>`,
   '/pantry': `<title>Pantry</title><div id=a><label>Amount <input id=x></label> Rice</div><div><label>Amount <input id=y></label> Beans</div><script>x.onfocus=()=>a.remove()</script>`,
   // A shop with words that are only read out loud, prices that are struck through, and a field that has the same label twice.
+  '/kettles': `<title>Kettles</title><style>.st i{display:inline-block;width:12px;height:12px;background:orange;border-radius:6px}.st svg{width:12px;height:12px}.r{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}</style><h1>Kettles</h1>
+<div class=k><h3>Yara Kettle</h3><p>$39.99</p><div class=st role=img aria-label="4.5 out of 5 stars"><i></i><i></i><i></i><i></i><i></i></div><p>(804 reviews)</p></div>
+<div class=k><h3>Orin Kettle</h3><p>$24.99</p><span class=st aria-label="3.9 out of 5 stars"><svg viewBox="0 0 9 9"><circle r=9 /></svg><svg viewBox="0 0 9 9"><circle r=9 /></svg></span><p>(96 reviews)</p></div>
+<div class=k><h3>Pell Kettle</h3><p>$89.99</p><div class=st title="4.8 out of 5 stars"><i></i><i></i><i></i><i></i><i></i></div><p>(640 reviews)</p></div>
+<div class=k><h3>Suri Kettle</h3><p>$19.99</p><svg class=big role=img aria-label="4.1 out of 5 stars" width=60 height=12 viewBox="0 0 60 12"><rect width=50 height=12 /></svg><p>(1,507 reviews)</p></div>
+<div class=k><h3>Vela Kettle</h3><p>$59.99</p><img alt="4.7 stars" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E" width=60 height=12><p>(2,310 reviews)</p></div>
+<div class=k><h3>Moss Kettle</h3><p>$45.00</p><a href="/x" aria-label="4.2 out of 5 stars, 77 reviews" class=st><i></i><i></i><i></i><i></i></a></div>
+<div class=k><h3>Birch Kettle</h3><p>$35.00</p><svg width=60 height=12 viewBox="0 0 60 12"><title>Rated 3.6 out of 5</title><rect width=40 height=12 /></svg><p>(12 reviews)</p></div>
+<div class=k><h3>Fjord Kettle</h3><p>$65.00</p><div class=st role=img aria-label="Rated 4.3 out of 5"><span class=r>Rated 4.3 out of 5</span></div><p>(5 reviews)</p></div>
+<div class=k><h3>Alta Kettle</h3><p>$85.00</p><div class=st data-rating="3.5"><i></i><i></i><i></i><i></i></div><p>(8 reviews)</p></div>
+<div class=k><h3>Narvik Kettle</h3><p>$95.00</p><a href="/r"><span class=st role=img aria-label="4.6 out of 5 stars"><i></i><i></i></span> (71)</a></div>
+<div class=k><h3>Oslo Kettle</h3><p>$55.00</p><span class=st role=button tabindex=0 aria-label="4.0 stars"><i></i><i></i></span><p>(9 reviews)</p></div>
+<div class=k><h3>Vardo Kettle</h3><p><a class=st role=button href="javascript:void(0)" aria-label="4.4 out of 5 stars, rating details"><i></i><span class=r>4.4 out of 5 stars</span></a> <a href="/n" aria-label="3,118 ratings"><span aria-hidden=true>(3.1K)</span></a></p><p>$29.00</p></div>
+<div class=k><h3>Slate Kettle</h3><p>$75.00</p><meter min=0 max=5 value=4.4 title="4.4 out of 5 stars"></meter><p>(31 reviews)</p></div>`,
   '/lampshop': `<title>Lamps</title><style>.r{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0,0,0,0)}.old{text-decoration:line-through}</style><p>Desk lamp <span class=r>Sale price</span>$15<span class=r>Regular price</span><s>$20</s></p><p>4.5<span class=r>out of 5 stars</span> (120<span class=r>reviews</span>)</p>
     <div><span class=old>$24.99</span><span>$12.49</span></div><p>Was <del>30 euros</del>, now 25 euros.</p><ul><li class=old><input type=checkbox id=a checked><label for=a>Walk the dog</label><li>Milk</ul><label for=q>Find a lamp</label> <label for=q class=r>Find a lamp</label><input id=q>`,
   // Lists that ask a slow server, one that takes several choices, and words that say that something is on its way.
@@ -789,6 +803,12 @@ app.whenReady().then(async () => {
   })
   await check('A field that passes the keys on is no field in the place of another one', async () => {
     const from = Date.now(); await go('/permit'); assert.match(await act({ action: 'type', fields: { 1: '14', 2: '03', 3: '2027', 4: 'Kiel' } }), /From, day: "14"\nFrom, month: "03"\nFrom, year: "2027"\nCity: "Kiel"/); assert(Date.now() - from < 6000)
+  })
+  await check('Stars that are only drawn are read by the name that they have', async () => {
+    const t = await go('/kettles', { want: 'Which kettle has the best rating?' })
+    for (const l of ['4.5 out of 5 stars', '3.9 out of 5 stars', '4.8 out of 5 stars', '4.1 out of 5 stars', '(picture: 4.7 stars)', '4.2 out of 5 stars, 77 reviews[1]', 'Rated 3.6 out of 5', 'Rated 4.3 out of 5', 'rating 3.5', '(71)[2] (4.6 out of 5 stars)', '4.0 stars[3]', '4.4 out of 5 stars']) assert.equal(t.split('\n').filter((x) => x === l).length, 1, `"${l}" is missing in\n${t}`)
+    assert.match(t, /- star, highest: 4\.8 stars: Pell Kettle/); assert.match(t, /- review, highest: 2,310 reviews: Vela Kettle/)
+    assert.match(await go('/kettles', { want: 'Which kettles have at least 4.5 stars and cost under $50?' }), /the number is 1\. Of 13 rows, 1 has [^\n]*: Yara Kettle/)
   })
   await check('Words that are only read out loud stand apart, and an old price is told from the new one', async () => {
     const t = await go('/lampshop')
