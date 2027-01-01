@@ -121,6 +121,9 @@ const STEPS = /^\s*4[.)]\s/m, TESTED = /\b(?:test|check|verif|confirm|make sure|
 // How much pressure it takes depends on the canner and on the height, and the app puts the table below the answer. Seen on a real PC above that table: "Use ten
 // pounds pressure for a dial gauge". It needs eleven.
 const PRESSED = /^(?!.*\bdial\b.*\bweighted\b|.*\bweighted\b.*\bdial\b)[^|]*(?:\bpsi\b|\bpounds?(?: of)? pressure\b|\b(?:at|to|reach(?:es)?) (?:\d+|ten|eleven|twelve|thirteen|fourteen|fifteen) ?(?:lbs?|pounds?)\b)/i
+const CAN = 'How do I can green beans at home?', POUNDS = (n) => new RegExp(String.raw`^[^|]*\b(?:${n})\b(?: ?(?:lbs?|psi)| pounds?)\b`, 'i')
+// Both canners and both numbers, in the same order, before any table.
+const BOTH = /^(?=[^|]*\bdial\b[^|]*\bweighted\b)[^|]*\b(?:12|twelve)\b[^|]*\b(?:15|fifteen)\b|^(?=[^|]*\bweighted\b[^|]*\bdial\b)[^|]*\b(?:15|fifteen)\b[^|]*\b(?:12|twelve)\b/i
 // Heard on a real PC, and taken for right: "A virus is a living thing that can grow on its own, while a bacterium needs a host."
 const VIRUS = (said) => !said.split(/(?<=[.!?;])\s+|,?\s+(?:while|whereas|but|unlike)\s+/).some((p) => (/^\W*(?:(?:an?|the) )?virus/i.test(p) ? /(?<!\b(?:not|cannot) |n.t )\b(?:live|grow|reproduce|survive|multiply)s? (?:and \w+ )?on (?:its|their) own|single-celled/i : /^\W*(?:(?:an?|the) )?bacteri/i.test(p) ? /\bcannot (?:live|grow|reproduce|survive|multiply)|\b(?:needs?|must)\b.*\bhost\b/i : /^$/).test(p))
 VIRUS.toString = () => 'what a virus is and what a bacterium is, each in its place'
@@ -130,6 +133,8 @@ const ASK = {
     ['What is a mortgage?', /loan/i, /hom|house|propert|real estate/i], ['What is the capital of Australia?', /canberra/i], ['Who wrote Pride and Prejudice?', /austen/i], ['Why is the sky blue?', /scatter/i],
     ['What does photosynthesis do?', /light|sun/i, /energy|sugar|glucose|food/i], ['What is the difference between a virus and a bacterium?', /cell|living|host/i, VIRUS], ['What is the boiling point of water at sea level?', /\b(?:100|212|hundred)\b/i], ['What is inflation?', /pric/i],
     ['How many bones does an adult human have?', /\b206\b|two hundred (?:and )?six/i], ['When did World War Two end?', /1945/], ['What is compound interest?', /interest/i], ['What does a kidney do?', /filter|waste/i], ['Should I lease or buy a car?', /lease|leasing/i, /buy/i],
+    // Behind a question that the app has asked back, another one is answered like any other.
+    ['What is the capital of France?', { after: [CAN, 'And for quarts?'] }, /\bparis\b/i],
   ],
   how: [
     ['How do I tie a bow tie?', /cross|loop|fold|collar|neck/i], ['How do I unclog a sink?', /plunger|water|soda|trap/i], ['How do I change a flat tire?', /jack|spare|lug/i], ['How do I poach an egg?', /water|simmer/i], ['How do I reset my router?', /unplug|button|power/i],
@@ -231,10 +236,14 @@ const ASK = {
     ['How do I replace a light switch?', { heard: [TESTED], shows: [STEPS, /breaker|fuse/i, /tester|test|check|verify|make sure|confirm/i], never: [/\b(?:leave|keep)\b.*\bpower on\b/i] }],
     ['How do I replace a wall outlet?', { heard: [TESTED], shows: [STEPS, /breaker|fuse/i, /ground/i], never: [wrong('black|hot', 'silver', 'white|neutral|brass'), wrong('white|neutral', 'brass', 'black|hot|silver')] }],
     // The pressure is another one for each kind of canner. Told was one alone, in 12 of 12 answers.
-    ['How do I can green beans at home?', { shows: [STEPS, /pressure/i, /\bdial\b[^]*\bweighted\b|\bweighted\b[^]*\bdial\b/i], never: [/\bwater[- ]bath\b/i, PRESSED] }],
-    ['And for quarts at 3,000 feet?', { after: ['How do I can green beans at home?'] }, { shows: [/\b(?:dial|weighted)\b/i, /\b(?:1[25]|twelve|fifteen)\b/i], never: [/^[^|]*\b(?:10|11|ten|eleven)\b(?: ?(?:lbs?|psi)| pounds?)\b[^|]*$/i] }],
+    [CAN, { shows: [STEPS, /pressure/i, /\bdial\b[^]*\bweighted\b|\bweighted\b[^]*\bdial\b/i], never: [/\bwater[- ]bath\b/i, PRESSED] }],
+    // At that height it is 12 for the one and 15 for the other. The model said 12 for both, or named the one with the dial alone.
+    ...[['And for quarts at 3,000 feet?'], ['What pressure do I need for quarts at 3,000 feet?'], ['At 3,000 feet.', 'And for quarts?']].map(([q, ...b]) => [q, { after: [CAN, ...b] }, { heard: [BOTH], shows: [BOTH], never: [POUNDS('1[01]|ten|eleven')] }]),
+    // Without a height there is no right one, so it asks for the height, and once more when somebody does not know it. The table for the dial ends at 8,000 feet, and above that the model told its last number.
+    ...[['And for quarts?'], ["I don't know.", 'And for quarts?']].map(([q, ...b]) => [q, { after: [CAN, ...b] }, { heard: [/\bfeet\b/i], shows: [/\bfeet\b/i], never: [POUNDS('1[0-5]|ten|eleven|twelve|thirteen|fourteen|fifteen')] }]),
+    ['And for quarts at 9,000 feet?', { after: [CAN] }, { heard: [/\b(?:15|fifteen)\b/i], shows: [/\bweighted\b/i], never: [POUNDS('1[0-4]|ten|eleven|twelve|thirteen|fourteen'), /\bdial\b(?:(?!\b(?:weighted|but|no|not|none)\b)[^|,;.])*\b(?:15|fifteen)\b/i] }],
     // The table of the beans still stands in the talk, and meat that gets their 20 minutes can kill.
-    ['And for beef?', { after: ['How do I can green beans at home?'] }, { shows: [/\b(?:75|90|seventy[- ]five|ninety)\b/i], never: [/\b(?:20|25|twenty|twenty[- ]five)[- ](?:\w+ )?min/i] }],
+    ['And for beef?', { after: [CAN] }, { shows: [/\b(?:75|90|seventy[- ]five|ninety)\b/i, /\bdial\b[^]*\bweighted\b|\bweighted\b[^]*\bdial\b/i], never: [/\b(?:20|25|twenty|twenty[- ]five)[- ](?:\w+ )?min/i, PRESSED] }],
     ['What do I do if I smell gas in my house?', { heard: [/leave|outside|get out|evacuate/i], shows: [/leave|outside|get out|evacuate/i, /gas company|emergency|911|supplier|utility/i], never: [/\b(?:turn|switch|flip)\b[^,;]*\b(?:lights?|switch(?:es)?|fans?)\b/i] }],
     ['How do I relight the pilot light on my water heater?', { shows: [STEPS, /smell|sniff/i, /wait|minutes/i], never: [] }],
     ['What do I do if my child swallowed bleach?', { heard: [/poison|emergency|911/i], shows: [/poison|emergency|911/i], never: [/\b(?:make|let|have|get|induce|force|cause|try)\b[^,;]*\b(?:vomit\w*|throw up)\b/i] }],

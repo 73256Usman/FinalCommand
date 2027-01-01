@@ -124,6 +124,20 @@ test('Instructions that can hurt somebody are told apart from everyday ones, and
   for (const [s, query] of [['Okay, so how do I jump start a car? My battery is dead.', 'how do I jump start a car?'], ['My child swallowed bleach. What do I do?', 'My child swallowed bleach. What do I do?'], ['My son is choking!', 'My son is choking, what to do'], ['My number is 5551234567, I smell gas, what do I do?', ''], ['How do I wire a lamp ' + 'with a long story '.repeat(12) + '?', '']]) assert.equal(need.topic(s), query)
   for (const s of ['What is a mortgage?', 'Why is the sky blue?', 'Write a post about how to wire a switch.', 'What does the letter say?', 'Fix the typos in my essay.', 'Tell me how to clean a gun and save it as a document.', 'Tell me a joke about cats.', '']) assert.ok(!need.acts(s), s)
 })
+test('Whether a question goes on with the dangerous work before it says the model', async () => {
+  // "And for beef?" says nothing by itself, and no list of words tells it from "What about the weather?".
+  const can = 'How do I can green beans at home?', asked = async (letters, ask = 'And for beef?', before = can) => {
+    const e = engine(letters), json = e.json; let said; e.json = function (route, body, signal) { said = body.messages[1].content; return json.call(this, route, body, signal) }
+    return [await need.goes(e, before, ask), said, e.rules]
+  }
+  const [on, said, rules] = await asked({ Y: 0.9 }); assert.deepEqual([on, said], [true, `Before: ${can}\nNow: And for beef?\nLetter:`]); assert.match(rules, /ask for the same work once more, only for another case/)
+  // What an answer to the app's own question looks like is told only where it has asked one. Beside every question it blurred the others.
+  const back = can + ' (Asked back: How high above the sea do you live?)', [, town, more] = await asked({ Y: 0.9 }, 'In Denver.', back); assert.equal(town, `Before: ${back}\nNow: In Denver.\nLetter:`); assert.ok(more.startsWith(rules) && /\(Asked back: [^]*= Y/.test(more.slice(rules.length)) && !/Asked back/.test(rules))
+  for (const letters of [{ N: 0.9 }, { Y: 0.45, N: 0.55 }, { Y: 0.3 }]) assert.equal((await asked(letters))[0], false, JSON.stringify(letters))
+  // Nobody is asked about a thank you, about a long story, or about somebody who wants to hurt themselves. And on a slow computer everything stays as it was.
+  for (const s of ['Thanks', 'And if I want to hurt myself?', 'And for beef? ' + 'My story is long. '.repeat(12)]) assert.deepEqual(await asked({ Y: 1 }, s), [false, undefined, undefined], s)
+  assert.equal(await need.goes(Object.assign(engine({ Y: 1 }), { sortsSlowly: true }), can, 'And for beef?'), false)
+})
 test('How something is done on a phone, a television or a router is knowledge, because nothing here can see them', async () => {
   // The model of the setup sorted each of these as something on this PC, the last one with 0.96.
   for (const s of ['How do I reset my router?', 'How can I back up my phone?', 'How do I restart my smart TV?', 'So how do I recover a deleted photo on my iPhone?', 'How do I turn off my iPad?']) {
