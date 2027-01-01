@@ -1,11 +1,10 @@
 {
-  "version": "0.9.27",
+  "version": "0.9.28",
   "notes": [
-    "Voice: before dangerous work it tells you the first two steps, and says where the others stand.",
-    "Voice: in an emergency it leaves no step out.",
-    "Canning and similar questions show the tables of the source page word for word below the answer.",
-    "The app clears old temporary files, half finished downloads and large caches by itself, and sooner when your drive gets full.",
-    "Settings, Storage and backup shows what takes up space on your drive.",
-    "Copies of files you added to a chat go within 30 days after you delete the chat."
+    "Shops: where a product shows several prices, such as the old one, the new one and one per ounce, the right one is compared.",
+    "Follow-up questions about dangerous work, such as \"And for beef?\" after home canning, are answered from the same trusted page.",
+    "It asks for your altitude where the steps depend on it, and gives no number that the page does not have.",
+    "Phone page: the message box stays visible when the phone is on its side.",
+    "New photos in a chat are no longer mixed up with older ones."
   ]
 }
