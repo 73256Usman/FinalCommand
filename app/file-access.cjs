@@ -38,14 +38,16 @@ const harmlessActions = {
   sec_lab: ['crypto_codec'],
   doc_analytics: ['plan_tracker'],
   git_ops: ['auth_status'],
-  desktop_ide: ['', 'detect_ides'],
+  desktop_ide: ['detect_ides'],
 }
+// desktop_ide fills in a missing action itself, so its question is decided by what the call will do.
+const actionOf = (exec) => (exec.name === 'desktop_ide' ? require('./dev-workbench.cjs').ideAction(exec.arguments) : String(exec.arguments?.action ?? '').trim().toLowerCase())
 function needsReview(exec) {
   // The bundled text lab works on supplied text. It has no file, shell or network access.
   if (harmless.has(exec.name) || /^mcp__lab__[a-z0-9_]+$/.test(exec.name)) return false
   const actions = Object.hasOwn(harmlessActions, exec.name) && harmlessActions[exec.name]
   if (!actions) return true
-  return !actions.includes(String(exec.arguments?.action ?? '').trim().toLowerCase())
+  return !actions.includes(actionOf(exec))
 }
 const { words, plain } = require('./ask-words.cjs')
 function patchTargets(a) {
@@ -323,7 +325,7 @@ function gate(ctx, exec, base) {
   const moved = exec.name === 'write' && renames(exec)
   if (moved) return { kind: 'deny', reason: moved }
   // Seen on a real PC: for "Rename budget.csv to costs.csv" the file was opened in a program first.
-  if (exec.name === 'desktop_ide' && exec.arguments?.action === 'open' && require('./file-place.cjs').unopened(require('./wish.cjs').load(exec.agent.session?.id).ask)) return { kind: 'deny', reason: 'Nothing was opened. The request wants a file to have another name or place, and no program is needed for that. Use pwsh with Rename-Item -LiteralPath and -NewName, or with Move-Item. If the name of the file or its new name is missing in the request, ask for it.' }
+  if (exec.name === 'desktop_ide' && actionOf(exec) === 'open' && require('./file-place.cjs').unopened(require('./wish.cjs').load(exec.agent.session?.id).ask)) return { kind: 'deny', reason: 'Nothing was opened. The request wants a file to have another name or place, and no program is needed for that. Use pwsh with Rename-Item -LiteralPath and -NewName, or with Move-Item. If the name of the file or its new name is missing in the request, ask for it.' }
   // These files are packed. The text tools cannot change them, so nobody has to be asked for it.
   const packed = !office && ['edit', 'write'].includes(exec.name) && /\.(xlsx|xlsm|docx|pptx|pdf)$/i.exec(String(exec.arguments?.file_path ?? ''))
   // "Then copy budget.xlsx to budget_final.xlsx": edit was called for the copy that was not there yet, and this answer sent the model to build it by hand.

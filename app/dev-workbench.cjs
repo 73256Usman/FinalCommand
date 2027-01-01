@@ -514,14 +514,19 @@ function launchDetached(exe, args, cwd, given = process.env, verbatim = false) {
   child.unref()
 }
 
-async function desktopIde(args = {}, cwd, signal) {
-  let action = String(args.action || (args.name ? 'open' : 'detect_ides')).trim().toLowerCase()
+// The permission question (file-access.cjs) is decided with this same answer, so a call never runs as something else than it was judged.
+function ideAction(args) {
+  let action = String(args?.action || '').trim().toLowerCase() || (args?.name ? 'open' : 'detect_ides')
   if (['vscode', 'code', 'vs_code'].includes(action)) action = 'open_vscode'
   else if (['cursor'].includes(action)) action = 'open_cursor'
   else if (['terminal', 'shell', 'pwsh', 'cmd'].includes(action)) action = 'open_terminal'
   else if (['folder', 'explorer', 'finder', 'open_dir'].includes(action)) action = 'open_folder'
   else if (['detect', 'list', 'check'].includes(action)) action = 'detect_ides'
   else if (/^(?:open|launch|start|run)(?:_(?:app|application|program|file|url|website|site|page|browser|it))?$/.test(action)) action = 'open'
+  return action
+}
+async function desktopIde(args = {}, cwd, signal) {
+  const action = ideAction(args)
   const ides = detectDesktopIdes()
   const base = cwd && fs.existsSync(cwd) ? cwd : process.cwd()
   const fileArg = args.file || args.file_path || args.path || ''
@@ -579,4 +584,4 @@ async function desktopIde(args = {}, cwd, signal) {
   return { error: 'Unknown desktop_ide action. Use: open, detect_ides, open_vscode, open_cursor, open_terminal, or open_folder.' }
 }
 
-module.exports = { gitOps, repositories, desktopIde, detectDesktopIdes }
+module.exports = { gitOps, repositories, desktopIde, ideAction, detectDesktopIdes }
