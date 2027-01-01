@@ -678,5 +678,5 @@ function verifyExport(body, turn, frame, folder) {
   return file
 }
 module.exports = {
-  confirms, OWN_QUESTION, ANSWERED, NEEDLESS, REPLACES, describe, files,
+  CODE, confirms, OWN_QUESTION, ANSWERED, NEEDLESS, REPLACES, describe, files,
   startOf, chatOf, verifyExport, literal, focus, level, gate, allow, filePolicy, hint, needsReview, takeOriginal, moves }
