@@ -179,7 +179,18 @@ function job(said, folder) {
 const MORE = /\b(?:and|then|also)\s+(?:(?:then|also|please)\s+)*(?:add|append|put|write|insert|remove|delete|take|change|replace|correct|fix|update|set|mark|raise|lower|rename|copy|move|open|send|e-?mail|print|save|tell|show|read|make|create|give|call|tidy|sort)\b/i
 // "Set the gym in December to 35." "In budget.csv, raise the rent by 50." An order to change what stands in a file, however that is named. "Which month changed the most?" is none.
 const ORDER = /^(?:(?:in|on|to|from|at)\s+(?:(?!\b(?:which|what|how|did|does|do|has|have|is|was|were|are|when|why|who)\b)(?:[^.!?\n]|\.(?=\w))){1,60}?[\s,]+)?(?:please\s+)?(?:set|change|append|insert|update|correct|fix|remove|delete|erase|get rid of|put|enter|raise|lower|increase|decrease|mark|adjust|swap|cross|strike|take(?=.*\b(?:off|out)\b)|add(?!\s+up\b)(?!.*\btogether\b)(?!\s+(?:all\s+)?(?:the|these|those|my)\s+[\w-]+s\s+(?:in|of|from)\b))\b/i
-const alters = (ask) => String(ask || '').split(/[.!;,]\s+|\b(?:and|then|also)\s+/i).some((x, n, all) => ORDER.test(x.trim().replace(POLITE, '')) || (n < all.length - 1 && ORDER.test(`${x}, ${all[n + 1]}`.trim().replace(POLITE, ''))))
+// Issue 382: "No doubles in guests.csv please", "clean up guests.csv", "sort guests.csv by name". The model got the rows as JSON and wrote that JSON into the file.
+// "Sort the months by rent" and "list the guests, no doubles" are answered in the chat.
+const DOUBLES = String.raw`\b(?:doubles|duplicates?|dup(?:e|licate)s|(?:double|duplicated?|repeated)\s+(?:entr(?:y|ies)|rows?|lines?|names?|guests?|ones?|records?|items?))\b`, FILE = String.raw`(?:(?:the|my|our|this|that|all)\s+)*(?:\S+\.[ct]sv|(?:file|table|spreadsheet)\b)`
+const TIDY = new RegExp(String.raw`^(?:de-?dup(?:e|licate)?\b|(?:clean|tidy)\s+(?:up\b(?!\s+(?:costs?|fees?|bills?|prices?|expenses?)\b)|(?:it|this|that)\b|${FILE})|(?:sort|alphabeti[sz]e|reorder)\s+(?:(?:the\s+)?[\w-]+\s+(?:in|of)\s+)?${FILE}|(?:trim|strip)\b.*\b(?:spaces?|blanks?|whitespace)\b|(?:kick|throw|toss|weed|filter|get|sort|clear)\b(?=.*\bout\b).*${DOUBLES}|(?:drop|strip|merge|combine)\s+(?:(?:all|any|the)\s+)*${DOUBLES}|(?:make sure|ensure|see to it)\b(?!.*\b(?:count|add|sum|list|show|tell|see|find|know)\b).*\b(?:no|any|without)\s.*${DOUBLES})`, 'i')
+// This is only said as a wish, so it counts where nothing is asked beside it.
+const WISH = new RegExp(String.raw`^(?:(?:no|without)(?:\s+(?:more|any))?\s+${DOUBLES}.*\b(?:in|on|from)\s|\S+\.[ct]sv\s+(?:with\s+no|without|no)\s.*${DOUBLES}|(?:i|we|there|the|my|our|this|\S+\.[ct]sv)\s.*\b(?:do(?:n['’]?t| not) want|want no|(?:should|must)(?:n['’]?t| not| (?:have|be|contain) no))\b.*${DOUBLES})`, 'i')
+const ASKING = /^(?:what|which|who|whose|how|when|where|why|is|are|was|were|does|do|did|has|have|list|show|tell|give|count|name|read|say|find|sum|total|compare|explain|answer|check|describe|calculate|summari[sz]e)\b/i
+function alters(ask) {
+  const all = String(ask || '').split(/[.!;,]\s+|\b(?:and|then|also)\s+/i), bare = all.map((x) => x.trim().replace(POLITE, ''))
+  if (bare.some((x, n) => ORDER.test(x) || TIDY.test(x.slice(0, 300)) || (n < all.length - 1 && ORDER.test(`${x}, ${all[n + 1]}`)))) return true
+  return !/\?/.test(ask) && !bare.some((x) => ASKING.test(x)) && bare.some((x) => WISH.test(x.slice(0, 300)))
+}
 // What touches many lines at once is no work for edit.
 const MANY = /\b(?:every(?:thing)?|each|all|rows|columns?|totals?|sums?|averages?|percent|formulas?|sort\w*)\b|%/i
 const text = (m) => (typeof m.content === 'string' ? m.content : (m.content || []).map((p) => p.text || '').join('\n'))

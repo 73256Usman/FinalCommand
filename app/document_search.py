@@ -9,6 +9,7 @@ import hashlib
 import html
 import json
 import os
+import posixpath
 import re
 import sys
 import time
@@ -23,6 +24,7 @@ PICTURES = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff")
 SKIP = {"node_modules", ".git", "appdata", "$recycle.bin", "windows", "program files", "program files (x86)", "programdata", "system volume information"}
 
 
+SHOWN, SLOW = "shown: ", "\0"
 TESS = os.environ.get("TESSDATA_PREFIX") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime", "integrations", "tessdata")
 
 
@@ -100,22 +102,39 @@ def pdf(path):
         doc.close()
 
 
+def letters():
+    """The text recognition. It lives beside the integrations, which use the same Python version."""
+    sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime", "integrations", "py", "Lib", "site-packages"))
+    import tesserocr
+
+    return tesserocr.PyTessBaseAPI(path=TESS, lang="eng", psm=tesserocr.PSM.AUTO)
+
+
+def sized(im):
+    """A picture in the size that is read best, on white as a page shows it."""
+    from PIL import Image, ImageOps
+
+    im = ImageOps.exif_transpose(im)
+    if im.has_transparency_data:
+        im = im.convert("RGBA")
+        im = Image.alpha_composite(Image.new("RGBA", im.size, "white"), im)
+    im = im.convert("RGB")
+    if max(im.size) < 1600:
+        im = im.resize((im.width * 2, im.height * 2))
+    im.thumbnail((5000, 5000))
+    return im
+
+
 def scanned(path, parts, seconds):
     """Reads the pages that are only pictures. Returns how many were left when the time was over."""
     empty = [i for i, (_, t) in enumerate(parts) if len(t.strip()) < 12]
     if not empty:
         return 0
-    # Text recognition lives beside the integrations, which use the same Python version.
-    sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime", "integrations", "py", "Lib", "site-packages"))
-    try:
-        import tesserocr
-    except ImportError:
-        return len(empty)
     end = time.monotonic() + seconds
     doc = _pdf(path)
     left = 0
     try:
-        with tesserocr.PyTessBaseAPI(path=TESS, lang="eng", psm=tesserocr.PSM.AUTO) as api:
+        with letters() as api:
             for i in empty:
                 if time.monotonic() > end:
                     left += 1
@@ -128,7 +147,7 @@ def scanned(path, parts, seconds):
                 said = clear_picture.read(api, page.render(scale=min(2.5, 4200 / max(width, height, 1))).to_pil())
                 if said:
                     parts[i] = [parts[i][0] + ", read from the picture", said]
-    except (KeyError, RuntimeError):
+    except (ImportError, KeyError, RuntimeError):
         return len(empty)
     finally:
         doc.close()
@@ -136,27 +155,90 @@ def scanned(path, parts, seconds):
 
 
 def picture(path):
-    sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime", "integrations", "py", "Lib", "site-packages"))
-    import tesserocr
-    from PIL import Image, ImageOps
+    from PIL import Image
 
     im = Image.open(path)
     out = []
-    with tesserocr.PyTessBaseAPI(path=TESS, lang="eng", psm=tesserocr.PSM.AUTO) as api:
+    with letters() as api:
         for i in range(min(getattr(im, "n_frames", 1), 200)):
             im.seek(i)
-            page = ImageOps.exif_transpose(im).convert("RGB")
-            if max(page.size) < 1600:
-                page = page.resize((page.width * 2, page.height * 2))
-            page.thumbnail((5000, 5000))
-            out.append([f"page {i + 1}, read from the picture", clear_picture.read(api, page)])
+            out.append([f"page {i + 1}, read from the picture", clear_picture.read(api, sized(im))])
+    return out
+
+
+def placed(z, part, xml):
+    """The pictures that a part of a Word file shows, in their order. One that was taken out can still lie in the file."""
+    folder, name = part.rsplit("/", 1)
+    try:
+        links = [dict(re.findall(r'\b(Id|Target)="([^"]*)"', r)) for r in re.findall(r"<Relationship\b[^>]*>", z.read(f"{folder}/_rels/{name}.rels").decode("utf-8", "replace"))]
+    except KeyError:
+        return []
+    at = {r.get("Id"): posixpath.normpath(posixpath.join("/" + folder, html.unescape(r.get("Target", "")))).lstrip("/") for r in links}
+    shown = [at.get(i) for i in re.findall(r'<(?:a:blip|v:imagedata)\b[^>]*?\br:(?:embed|id)="([^"]+)"', xml)]
+    return [n for n in shown if n in z.NameToInfo]
+
+
+def pictures(path, parts, cache, seconds):
+    """Reads the pictures of a Word file, such as a pasted table. Those that were not read are named. What was read is kept by
+    picture, so that a change of the text or the next file with the same logo costs no time. A picture gets 10 seconds, and all files of a script together 20."""
+    global LEFT, SPENT
+    names = [p[len(SHOWN):] for p, _ in parts if p.startswith(SHOWN)]
+    out = [p for p in parts if not p[0].startswith(SHOWN)]
+    if not names:
+        return out
+    start, api, late, unread, blank = time.monotonic() - SPENT, None, 0, [], []
+    with zipfile.ZipFile(path) as z:
+        for name in names:
+            info, now, said = z.getinfo(name), time.monotonic(), None
+            end = min(start + min(seconds, 20), now + 10)
+            kept = os.path.join(cache, f"picture-{info.CRC:08x}-{info.file_size}.txt")
+            if cache and os.path.exists(kept):
+                with open(kept, encoding="utf-8") as f:
+                    said = f.read()
+            elif seconds and now >= end:
+                late += 1
+            elif seconds and info.file_size <= 64 << 20:
+                try:
+                    from PIL import Image
+
+                    im = Image.open(z.open(name), formats=("PNG", "JPEG", "GIF", "BMP", "TIFF", "WEBP"))
+                    if im.width * im.height <= 60_000_000:
+                        api = api or letters()
+                        said = clear_picture.read(api, sized(im), end, True).strip()
+                        # One or two letters are what a logo or an icon looks like to the text recognition.
+                        said = said if len(re.findall(r"\w", said)) > 2 else ""
+                except TimeoutError:
+                    # Another try is only worth it when the time of all pictures was over, and not that of this one.
+                    late += end < now + 10
+                    said = None if end < now + 10 else SLOW
+                except Exception:
+                    # A drawing (EMF), a damaged picture or no text recognition. The text of the file is there all the same.
+                    pass
+                if cache and said is not None:
+                    os.makedirs(cache, exist_ok=True)
+                    with open(kept + str(os.getpid()), "w", encoding="utf-8") as f:
+                        f.write(said)
+                    os.replace(kept + str(os.getpid()), kept)
+            # The name comes from the file and stands between brackets.
+            own = re.sub(r"[^\w.-]", "_", posixpath.basename(name))[:80]
+            if said and said != SLOW:
+                out.append([f"picture {own}, read from the picture", said])
+            else:
+                (blank if said == "" else unread).append(own)
+    if api:
+        api.End()
+    SPENT = time.monotonic() - start
+    LEFT = late or LEFT
+    for some, what in ((unread, "not read"), (blank, "without text")):
+        if some:
+            out.append([f"picture{'s' if len(some) > 1 else ''} {', '.join(some[:20])}{f' and {len(some) - 20} more' if len(some) > 20 else ''}, {what}", ""])
     return out
 
 
 def word(path):
     with zipfile.ZipFile(path) as z:
         parts = [n for n in z.namelist() if re.fullmatch(r"word/(?:document|header\d*|footer\d*|footnotes|endnotes|comments)\.xml", n)]
-        rows = []
+        rows, shown = [], []
         levels, usual = {}, 22
         if "word/styles.xml" in z.namelist():
             styles = z.read("word/styles.xml").decode("utf-8", "replace")
@@ -169,6 +251,7 @@ def word(path):
         for n in parts:
             looks = []
             xml = z.read(n).decode("utf-8", "replace")
+            shown += placed(z, n, xml)
             xml = re.sub(r"<w:(?:tab|br)\b[^>]*>", " ", xml)
             # A table row is one line, so that a value stays beside its name.
             xml = re.sub(
@@ -189,7 +272,7 @@ def word(path):
                 bold = bool(runs) and all(re.search(r'<w:b(?: w:val="(?:1|true)")?/>', r) for r in runs)
                 looks.append([plain(p).strip(), level, min(sizes, default=usual), bold and n == "word/document.xml"])
             rows += more.headed(looks)
-        return [["text", "\n".join(r for r in rows if r.strip())]]
+        return [["text", "\n".join(r for r in rows if r.strip())]] + [[SHOWN + n, ""] for n in dict.fromkeys(shown)]
 
 
 def deck(names, read):
@@ -387,8 +470,13 @@ def bare(parts):
 
 
 def text(path, cache, seconds=0):
+    parts = _text(path, cache, seconds)
+    return pictures(path, parts, cache, seconds) if path.lower().endswith((".docx", ".docm")) else parts
+
+
+def _text(path, cache, seconds):
     info = os.stat(path)
-    key = hashlib.sha256(f"9|{os.path.abspath(path).lower()}|{info.st_size}|{info.st_mtime_ns}".encode()).hexdigest()[:32]
+    key = hashlib.sha256(f"10|{os.path.abspath(path).lower()}|{info.st_size}|{info.st_mtime_ns}".encode()).hexdigest()[:32]
     kept = os.path.join(cache, key + ".json")
     ext = os.path.splitext(path)[1].lower()
     if ext in more.FRESH:
@@ -606,7 +694,7 @@ def page(path, number, out):
         doc.close()
 
 
-LEFT, END, COLUMNS = 0, 0, {}
+LEFT, END, SPENT, COLUMNS = 0, 0, 0, {}
 if __name__ == "__main__":
     if sys.argv[1] in ("--page", "--member", "--colors"):
         try:

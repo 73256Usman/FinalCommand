@@ -264,3 +264,25 @@ test('A script is demanded only for what does not stand there', () => {
   }
   assert.deepEqual([due(), due({ role: 'user', content: [{ type: 'text', text: 'Look' }, { type: 'image_url', image_url: { url: 'data:,' } }] }, { role: 'assistant', content: 'A cat.' })], [false, true])
 })
+// Issue 382: "no doubles in guests.csv please" showed the rows as JSON, the model wrote that JSON into the file, and nobody noticed.
+const GUESTS = 'name,email\nAna,ana@example.org\nBo,bo@example.org\nAna,ana@example.org'
+test('A file that is to be tidied keeps its lines, and a question about it gets the names of the columns', () => {
+  const json = (ask) => /"dataRows"/.test(view(ask, { 'guests.csv': GUESTS })[0])
+  for (const ask of ['no doubles in guests.csv please', 'Deduplicate guests.csv', 'clean up guests.csv', 'Can you dedupe my guest list?', 'Hey Alfred, no duplicate rows in my guest list, please.', 'guests.csv without duplicates please', 'I don’t want any duplicates in guests.csv', 'There should be no doubles in guests.csv.', 'My guest list should not have duplicates',
+    'Make sure there are no doubles in guests.csv', 'Kick the doubles out of guests.csv', 'Merge the duplicate rows in guests.csv', 'Look at guests.csv and tidy it up', 'The list is a mess. Clean it up.', 'Sort guests.csv by name', 'Sort the rows in guests.csv by name', 'Strip the spaces in guests.csv']) assert.ok(!json(ask), ask)
+  for (const ask of ['Are there no doubles in guests.csv?', 'No doubles in guests.csv, right?', 'There are no doubles in guests.csv, how many guests are there', 'How many duplicates are in guests.csv?', 'Show me the doubles in guests.csv', 'Get me the duplicates in guests.csv', 'List the guests in guests.csv, no doubles please', 'List everyone. No doubles in the list please.', 'Who is in guests.csv? No doubles please.',
+    'I must know whether there are duplicates in guests.csv', 'Make sure you count no duplicates in guests.csv', 'Sort the guests by name', 'What sort of file is guests.csv?', 'Clean summary of guests.csv please', 'How do I deduplicate guests.csv?', 'Trim my budget by 50 a month, what could go', 'Make sure to show me any duplicates in guests.csv', 'Clean up costs in May?']) assert.ok(json(ask), ask)
+})
+test('JSON that was written into a table is noticed', (t) => {
+  const fs = require('node:fs'), path = require('node:path'), dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'fc-json-')), { defects } = require('../app/defects.cjs'), { annotate } = require('../app/step-notes.cjs')
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const ask = 'no doubles in guests.csv please', says = (text, name = 'guests.csv') => { fs.writeFileSync(path.join(dir, name), text); return defects(path.join(dir, name), { asked: ask }).join('; ') }
+  const rows = [{ name: 'Ana', email: 'ana@example.org' }, { name: 'Bo', email: 'bo@example.org' }], lines = rows.map((r) => JSON.stringify(r)).join('\n')
+  for (const bad of [JSON.stringify({ path: 'C:\\work\\guests.csv', dataRows: rows }), lines + '\n', '\uFEFF' + lines, lines.replaceAll('"', "'"), 'name,email\r\n' + lines.replace('\n', ',\r\n'), JSON.stringify(rows), JSON.stringify(rows, null, 2), rows.map((r) => JSON.stringify(Object.values(r))).join('\n'), '[]', '{"dataRows":[{"name":"Ana",']) for (const name of ['guests.csv', 'guests.tsv']) assert.match(says(bad, name), /^holds JSON and no table, /, bad)
+  for (const good of [GUESTS, 'name;tags\nAna;{"a":1}\nBo;{"a":2}', 'payload\n{"a":1,"b":2}\n{"a":3,"b":4}', 'payload,id\n{"a":1},5\n{"b":2},6', '"{""a"":1}",5\n"{""a"":2}",6', '[id],[name]\n1,Ana', '{id},{name}\n1,Ana', 'name,email']) assert.doesNotMatch(says(good), /JSON/, good)
+  // And the model hears of it right behind its step.
+  says(lines)
+  const messages = [{ role: 'user', content: ask }, call('w1', 'write', { file_path: 'guests.csv', content: lines }), { role: 'tool', tool_call_id: 'w1', content: '<path>guests.csv</path>\nWrote file successfully.' }]
+  const turn = { ids: new Set(['w1']), at: Date.now() + 60000 }, shown = annotate(messages, turn, dir)
+  assert.match(JSON.stringify(shown ?? messages), /Look at guests\.csv: it holds JSON and no table/)
+})

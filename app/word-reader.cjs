@@ -1,10 +1,11 @@
-// Extract body paragraphs only. Do not open links, macros, embedded objects or templates.
+// Extract body paragraphs only. Do not open links, macros, embedded objects or templates. Pictures are counted, the read tool reads them.
 const zip = require('../runtime/harness/node_modules/yauzl')
 const { SaxesParser } = require('../runtime/harness/node_modules/saxes')
 function paragraphs(text) {
   let inside = false,
     para = '',
     deleted = 0,
+    pictures = 0,
     parts = []
   const parser = new SaxesParser({ xmlns: true })
   parser.on('doctype', () => {
@@ -14,6 +15,7 @@ function paragraphs(text) {
     if (tag.local === 'del' || tag.local === 'moveFrom') deleted++
     if (deleted) return
     if (tag.local === 't') inside = true
+    else if (tag.local === 'blip') pictures++
     else if (tag.local === 'tab' || tag.local === 'br') para += ' '
   })
   parser.on('text', (t) => {
@@ -31,6 +33,7 @@ function paragraphs(text) {
     }
   })
   parser.write(text).close()
+  if (pictures) parts.push(`[${pictures} picture${pictures > 1 ? 's' : ''} in this file. What ${pictures > 1 ? 'they show' : 'it shows'} is not in this text, the read tool gives it.]`)
   return parts.join('\n')
 }
 function read(buf) {
