@@ -59,6 +59,16 @@ T.forEach(([name, table, wrong], i) => {
   const said = defects(book(name + i + '.xlsx', table), { about: 'please update the file' }).join('\n')
   check(wrong ? said.includes(wrong) : !/total|beside/.test(said), `${name} ${i}: ${said || 'nothing found'}`)
 })
+// 363: a number beside the table that the request places there itself, or that stood there before, is in the right place.
+const people = [['No', 'Name'], [4, 'Gary Stoddard'], [4, 'Ann, Gary Stoddard', null, null, null, 2], [5, 'Gary Stoddard']], counted = book('people.xlsx', people)
+const stray = (asked, more) => defects(counted, { asked, ...more }).some((s) => /has 2 in F3, beside the table/.test(s))
+const count = `How can I modify my Excel formula in cell F3 so it counts all occurrences of the name 'Gary Stoddard' in column B, as long as column A contains the number '4'? COUNTIFS(B:B,"Gary Stoddard",A:A,"4")\n\nThe workbook is attached. Put the result in F3 and save the finished workbook as an .xlsx file. Write the results as values.`
+for (const q of [count, 'put it in f3', 'put it in $F$3', 'make F2:F10 blue', 'then make E2 to S28 light green', 'the count goes into column F', 'use columns D and F', 'fill columns D to H', 'next to each other in that row, starting in F', 'das Ergebnis in Spalte F']) check(!stray(q), '363: placed there by: ' + q.slice(-60))
+for (const q of ['', 'count how often the name is there', 'put it in F4', 'put it in B2:E3', 'fix column B', 'fill columns A, B and D', 'write the table starting in A1', 'the part CF3x', 'see section 3']) check(stray(q), '363: not placed there by: ' + q)
+fs.copyFileSync(counted, path.join(base, 'before.bak'))
+check(!stray('sort the names', { twin: path.join(base, 'before.bak') }), '363: a number that stood there before is none of this job')
+fs.copyFileSync(book('bare.xlsx', people.map((r) => r.slice(0, 2))), path.join(base, 'bare.bak'))
+check(stray('sort the names', { twin: path.join(base, 'bare.bak') }), '363: one that came with this job is')
 fs.writeFileSync(path.join(base, 't.csv'), 'item,cost\nball,5\nnet,7\ntotal,13\n')
 check(/B4.*add up to 12/.test(defects(path.join(base, 't.csv'), {}).join()), 'Also in a text table')
 // "From" a time or a place means all that follows.

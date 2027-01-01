@@ -510,7 +510,7 @@ class Bridge {
         const limit = currentTurn.stalled
         const claims = require('./claims.cjs'), why = claims.lastProblem(body.messages)
         const changed = claims.steps(body.messages)?.list.some((s) => s.ok && !s.look)
-        const notice = (why ? why + '\n\n' : '') + (currentTurn.failed?.over ? `I stopped because ${currentTurn.failed.n} scripts in a row failed.` : limit ? 'I stopped because the last steps brought nothing new.' :
+        const notice = (why ? why + '\n\n' : '') + (currentTurn.failed?.over ? `I stopped because ${currentTurn.failed.n} scripts ${currentTurn.failed.looked ? 'for the same step' : 'in a row'} failed.` : limit ? 'I stopped because the last steps brought nothing new.' :
           'I stopped because the same step was repeated without a new result.') +
           ' The task is not finished.' + (changed ? ' Changes made before that are still there, so check the last result before you go on.' : ' Nothing was changed.')
         res.writeHead(200, { 'content-type':'text/event-stream', 'cache-control':'no-store' })
@@ -1528,6 +1528,7 @@ class Bridge {
           replay: (call) => require('./tool-safety.cjs').replay(liveTurn, call),
           stalled: (call) => require('./turn-journal.cjs').stalled(liveTurn, call) || (mode === 'work' && feedback.stuck(body.messages, call) ? 'again' : false),
           once: (call) => feedback.once(liveTurn, call),
+          fine: (call) => feedback.fine(body.messages, call),
           // What the person told in this chat and what stands in their files does not go to a search engine. The tool sees only its own call, so the finding is noted for it.
           before: mode === 'work' && session ? async (calls) => {
             const held = await require('./told.cjs').held(eng, body.messages, calls, signal).catch(() => { signal.throwIfAborted(); return [] })

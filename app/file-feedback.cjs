@@ -50,6 +50,8 @@ function keyOf(f) {
 // How long the tests took and where an object lay in memory is no news. A time that the script itself measured is.
 const TIMES = /(Ran \d+ tests? in |\d+ (?:passed|failed|skipped|errors?|warnings?|deselected|xfailed|xpassed)\b[^\r\n"\\]{0,120} in )[\d.]+s/g
 const steady = (value) => value.replace(TIMES, '$1#s').replace(/\bat 0x[0-9a-f]+/gi, 'at #')
+// The result of a step without what is another one each time. The first run makes a file, the next ones change it.
+const settled = (value, as = steady) => as(value).replace(/\\?"(?:durationMs|elapsed\w*)\\?":\s*[\d.]+/g, '').replace(/"(?:created|changed) (?=[^"]*")/g, '"wrote ')
 const LOST = /^\s*(?:<[a-z_]+>)?\s*Error: old_string\b/
 function repeats(messages, state) {
   const calls = new Map(messages.flatMap((m) => m.tool_calls || []).map((c) => [c.id, c.function]))
@@ -78,7 +80,7 @@ function repeats(messages, state) {
     if (/"fileChanges":\s*\["/.test(value)) { if (bad) half(keyOf(f), value); else if (!idle) changed(keyOf(f)); log.push(shape(keyOf(f))) }
     // Every other step that is more than a look may have changed what a script reads or what stands in a file. An undo, a command and a download say nothing about it.
     if ((!bad || /^(?:pwsh|bash)$/.test(f.name)) && !/^(?:run_python|read|glob|grep|research_web|web_fetch|more_tools|todo\w*|ask_\w+)$/.test(f.name) && !(/^(?:pwsh|bash)$/.test(f.name) && require('./harmless.cjs').glances(code(f.arguments)))) {
-      for (const w of went.values()) w.idle = false
+      for (const w of went.values()) w.idle = false, w.row = 0
       for (const k of seen.keys()) if (/^(?:write|edit)\{/.test(k)) seen.delete(k)
     }
     // "The file has not been read" is no obstacle any more once it was.
@@ -110,14 +112,15 @@ function repeats(messages, state) {
         scripts.set(f.arguments, { files, hand: '' })
         if (old?.hand && found.has(m)) continue
       }
-      const key = keyOf(f), said = (several ? value : steady(value)).replace(/\\?"(?:durationMs|elapsed\w*)\\?":\s*[\d.]+/g, '').replace(/"(?:created|changed) (?=[^"]*")/g, '"wrote ') // The first run makes a file, the next ones change it.
+      const key = keyOf(f), said = settled(value, several ? String : steady)
       const last = went.get(key), rest = said.replace(CHANGES, '')
       // The first run says "created" with what is in the file, and the next one that nothing in it is different: that is the same result.
       if (last && (last.said === said || (idle && last.rest === rest))) {
         last.idle = idle
         last.times++
+        last.row++
         found.set(m, `\n\nThis is the same step as before, letter for letter, with the same result (${last.times} times now). It will never give another one. ${last.times > 2 ? 'Change the approach now: another tool, a simpler script, or go on with the next part of the request.' : 'If something is missing in the result, the step itself has to be written differently.'}`)
-      } else went.set(key, { said, rest, times: 1, tests: said.includes(' in #s') })
+      } else went.set(key, { said, rest, times: 1, row: 1, tests: said.includes(' in #s') })
       continue
     }
     const key = keyOf(f), slow = /"timedOut":\s*true/.test(value)
@@ -135,12 +138,13 @@ function repeats(messages, state) {
   if (state) Object.assign(state, { went, seen, failures, fails, crashes, log })
   return found
 }
-// Would this step only bring what it brought before? One failure of a script, two of a command or three identical results are enough.
+// Would this step only bring what it brought before? One failure of a script, two of a command, two identical results of a script with nothing but looks
+// in between, or three of any other step are enough.
 // A step that waits for something may well give another result later.
 const stuck = (messages, call) => !!why(messages, call)
 // The reason in words for the model, or an empty string.
 const SAME = 'That exact step already ran, and nothing has changed since, so it would bring the same result. Read that result above, then write the step in a different way, use another tool, or go on with the next part of the request.'
-const WELL = 'That exact step already ran several times and went well, and nothing has changed since, so it would bring the same result. Use that result now: go on with the next part of the request, or write the answer.'
+const WELL = 'That exact step already ran more than once and went well, and nothing has changed since, so it would bring the same result. Use that result now: go on with the next part of the request, or write the answer.'
 const UNFOUND = 'That exact edit was already refused, and the file has not changed since, so it would be refused again. The text in old_string does not stand in this file like that. Read the file and copy the lines from it, or go on without this change if the text belongs to a script that you only ran.'
 const SEVERAL = 'That exact edit was already refused, and the file has not changed since, so it would be refused again. The text in old_string stands in this file more than once. Take the lines around it into old_string as well, so that only one place fits, or set replace_all to true to change every place.'
 const DONE = 'That exact script already wrote its file, and the last time nothing in the file was different any more. The file is saved. Do not run the script again. If something is still wrong or missing in the file, write a different step for it, otherwise finish with the answer.'
@@ -164,17 +168,26 @@ function why(messages, call) {
   // It ran out of time and gets more of it now.
   const failed = state.seen.has(key) ? state.fails.get(key) : undefined
   if (longer(failed?.slow, f)) return ''
-  // Whoever waits for something may get another answer later, and a script that goes by the clock or by chance too. The same result again and again
-  // shows that it does not. A word in a comment of a script does nothing at all.
-  const does = f.name === 'run_python' ? code(f.arguments).replace(/^[ \t]*#.*$/gm, '') : f.arguments
-  if (/\b(?:sleep|wait|poll|watch|retry|urlopen|requests|fetch|https?:)\b/i.test(does)) return ''
-  if (/\b(?:random|now|today)\b/i.test(does)) return waits(messages) ? '' : (state.went.get(key)?.times || 0) >= 3 ? WELL : failed?.times >= 2 ? SAME : ''
-  if ((state.went.get(key)?.times || 0) >= 3) return WELL
+  // A script that goes by the clock or by chance may get another answer later too. The same result again and again shows that it does not.
+  if (waiting(f)) return ''
+  if (/\b(?:random|now|today)\b/i.test(does(f))) return waits(messages) ? '' : (state.went.get(key)?.times || 0) >= 3 ? WELL : failed?.times >= 2 ? SAME : ''
+  const good = state.went.get(key)
+  if (good && (good.times >= 3 || (f.name === 'run_python' && good.row >= 2 && !waits(messages)))) return WELL
   if ((state.seen.get(key) || 0) >= (f.name === 'run_python' ? 1 : 2)) return SAME
   // Not the same letters, but the line that failed three times with one error is still in it, and next to nothing else is new.
   for (const c of state.crashes.values()) if (c.times >= 3 && c.at && code(f.arguments).includes(c.at) && alike(code(f.arguments), code(c.script)) >= 0.9)
     return `This script is almost the same as the last ones, and it still has the line that failed ${c.times} times with ${c.why.slice(0, 160)}:\n${c.at.slice(0, 200)}\nIt would fail there again. First look at the values that this line gets with a short script, or do this part in another way. Leave out the parts that are already done.`
   return ''
+}
+// A word in a comment of a script does nothing at all.
+const does = (f) => (f.name === 'run_python' ? code(f.arguments).replace(/^[ \t]*#.*$/gm, '') : String(f.arguments))
+// Whoever waits for something may get another answer later.
+const waiting = (f) => /\b(?:sleep|wait|poll|watch|retry|urlopen|requests|fetch|https?:)\b/i.test(does(f))
+// Did this very step go well the last time? Then nobody is told that it failed.
+function fine(messages, call) {
+  const calls = new Map(messages.flatMap((m) => m.tool_calls || []).map((c) => [c.id, c.function])), key = keyOf(call.function)
+  const last = messages.findLast((m) => m.role === 'tool' && calls.has(m.tool_call_id) && keyOf(calls.get(m.tool_call_id)) === key)
+  return !!last && !BAD.test(text(last) || '')
 }
 const BAD = /"exitCode":\s*-?[1-9]|"timedOut":\s*true|\bexit(?:ed with)? code:? -?[1-9]|^\s*(?:<[a-z_]+>)?\s*Error\b/i
 const wrote = (value) => [...value.matchAll(/"(?:created|changed) ([^"\\(]+?)(?: \([^"]*)?"/g)].map((x) => x[1].split(/[\\/]/).at(-1)).filter((x) => x.length > 3)
@@ -509,4 +522,4 @@ async function remark(files, target, outcome, ...more) {
     return { ...outcome, version }
   } catch { return outcome }
 }
-module.exports = { LINES, MARK, marked, remark, repeats, stuck, why, once, stale, swapped, forModel, plain, edited, remaining, replaced, closest, missed, noFile, locate, numbered }
+module.exports = { LINES, MARK, IDLE, marked, remark, repeats, stuck, why, once, fine, waits, waiting, settled, code, alike, stale, swapped, forModel, plain, edited, remaining, replaced, closest, missed, noFile, locate, numbered }
