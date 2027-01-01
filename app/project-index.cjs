@@ -3,6 +3,7 @@
 const fs = require('node:fs'),
   path = require('node:path')
 const { DatabaseSync } = require('node:sqlite')
+const { SECRET } = require('./harmless.cjs')
 const maxFiles = 1800,
   maxBytes = 90 * 1024 ** 2,
   maxChunks = 40000
@@ -215,7 +216,8 @@ function discover(root, stats, rules) {
         if (rel.split('/').length < 12) queue.push(rel)
         else stats.limited = true
       }
-      if (!entry.isFile() || !eligible(rel)) continue
+      // What the read tool asks for is not copied into the index either. Not in eligible(): that also judges the parts of a GitHub address.
+      if (!entry.isFile() || !eligible(rel) || SECRET.test(rel)) continue
       const full = path.join(root, rel)
       try {
         const s = fs.lstatSync(full, { bigint: true })

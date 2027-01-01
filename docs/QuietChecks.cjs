@@ -60,10 +60,17 @@ const commands = [
   ['(Get-Item notes.txt).Delete()', 0], ['(Get-Item .).Parent.FullName | Get-ChildItem -Recurse | Get-Content', 0], ['Get-Item . | Select-Object -ExpandProperty PSParentPath | Get-ChildItem', 0], ['Get-Content notes.txt | Get-ChildItem | Get-Content', 0],
   ['Get-Content (Get-Content notes.txt)', 0], ['Get-Content (Get-Item notes.txt).Directory.Parent.FullName', 0], ['Import-Csv data/sales.csv | Get-Content', 0], ['Get-Content sheet.json | ConvertFrom-Json | Get-Content', 0], ['Get-Content notes.txt | Sort-Object | Get-Item', 0],
   ['Get-ChildItem | Select-Object -First 1 -ExpandProperty Directory | Get-ChildItem', 0], ['Get-ChildItem -OutV x', 0], ['Get-ChildItem \u2013OutVariable x', 0], ['Get-Item notes.txt -Cr x', 0], ['Get-Content *\\other.txt', 0], ['Select-String -Path *\\*.txt -Pattern private', 0],
-  ['(Get-Content notes.txt).Length', 1], ['(Get-ChildItem).Name | Sort-Object', 1], ['Get-ChildItem -Recurse -Filter *.csv | Get-Content | Measure-Object -Line', 1], ['Get-ChildItem | Sort-Object Length | Select-Object -First 2 | Get-Content', 1],
+  ['(Get-Content notes.txt).Length', 1], ['(Get-ChildItem).Name | Sort-Object', 1], ['Get-ChildItem data -Recurse -Filter *.csv | Get-Content | Measure-Object -Line', 1], ['Get-ChildItem data | Sort-Object Length | Select-Object -First 2 | Get-Content', 1],
   ['Get-Content (Get-ChildItem *.txt)', 1], ['Get-ChildItem (Get-Location) -File', 1], ['Compare-Object (Get-Content notes.txt) (Get-Content sheet.json)', 1], ['Get-Content sheet.json | ConvertFrom-Json | Select-Object -ExpandProperty a', 1],
   [`Get-Content "${stored}" -TotalCount 50`, 1], [`Select-String -Path "${raw}" -Pattern "Lamp"`, 1], [`Get-Content "${spill}\\*"`, 0], [`Get-ChildItem "${spill}"`, 0], [`Remove-Item "${stored}"`, 0], [`Get-Content "${led}"`, 0],
-  ['Get-Content notes.txt | Select-String hello', 1], ['Get-ChildItem -Recurse | Select-String -Pattern North -SimpleMatch', 1], ['Get-Content data\\*.csv', 1], ['Get-ChildItem data\\*\\*.csv', 1], ['Get-ChildItem -File | Get-FileHash', 1],
+  // A star and a listing stand for files that the command does not name. What shows their text asks when a key, a password or a link out of the project is among them.
+  ['Get-Content *', 0], ['Get-Content serv*', 0], ['gc .e*', 0], ['Get-Content *.*', 0], ['Select-String -Path * -Pattern KEY', 0], ['Get-ChildItem | Get-Content', 0], ['Get-ChildItem -Force | Select-String KEY', 0], ['Get-Content (Get-ChildItem)', 0], ['Get-ChildItem serv* | Get-Content', 0],
+  ['Get-ChildItem -Recurse -Filter *.csv | Get-Content | Measure-Object -Line', 0], ['Get-ChildItem | Sort-Object Length | Select-Object -First 2 | Get-Content', 0], ['Get-ChildItem -Recurse | Select-String -Pattern North -SimpleMatch', 0], ['Get-ChildItem -Filter *.pdf | Get-Content', 0],
+  // One word made of pieces, and a name that Windows shortens by itself.
+  ["Get-Content .e''nv", 0], ['Get-Content "."env', 0], ["Get-Content 'serv'er.pem", 0], ['Get-Content server.pem.', 0], ['Get-Content ".env "', 0], ['Get-Content notes.txt.', 1],
+  // The same where no such file lies, and where only names, sizes or checksums are shown.
+  ['Get-Content *.txt', 1], ['Get-Content data/*', 1], ['Get-ChildItem -Filter *.txt | Get-Content', 1], ['Get-ChildItem *.json | Get-Content', 1], ['Select-String -Path *.txt -Pattern hello', 1], ['Get-ChildItem -Recurse | Measure-Object', 1], ['Get-ChildItem -Force | Sort-Object Name', 1], ['Get-ChildItem | Get-FileHash', 1],
+  ['Get-Content notes.txt | Select-String hello', 1], ['Get-ChildItem data -Recurse | Select-String -Pattern North -SimpleMatch', 1], ['Get-Content data\\*.csv', 1], ['Get-ChildItem data\\*\\*.csv', 1], ['Get-ChildItem -File | Get-FileHash', 1],
 ]
 // Scripts that have to run at once, with what they print.
 const fine = [

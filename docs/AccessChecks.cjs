@@ -156,6 +156,7 @@ async function askMode({ world, call }) {
     world.answer = 'allowed-once'
     const yes = await call(name, args)
     check(yes.asked === 1 && yes.ran, 'Ask: approved call runs: ' + label)
+    if (name === 'repo_map') check(!world.guarded, 'Ask: a look that the person allowed is not marked as unasked')
     world.preset = 'full-files'
     const full = await call(name, args)
     check(full.asked === 0 && full.ran, 'Full access: no prompt: ' + label)
@@ -195,6 +196,8 @@ async function askMode({ world, call }) {
     const r = await call(name, args)
     check(r.asked === 0 && r.ran, 'Ask: harmless call has no prompt: ' + name + ' ' + JSON.stringify(args))
     if (name === 'run_python') check(world.guarded, 'Ask: a script without a prompt runs under the guard')
+    // The search tool goes by this mark: without a yes it opens no file whose name says keys or passwords.
+    if (name === 'repo_map') check(world.guarded, 'Ask: a look without a prompt is marked as unasked')
   }
   for (const [name, args] of [
     ['git_ops', {}],
