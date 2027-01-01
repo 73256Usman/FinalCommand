@@ -527,7 +527,9 @@ function doubles(head, rows, asked) {
 }
 // Words in a finished PDF that nobody can read. A program has to look for them, so each version of a file is looked at once.
 const looked = new Map()
-function crossed(file, info) {
+// A page that explains Markdown or shows code has such marks on purpose.
+const MARKED = /\b(?:mark ?down|cheat ?sheets?|syntax|source code|code (?:listing|samples?|examples?)|read ?me)\b/i
+function crossed(file, info, marks) {
   const key = `${file}|${info.size}|${info.mtimeMs}`
   if (!looked.has(key)) {
     const python = path.join(__dirname, '..', 'runtime', 'python', 'python.exe'), code = 'import sys,json,fc_seen;print(json.dumps(fc_seen.crossed(sys.argv[1])))'
@@ -536,10 +538,12 @@ function crossed(file, info) {
     const [cut, over] = [got.cut?.[0], got.over?.[0]], out = []
     if (cut) out.push(`has words beyond the edge of page ${cut[0]}, where nobody can read them: ${few(cut[1].map((w) => `"${w}"`), 6)}. Give them more room: smaller columns or text, a page in landscape, or one more page`)
     if (over) out.push(`has words printed over each other on page ${over[0]}: ${few(over[1].map(([a, b]) => `"${a}" and "${b}"`), 4)}. Give each text its own place${/matplotlib|chrome/i.test(got.by) ? '' : '. With fpdf, pdf.table() and multi_cell() break a long text inside its column, cell() and text() do not. Easier: write the text to a .md file and turn it into the PDF with doc_analytics convert_doc'}`)
+    const raw = got.marks || [], many = raw.reduce((n, m) => n + m[2], 0)
     if (looked.size > 200) looked.clear()
-    looked.set(key, out)
+    looked.set(key, [out, raw.length ? `shows the marks of a text file to the reader on page ${raw[0][0]}, such as "${raw[0][1]}"${many > 1 ? ` and ${many - 1} more` : ''}. ${/reportlab/i.test(got.by) ? 'reportlab' : 'fpdf'} prints them as they are. Write the text to a .md file and turn it into the PDF with doc_analytics convert_doc, which makes real headings, bold words and tables of them` : ''])
   }
-  return looked.get(key)
+  const [out, raw] = looked.get(key)
+  return marks && raw ? [...out, raw] : out
 }
 // "about" is what the request says about this file, "twin" the file it was copied from.
 // "Minutes with headings only": there an empty heading is meant.
@@ -703,7 +707,7 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
     if (ext === 'pptx') { const s = [offSlide(file), crammed(file)].filter(Boolean); out.push(...s) }
     if (/^(?:docx|pptx|xlsx|md|txt)$/.test(ext) && info.size < 3e6) { const s = require('./credits.cjs').wrong(asked, ext === 'xlsx' ? grids(file).flatMap(({ rows }) => [...rows.values()].map((r) => [...r.values()].map((o) => o.v).join(' | '))).join('\n') : /x$/.test(ext) ? lettering(file) : fs.readFileSync(file, 'utf8'), folder); if (s) out.push(s) }
     if (/^(?:pptx|docx)$/.test(ext)) { const s = [coded(file), uneven(lettering(file)), ...(fresh ? rawMarks(file, BLANK.test(asked) || FORM.test(asked)) : [])].filter(Boolean); out.push(...s) }
-    if (ext === 'pdf') { const raw = fs.readFileSync(file, 'latin1'); if (!/\/Root\b/.test(raw) || !raw.includes('startxref')) return ['is a broken PDF that no program can open. Make it anew from a .md file with doc_analytics convert_doc, or in Python with fpdf']; out.push(...crossed(file, info)) }
+    if (ext === 'pdf') { const raw = fs.readFileSync(file, 'latin1'); if (!/\/Root\b/.test(raw) || !raw.includes('startxref')) return ['is a broken PDF that no program can open. Make it anew from a .md file with doc_analytics convert_doc, or in Python with fpdf']; out.push(...crossed(file, info, fresh && !MARKED.test(asked))) }
     const single = onePage(file, ext, part)
     if (single) out.push(single)
     // A text of many pages is not meant, whatever the request says about one page.
