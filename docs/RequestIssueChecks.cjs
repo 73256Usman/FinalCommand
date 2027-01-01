@@ -1216,6 +1216,18 @@ async function units() {
   book('labels.xlsx', [['Region', 'Q1', 'Q2'], ['North', 5, 6], ['South', 7, 8]]); check(!/without a heading/.test(about('labels.xlsx', 'compare my homes')), '153: a table with all its headings is fine')
   spawnSync(python, ['-c', 'import openpyxl,sys\nw=openpyxl.Workbook();s=w.active\nfor r in (["Region","Plan","","Real",""],["North",5,6,7,8],["South",7,8,9,1]): s.append(r)\ns.merge_cells("B1:C1");s.merge_cells("D1:E1");w.save(sys.argv[1])', at('joined.xlsx')])
   check(!/without a heading/.test(about('joined.xlsx', 'compare my homes')), '153: so is one heading over two columns', about('joined.xlsx', 'compare my homes'))
+  // 380: what the attached workbook brought along is no fault of the finished one. What the job itself did is.
+  const given = [['Item', 'Pieces', '', 'Cost', 'Note', ''], ['Pen', 4, null, '=B2*$C$9', 'x', 0], ['Cap', 5, null, '=B3*$C$9', 'y', 3], ['Mug', 6, null, '=B4*$C$9', 'z', 9]], FAULTS = /without a heading|holds no number/
+  const back = (rows, asked = 'Put the number of pieces into B6 and save the workbook') => { book('given.xlsx', given); book('given_new.xlsx', rows); return defects(at('given_new.xlsx'), { asked, fresh: true, folder: dir, sources: [at('given.xlsx')] }).join('; ') }
+  const more = [...given, [], ['Pieces', 15]], alone = (book('given.xlsx', more), about('given.xlsx', 'Put the number of pieces into B6'))
+  check(/without a heading in the column F/.test(alone) && /holds no number \(C9\): D2/.test(alone), '380: both are named in a workbook of its own', alone)
+  check(!FAULTS.test(back(more)), '380: cells that stood in the attached workbook like that are not blamed on the job', back(more))
+  const worse = back([...more, ['Cost', '=B2*$C$8']])
+  check(/has a cell where the formula counts with a cell that holds no number \(C8\): B7/.test(worse) && !/C9|without a heading/.test(worse), '380: a new formula of that kind still is', worse)
+  check(FAULTS.test(back(more, 'Find the mistakes in my workbook and save it')), '380: and who wants mistakes found hears of the old ones too')
+  back(more)
+  const final = app('final-check.cjs').still('Put the number of pieces into B6 and save it as given_new.xlsx', dir, { at: begun, tables: [at('given.xlsx')] })
+  check(!FAULTS.test(final), '380: nor below the answer, where the request names the finished workbook', final)
   const many = (f, name, sheets) => spawnSync(python, ['-c', 'import openpyxl,sys,json\nw=openpyxl.Workbook();w.remove(w.active)\nfor n,rows in json.loads(sys.argv[2]):\n s=w.create_sheet(n)\n for r in rows: s.append(r)\nw.save(sys.argv[1])', at(f), JSON.stringify(sheets(name))])
   const three = (name) => [[name, [['Home', 'Price', 'Rent', 'Net', 'Rate'], ['Elm', 380000, 3400, 27600, '=D2/B2']]], ['Details', [['Home', 'Price', 'Rent', 'Net'], ['Elm', 380000, 3400, 27600], ['Cedar', 420000, 3600, 29400], ['Pine', 510000, 4100, 31800]]]]
   many('some.xlsx', 'Summary', three); many('best.xlsx', 'Best home', three)
@@ -1842,10 +1854,84 @@ async function readByCode() {
   check(!/CSV file was not made/.test(end.text + end.asked.join()), '308: the answer has no word about a CSV file', [end.text, end.asked])
 }
 
+// 379: an attached workbook with empty columns. Its rows said "22 | 11 | 22 | 33", and the model told the person that their column H and the green cells do not exist.
+async function columnLetters() {
+  const docs = app('document-search.cjs'), at = (f) => path.join(dir, f)
+  const r = spawnSync(python, ['-c', `import openpyxl
+from openpyxl.styles import PatternFill as P
+w=openpyxl.Workbook(); s=w.active; s.title="Data"; s["H1"]=s["Q1"]="Number List"
+for i,x in enumerate([22,44,11,33,22],2): s.cell(i,8,x).fill=P("solid",fgColor="FFFF00")
+for c,x in zip("QRS",(11,22,33)): s[c+"2"]=x
+for c in range(17,23): s.cell(2,c).fill=P("solid",fgColor="92D050")
+n=w.create_sheet("Next"); n["B3"]="Name"; n["C3"]="Sum"; n["B4"]="Ann"; n["C4"]="=1+1"; w.save("gaps.xlsx")
+w=openpyxl.Workbook(); s=w.active; s.append(["Name","Town","Sum"]); s.append(["Ann",None,5]); s.append(["Ben","Ulm",None]); w.save("full.xlsx")
+w=openpyxl.Workbook(); s=w.active
+for i in range(1,41): s.cell(i,2+i%2*2,i)
+w.save("zigzag.xlsx")`], { encoding: 'utf8', cwd: dir })
+  check(!r.status, '379: the workbooks are made', r.stderr)
+  const list = async (f) => (await docs.parts(at(f))).list
+  for (const how of ['fresh', 'kept']) {
+    const got = await list('gaps.xlsx')
+    check(got[0].columns === 'row 1: H, Q; row 2: H, Q, R, S; rows 3 to 6: H' && got[1].columns === 'rows 3 to 4: B, C', '379: each value has its column, ' + how, got)
+    check(/^row 2: 22 \| 11 \| 22 \| 33$/m.test(got[0].text), '379: the rows that edit works with stay as they are, ' + how, got[0].text)
+  }
+  check((await list('full.xlsx')).every((p) => !('columns' in p)), '379: a table without an empty column needs no word about it', await list('full.xlsx'))
+  check(/; row 12: B; from row 13 on see cell\.coordinate in openpyxl$/.test((await list('zigzag.xlsx'))[0].columns), '379: a list that changes in each row is cut and says so', await list('zigzag.xlsx'))
+  check(docs.places(Array.from({ length: 200 }, (_, i) => ({ place: 'sheet ' + i, columns: 'rows 1 to 9: B, C, D' }))).length < 3100, '379: many sheets do not fill the context')
+  const read = await docs.text(at('gaps.xlsx')), one = await docs.view(at('gaps.xlsx'), { pages: 'Next' })
+  check(/\[sheet Data\] row 1: H, Q; [^\n]*\n\[sheet Next\] rows 3 to 4: B, C\]\n$/.test(read), '379: read says it behind the text', read.slice(-300))
+  check(/\[sheet Next\] rows 3 to 4: B, C\]$/.test(one) && !/sheet Data\]/.test(one), '379: extract_doc says it for the sheet that is asked for', one.slice(-300))
+  check(!/leave out empty cells/.test(await docs.text(at('full.xlsx')) + await docs.view(at('full.xlsx'))), '379: nothing behind an ordinary table')
+
+  // The request of the report, through the whole app: the columns, a word about the colors, and the step that changes the workbook itself.
+  const ask = 'take the yellow values in column H and put them next to each other in Q2 to V2, each one only once and sorted. the green cells are where i need them. no formulas needed'
+  const book = upload('gaps.xlsx', fs.readFileSync(at('gaps.xlsx'))), full = upload('full.xlsx', fs.readFileSync(at('full.xlsx'))), sent = async (ask, file, more) => (await chat(ask, [file], [], more)).messages.map(text).join('\n')
+  const first = await whole(ask, [book]), all = first.sent.messages.map(text).join('\n')
+  check(/rows 3 to 6: H/.test(all) && /Those cells and their columns exist all the same/.test(all), '379: the attached workbook shows its columns', all.slice(0, 900))
+  check(/\[sheet Data\] fill yellow \(rgb \\?"00FFFF00\\?"\): H2:H6/.test(all) && /fill green \(rgb \\?"0092D050\\?"\): Q2:V2/.test(all) && !/"looks":/.test(all), '379: and says which cells are yellow and green', all.slice(0, 1500))
+  check(/"looks":"Bold[^"]*cell\.font/.test(await sent('sum the bold numbers', book)) && /"looks":"Bold/.test(await sent('sum the yellow cells', full)), '379: looks that nobody looked up are said to be missing')
+  const hues = () => { const r = spawnSync(python, ['-c', `import openpyxl
+from openpyxl.styles import PatternFill as P, GradientFill as G, Font
+from openpyxl.styles.colors import Color as C
+from openpyxl.formatting.rule import CellIsRule
+w=openpyxl.Workbook(); s=w.active; s.title="T"
+for a,c in (("A1",C(theme=9)),("A2",C(theme=4,tint=0.6)),("C4",C(indexed=13)),("D5",C(theme=0,tint=-0.15)),("E1",C(rgb="FFC6EFCE")),("E2",C(rgb="FFC6EFCE")),("F2",C(rgb="FFC6EFCE")),("G1",C(rgb="FFFFFFFF"))): s[a].fill=P("solid",fgColor=c)
+s["B3"]=-4; s["B3"].font=Font(color="FF0000"); s["B4"].font=Font(color="FF0000"); s["H1"].fill=G(stop=("FF0000","00FF00"))
+s.conditional_formatting.add("A1:A3",CellIsRule(operator="lessThan",formula=["0"])); w.save("hues.xlsx")`], { encoding: 'utf8', cwd: dir }); return r.status ? r.stderr : docs.colors(at('hues.xlsx'), 'the green cells') }
+  const drawn = await hues()
+  check(drawn === ['fill orange: A1', 'fill light green (rgb "FFC6EFCE"): E1, E2:F2', 'fill light blue: A2', 'text red (rgb "00FF0000"): B3', 'fill yellow: C4', 'fill gray: D5'].map((x) => '- [sheet T] ' + x).join('\n') + '\nColors that come from conditional formatting are not in this list.', '379: colors of the theme, of the old palette and of the text', drawn)
+  check(await docs.colors(at('hues.xlsx'), 'what is the total?') === '' && await docs.colors(at('missing.xlsx'), 'the green cells') === '', '379: no colors where nobody asks, or where no file is')
+  check(first.truth?.books?.[0]?.name === 'gaps.xlsx' && first.truth.tool === 'run_python', '379: the attached workbook is what has to be changed', first.truth)
+  const talk = await sent('Which yellow numbers are in it?', book, { mode: 'chat' })
+  check(/rows 3 to 6: H/.test(talk) && /fill yellow/.test(talk) && /Say so if the answer depends on them/.test(await sent('Which bold numbers are in it?', book, { mode: 'chat' })) && !/run_python/.test(talk), '379: in Chat nobody is sent to a script', talk.slice(0, 900))
+  check(!/"(?:columns|looks|coloredCells)":/.test(await sent('How much did Ann pay?', full)), '379: an ordinary question about an ordinary table stays as it was')
+
+  const seen = (q) => !!docs.unseen('a.xlsx', q, true), wants = (q) => !!app('attached-book.cjs').wanted(q, false, ['a.xlsx'], [], dir)
+  for (const q of ['take the yellow values', 'which rows are marked red?', 'sum the green cells', 'add up what is highlighted in yellow', 'total of the numbers in red.', 'the values in bold', 'count by color', 'the grey rows are old', 'red and green ones', 'sum all red highlighted amounts', 'the cells i coloured', 'everything thats yellow', 'only the ones in light blue'])
+    check(seen(q), '379: speaks of looks: ' + q)
+  for (const q of ['how is the green energy market', 'are we in the red this month?', 'what are the red wine sales', 'Black Friday sales', 'any red flags in this?', 'sales of the blue team', 'list the highlights', 'customers in Green Bay', 'orders from Mr Brown', 'is the background check done'])
+    check(!seen(q), '379: speaks of no looks: ' + q)
+  check(!docs.unseen('a.csv', 'sum the green cells', true), '379: a csv has no looks')
+  for (const q of [ask, 'put the sum of column B in D12', 'write the totals into cells F2:F9', 'can you enter the average in cell C4 please', 'fill b2:b20 with the month names', 'copy the unique names from A2:A50 to C2', 'please place the top five in the green cells J2 to J6', 'put a formula in $D$3 that adds column C', 'move the names from column b to d2', "Insert the missing prices into G2 through G14. don't use formulas", 'write a formula into D2:D9', 'add 5 to B2:B9'])
+    check(wants(q), '379: changes the workbook: ' + q)
+  for (const q of ['what is in B2?', 'how do I put a sum into cell F3?', 'write me a summary of the sales in Q2', 'write a report on the sales from Q1 to Q4', 'add the sales of Q1 to Q3', 'write a page in A4 about this table', 'copy the file to S3', 'tell me the highest value in column H', 'compare H1 to H2 and write it in two sentences', 'put the numbers in a chart', 'put the costs in FY2026 beside column B', 'write a short summary of column H for H1', 'how many values are in Q2:V2', 'show me the yellow cells in column H', 'create a new Excel file and put the totals in A1:A5', 'dont put anything in Q2 to V2, just tell me the numbers', 'add up the numbers from C2 to C9', 'add the numbers in B2:B9 and tell me the total', 'write out the names in A2:A9', 'write a sentence about the values in B2:B9', 'where should i put the sum, in D2 or in E2:E5?'])
+    check(!wants(q), '379: leaves the workbook alone: ' + q)
+}
+// 362: an answer with the path of an attached file and of one in the project, from the request to what the person sees. The cases of the rule are in ShortPathChecks.
+async function noPaths() {
+  const bill = upload('water_bill.md', 'Amount 40. Due on 4 May.'), stored = attach.address(home, bill), made = put('march_close.md', 'x')
+  const said = `Due on 4 May, see [water_bill.md](<${stored}>) and [march_close.md](file://${made}).`
+  const end = await whole('due?', [bill], { said })
+  check(JSON.stringify(end.sent.messages).includes('readOnlyCopy'), '362: the model gets the path, since its tools need it')
+  check(end.text === 'Due on 4 May, see `water_bill.md` and [march_close.md](<march_close.md>).', '362: and the answer does not show it', end.text)
+  const asked = await whole('due? and what is the full path of the file', [bill], { said })
+  check(asked.text === said, '362: whoever asks for it gets it', asked.text)
+}
+
 async function main() {
   if (Number.isNaN(mine)) return shares()
   await open()
-  const all = [quoted, noteKept, lookedOnce, ownStep, beside, places, parts, restOfFile, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook, rowsKept, lastTries, shownWrong, finished, savedPages, longPage, chartPicture, firstPlace, unnamedTarget, intoFile, stoppedFile, readByCode]
+  const all = [quoted, noteKept, lookedOnce, ownStep, beside, places, parts, restOfFile, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook, rowsKept, lastTries, shownWrong, finished, savedPages, longPage, chartPicture, firstPlace, unnamedTarget, intoFile, stoppedFile, readByCode, noPaths, columnLetters]
   for (const part of all.filter((_, i) => i % SHARES === mine)) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)

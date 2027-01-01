@@ -3,7 +3,7 @@ const fs = require('node:fs'),
   path = require('node:path'),
   crypto = require('node:crypto')
 const MiB = 1024 * 1024
-const { OPENS: DOCUMENT } = require('./document-search.cjs')
+const { OPENS: DOCUMENT, places, LETTERS, unseen, colors } = require('./document-search.cjs')
 const RECORDING = /\.(?:wav|m4a|mp3|flac|ogg|webm|mp4)$/i
 const escape = (s) => JSON.stringify(s).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e')
 const cleaned = (s) => s.replace(/[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, ' ')
@@ -249,6 +249,10 @@ async function gather(home, frame, choice, capacity, signal) {
       if (!part.full)
         row.shown = `Only passages from ${part.shown} of ${data.list.length} ${kind}${data.list.length > 1 ? 's' : ''}, about ${Math.max(1, Math.round(part.share * 100))} percent of the text. "…" marks what is left out.` +
           (choice.review ? ' Say so if the answer may depend on the rest.' : ' For the rest use doc_analytics extract_doc with this readOnlyCopy and find or pages.')
+      const columns = places(data.list), painted = await colors(data.file, choice.question, signal), looks = !painted && unseen(ref.name, choice.question, !choice.review)
+      if (columns) row.columns = `${LETTERS}\n${columns}`
+      if (looks) row.looks = looks
+      if (painted) row.coloredCells = `The text does not show colors. The app looked them up in the file. Other looks, such as bold and borders, are not listed.\n${painted}`
       if (data.links?.length) row.hiddenLinks = data.links.slice(0, 20)
       if (data.left) row.unread = `${data.left} picture${data.left > 1 ? 's or scanned pages were' : ' or scanned page was'} not read yet.`
     } else {
@@ -338,7 +342,7 @@ function organize(rows, question) {
       const key = row.full && !row.readOnlyCopy ? row.text : null
       if (key != null && grouped.has(key)) grouped.get(key).copies.push(source)
       else if (key != null) {
-        const entry = { ...source, document: row.document, shown: row.shown, unread: row.unread, text: key, copies: [] }
+        const entry = { ...source, document: row.document, columns: row.columns, looks: row.looks, coloredCells: row.coloredCells, shown: row.shown, unread: row.unread, text: key, copies: [] }
         grouped.set(key, entry)
         other.push(entry)
       } else other.push(row)

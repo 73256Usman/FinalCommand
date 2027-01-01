@@ -184,7 +184,7 @@ function pending(turn, name, input, folder) {
   for (const [file, flaw] of open) {
     flaw.steps++
     if (flaw.said >= 3 || !(done ? flaw.steps > 1 || !flaw.said : flaw.steps % 8 === 0)) continue
-    const found = wrong.defects(file, { about: flaw.about, twin: flaw.twin, asked: flaw.asked })
+    const found = wrong.defects(file, { about: flaw.about, twin: flaw.twin, asked: flaw.asked, sources: flaw.sources })
     if (!found.length) { open.delete(file); continue }
     flaw.said++
     flaw.steps = 0

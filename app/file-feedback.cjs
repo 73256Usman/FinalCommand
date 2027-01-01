@@ -301,17 +301,22 @@ function known(messages, f) {
 function sameError(f, value, errors, crashes) {
   if (!/^(?:run_python|pwsh|bash)$/.test(f.name)) return ''
   const plainText = value.replace(/\\r|\r/g, '').replace(/\\n/g, '\n').replace(/\\"/g, '"')
-  const why = plainText.match(/^\w*(?:Error|Exception|Warning)\b.*$/gm)?.at(-1)?.trim()
+  // Libraries put their name before it: fpdf.errors.FPDFException.
+  const why = plainText.match(/^[\w.]*(?:Error|Exception|Warning)\b.*$/gm)?.at(-1)?.trim()
   if (!why) return ''
   // The last line of code in the report that is not part of a library.
   const at = [...plainText.matchAll(/File "([^"]+)", line \d+.*\n\s+(\S.*)/g)].filter((x) => !/site-packages|[\\/]Lib[\\/]/i.test(x[1])).at(-1)?.[2].trim() || ''
   // Ruff is a program, no library. A script that tries to import it can only fail again.
   if (/^(?:ImportError|ModuleNotFoundError|AttributeError)\b.*\bruff\b/.test(why)) return '\n\nRuff cannot be imported in a script. Use the tool check_python with the name of the file. It returns the findings and changes nothing.'
-  const key = why + '\n' + at
+  // The text that finds no room is another one each time, and the mistake is the same.
+  const room = /Not enough horizontal space/.test(why)
+  const key = room ? why : why + '\n' + at
   const times = (errors.get(key) || 0) + 1
   errors.set(key, times)
-  crashes?.set(key, { times, at, why, script: f.arguments })
+  // What helps here stands in the line before, so the line that failed may stay as it is.
+  if (!room) crashes?.set(key, { times, at, why, script: f.arguments })
   if (times < 2 || !at) return ''
+  if (room) return `\n\nThis is the same error as before (${times} times now). Do not place the texts of this PDF by hand any more. Write them to a .md file, a table as | a | b | and a picture as ![](name.png), and turn that file into the PDF with doc_analytics, action "convert_doc". Only if the script itself is wanted, end each full line of it with new_x='LMARGIN', new_y='NEXT' and give narrow columns more width.`
   // The code turned the value down by itself. That line is right, a case before it is missing.
   if (/^raise\b/.test(at)) {
     const values = plainText.split('Values on the line that failed:')[1]?.match(/^\s+\w+ \([^)\n]+\) = .*$/gm)?.slice(0, 3).map((s) => s.trim()).join(', ')
@@ -395,19 +400,24 @@ function remaining(after, oldText, newText) {
     '\nIf the request means these lines too, such as for a changed name, change them as well. If it is about one entry only, leave them as they are.'
 }
 // After replacing a whole file: name the lines that disappeared, so a loss is noticed.
-function replaced(before, after) {
+// A long code file written anew for a few lines costs minutes, so edit is named for the next change (issue 370).
+function replaced(before, after, file = '') {
   if (typeof before !== 'string') return ''
-  const kept = new Map()
-  for (const row of after.split(/\r?\n/)) kept.set(row, (kept.get(row) || 0) + 1)
+  const kept = new Map(), old = before.split(/\r?\n/), now = after.split(/\r?\n/)
+  for (const row of now) kept.set(row, (kept.get(row) || 0) + 1)
   const gone = []
-  for (const row of before.split(/\r?\n/)) {
+  let same = 0
+  for (const row of old) {
     const n = kept.get(row) || 0
-    if (n) kept.set(row, n - 1)
+    if (n) kept.set(row, n - 1), same++
     else if (row.trim()) gone.push(row)
   }
-  if (!gone.length) return ''
+  const most = Math.max(old.length, now.length)
+  const hint = old.length >= 40 && same < most && same >= most * 0.7 && require('./file-access.cjs').CODE.test(file)
+    ? `\nThe file is saved. Most of its lines are the same as before. For the next small change to ${path.basename(file)} do not write the whole file again. Use edit: old_string holds only the lines to change, exactly as they stand in the file now, and new_string holds the new ones.` : ''
+  if (!gone.length) return hint
   return `\n${gone.length} earlier line${gone.length > 1 ? 's are' : ' is'} no longer in the file:\n` +
-    clip(gone.slice(0, 12).join('\n')) + (gone.length > 12 ? `\n[${gone.length - 12} more]` : '')
+    clip(gone.slice(0, 12).join('\n')) + (gone.length > 12 ? `\n[${gone.length - 12} more]` : '') + hint
 }
 
 function pairs(s) {

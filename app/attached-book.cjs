@@ -13,11 +13,21 @@ const NEW = /\b(?:create|make|build|generate|prepare|produce|draft|design|compil
 // "Make budget.xlsx and add a chart to the workbook" speaks of the one that is made there.
 const NAMED = /\b(?:create|make|build|generate|prepare|produce)\s+(?:me\s+|us\s+)?[\w-]+\.xls[xm]\b|\b(?:put|turn|convert|combine|merge|collect|copy)\b[^.!?;\n]{0,60}(?:\.\w+\s+)?\b(?:in|into)\s+[\w-]+\.xls[xm]\b/i
 const SAVES = /\b(?:save|export|store|return|send back)\b[^!?;\n]{0,80}?(?:\.xls[xm]\b|\b(?:excel|xlsx|work ?book|spread ?sheet)\b)/i
+// "Put them next to each other in Q2 to V2" names no workbook and no wish to save it, but only a workbook has such cells. "Compare the sales in Q1 to Q4" speaks
+// of quarters. "Add the numbers in B2:B9" only reads them. One cell alone counts when it is called a cell, or when a column, a cell or a range is named as well: "copy it to S3" is none.
+const ONE = String.raw`\$?(?:[A-Z]{1,3}|[a-z])\$?[1-9]\d{0,6}\b`, MOVES = String.raw`(?:\b(?:[Pp]ut|[Pp]lace|[Ww]rite(?!\s+(?:out|down|(?:me\s+)?(?:an?|one|two|three|some)\s+(?!formula|sum|total)))|[Ee]nter|[Ii]nsert|[Pp]aste)\b[^.!?;\n]{0,90}?\b(?:in|into|to|at)\s+|\b(?:[Cc]opy|[Mm]ove|[Aa]dd)\b[^.!?;\n]{0,90}?\b(?:into|to)\s+|\b[Ff]ill\s+(?:in\s+)?)`, CALLED = String.raw`(?:(?:the\s+)?(?:[a-z]+\s+)?(?:cells?|range)\s+)`
+const RANGE = new RegExp(`${MOVES}${CALLED}?(?![QqHh][1-4]\\s*(?:to|-|–|through)\\s*[QqHh][1-4]\\b)${ONE}\\s*(?::|to|-|–|through)\\s*${ONE}`), CELLED = new RegExp(MOVES + CALLED + ONE)
+const SINGLE = new RegExp(`${MOVES}(?![QqHh][1-4]\\b|FY)${ONE}`), BESIDE = new RegExp(String.raw`\b[Cc]olumns?\s+(?:[A-Z]{1,3}|[b-hj-z])\b|\b[Cc]ells?\s+${ONE}|${ONE}:${ONE}`)
+const placed = (said) => RANGE.test(said) || CELLED.test(said) || (SINGLE.test(said) && BESIDE.test(said))
+// "How do I put a sum into cell F3?" wants to know it, and "tell me what is in B2" changes nothing.
+const HOW = /^\W*(?:how|what|where|why|which|when|can i|could i|should i|may i|do i|does|is|are)\b/i
 const LEAVES = /\b(?:do not|don['’]?t|dont|never|without|instead of|rather than)\b[^.,;!?\n]*/gi
+const wish = (ask) => String(ask || '').slice(0, 40000).replace(LEAVES, ' ')
+const cells = (said) => !HOW.test(said) && !NEW.test(said) && placed(said)
 function changes(ask) {
-  const said = String(ask || '').slice(0, 40000).replace(LEAVES, ' ')
+  const said = wish(ask)
   if (NAMED.test(said)) return false
-  return WHOLE.test(said) || RESULT.test(said) || (SOME.test(said) && !NEW.test(said))
+  return WHOLE.test(said) || RESULT.test(said) || (SOME.test(said) && !NEW.test(said)) || cells(said)
 }
 // The attached workbooks that the request wants to have changed, each with what a script opens it by, or null.
 function wanted(ask, excel, attached, tables, folder) {
@@ -25,7 +35,7 @@ function wanted(ask, excel, attached, tables, folder) {
   if (!names.length) return null
   // "Update sales.xlsx" means the attached one as well.
   const said = names.reduce((s, n) => s.replaceAll(n, 'the attached workbook'), String(ask || ''))
-  if (!(excel || SAVES.test(said)) || !changes(said)) return null
+  if (!(excel || SAVES.test(said) || cells(wish(said))) || !changes(said)) return null
   // A file of that name in the project is another one. Then the script needs the place of the copy.
   return names.slice(0, 6).map((name) => ({ name, opens: fs.existsSync(path.join(folder || '.', name)) ? tables?.find((t) => t.name === name)?.file || '' : name }))
 }

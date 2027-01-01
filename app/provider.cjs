@@ -1594,6 +1594,8 @@ class Bridge {
         })), (k) => (this.problems = [...(this.problems || []).slice(-49), 'false ' + k]))
         // People do not write with long dashes everywhere. What stands in a file or was asked for stays as it is.
         upstream = require('./dashes.cjs').guard(upstream, body.messages)
+        // A file is named by its name. Where it lies on this PC is shown to whoever asks.
+        upstream = require('./short-paths.cjs').guard(upstream, body.messages, activeFolder, this.home)
       }
       if (brief?.url && !body.tools?.length && mime.includes('text/event-stream')) {
         this.stats.webSummary = true

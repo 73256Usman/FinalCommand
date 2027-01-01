@@ -8,17 +8,19 @@ const { Book } = require(path.join(CODE, 'phone', 'book.cjs')), passkey = requir
 app.setPath('userData', path.join(dir, 'user'))
 // The name of the PC leads to the stand-in on this machine, and nothing else leads anywhere.
 app.commandLine.appendSwitch('host-resolver-rules', `MAP ${SITE} 127.0.0.1:${port}, MAP * ~NOTFOUND`)
+// An open page goes on drawing behind another window and on a locked PC.
+if (process.env.FC_LOOK) app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion')
 const failed = []
 let count = 0, seen = 0, made = 0
 
 /** An iPhone: its size, its fingers, and Face ID. */
 class Screen {
-  static async open(pc, { width = 393, height = 852, home = true, letters = 0, dark = true, key } = {}) {
+  static async open(pc, { width = 393, height = 852, home = true, letters = 0, dark = true, key, look = false } = {}) {
     const s = new Screen(), part = 'phone-' + ++made, ses = session.fromPartition(part)
     await ses.setProxy({ mode: 'direct' })
     // Only this session trusts the certificate that was made for this run.
     ses.setCertificateVerifyProc((_request, answer) => answer(0))
-    s.win = new BrowserWindow({ show: false, width, height, webPreferences: { offscreen: true, partition: part, sandbox: true, contextIsolation: true, nodeIntegration: false } })
+    s.win = new BrowserWindow({ show: false, useContentSize: look, width, height, webPreferences: { offscreen: !look, partition: part, sandbox: true, contextIsolation: true, nodeIntegration: false } })
     Object.assign(s, { pc, ses, wc: s.win.webContents, errors: [], went: [], height, width })
     s.wc.setWindowOpenHandler(({ url }) => { s.went.push(url); return { action: 'deny' } })
     s.wc.on('console-message', (e) => { if (['error', 'warning'].includes(e.level)) s.errors.push(e.message) })
@@ -31,6 +33,11 @@ class Screen {
     await cdp('Page.enable')
     await cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: true })
     await cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 })
+    if (look) {
+      // The editor keeps the keyboard when the page starts anew.
+      s.win.showInactive()
+      await cdp('Emulation.setEmitTouchEventsForMouse', { enabled: true, configuration: 'mobile' })
+    }
     await cdp('Emulation.setFocusEmulationEnabled', { enabled: true })
     await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] })
     // Whether the page is in front is up to the check.
@@ -1342,7 +1349,20 @@ for (const [width, height, letters, what] of [[320, 568, 0, 'the smallest phone'
     await s.tap('#more'); await look('menu'); await s.tap('Lock now'); await s.sees('Locked'); await look('locked')
   }
 
+/** The page stays open for a person who works on it. The mouse is the finger, and Face ID always says yes. */
+async function look() {
+  let soon, code = 0
+  fs.watch(path.join(CODE, 'phone'), { recursive: true }, () => { clearTimeout(soon); soon = setTimeout(() => app.exit((code = 75)), 300) })
+  const { s } = await world({ look: true, chats: async (c) => { await few(c); slow(c) } })
+  s.wc.on('console-message', (e) => console.log(e.level + ': ' + e.message))
+  s.win.on('closed', () => app.exit(code))
+  await s.here()
+  console.log('The phone page is open. It starts anew when a file in app/phone changes. Close its window to end.')
+}
+
 app.whenReady().then(async () => {
+  // A mistake in the page is shown, and the next change of a file tries again.
+  if (process.env.FC_LOOK) return look().catch((e) => console.log(String(e.stack || e)))
   for (const [name, run] of Object.entries(CHECKS)) {
     if (process.env.FC_ONLY && !name.includes(process.env.FC_ONLY)) continue
     const [mine, parts] = (process.env.FC_PART || '0/1').split('/').map(Number)
@@ -1365,5 +1385,5 @@ app.whenReady().then(async () => {
   app.exit(failed.length ? 1 : 0)
 })
 app.on('window-all-closed', () => {})
-setTimeout(() => { console.log('FAIL the whole run took too long'); app.exit(2) }, 110000)
+if (!process.env.FC_LOOK) setTimeout(() => { console.log('FAIL the whole run took too long'); app.exit(2) }, 110000)
 process.on('exit', () => { try { fs.rmSync(dir, { recursive: true, force: true }) } catch {} })

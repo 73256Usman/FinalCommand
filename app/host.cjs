@@ -1455,9 +1455,9 @@ if (!app.requestSingleInstanceLock()) {
         if (!view || e.sender !== view.webContents || e.senderFrame !== e.sender.mainFrame) return []
         return require('./file-names.cjs').like(folder, words)
       })
-      ipcMain.handle('fc-files', (e, folder, names) => {
+      ipcMain.handle('fc-files', (e, folder, names, sid) => {
         if (!view || e.sender !== view.webContents || e.senderFrame !== e.sender.mainFrame) return {}
-        return require('./file-names.cjs').find(folder, names)
+        return require('./file-names.cjs').named(folder, names, home, sid)
       })
       ipcMain.handle('fc-mail', (e, file) => {
         if (!view || e.sender !== view.webContents || e.senderFrame !== e.sender.mainFrame) return false
