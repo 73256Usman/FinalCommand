@@ -900,6 +900,9 @@ const CHECKS = {
     await s.write('A long text that goes on and on. '.repeat(12)); await wait(200)
     const long = await place('#box')
     assert(long[0] >= 0 && long[1] <= 110 && long[1] - long[0] > 60, 'the box with a long text, at ' + long)
+    // With a row of tabs Safari leaves 26 points up to its bar and tells of 17. One line and the button that sends fit there.
+    const low = async (sel) => { for (const [told, room] of [[66, 66], [50, 50], [26, 26], [17, 26]]) { await keys(told); const [top, end] = await place(sel); assert(top >= 0 && end <= room && end - top >= Math.min(room, 42), sel + ' at ' + [top, end] + ' of ' + room) } }
+    await low('#words'); await low('#send'); await s.write('Short'); await low('#words')
     // Without a keyboard the button stands beside the words as well, and all lines are there, however the phone is turned.
     const write = (text) => s.js(`words.value = ${JSON.stringify(text)}; words.dispatchEvent(new Event('input')); words.blur()`)
     const turn = (width, height) => s.cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: true })
@@ -908,8 +911,8 @@ const CHECKS = {
     await turn(402, 874); await whole(false)
     await turn(874, 402); await whole(true)
     await write(''); await wait(200)
-    const low = await place('#box')
-    assert(low[1] - low[0] < 50, 'the empty box, at ' + low)
+    const empty = await place('#box')
+    assert(empty[1] - empty[0] < 50, 'the empty box, at ' + empty)
     // Own words for a question of the PC take the place of the message box.
     const plan = pc.chats.all.get('plan'), done = pc.chats.question(plan, 'user-questions/request', { questions: [{ id: 'a', question: 'Which day?', options: [{ label: 'Monday' }, { label: 'Tuesday' }] }] })
     await s.sees('Which day?'); await beside('a question')
@@ -917,6 +920,7 @@ const CHECKS = {
     await s.cdp('Input.insertText', { text: 'Any day will do, or the one after it. '.repeat(9) }); await wait(200)
     const own = await place('.ask textarea')
     assert(own[0] >= 0 && own[1] <= 110 && own[1] - own[0] > 60, 'the box for own words, at ' + own)
+    await low('.ask textarea')
     assert.equal(await place('#below'), false)
     await s.js(`document.activeElement.blur();`); await keys(402)
     plan.answer({ answers: [] }); await done
@@ -930,7 +934,7 @@ const CHECKS = {
     await s.tap('Reject'); await s.sees('Not allowed')
     // The search and what it finds have the place above the keyboard to themselves.
     await s.tap('#back'); await s.until(`inside.dataset.at === 'list'`)
-    await s.tap('#query'); await keys(110)
+    await s.tap('#query'); await low('#query'); await keys(110)
     await s.cdp('Input.insertText', { text: 'number 3' })
     await s.until(`document.querySelectorAll('#rows .row').length === 1`)
     const [find, row] = [await place('#query'), await place('#rows .row')]
