@@ -168,7 +168,7 @@ function behind(shown, more) {
 }
 async function* gate(
   incoming,
-  { tools = [], enough, again, insist, current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', onlyCode = () => false, required = false, replay = () => false, stalled = () => false, expand, undoes = () => false, instead, before, permits: inScope = () => true, forbids = () => '', once = () => true, why = () => '', paused = () => '', unread, locate, onUsage, onSkipped, stuck, inWords },
+  { tools = [], enough, again, insist, current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', onlyCode = () => false, required = false, replay = () => false, stalled = () => false, expand, undoes = () => false, instead, before, permits: inScope = () => true, forbids = () => '', once = () => true, fine = () => false, why = () => '', paused = () => '', unread, locate, onUsage, onSkipped, stuck, inWords },
 ) {
   const output = require('./answer-boundary.cjs')
   const permits = (call) => !forbids(call) && !paused(call) && inScope(call)
@@ -677,19 +677,16 @@ async function* gate(
     yield* emit({ tool_calls: [{ ...call, index: 0 }] }, 'tool_calls', usage)
     return
   }
-  // Another look or the same entry was turned down, and the model wants nothing else. What was found and done so far is still worth an answer.
-  if (reason === 'paused tool' || (reason === 'unchanged failed command' && !/^(?:run_python|pwsh|bash|write|edit)$/.test(call?.function?.name))) {
+  // Another look, the same entry or a script that had gone well was turned down, and the model wants nothing else. What was found and done so far is still worth an answer.
+  const well = reason === 'unchanged failed command' && call && /^(?:run_python|pwsh|bash)$/.test(call.function.name) && fine(call)
+  if (reason === 'paused tool' || well || (reason === 'unchanged failed command' && !/^(?:run_python|pwsh|bash|write|edit)$/.test(call?.function?.name))) {
     let made
     try { made = await rescue?.() } catch {}
     if (!current()) throw Error('The request ended before recovery.')
     let warn = ''
+    if (made?.text && onlyCode(made.text)) made = { usage: made.usage }
     if (made?.text) try { warn = truthVerify?.(made.text) || '' } catch {}
-    yield* emit({ content: made?.text ? made.text + warn : 'I stopped here, because the same step came again and again without anything new. What I found and did so far stands above. Tell me what to do next, or send "continue".' }, 'stop', output.totals(usage, made?.usage))
-    return
-  }
-  // "The previous command failed" would be untrue here.
-  if (reason === 'unchanged failed command' && /^That exact (?:step already ran several times and went well|script already wrote its file)/.test(why?.(call) || '')) {
-    yield* emit({ content: 'I stopped here, because the same step came again although it had already gone well. Its result stands above. If something is still missing, tell me what, or send "continue".' }, 'stop', usage)
+    yield* emit({ content: made?.text ? made.text + warn : well ? 'I stopped here, because the same step came again although it had already gone well. Its result stands above. If something is still missing, tell me what, or send "continue".' : 'I stopped here, because the same step came again and again without anything new. What I found and did so far stands above. Tell me what to do next, or send "continue".' }, 'stop', output.totals(usage, made?.usage))
     return
   }
   if (reason === 'unchanged failed command') {

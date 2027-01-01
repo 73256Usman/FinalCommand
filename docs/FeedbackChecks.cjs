@@ -155,13 +155,14 @@ check(!asPage('show me how to make a page', '```html\n' + doc + '\n```') && !asP
     const list = [{ role: 'user', content: 'How many customers are under 18? '.repeat(40) }], state = guard.turn()
     for (let i = 0; i < 12; i++) {
       list.push({ role: 'assistant', tool_calls: [{ id: 'k' + i, function: { name: 'run_python', arguments: '{"code":"print(0)"}' } }] }, { role: 'tool', tool_call_id: 'k' + i, content: said })
-      if (guard.track(state, list)) return i + 1
+      if (guard.track(state, list)) return { at: i + 1, failed: state.failed?.n ?? 0 }
     }
-    return 99
+    return { at: 99, failed: state.failed?.n ?? 0 }
   }
   const none = (text) => JSON.stringify({ exitCode: 0, stdout: 'minors: 0', stderr: text + ' If the data really has none, the result is right. Otherwise correct the condition.' })
   const worked = same(JSON.stringify({ exitCode: 0, stdout: 'ok' })), failed = same(JSON.stringify({ exitCode: 1, stderr: 'KeyError' }))
-  check(failed < worked && same(none("minors stayed empty: the condition in line 3 was never true in 5 rounds: if r['age'] < 18.")) === worked && same(none("minors stayed empty: none of the 5 entries of rows passed: if r['age'] < 18.")) === worked, 'A run that found nothing is no failed run')
+  const empty = ["the condition in line 3 was never true in 5 rounds: if r['age'] < 18.", "none of the 5 entries of rows passed: if r['age'] < 18."].map((why) => same(none('minors stayed empty: ' + why)))
+  check(failed.failed > 0 && worked.failed === 0 && empty.every((e) => e.failed === 0 && e.at === worked.at), 'A run that found nothing is no failed run')
 }
 const files = (q) => intel.requestedFiles(q).join()
 check(files('Write result.json with the totals') === 'result.json' && files('Clean staff.csv and save it as staff_clean.csv.') === 'staff_clean.csv', 'Requested files are recognised')

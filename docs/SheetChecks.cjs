@@ -224,6 +224,14 @@ w.save("a.xlsx")`)
   assert.deepEqual(S2.settle([{ headers: ['Month', 'In', 'Out', 'Left'], rows: [['May', 9, 4, '=B2-C2'], ['June', 8, 3, '=D2+B3-C3']] }], '').fixed, [])
   assert.match(require('../app/given.cjs').person(grid([['Name', 'Paid'], ['Ben', 45], ['Cleo', 30], ['Dan', 0]]), 'our club: Anna paid 45, Ben 45, Cleo 30 and Dan 0'), /leaves out Anna/)
   assert.equal(require('../app/given.cjs').person(grid([['Name', 'Paid'], ['Ben', 45], ['Cleo', 30]]), 'our club: Ben 45, Cleo 30. In May please'), '')
+  // 363: the first word of a sentence is no person, and a list that begins on a line of its own still is one.
+  {
+    const { person } = require('../app/given.cjs'), club = grid([['Name', 'Paid'], ['Ben', 45], ['Cleo', 30], ['Dan', 0]]), audit = grid([['citation_id', 'location', 'recommended_fix'], ['S4', 'Claim C', 'use the active id'], ['S5', 'References', 'do remove it']])
+    const review = 'The report is at publication review. Read `review_context.md` first, then reconcile `report.md`,\n`appendix.md`, and every file under `sources/`.\n\nThe registry controls active citation IDs; a plausible title is not enough.\n\nCreate:\n\n- `citation_audit.csv` with one row for each defect.\n\nDo not rewrite source evidence, or use the network.\n\nEverything is in my folder.'
+    assert.deepEqual([review, review.replaceAll('\n', '\r\n')].map((q) => person(audit, q)), ['', ''])
+    for (const q of ['Ben 45, Cleo 30 and Dan 0\n\nEverything is in my folder.', 'Note: Use this list. Ben 45, Cleo 30, Dan 0', 'Hi Tom,\n\nKindly list Ben 45, Cleo 30 and Dan 0', 'who paid: Ben 45, Cleo 30, Dan 0. That is all; Nothing else', 'who paid, Ben 45, Cleo 30, Dan 0\n\nReplace the old list', 'The list:\nSort it by name, Ben 45, Cleo 30, Dan 0', 'paid.csv: Record who paid, also Ben 45, Cleo 30, Dan 0', 'Ben 45, Cleo 30, Dan 0\n\nEllerby Row Press, a small shop']) assert.equal(person(club, q), '', q)
+    for (const q of ['who paid:\nAnna 45, Ben 45, Cleo 30 and Dan 0', 'Our club.\n\nAnna paid 45\n\nBen paid 45\n\nCleo paid 30', 'who paid: Ben 45, Cleo 30, Anna 45', 'our club: Anna for the pizza 45.50, Ben 45, Cleo 30', 'our club: Anna who pays in May, Ben 45, Cleo 30', 'The list.\n\nAnna Miller paid $45, Ben 45, Cleo 30', 'Ben 45, Cleo 30, Dan 0 and Anna 45. Everything is in my folder.']) assert.match(person(club, q), /leaves out Anna from/, q)
+  }
   assert.match(require('../app/given.cjs').hint(grid([['Item', 'Sold', 'Price'], ['Muffins', 24, 2.5], ['Brownies', 18, 3], ['Cookies', 30, 1.2]]), sale), /^38 from the request is nowhere/)
   const fuel = path.join(place, 'fuel.csv')
   fs.writeFileSync(fuel, 'Date,Litres,Price per Litre,Total Cost\n2026-03-03,42,71.4,\n2026-03-17,38,66.5,\n')
