@@ -1,11 +1,10 @@
 {
-  "version": "0.9.25",
+  "version": "0.9.26",
   "notes": [
-    "You are asked before a command or a search shows a file with keys or passwords.",
-    "Pictures inside Word files are read too, and those that could not be read are named.",
-    "Phone page: take photos and send them along with a message.",
-    "Long files stay in a chat's memory, so the next question about them is answered sooner.",
-    "The app no longer says that a file was created when it was not, and no longer corrects a right number to a wrong one.",
-    "Voice: sums are found for more ways to ask, and it says when something is not in your table."
+    "The app clears old temporary files, half finished downloads and large caches by itself, twice a day and sooner when your drive gets full.",
+    "Settings, Storage and backup shows what takes up space on your drive.",
+    "Copies of files you added to a chat go within 30 days after you delete the chat.",
+    "Automatic copies of your chats before an update no longer pile up when they are large.",
+    "On a nearly full drive the app makes room first and then opens."
   ]
 }
