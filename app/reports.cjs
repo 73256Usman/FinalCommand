@@ -154,36 +154,17 @@ async function save(win, p, options) {
   return { name: path.basename(output), size: payload.length }
 }
 async function last(home, sid) {
-  if (!/^session-[a-f0-9-]{18,66}$/i.test(sid)) return ''
-  const sessions = path.join(home, 'sessions')
-  for (const group of await fs.promises.readdir(sessions, { withFileTypes: true })) {
-    if (!group.isDirectory() || group.isSymbolicLink()) continue
-    const dir = path.join(sessions, group.name, sid)
-    const entries = await fs.promises.readdir(dir).catch(() => [])
-    const name = entries
-      .filter((n) => /^session\.v\d+\.jsonl\.zstd$/i.test(n))
-      .sort((a, b) => Number(b.match(/\d+/)[0]) - Number(a.match(/\d+/)[0]))[0]
-    if (!name) continue
-    const f = path.join(dir, name)
-    const stat = await fs.promises.lstat(f).catch(() => null)
-    if (!stat?.isFile() || stat.size > 12 * 1024 ** 2) continue
-    if ((await fs.promises.realpath(f)) !== f) continue
-    const zlib = require('node:zlib')
-    const text = await require('node:util').promisify(zlib.zstdDecompress)(await fs.promises.readFile(f), {
-      maxOutputLength: 36 * 1024 ** 2,
-    })
-    const lines = text.toString('utf8').trim().split('\n')
-    for (let i = lines.length - 1; i >= 0; i--) {
-      const { type, data } = JSON.parse(lines[i])
-      if (type === 'turn/start') return ''
-      if (type === 'assistant/message') {
-        const answer = data.message.content
-          .filter((x) => x.type === 'text')
-          .map((x) => x.text)
-          .join('\n')
-          .trim()
-        return answer.length <= 65000 ? answer : ''
-      }
+  const lines = await require('./chat-log.cjs').events(home, sid)
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const { type, data } = JSON.parse(lines[i])
+    if (type === 'turn/start') return ''
+    if (type === 'assistant/message') {
+      const answer = data.message.content
+        .filter((x) => x.type === 'text')
+        .map((x) => x.text)
+        .join('\n')
+        .trim()
+      return answer.length <= 65000 ? answer : ''
     }
   }
   return ''
