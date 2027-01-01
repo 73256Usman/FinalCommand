@@ -94,6 +94,11 @@ function untouched(done, folder, turn, said) {
     (into ? `The request wants the result in the file, so the work is not done yet: ${way}.` + (said.trim() && said.length <= 6000 ? `\nThe other assistant only answered this in chat, nothing was saved:\n<answer>\n${said.trim()}\n</answer>` : '')
       : `If the request asks you to change ${f}, the work is not done yet: ${way}. Only if the request does not ask for a change of that file itself, reply only: OK`)
 }
+/** For a job that is stopped: the files that the request wants changed and that are as they were, as a sentence for the person. */
+function unchanged(messages, folder, turn) {
+  const done = folder && !turn?.userDenied && work(standing(messages, turn), folder), { all } = done ? asBefore(done, folder, turn) : { all: [] }
+  return all.length ? ` ${all.join(', ')} ${all.length > 1 ? 'are' : 'is'} exactly as before.` : ''
+}
 // "created msa_edited.docx" next to msa.docx.
 const copyOf = (fact, all) => { const m = /^(?:created|changed) (.+?)(\.\w+)\b/.exec(fact); return !!m && all.some((f) => path.extname(f).toLowerCase() === m[2].toLowerCase() && path.basename(m[1]).toLowerCase().includes(path.basename(f, path.extname(f)).toLowerCase()) && path.basename(m[1] + m[2]).toLowerCase() !== path.basename(f).toLowerCase()) }
 // What this turn did: the changed files with their edits, and whether a script ran.
@@ -110,6 +115,9 @@ function work(messages, folder) {
   let ran = false
   let tried = false
   let failed = ''
+  // What was written since then, and the failed scripts. '' is one that may have checked a result of this turn, or no script at all.
+  let crashed = []
+  const since = new Set()
   const runs = []
   for (const call of after.flatMap((m) => m.tool_calls || [])) {
     const said = results.get(call.id)
@@ -122,6 +130,7 @@ function work(messages, folder) {
       if (typeof input.file_path !== 'string') continue
       const file = path.resolve(folder, input.file_path)
       changed.set(file, [...(changed.get(file) || []), ...(name === 'edit' ? [input] : [])])
+      if (name === 'write') since.add(file)
     } else if (name === 'doc_analytics') {
       const made = /"created":\s*"((?:[^"\\]|\\.)*)"/.exec(said)
       if (made) changed.set(path.resolve(folder, parse(`"${made[1]}"`)), [])
@@ -130,15 +139,18 @@ function work(messages, folder) {
     } else if (fixes.has(name)) {
       tried = true
       acted ||= name === 'run_python' || !LOOKS.test(String(parse(call.function.arguments).command ?? ''))
+      const fresh = !changed.size && !(ran && facts.some((f) => /^(?:created|changed|moved|deleted) /.test(f)))
       const report = /"fileChanges":(\[(?:"(?:[^"\\]|\\.)*",?)*\])/.exec(said)
       if (report) facts.push(...parse(report[1]))
       else if (name === 'run_python') facts.push('A script ran and changed no files.')
       if (/"exitCode":\s*-?[1-9]|"timedOut":\s*true|\bexit(?:ed with)? code:? -?[1-9]/i.test(said)) {
         const input = parse(call.function.arguments)
         failed = `${String(input.code ?? input.command ?? '').slice(0, 2500)}\n\nError:\n${said.slice(-1200)}`
+        crashed.push(name === 'run_python' && fresh ? String(input.code ?? '') : '')
       } else {
         ran = true
         failed = ''
+        crashed = []
         runs.push(String(parse(call.function.arguments).code ?? parse(call.function.arguments).command ?? ''))
       }
     }
@@ -146,6 +158,10 @@ function work(messages, folder) {
   // A follow-up such as "do the same for the other page" only makes sense with what came before it.
   const before = messages.slice(0, start).filter((m) => m.role === 'user' && !/^\s*</.test(text(m))).slice(-2).map((m) => typed(text(m)).slice(0, 700))
   const ask = require('./added.cjs').request(messages, start)
+  // Files that the failed scripts left half done have to be written again as well.
+  const touched = facts.map((f) => /^(?:created|changed|deleted|moved) (.+?\.\w+)(?![\w.])/.exec(f)?.[1]).filter(Boolean)
+  // A calculation that never ran is not made good by a file with numbers in it.
+  if (failed && since.size && !COUNTS.test(ask.replace(/\b(total|sum|average|count)s\b/gi, '$1')) && crashed.every((code) => actions.replaced(code, [...since], [...intel.requestedFiles(ask), ...touched]))) failed = ''
   return { ask, given: quoted(text(messages[start])), before, changed, ran, runs, tried, failed, facts, acted, tries }
 }
 // The program files of the project that this turn has read. "Fix the bugs in billing/" names none of them.
@@ -264,7 +280,7 @@ function still(ask, folder, turn, said) {
     const file = require('./file-place.cjs').place(folder, f, turn.at)
     if (!fs.existsSync(file) || !written(file, turn.at)) continue
     const about = require('./long-check.cjs').about(whole, f).join('\n')
-    let bad = wrong.defects(file, { about, twin: wrong.twin(file, whole, folder, turn.at), asked: whole })
+    let bad = wrong.defects(file, { about, twin: wrong.twin(file, whole, folder, turn.at), asked: whole, sources: turn.tables })
     if (bad.length && /\.html?$/i.test(file)) { const now = ofPage(file, turn), all = require('./page-script.cjs').faults(load(file) || '', path.dirname(file)); bad = bad.filter((s) => now.includes(s) || !all.includes(s)) }
     const typed = require('./step-notes.cjs').typedNumbers(file, turn)
     if (typed.length) bad.push(`holds ${typed.length > 1 ? 'numbers that were' : 'a number that was'} not calculated or found in a source: ${wrong.few(typed, 5)}`)
@@ -436,7 +452,7 @@ function question(messages, folder, turn, said = '') {
   const now = facts.filter((f) => /^changed .*\d rows?: /.test(f)).slice(-3)
   if (!changed.size && (now.length || turn.made?.size || turn.redone?.size || turn.vain?.size) && !failed && !ADVICE.test(ask) && !turn.defectsAsked) {
     const files = [...new Set(now.map((f) => /^changed (.+?\.(?:xlsx|csv|tsv|json)) \(/.exec(f)?.[1]).filter(Boolean))]
-    const wrong = files.map((f) => [f, require('./defects.cjs').defects(path.resolve(folder, f), { about: ask, twin: require('./defects.cjs').twin(path.resolve(folder, f), ask, folder, turn.at) })]).filter((x) => x[1].length)
+    const wrong = files.map((f) => [f, require('./defects.cjs').defects(path.resolve(folder, f), { about: ask, twin: require('./defects.cjs').twin(path.resolve(folder, f), ask, folder, turn.at), sources: turn.tables })]).filter((x) => x[1].length)
     for (const [f, day] of forgotten([...files.map((f) => path.resolve(folder, f)), ...(turn.redone?.keys() || []), ...(turn.made?.keys() || [])], done.before, ask)) wrong.push([path.relative(folder, f).replaceAll('\\', '/'), [day]])
     for (const [file, list] of faulty(turn, folder)) if (!files.some((f) => path.resolve(folder, f) === file)) wrong.push([path.relative(folder, file).replaceAll('\\', '/'), list])
     if (wrong.length) {
@@ -1070,4 +1086,4 @@ async function run(engine, body, sent, { folder, turn, signal, room, said, measu
   }
   return reply
 }
-module.exports = { early, falseNo, ORDER, uses0, HOLD, story, resume, question, peek, still, notice, explain, undoes, run }
+module.exports = { early, falseNo, ORDER, uses0, HOLD, story, resume, question, peek, still, notice, unchanged, explain, undoes, run }

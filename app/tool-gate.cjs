@@ -168,7 +168,7 @@ function behind(shown, more) {
 }
 async function* gate(
   incoming,
-  { tools = [], enough, again, insist, current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', onlyCode = () => false, required = false, replay = () => false, stalled = () => false, expand, undoes = () => false, instead, before, permits: inScope = () => true, forbids = () => '', once = () => true, fine = () => false, why = () => '', paused = () => '', unread, locate, onUsage, onSkipped, stuck, inWords },
+  { tools = [], enough, again, insist, current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', onlyCode = () => false, required = false, replay = () => false, stalled = () => false, expand, undoes = () => false, instead, before, permits: inScope = () => true, forbids = () => '', once = () => true, fine = () => false, why = () => '', paused = () => '', unchanged = () => '', unread, locate, onUsage, onSkipped, stuck, inWords },
 ) {
   const output = require('./answer-boundary.cjs')
   const permits = (call) => !forbids(call) && !paused(call) && inScope(call)
@@ -478,7 +478,7 @@ async function* gate(
     // An answer that came on the second try is compared with the files like any other.
     let warn = ''
     if (replacement?.text) try { warn = truthVerify?.(replacement.text) || '' } catch {}
-    yield* emit({ content: replacement?.text ? replacement.text + warn : (prose ? '\n\n' : '') + notice },
+    yield* emit({ content: replacement?.text ? replacement.text + warn : (prose ? '\n\n' : '') + notice + unchanged() },
       'stop', output.totals(usage, replacement?.usage))
     return
   }
@@ -607,7 +607,8 @@ async function* gate(
       current() &&
       result?.choices?.[0]?.finish_reason === 'tool_calls' &&
       retryCall?.length >= 1 &&
-      (retryCall[0]?.function?.name === call?.function?.name || free) &&
+      // Now that the model sees all tools, it often looks at the file before it sends a failed edit again. Any other change of the tool is no correction.
+      (retryCall[0]?.function?.name === call?.function?.name || free || (call?.function?.name === 'edit' && retryCall[0]?.function?.name === 'read')) &&
       !seen?.has(retryCall[0].id) &&
       !check(retryCall[0], tools) &&
       !replay(retryCall[0]) &&
@@ -686,11 +687,11 @@ async function* gate(
     let warn = ''
     if (made?.text && onlyCode(made.text)) made = { usage: made.usage }
     if (made?.text) try { warn = truthVerify?.(made.text) || '' } catch {}
-    yield* emit({ content: made?.text ? made.text + warn : well ? 'I stopped here, because the same step came again although it had already gone well. Its result stands above. If something is still missing, tell me what, or send "continue".' : 'I stopped here, because the same step came again and again without anything new. What I found and did so far stands above. Tell me what to do next, or send "continue".' }, 'stop', output.totals(usage, made?.usage))
+    yield* emit({ content: made?.text ? made.text + warn : (well ? 'I stopped here, because the same step came again although it had already gone well. Its result stands above. If something is still missing, tell me what, or send "continue".' : 'I stopped here, because the same step came again and again without anything new. What I found and did so far stands above. Tell me what to do next, or send "continue".') + unchanged() }, 'stop', output.totals(usage, made?.usage))
     return
   }
   if (reason === 'unchanged failed command') {
-    yield* emit({content:'The previous command failed. I stopped an identical retry before it ran. The task is incomplete. Review the command error above before continuing.'},'stop',usage)
+    yield* emit({content:'The previous command failed. I stopped an identical retry before it ran. The task is incomplete. Review the command error above before continuing.' + unchanged()},'stop',usage)
     return
   }
   if (reason === 'forbidden address') {
@@ -763,9 +764,9 @@ function correction(engine, body, turn, signal, current, room) {
           'Emit one valid function call matching its schema, or answer clearly in text if no tool is needed.</system-reminder>',
       },
     ]
+    // All tools stay, although one is meant. With that one alone the engine read the chat from its first word, and again for the next step (issue 380).
     const request = {
       ...body,
-      tools: tool ? [tool] : body.tools,
       messages,
       tool_choice: 'auto',
       parallel_tool_calls: false,

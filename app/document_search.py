@@ -308,7 +308,8 @@ def hue(rgb):
 
 
 def painted(path, most=3000):
-    """The cells of a workbook with a fill or a font color, as "- fill yellow (FFFF00): H2:H18". A small model guesses the code of a color and then finds no cell."""
+    """The cells of a workbook with a fill or a font color, as "- fill yellow (rgb "00FFFF00"): H2:H18".
+    The code is the one that openpyxl gives: a small model that compares with "FFFF00" finds no cell."""
     import openpyxl
     from openpyxl.styles.colors import COLOR_INDEX
     from openpyxl.utils import get_column_letter as letter
@@ -322,6 +323,9 @@ def painted(path, most=3000):
     theme = re.search(rb"<a:clrScheme.*?</a:clrScheme>", book.loaded_theme or b"", re.S)
     theme = [x.decode() for x in re.findall(rb'(?:lastClr|srgbClr val)="(\w{6})"', theme[0])] if theme else []
     theme[:4] = [theme[i] for i in (1, 0, 3, 2)] if len(theme) > 3 else theme[:4]
+
+    def exact(c):
+        return str(c.rgb) if c.type == "rgb" else ""
 
     def code(c):
         if c is None:
@@ -345,10 +349,10 @@ def painted(path, most=3000):
                         continue
                     fill, ink = c.fill, code(c.font.color) if c.value is not None else ""
                     if fill.fill_type and (rgb := code(getattr(fill, "fgColor", None))) and hue(rgb) != "white":
-                        found.setdefault(("fill", rgb), []).append((c.row, c.column))
+                        found.setdefault(("fill", rgb, exact(fill.fgColor)), []).append((c.row, c.column))
                     if ink and hue(ink) != "black":
-                        found.setdefault(("text", ink), []).append((c.row, c.column))
-            for (what, rgb), cells in found.items():
+                        found.setdefault(("text", ink, exact(c.font.color)), []).append((c.row, c.column))
+            for (what, rgb, full), cells in found.items():
                 blocks = []
                 for r, c in cells:
                     # Cells of a row are joined first, then rows that reach from the same column to the same column.
@@ -364,7 +368,7 @@ def painted(path, most=3000):
                     else:
                         runs.append([r, r])
                 places = [f"{letter(a)}{r}" + (f":{letter(b)}{e}" if (a, r) != (b, e) else "") for (a, b), runs in whole.items() for r, e in runs]
-                out.append(f"- [sheet {s.title}] {what} {hue(rgb)} ({rgb}): {', '.join(places[:60])}" + (f" and {len(places) - 60} more places" if len(places) > 60 else ""))
+                out.append(f"- [sheet {s.title}] {what} {hue(rgb)}{f' (rgb "{full}")' if full else ''}: {', '.join(places[:60])}" + (f" and {len(places) - 60} more places" if len(places) > 60 else ""))
     finally:
         book.close()
     for i, x in enumerate(out):

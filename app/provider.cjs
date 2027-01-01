@@ -513,7 +513,7 @@ class Bridge {
         const changed = claims.steps(body.messages)?.list.some((s) => s.ok && !s.look)
         const notice = (why ? why + '\n\n' : '') + (currentTurn.failed?.over ? `I stopped because ${currentTurn.failed.n} scripts ${currentTurn.failed.looked ? 'for the same step' : 'in a row'} failed.` : limit ? 'I stopped because the last steps brought nothing new.' :
           'I stopped because the same step was repeated without a new result.') +
-          ' The task is not finished.' + (changed ? ' Changes made before that are still there, so check the last result before you go on.' : ' Nothing was changed.')
+          ' The task is not finished.' + (require('./final-check.cjs').unchanged(body.messages, require('./projects.cjs').lookup(this.home, session)?.folder || frame?.cwd, currentTurn) || (changed ? ' Changes made before that are still there, so check the last result before you go on.' : ' Nothing was changed.'))
         res.writeHead(200, { 'content-type':'text/event-stream', 'cache-control':'no-store' })
         this.stats = { ...this.stats, status:200, repeated:!limit, limited:true }
         return res.end(require('./structured-write.cjs').text(notice))
@@ -1547,6 +1547,8 @@ class Bridge {
             if (held.length) require('./wish.cjs').hold(this.home, session, held)
           } : undefined,
           paused: (call) => liveTurn?.paused?.get(call?.function?.name) || '',
+          // A job that is stopped says by name which file it was to change and did not.
+          unchanged: () => (mode === 'work' ? require('./final-check.cjs').unchanged(body.messages, activeFolder, liveTurn) : ''),
           why: (call) => (mode === 'work' ? feedback.why(body.messages, call) : ''),
           reuse: null,
           permits: (call) => require('./task-guard.cjs').permits(guided, call),
@@ -1592,6 +1594,8 @@ class Bridge {
         })), (k) => (this.problems = [...(this.problems || []).slice(-49), 'false ' + k]))
         // People do not write with long dashes everywhere. What stands in a file or was asked for stays as it is.
         upstream = require('./dashes.cjs').guard(upstream, body.messages)
+        // A file is named by its name. Where it lies on this PC is shown to whoever asks.
+        upstream = require('./short-paths.cjs').guard(upstream, body.messages, activeFolder, this.home)
       }
       if (brief?.url && !body.tools?.length && mime.includes('text/event-stream')) {
         this.stats.webSummary = true
