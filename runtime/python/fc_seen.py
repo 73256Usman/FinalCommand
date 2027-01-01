@@ -1601,6 +1601,25 @@ def _boxes(error, scope):
         return []
 
 
+def _no_room(error):
+    """fpdf says only that one letter does not fit. Mostly the text before this one ended at the right edge and no new line was begun."""
+    if "Not enough horizontal space" not in str(error):
+        return []
+    spot, trace = None, error.__traceback__
+    while trace:
+        here = trace.tb_frame.f_locals
+        if trace.tb_frame.f_code.co_name == "multi_cell" and "prev_x" in here:
+            spot = here
+        trace = trace.tb_next
+    narrow = "The column"
+    if spot:
+        pdf, wide, x = spot["self"], spot["w"], spot["prev_x"]
+        if x > pdf.l_margin + 0.01 and abs(pdf.w - pdf.r_margin - x - wide) < 0.01:
+            return ["  The text before this one ended at the right edge, so multi_cell(0, ...) has no room left on that line. Begin a new line first: give the last cell() of each row, and each multi_cell() with nothing beside it, new_x='LMARGIN', new_y='NEXT'. set_x() alone is not enough after a cell(): the new text would stand on top of the old one."]
+        narrow = f"A width of {wide:.1f}"
+    return [f"  {narrow} is too narrow for one letter. Use fewer or wider columns, smaller text, or a page in landscape: FPDF(orientation='L')."]
+
+
 def help_for(error, line, scope):
     """How the failed function is really called, or which names the object really has."""
     import difflib
@@ -1633,6 +1652,7 @@ def help_for(error, line, scope):
     out += _database(error, line, scope)
     out += _names(error, line, scope)
     out += _boxes(error, scope)
+    out += _no_room(error)
     if isinstance(error, (TypeError, ValueError)) and re.search(r"\bdict\(\s*zip\(", line):
         out.append("  dict(zip(rows)) needs two lists. For rows of pairs write dict(rows).")
     reads = _reads_only(error, line)
