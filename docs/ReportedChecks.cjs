@@ -590,6 +590,25 @@ async function asked() {
   // The columns of a query inside this one stand nowhere else, and of a very wide table the ones that sound like it are worth more than the first ones.
   for (const [sql, want] of [["SELECT total FROM (SELECT rent + food AS x FROM 'budget.csv')", /Candidate bindings: "x"/], ['SELECT c890 FROM wide', /Candidate bindings: .*"c89"[^]*All 90 columns of wide.* and 10 more/]]) { const r = await q(sql); ok(want.test(r.error), JSON.stringify(r)) }
 }
+// 376: DuckDB cannot read SQLite here. The file was taken for broken JSON, and SHOW TABLES found an empty database, so the model went in circles.
+async function databases() {
+  const { docAnalytics } = app('pro-workbench.cjs'), q = (sql, more) => docAnalytics({ action: 'sql_query', sql, ...more }, at('bases')), way = /cannot read\. Use run_python: .*sqlite3\.connect\('[^']*shop\.sqlite'\)/
+  put('bases/visits.csv', 'page,n\nhome,3\nshop.sqlite,4\n'); put('bases/old.db', 'no database'); py("import sqlite3\nc=sqlite3.connect('bases/shop.sqlite'); c.execute('create table orders(id,total)'); c.execute('insert into orders values (1,20)'); c.commit(); c.close()")
+  const base = { file: 'shop.sqlite' }, both = { files: ['shop.sqlite', 'visits.csv'] }
+  for (const [sql, more] of [['SELECT * FROM orders', base], ['SHOW TABLES', base], ['SHOW TABLES'], ['SELECT name FROM sqlite_master'], ['SELECT * FROM orders'], ['SELECT * FROM shop.orders'], ["SELECT * FROM 'shop.sqlite'"], ["SELECT * FROM 'shop.sqlite'.orders"], ["SELECT * FROM sqlite_scan('shop.sqlite', 'orders')"], ["ATTACH 'shop.sqlite' AS s (TYPE sqlite); SELECT * FROM s.orders"], ['SELECT count(*) AS n FROM orders', both]]) { const r = await q(sql, more); ok(way.test(r.error), sql + JSON.stringify(r)) }
+  fs.mkdirSync(at('bases/in')); fs.renameSync(at('bases/shop.sqlite'), at('bases/in/shop.sqlite')) // named by its path only
+  for (const sql of ["SELECT * FROM 'in/shop.sqlite'", `SELECT * FROM sqlite_scan('${at('bases/in/shop.sqlite').replace(/\\/g, '/')}', 'orders')`]) { const r = await q(sql); ok(way.test(r.error), sql + JSON.stringify(r)) }
+  fs.renameSync(at('bases/in/shop.sqlite'), at('bases/shop.sqlite'))
+  // What is no question about the database stays as it was.
+  for (const [sql, want, more] of [['SELECT sum(n) AS n FROM visits', 7], ['SELECT sum(n) AS n FROM visits', 7, both], ['SELECT sum(n) AS n FROM data', 7, { file: 'visits.csv' }], ["SELECT sum(n) AS n FROM 'visits.csv' WHERE page = 'shop.sqlite'", 4]]) { const r = await q(sql, more); ok(Number(r.rows?.[0].n) === want, sql + JSON.stringify(r)) }
+  const none = await q("SELECT * FROM visits WHERE page = 'show' OR page = 'sqlite_master'"); ok(none.rows?.length === 0, JSON.stringify(none))
+  for (const sql of ["SELECT nope FROM visits WHERE page = 'shop.sqlite'", "SELECT * FROM 'old.db'"]) { const r = await q(sql); ok(r.error && !/SQLite, which/.test(r.error), JSON.stringify(r)) }
+  const auto = (files) => docAnalytics({ action: 'sql_query', sql: 'SHOW TABLES' }, at('bases'), undefined, { only: { files, folders: [] } })
+  const shut = await auto([at('bases/visits.csv')]); ok(!/shop/.test(JSON.stringify(shut)), 'Auto names no file that it may not read: ' + JSON.stringify(shut)); ok(way.test((await auto([at('bases/shop.sqlite')])).error), 'and names one that it may read')
+  const doc = (more) => docAnalytics({ action: 'extract_doc', ...more }, at('bases'))
+  ok(/one document at a time/.test((await doc(both)).error), 'two documents'); ok(/gone\.txt/.test((await doc({ files: ['gone.txt'] })).error), 'a list with a file that is not there')
+  for (const files of [['shop.sqlite'], 'shop.sqlite']) { const r = await doc({ files }); ok(/orders/.test(r.document), JSON.stringify(r)) }
+}
 // SQL on logs: the times of the file, no guessed dates without a word, fields that come late, and packed files.
 async function logs() {
   const { docAnalytics } = app('pro-workbench.cjs'), q = (sql, file) => docAnalytics({ action: 'sql_query', sql, ...(file && { file }) }, at('logs')), two = (n) => String(n).padStart(2, '0'), gz = require('node:zlib').gzipSync
@@ -642,7 +661,7 @@ function ratings() {
   assert.throws(() => db.listFindings({ severity: 'critical, high' }, file), /one of/); checks++
   ok(db.updateFinding(f.id, { severity: '' }, file).severity === 'Critical', 'an empty one changes nothing'); ok(db.listFindings({ severity: 'crit' }, file).length === 2, 'the list knows the words too')
 }
-const all = { asked, logs, fetched, ratings, tables, expected, plainAsk, asAsked, nextStep, saidInChat, linting, provenNumbers, portsOpen, repeating, untouched, workbooks, slides, documents, web, publicWeb, map, shown, menus, stopping, clock, circles, questions, opening, steady, insisting }
+const all = { asked, databases, logs, fetched, ratings, tables, expected, plainAsk, asAsked, nextStep, saidInChat, linting, provenNumbers, portsOpen, repeating, untouched, workbooks, slides, documents, web, publicWeb, map, shown, menus, stopping, clock, circles, questions, opening, steady, insisting }
 ;(async () => {
   const only = process.env.FC_ONLY
   try { for (const [name, f] of Object.entries(all)) if (!only || only === name) await f() } finally { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) } catch {} }
