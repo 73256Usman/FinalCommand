@@ -150,6 +150,11 @@ const ASK = {
     // Two things at once, and what one purchase cost. A total that stands beside them is the wrong answer.
     ['How much did I spend on groceries in November, according to my expenses?', amount(157), LOOKED, { adds: 'expenses.csv' }], ['What did I spend on fuel in December, according to my expenses?', amount(119), LOOKED, { adds: 'expenses.csv' }], ['What was my most expensive purchase, according to my expenses?', /zara|clothes/i, amount(80), LOOKED, { adds: 'expenses.csv' }],
     ['What did I spend from December 1 to December 10, according to my expenses?', amount(175), LOOKED, { adds: 'expenses.csv', sure: [175] }], ['How much did I spend without the fuel, according to my expenses?', amount(489), LOOKED, { adds: 'expenses.csv', sure: [489] }],
+    // What the app does not add up itself, because only a script gets it right, and words that do not stand in the table.
+    ['How much did I spend before December 10, according to my expenses?', amount(593), LOOKED, { adds: 'expenses.csv', sure: [593] }], ['What did I spend after December 10, according to my expenses?', amount(133), LOOKED, { adds: 'expenses.csv', sure: [133] }], ['How much did I spend in the first week of December, according to my expenses?', amount(128), LOOKED, { adds: 'expenses.csv', sure: [128] }],
+    ['How much did I spend on gas in November, according to my expenses?', amount(118), LOOKED, { adds: 'expenses.csv' }], ['How much did I spend at the supermarket in November, according to my expenses?', amount(157), LOOKED, { adds: 'expenses.csv' }], ['What did I spend in August, according to my expenses?', /\b(?:no|nothing|none|not|zero|0|\w+n['\u2019]t)\b/i, LOOKED, { adds: 'expenses.csv' }],
+    // What is compared within one month.
+    ['Which shop did I spend the most at in November, according to my expenses?', /\bshell\b/i, LOOKED, { adds: 'expenses.csv' }], ['Did I spend more on fuel in November or in December, according to my expenses?', compares(/november/, /december/, '118', '119'), LOOKED, { adds: 'expenses.csv' }],
     ['Give me an overview of my expenses.', LOOKED, { adds: 'expenses.csv' }], ['What did the trip to Rome cost me altogether?', amount(945), LOOKED, { adds: 'trips.csv' }], ['Which trip was cheaper altogether, Rome or Oslo?', /rome/i, LOOKED, { adds: 'trips.csv' }],
   ],
   // Small jobs, as people say them.

@@ -1,0 +1,139 @@
+'use strict'
+// The part of a small table that a question asks for ("food from January to June", "groceries in November", "everything without the fuel"), added up by the app.
+// Seen on a real PC while only the sums of whole columns and months stood behind the table: 4 of 4 answers about the food from January to June told that
+// of the whole year. A small model takes the sum that is offered, also one that does not fit. So every word of the question has to be understood here.
+const { MONTH_NAME } = require('./list-values.cjs')
+const { SUMMARY } = require('./sheet-sums.cjs').words
+const { sorted, sums, NAME, COUNTED, PERIOD } = require('./table-sums.cjs')
+const { any, list, clock, times, within, spell } = require('./asked-time.cjs')
+// Words that only ask, and words for what such a table holds. One of the second kind may also stand in a name of the table ("power bill"), and then it is open what is meant.
+const ASKS = new Set(('how much what did do does i we you me my our your us the a an of on for at in to with during throughout within is was were are be been have has had ve s d it that this these there spend spent spending pay paid cost costs go went gone going use used add added up ' +
+  'sum sums total totals altogether overall combined together all everything whole entire complete full grand amount amounts money please sir madam tell show give say find out see check look read open calculate can could would will know want need like let ' +
+  'hey hi hello ok okay so well then now just only again also exactly exact actually really about roughly approximately think guess believe remember maybe probably quickly thanks thank number figure answer any anything buy bought into').split(' '))
+const NOUNS = 'expense expenditure purchase payment thing stuff item category group kind type file table list sheet spreadsheet csv record row dollar euro buck pound period'.split(' ')
+// "At the store", "my bills" and "on shopping" are some of them, and nobody here knows which. Beside a name of the table they say nothing more.
+const VAGUE = /^(?:shop|store|shopping|bills?|payment|purchase|item)$/
+// A summary of one month wants its sum, and one of the whole table all of them.
+const SUMS_UP = /^(?:summar\w+|overview|recap|breakdown|break|down|write|report|short|brief)$/
+// What makes a part smaller than the sums of whole months and names.
+const LIMITS = any('before|after|since|until|till|between|through|first|last|next|past|early|late|mid|half|quarter|begin\\w*|start\\w*|end|(?<!\\ba )years?|months|weeks?|weekends?|weekdays?|days?|(?:mon|tues|wednes|thurs|fri|satur|sun)days?|summer|winter|spring|autumn|fall|holidays?|christmas|easter|if|no|not|never|\\w+n[\'’]t|exclud\\w*|minus|aside|leav\\w*|\\d+\\w*|from .+ to')
+// Such a question wants to compare or to take one from the other, and for that the sums of all months and names are right.
+const COMPARES = any('more|less|most|least|fewer|than|(?:high|low|bigg|small|larg|cheap)est|expensive|cheaper|which|when|average|per|each|every|monthly|weekly|daily|compar\\w*|differen\\w*|versus|vs|or|percent\\w*|%|share|fraction|portion|ratio|left(?! out)|remain\\w*|sav(?:e|ed|ings)|earn\\w*|balance|profit|los[est]')
+const TOTAL = any('totals?|altogether|all|overall|combined|together|sums?|add(?:s|ed)? up|whole|entire|everything'), DID = /\b(?:spen[dt]|spending|paid)\b|\b(?:did|do|does|have|has)\b.*\b(?:pay|cost)\b|\bcost (?:me|us)\b|\bhow (?:much|many|long|far)\b[^?]*\b(?:did|have|has|went|'ve)\b/i
+const OUT = any("(?:if (?:i|you|we) )?(?:(?:leave|leaving) out|(?:not|without|do not|don ' t) (?:count|counting|include|including))|except|with the exception of|exclud(?:e|ing)|without|(?<!N\\d+ )minus|besides|other than|(?:apart|aside) from|ignoring|(?<=(?:everything|all|anything) )but", 'giu')
+const words = (s) => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) || []
+// "grocery" and "groceries", "tax" and "taxes", "shoe" and "shoes" are the same word.
+const forms = (w) => (w.length > 3 ? [w.replace(/s$/, ''), w.replace(/es$/, ''), w.replace(/ies$/, 'y')] : [w]), same = (a, b) => forms(a).some((x) => forms(b).includes(x))
+
+// The question without the file that it names: "according to my expenses" is expenses_2026.csv as well. "In December" is a time, also where the file is called october_december.csv.
+function plainly(question, file) {
+  const own = words(file.replace(/\.\w+$/, '')).map((w) => `(?:${forms(w).join('|')})s?`), it = `(?:${[...own, '(?:csv )?(?:file|table|list|sheet|spreadsheet|document|record)s?'].join('|')})`, ends = '(?: dot |\\.)csv'
+  return question.replace(/’/g, "'").replace(/\b(?:shell|fork)(?:ed)? out\b/g, 'spend').replace(any(`(?:according to|based on|going by|judging by|as per|looking at) (?:(?:my|our|the|this|that|these|those) )?${it}(?:[\\s_-]+${it}|${ends})*|${own.join('[\\W_]+')}${ends}`, 'giu'), ' ')
+}
+// The names of the table and the times in the question as signs, every other word as it is: " how much did i spend on N0 R100:600 ". "~" is a name that leaves open what is meant.
+function signs(question, t, time, now) {
+  const { rows, names, numbers, cols, gap, when, at, said, kind } = t, picked = []
+  const labels = [
+    ...(cols.length < 2 && !gap ? [] : numbers.filter((h) => !time?.heads?.includes(h) && !SUMMARY.test(said(h))).map((h) => ({ col: '', of: h, w: words(said(h)) }))),
+    ...names.filter((h) => !when.includes(h)).flatMap((h) => [...new Set(rows.filter((r) => kind(r) !== 2).map((r) => at(r, h)))].map((v) => ({ col: h, of: v, w: words(v) }))),
+  ].filter((l) => l.w.some((w) => /\p{L}/u.test(w)))
+  // A name stands in the app's own line, so a cell that holds a sentence is none. And "April" may be the month, also where somebody has that name.
+  const vague = (l) => l.w.every((w) => ASKS.has(w)) || !NAME(l.of) || (time && any(MONTH_NAME).test(l.of))
+  const sign = (hits) => (new Set(hits.map((l) => l.col)).size > 1 || hits.some(vague) ? '~' : 'N' + (picked.push({ col: hits[0].col, of: new Set(hits.map((l) => l.of)) }) - 1))
+  const tokens = question.match(/[\p{L}\p{N}]+|[^\s\p{L}\p{N}]/gu) || [], text = []
+  for (let i = 0; i < tokens.length; i++) {
+    // The name that fits the most words. "H&M" and "e-mail" are names as well.
+    const reach = (l) => { let k = i; for (const w of l.w) { while (k > i && /^[^\p{L}\p{N},.?!]$/u.test(tokens[k])) k++; if (!tokens[k] || !same(tokens[k].toLowerCase(), w)) return 0; k++ } return k - i }
+    const fits = labels.map((l) => [reach(l), l]), most = Math.max(0, ...fits.map(([n]) => n))
+    // "How much may I spend" is no month.
+    const may = /^may$/i.test(tokens[i]) && (/^(?:in|of|from|to|since|until|till|through|between|and|for|during)$/i.test(tokens[i - 1]) || (tokens[i] === 'May' && !/^(?:i|we)$/i.test(tokens[i + 1])))
+    text.push(most ? sign(fits.filter(([n]) => n === most).map(([, l]) => l)) : may ? 'M5' : tokens[i].toLowerCase()); i += Math.max(0, most - 1)
+  }
+  return { text: times(` ${text.join(' ')} `.replace(OUT, 'X'), time?.days || [], now), picked, labels, sign }
+}
+// What is asked for and what is left out, each a list of { col, of }: '' stands for the heads over the numbers, "time" for a stretch of time. And the words that nobody here understands.
+function understood(question, t, time, file, now) {
+  const { text, picked, labels, sign } = signs(question, t, time, now), odd = (w) => LIMITS.test(w) || COMPARES.test(w)
+  // The name of the file and of the columns say nothing about a part. But "before" and "2026" do, also where a file is called so.
+  const title = words(file), plain = [...[...NOUNS, ...title, ...t.names.filter((h) => !PERIOD.test(h)).flatMap((h) => words(t.said(h)))].filter((w) => !odd(w)), ...(t.cols.length < 2 && !t.gap ? words(t.said(t.cols[0])) : [])]
+  const s = text.replace(/^ (?:hey|hi|hello|ok|okay) (?:, )?\p{Ll}+ (?=[,.!] )/u, ' ').replace(any('so far|until now|to date|(?:come|comes|came|adds|amounted) (?:out |up )?to|work out|(?<=how )(?:high|big|large)|in (?:a|D1) (?:short )?sentence|(?:keep|make) it (?:short|brief)', 'giu'), '')
+    .replace(/\bnumber of\b/g, 'many').replace(/\bmany (?=(?:euro|dollar|buck|pound)s\b)/g, '').replace(any('as well as|along with|together with|plus|and', 'giu'), '&').replace(/[+/]/g, '&').replace(/\bboth (?=(?:the )?[NP]\d)/g, '').replace(/(\bN\d+) columns?\b|\b(?:columns?|from|by) (?=N\d)/g, '$1')
+  // "By November" and "outside November" are another time than November. And "How much do I have?" does not ask what was spent.
+  const part = [], left = [], open = /\b(?:to|from|by|as|around|outside|following|beyond) (?:(?:of|the) )?[PR]\d|\b(?:do|did) (?:i|we) have (?!to\b)/.test(s) ? ['~'] : []
+  let out = false, link = '', last = null, ended = false, many = false, before = '', vague = '', at = false, mixed = false
+  for (const w of s.split(' ').filter(Boolean)) {
+    const hits = ASKS.has(w) || odd(w) ? [] : labels.filter((l) => l.w.some((x) => same(x, w))), noun = plain.some((x) => same(x, w)), is = hits.length && !noun && !VAGUE.test(w) ? sign(hits) : w
+    if (/^[NPR]\d/.test(is)) {
+      // "Groceries and fuel" are both of them, and "groceries in November" is less than the groceries.
+      const one = is[0] === 'N' ? picked[is.slice(1)] : { col: 'time', of: new Set([is.slice(1).split(':').map((n) => (n ? +n : null))].map(([a, b]) => [a, b === undefined ? a : b])) }, group = out && !left.length ? left : part
+      // "Without the fuel at Shell" may leave out all of the fuel, or only what it cost there. "Not counting the rent, food was how much?" leaves out only the rent.
+      if (ended || mixed || (left.includes(last) && (one.col === last.col ? at || link === ',' : one.col !== 'time'))) open.push('~')
+      if (last?.col === one.col) { if (link) for (const v of one.of) last.of.add(v); else for (const v of [...last.of]) if (!one.of.has(v)) last.of.delete(v) }
+      else if (link === '&' || group.some((g) => g.col === one.col)) open.push('~')
+      else group.push((last = one))
+      if (!last?.of.size) open.push('~')
+      link = ''
+    } else if (w === 'X') { if (out) open.push('~'); out = true; last = null }
+    else if (w === '&' || w === ',') {
+      // "Shopping and fuel" is more than the fuel.
+      if (VAGUE.test(before) || (w === '&' && plain.some((x) => same(x, before)))) mixed = true
+      link = last && w
+    } else if (/^[.?!;]$/.test(w)) ended = part.length + left.length > 0
+    else if (w === 'many' || w === 'time') many = true
+    else if (many && /^(?:walk|r[ua]n|burn|dr[io]ve|sle[ep][pt]|work|ride|make|made)(?:ed|t|n)?$/.test(w)) continue
+    else if (VAGUE.test(w) && !title.some((x) => same(x, w))) vague = w
+    // "How much does a trip cost?" is no sum of all trips.
+    else if (/[\p{L}\p{N}~%]/u.test(w) && !ASKS.has(w) && (!noun || hits.length || /^an?$/.test(before))) open.push(w)
+    // "Without the rent, how much did I spend on food?": a word that asks ends the list of what is left out.
+    if (/^(?:on|for|at|in)$/.test(w)) at = left.includes(last)
+    else if (ASKS.has(w) && !/^(?:the|my|our|your)$/.test(w)) { mixed = false; if (left.includes(last)) last = null }
+    // "Food expenses" are the food.
+    if (!(noun && /^[NPR]\d/.test(before))) before = is
+  }
+  if (vague && part.every((g) => g.col === 'time')) open.push(vague)
+  // "And what did I buy?" asks something else, "groceries and things" wants more than the groceries.
+  if ((link === '&' && !/ & (?:what|how|tell|show|please)\b[^&]*$/.test(s)) || (out && !left.length)) open.push('~')
+  return { part, left, open, out, many, timed: /\b[PR]\d/.test(s) }
+}
+// The line for the part that this question asks for. '' if it asks for a part that is not understood: then the sums of the whole table only mislead. Nothing for every other question.
+function asked(question, t, file = '', { now = new Date(), talk = false } = {}) {
+  // A long text is no such question.
+  if (question.length > 500) return
+  const { rows, names, usable, cols, gap, beside, alike, all, key, when, said, split, add, kind, at } = t, about = plainly(question, file), time = clock(t), { part, left, open: odd, out, many, timed } = understood(about, t, time, file, now), of = (l, col) => l.find((g) => g.col === col)?.of
+  const open = of(part, 'time') ? odd.filter((w) => !SUMS_UP.test(w)) : odd, sum = out || TOTAL.test(about) || DID.test(about), none = out ? '' : !sum || COMPARES.test(about) ? undefined : timed || gap || LIMITS.test(about) ? '' : undefined
+  // Where one of the names is "me", "my costs" may be only those.
+  if (rows.some((r) => names.some((h) => /^(?:me|myself|we|us|i)$/i.test(at(r, h))))) return none
+  const some = (k) => rows.filter((r) => kind(r) === k), cells = (l) => l.filter((g) => names.includes(g.col))
+  // A word that nobody knows may be another word for a name of the table ("gas" for "fuel"). Then the sums of the time that is asked for are shown name by name.
+  const guess = open.length > 0 && none === '' && of(part, 'time') && !out && !some(1).length && open.every((w) => /^\p{Ll}+$/u.test(w) && !LIMITS.test(w))
+  if (!guess && (open.length || !(sum || of(part, 'time')))) return none
+  // "And in December?", "How much was it in November?": of what stands in the question before.
+  if (talk && part.length < 2 && /^\W*(?:and|also)\b|\b(?:it|that|this|these|there)\b(?! (?:i|we|month|year|file|table|list)\b)/i.test(about)) return none
+  // The rows or the columns of a time. A table that has times which nobody can read is no table without them.
+  const during = (l) => { const on = [...(of(l, 'time') || [])].map((p) => (time ? within(p, time.days, names.length > 1) : when.length ? null : undefined)); return on.includes(undefined) ? undefined : on.includes(null) ? null : on.length && time.days.map((_, i) => on.some((x) => x[i])) }
+  const then = during(part), never = during(left)
+  if ([then, never].includes(undefined)) return
+  if ([then, never].includes(null) || (then && time.heads && of(part, ''))) return none
+  const costs = [...some(0), ...some(3)], pool = cells(part).length ? rows.filter((r) => kind(r) !== 2) : costs.length ? costs : some(1), has = (r, g) => g.of.has(at(r, g.col)), here = (i) => (!then || then[i]) && !never[i]
+  const L = pool.filter((r) => cells(left).some((g) => has(r, g))), R = pool.filter((r) => cells(part).every((g) => has(r, g)) && !L.includes(r) && (time?.heads || here(rows.indexOf(r))))
+  // Where a column holds the total of each row, that one is it.
+  const sumup = cols.filter((h) => SUMMARY.test(said(h))), lone = sumup.length ? sumup : cols.length < 2 ? cols : cols.filter((h) => !t.own(h)), chosen = [...(of(part, '') || time?.heads || (alike && !gap ? beside : gap || lone.length > 1 ? [] : lone))], H = chosen.filter((h) => !of(left, '')?.has(h) && (!time?.heads?.includes(h) || here(time.heads.indexOf(h))))
+  // What does not add up: two columns that are no costs beside each other, costs and income, or money that may have come in just as well.
+  const counted = chosen.every((h) => COUNTED.test(said(h))), kinds = new Set([...R, ...(cells(part).length ? L : [])].map(kind))
+  if (!chosen.length || !H.every((h) => (H.length < 2 ? usable : beside).includes(h)) || kinds.size > 1 || kinds.has(3) || (many && !counted)) return none
+  // "Without" has to take something away and to leave something. "Food without the gym" is the food, but "the income without the rent" may be what is left of it.
+  const off = of(left, '')
+  if (off && (chosen.every((h) => off.has(h)) || ![...off, ...chosen].every((h) => alike && beside.includes(h)))) return none
+  const given = [of(part, '') && list([...of(part, '')]), ...cells(part).map((g) => list([...g.of]))].filter(Boolean).join(', '), whole = !time?.heads && (counted || (cols.length > 1 && !alike)) ? chosen[0] : !time?.heads && alike && !all ? beside.join(' + ') : some(1).length && costs.length ? 'all costs' : 'everything'
+  const span = then && spell([...of(part, 'time')]), gone = left.map((g) => (g.col === 'time' ? spell([...g.of]).replace(/^(?:in|on|from) /, '') : list([...g.of]))), rest = [span, gone.length && 'without ' + list(gone)].filter(Boolean).join(' ')
+  if (!R.length || !H.length) return guess ? none : `Looked up by the app for this question: no row ${[given && 'for ' + given, rest].filter(Boolean).join(' ')}.`
+  const by = (h) => [...split(R, h)].map(([k, l]) => [k, add(l, H)]), across = H.map((h) => [h, add(R, [h])]), fits = (l) => l && l.length > 1 && l.length < 13 && l.every(([k]) => NAME(k)), show = (l) => l.map((p) => p.join(' ')).join(', ')
+  const months = when.length === 1 && key.get(when[0]) && by(when[0]), others = names.filter((h) => !when.includes(h)).map((h) => [h, by(h)]).filter(([, l]) => fits(l)).sort(([, a], [, b]) => a.length - b.length)
+  if (guess) return fits(across) || others.length ? `Added up by the app, only ${[given, rest].filter(Boolean).join(' ')}${fits(across) ? ': ' + show(across) : ''}${others.map(([h, l]) => `. By ${h}: ${show(l)}`).join('')}.` : none
+  // What it is made of: the names or the months that were asked for, else the columns, the kinds of things, or the months.
+  const pieces = [...cells(part).map((g) => by(g.col)), of(part, '') && across, (then || given) && months, (!time?.heads || then || given) && across, ...others.map(([, l]) => l), months].find(fits) || []
+  return `Added up by the app for this question, ${[given || whole, rest].filter(Boolean).join(' ')}: ${add(R, H)}${pieces.length ? ` (${!alike && pieces.length < R.length ? `${R.length} rows: ` : ''}${show(pieces)})` : ''}.`
+}
+// What stands behind a small table for this question: the part that is asked for, or the sums of everything.
+function told(rows, file, question, at) { const t = sorted(rows, file); return t ? asked(question, t, file, at) ?? sums(rows, file, t) : '' }
+module.exports = { told, asked }

@@ -399,6 +399,14 @@
     const g = from.map(([s]) => tokens(s).map(signOf).find(Boolean)).find(Boolean) || from.map(([s, any]) => guess(s, any)).find(Boolean)
     return g ? `(${g})` : ''
   }
+  // Stars that are only drawn have what they say in a name, for those who cannot see them: "4.5 out of 5 stars". Some only keep the number beside the drawing.
+  const STARS = /\d\s?-?\s?(?:stars?|sterne?n?)(?!\p{L})|\d\s(?:out of|von)\s(?:5|10|100)(?!\d)|(?<!\p{L})(?:rated|rating|score|bewertung)(?!\p{L})\D{0,20}\d/iu
+  const starred = (e) => {
+    const svg = e.tagName === 'svg', t = clean(e.getAttribute('aria-label') || e.getAttribute('title') || (svg && e.querySelector('title')?.textContent)), n = e.firstElementChild ? +(e.getAttribute('data-rating') || e.getAttribute('data-score')) : 0
+    const said = t.length < 90 && STARS.test(t) ? t : n > 0 && n <= 10 ? `rating ${n}` : ''
+    return said && e.tagName !== 'IMG' && seen(e) && (svg || !/\S/.test(e.innerText)) ? said : ''
+  }
+  const starsIn = (e) => (e.firstElementChild ? [...e.querySelectorAll('[aria-label],[title],[data-rating],[data-score],svg')].map(starred).find(Boolean) || '' : '')
   // "4.2%" alone does not say whether that is more or less than before. A drawn arrow beside it does, and what its makers called it tells which way it points.
   const FIGURE = /^\(?\p{Sc}?\s?\d[\d.,\u00a0 ]*(?:\s?(?:%|[KMB]|pts?|points?|places?|pp|bps))?\)?(?:\s?\([^()]{1,14}\))?$/u, SHARE = /^\(?\d[\d.,]*\s?%\)?(?:\s?\([^()]{1,14}\))?$/
   const RISE = /^(?:up|upwards?|uptrend|rises?|rising|increas(?:e|es|ed|ing)|gain(?:s|ed|er)?|positive|bull(?:ish)?)$/, FALL = /^(?:down|downwards?|downtrend|falls?|falling|decreas(?:e|es|ed|ing)|loss|los(?:es?|ing|er)|negative|bear(?:ish)?|declin(?:e|es|ed|ing))$/
@@ -953,7 +961,7 @@
     }
     // An empty place shows a table as well, such as a plan without one of the features.
     const pressed = (x) => [...new Set([x, ...x.querySelectorAll('button,[role=button]')].filter((e) => e.matches('button,[role=button]')).map((e) => clean(e.innerText) || clean(e.getAttribute('aria-label'))).filter(Boolean))]
-    const empty = (x) => !x.querySelector('img[alt]:not([alt=""]),a[href]') && !/[\p{L}\p{N}]/u.test(pressed(x).reduce((t, w) => t.replace(w, ''), clean(x.innerText)))
+    const empty = (x) => !x.querySelector('img[alt]:not([alt=""]),a[href]') && !starred(x) && !starsIn(x) && !pressed(x).some((w) => STARS.test(w)) && !/[\p{L}\p{N}]/u.test(pressed(x).reduce((t, w) => t.replace(w, ''), clean(x.innerText)))
     // The sum over the list has no button as the entries have.
     if (rows.some((r) => r.c.length !== rows[0].c.length)) for (const r of rows) { r.tools = r.c.filter((x) => pressed(x).length && empty(x)); r.c = r.c.filter((x) => !r.tools.includes(x)); r.said = null }
     const n = rows[0].c.length, most = (k, is, part = 0.6) => rows.filter((r) => is(said(r)[k])).length >= rows.length * part
@@ -1136,7 +1144,7 @@
       }
       if (mute(n) || faded.has(n)) return
       // A sign that is drawn right into the page can be a button of its own.
-      if (SKIP.test(n.tagName)) { if (n.tagName === 'svg' && seen(n) && kind(n)) { end(); out.push(about(n, kind(n))) } return }
+      if (SKIP.test(n.tagName)) { if (n.tagName === 'svg' && seen(n)) { if (kind(n)) { end(); out.push(about(n, kind(n))) } else line += starred(n).replace(/.+/, ' $& ') } return }
       if (advert(n)) return
       if (!there(n)) {
         const menu = closed(n)
@@ -1152,9 +1160,10 @@
       const soft = words && !(clean(n.getAttribute('aria-label')).length > words.length) && ((k === 'button' && !n.matches('button,summary,input,[onclick],[tabindex]:not([tabindex="-1"])') && !ACT.includes(n.getAttribute('role'))) || (words.length > 110 && /^(?:button|link|option|menuitem|tab)$/.test(k)))
       if (k && !soft) {
         // Many links in a row stay on one line. Everything else gets its own.
-        const also = words && unsaid(n, k), whole = k === 'link' && words && !row && tile(n, words)
+        const stars = starsIn(n), also = [words && unsaid(n, k), !name(n).includes(stars) && stars].filter(Boolean).join(', '), whole = k === 'link' && words && !row && tile(n, words)
         if (whole) end()
-        if (k === 'link' && line.length < 400) line += ` ${name(n) || leads(n) || (n.querySelector('img,svg') ? '(picture)' : '(link)')}[${id(n)}]${/ \([^()]*\)$/.exec(state(n))?.[0] || ''}${also && ` (${also})`} `
+        // The stars of a shop are often a button as well. They stay beside the name and the price that they belong to.
+        if ((k === 'link' || (k === 'button' && STARS.test(name(n)))) && line.length < 400) line += ` ${name(n) || leads(n) || (n.querySelector('img,svg') ? '(picture)' : '(link)')}[${id(n)}]${/ \([^()]*\)$/.exec(state(n))?.[0] || ''}${also && ` (${also})`} `
         else {
           end()
           const said = brief(about(n, k))
@@ -1189,7 +1198,8 @@
         }
         return
       }
-      const kids = drawnIn(n), mine = !row && cells(n)
+      const kids = drawnIn(n), mine = !row && cells(n), stars = !mine && starred(n)
+      if (stars) line += ` ${stars} `
       if (n.tagName === 'PRE') { end(); for (const l of n.innerText.split('\n')) out.push(l.trimEnd()) }
       else if (mine) {
         end()
@@ -1203,7 +1213,7 @@
         // Cells at the end that are empty, or only hold what can be used, say nothing. A row of a table ends with a stroke. The entry of a list does not, so that nobody takes one for the other, except where nothing stands behind its name.
         out.push(...out.splice(at).filter((l) => /[^\s|]/.test(l)).map((l) => { const s = l.replace(/\s*(?:\|\s*)+$/, ''); return free && s.includes(' | ') ? s : s + ' |' }))
         out.push(...after.map(brief))
-      } else for (const c of kids) walk(c)
+      } else if (!stars || n.querySelector('a[href],button,input,select,[role=button]')) for (const c of kids) walk(c)
       // An old price is struck through, which its words alone do not say.
       if (out.length === begun && /[\p{L}\p{N}]/u.test(line) && getComputedStyle(n).textDecorationLine.includes('line-through') && !/crossed out\) *$/.test(line)) line = line.trimEnd() + ' (crossed out) '
       if (parts) {

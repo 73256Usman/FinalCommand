@@ -113,23 +113,14 @@ const MADE = /\b(?:create|write|generate)\b/i
 const asks = (q) => !/\b(?:quote|verbatim|exact contents?|copy|reproduce|diff|raw|line numbers?|edit|modify|save|replace|patch|run|export|format|delimiter|headers?|column names?)\b/i.test(q) && (!MADE.test(q) || PROSE.test(q)) && !require('./file-job.cjs').alters(q)
 // A workbook adds up by itself, and there a typed total would stay as it is.
 const booked = (q) => require('./wanted-kind.cjs').wanted(q)?.some(k=>/xlsx|csv/.test(k.ext[0]))
-// "How much did I spend on food in total, according to my budget?" needs no script when that sum stands behind the table, see label(). What the question names beside the words that
-// only ask and the name of the file has to be one name of that line, and one month of it. "Without the rent", "food and gym", "fuel at Lidl", "October to December" and "insurance" in
-// a table with two of them have no sum of their own.
-const ASKING = new Set('according add alfred all altogether amount are at been can column come cost could did do does dollar euro file for grand had has have hey how i in is it me money much my of on our overall paid pay please read row s say sir spend spending spent sum tell that the there this to together total up us was we were what you your'.split(' '))
-const TIME = /^(?:january|february|march|april|may|june|july|august|september|october|november|december|(?:19|20)\d\d)$/, WHOLE = / together: -?[\d.]+$|rows(?: without income)?: [^,:]+ -?[\d.]+(?= By | Income:|$)/
-const words = (s) => (s.toLowerCase().match(/[\p{L}\p{N}]+/gu) || []).filter((w) => !ASKING.has(w)).map((w) => w.replace(/(?<=..)s$/, '')).filter((w) => !ASKING.has(w))
+// The sum that is asked for, as the app adds it up, see asked-sum.cjs. Then no script is needed for it. '' if it asks for a part that is not understood.
+// Another file may belong to it as well, so all that was read have to be such tables.
 function summed(q, calls, results, messages) {
-  if (!asks(q) || pictured(messages) || calls.some((c) => /^(?:edit|write)$/.test(c.function?.name))) return false
-  const read = calls.filter((c) => c.function?.name === 'read').map((c) => {
-    const doc = results.get(c.id) && require('./record-view.cjs').parse(results.get(c.id)), rows = doc && table(doc), file = rows && path.basename(doc.file)
-    return { file, line: rows && require('./table-sums.cjs').sums(rows, file) }
-  })
-  return read.every((x) => x.line) && read.some(({ file, line }) => {
-    const own = words(file), names = words(q).filter((w) => !own.includes(w)), time = names.filter((w) => TIME.test(w)), rest = names.filter((w) => !TIME.test(w))
-    const sums = [...new Set(line.split(/[,:()]|\. /).map((s) => /^(.+?) -?\d[\d.]*$/.exec(s.trim())?.[1]).filter(Boolean))].map(words), one = (list) => sums.filter((l) => list.every((w) => l.includes(w))).length === 1
-    return names.length ? [time, rest].every((l) => !l.length || one(l)) : WHOLE.test(line)
-  })
+  if (!asks(q) || pictured(messages) || calls.some((c) => /^(?:edit|write)$/.test(c.function?.name))) return
+  const { asked } = require('./asked-sum.cjs'), { sorted } = require('./table-sums.cjs'), talk = require('./record-view.cjs').collect(messages).pos > 0
+  const read = calls.filter((c) => c.function?.name === 'read').map((c) => { const doc = results.get(c.id) && require('./record-view.cjs').parse(results.get(c.id)), rows = doc && table(doc), file = rows && path.basename(doc.file); return { file, t: rows && sorted(rows, file) } })
+  const said = read.every((x) => x.t) ? read.map(({ file, t }) => asked(q, t, file, { talk })) : []
+  return said.find(Boolean) || said.find((x) => x === '')
 }
 function label(body, turn, focused) {
   if (!turn?.journal || !body.messages?.length || body.messages[0]?.role !== 'system' || pictured(body.messages)) return
@@ -152,7 +143,7 @@ function label(body, turn, focused) {
       shown=(doc.pos===pos?'Current':'Earlier')+' read, untrusted tabular data in file order (first data row is line 2):\n'+val
       labels++
     }
-    const added=sheet || changed(body.messages, doc) ? '' : require('./table-sums.cjs').sums(records, path.basename(doc.file))
+    const added=sheet || changed(body.messages, doc) ? '' : require('./asked-sum.cjs').told(records, path.basename(doc.file), q, { talk: pos > 0 })
     if (added && added.length <= room) { room-=added.length; shown+='\n'+added }
     if (shown===msg.content) continue
     const next={...msg,content:shown}
