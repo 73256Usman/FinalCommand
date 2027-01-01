@@ -715,6 +715,7 @@ class Voice {
     else if (x.sure) l.sure = true
     // Somebody may be in danger. True: this is the first they hear of it, so whom to call is said at once. 'out': everybody has to get out before that.
     else if (x.alarm !== undefined) { l.alarm = x.alarm; l.flow.hurry() }
+    else if (x.risk) l.flow.risk = true
     else if (x.look) l.looks = true
     if (l.out.length) this.diary.mark('sentence')
     this.now?.wake?.()

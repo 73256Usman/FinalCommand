@@ -11,11 +11,18 @@ const STEPS = 200
 // Behind the steps stands the name of their page, for whoever wants to see it later. Read aloud it only holds up somebody who helps: "PSE and G Gas Leak Safety Page".
 const ITEM = /^\s*(?:[-*\u2022]|\d{1,2}[.)])\s/, PAGE = /^[\W\d]*(?:(?:sources?|page)\s*:|(?:the|this) (?:page|source) is\b)/i, ENDS = /[.!?:\u2026]["'*_)\u201d]*\s*$|(?:\p{L}{3}|\d)["'*_)\u201d]*[.!?\u2026]["'*_)\u201d]*\s/u, WARNS = /^[\W_]*(?:never|do not|don['\u2019]t|always|important|warning|caution|call)\b/i
 const unnamed = (t) => { let list = false; return t.split('\n').filter((l) => { const item = ITEM.test(l); list ||= item; return !list || !l.trim() || (!PAGE.test(l) && (item || /^\s/.test(l) || ENDS.test(l) || WARNS.test(l))) }).join('\n') }
+// Before dangerous work the first two steps are told behind the first paragraph, as they stand in the list. The paragraph holds the warning, and with five other
+// wordings that asked it for the first step as well, the real model left out a warning or squeezed the whole list into it.
+const AHEAD = 2
+function ahead(t) {
+  const first = S.opened(t), lines = first.over ? t.split('\n') : [], at = lines.flatMap((l, i) => (/^\s*\d{1,2}[.)]\s/.test(l) ? [i] : [])).slice(0, AHEAD)
+  return { text: [first.text, ...at.map((i) => lines[i])].join('\n'), over: at.length === AHEAD && at[AHEAD - 1] < lines.length - 1 }
+}
 class Flow {
   // "Wish": the request, when something is to be done.
   // "News": a step has changed something, and nobody has heard of it yet.
   // "Last": what was told of the answer before this one.
-  constructor({ most = MOST, all = false, rest = '', wish = '', last = '' } = {}) { Object.assign(this, { most, all, rest, wish, last, news: false, steps: false, text: '', given: 0, words: 0, told: [], before: [], full: false, cut: false }) }
+  constructor({ most = MOST, all = false, rest = '', wish = '', last = '' } = {}) { Object.assign(this, { most, all, rest, wish, last, news: false, steps: false, risk: false, text: '', given: 0, words: 0, told: [], before: [], full: false, cut: false }) }
   // Gives the sentences that became whole with these words.
   push(more) { this.text += more; return this.take(false) }
   end() { return this.take(true) }
@@ -41,9 +48,9 @@ class Flow {
     return t.slice(0, at)
   }
   take(end) {
-    const t = this.whole(end), short = !this.all || this.steps, first = this.steps ? { text: unnamed(t) } : this.all ? { text: t } : S.opened(t), all = S.sentences(S.sayable(first.text)), out = []
+    const t = this.whole(end), short = !this.all || this.steps, first = this.steps ? { text: unnamed(t) } : this.all ? { text: t } : this.risk ? ahead(t) : S.opened(t), all = S.sentences(S.sayable(first.text)), out = []
     // "Full": no other sentence of this answer will be told. The empty line below the first paragraph shows it, before anything else is written.
-    this.full = !!(end || first.over || (!this.all && first.text && /\n[ \t]*\n\s*$/.test(t)))
+    this.full = !!(end || first.over || (!this.all && !this.risk && first.text && /\n[ \t]*\n\s*$/.test(t)))
     for (; this.given < all.length; this.given++) {
       const s = all[this.given]
       // The number of a list is not a sentence.
@@ -51,7 +58,7 @@ class Flow {
       // An answer that is nothing but an offer is still an answer.
       if (short && this.words && S.idle(s)) continue
       // "Call 911 if the fire is large" was the first sentence and the ninth step.
-      if (this.steps && S.count(s) > 3 && S.repeats(s, this.told)) continue
+      if ((this.steps || this.risk) && S.count(s) > 3 && S.repeats(s, this.told)) continue
       if (short && this.words && this.words + S.count(s) > this.most) {
         // It belongs to the summary as well, so nobody may think that this was all of it.
         if (!this.cut && this.rest) { out.push(this.rest); this.told.push(this.rest) }

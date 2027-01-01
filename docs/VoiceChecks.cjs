@@ -313,6 +313,8 @@ t.close()`, tarball])
     // The steps are told as well. A question behind it, whose answer stands in the chat already, needs no such word any more.
     const on = v.follow('s1'); on({ text: 'Call for help.\n\n1. Turn them on their side.\n2. Time it.\n' }); on({ end: true }); await until(() => /Time it/.test(last(v, 'say')[1])); assert.ok(!v.log.some((x) => x[0] === 'say' && /screen/.test(x[1])))
     v.event('complete', 's1'); v.stop(); v.log.length = 0; await ask1(); v.event('start', 's1'); const next = v.follow('s1'); next({ alarm: false }); next({ text: 'Stay with them.\n\n1. Keep them warm.\n2. Wait.\n' }); next({ end: true }); await until(() => /Wait/.test(last(v, 'say')?.[1])); assert.doesNotMatch(v.log.filter((x) => x[0] === 'say').map((x) => x[1]).join(' '), /happening now/)
+    // Dangerous work: behind the warning come the first two steps, and then where the others stand.
+    if (style === 'butler') { v.event('complete', 's1'); v.stop(); v.log.length = 0; v.text = 'How do I jack up my car?'; await ask1(); v.text = undefined; v.event('start', 's1'); const give = v.follow('s1'); give({ risk: true }); give({ text: 'Never trust the jack alone.\n\n1. Park on level ground.\n2. Set the brake.\n3. Lift the car at its frame with the jack.\n4. Put a stand under it.\n' }); give({ end: true }); const said = () => v.log.filter((x) => x[0] === 'say').map((x) => x[1]).join(' '); await until(() => /screen/.test(said())); assert.match(said(), /^Never trust the jack alone, sir\. Park on level ground\. Set the brake\. [^.]*exact steps[^.]*screen\.$/) }
     // Nobody phones from a house that smells of gas.
     v.event('complete', 's1'); v.stop(); v.log.length = 0; await ask1(); v.event('start', 's1'); v.follow('s1')({ alarm: 'out' }); await until(() => /steps/.test(last(v, 'say')?.[1])); assert.match(v.log.filter((x) => x[0] === 'say').map((x) => x[1]).join(' '), /^If this is happening now(?:, sir)?, get everybody out first,? and call emergency services from outside\. (?:I am looking up the exact steps|The steps follow)\.$/)
   }
@@ -366,6 +368,18 @@ t.close()`, tarball])
     { const g = new Flow(); g.hurry(); assert.match(g.push('Act now.\n\n1. Give five back blows\n   between the shoulder blades\n2. Check again.\n').concat(g.end()).join(' '), /between the shoulder blades/, 'the second line of a step is no name of a page') }
     assert.equal(S.points('How do I help with a seizure?', help, f.told.join(' ')), false, 'and nothing is said to be on the screen'); assert.deepEqual(S.pieces('Source: First Aid | CDC.'), ['Source: First Aid, CDC.'])
     f.step(); const long = [...f.push('Call 911 now.\n\n' + Array.from({ length: 40 }, (_, i) => `${i + 1}. Press down hard and fast ${i + 1} times on the chest.\n`).join('')), ...f.end()]; assert.ok(f.cut && f.words <= STEPS && f.words > STEPS - 12); assert.equal(long.at(-1), 'The rest is on your screen.') }
+  // Before dangerous work the first two steps of the list follow the warning. On a real PC the cool water for a burnt hand and the level ground for a jack stood only on the screen.
+  { const warn = 'Never trust the jack alone; use stands.', list = '1. **Ground**: Park on solid, level ground.\n2. Set the brake. Chock the wheels.\n3. Loosen the nuts.\n4. Lift it.', two = ['Ground: Park on solid, level ground.', 'Set the brake.', 'Chock the wheels.']
+    const told = (all, n, o) => { const f = new Flow({ rest: 'The rest is on your screen.', ...o }), out = []; f.risk = true; f.step(); let full; for (let i = 0; i < all.length; i += n) { out.push(...f.push(all.slice(i, i + n))); full ||= f.full && all.slice(0, i + n) } const early = out.length; out.push(...f.end()); return { out, early, full } }
+    for (const n of [1, 4, 500]) {
+      for (const between of ['\n\n', '\n', '\n\nYou need stands and chocks.\n\n### Steps\n']) { const x = told(`${warn}${between}${list}\n\nSource: Car and Driver`, n); assert.deepEqual(x.out, [warn, ...two], `${n} letters at once`); assert.equal(x.early, 4); if (n < 9) assert.match(x.full, /wheels\.\n(?:3[^]?[^]?)?$/, 'and then no more is waited for') }
+      assert.deepEqual(told(`1) Park it on level ground.\n2) ${warn}\n3) Lift it.`, n).out, ['Park it on level ground.', warn], 'without a first paragraph')
+      // What was told already is not told twice, and where no list stands nothing is added.
+      assert.deepEqual(told(`Turn off the power at the breaker. It can kill you.\n\n1. Turn off the power at the breaker.\n2. Test the wires.\n3. Go on.`, n).out, ['Turn off the power at the breaker.', 'It can kill you.', 'Test the wires.'])
+      for (const none of ['It makes a deadly gas.', 'It makes a deadly gas.\n\n- It burns the lungs.\n\nIn 2019 it killed a man.\n', 'It makes a deadly gas.\n\n| 1. | 2. |\n']) assert.deepEqual(told(none, n).out, ['It makes a deadly gas.'])
+      assert.deepEqual(told(`${warn}\n\n1. Park on level ground.`, n).out, [warn, 'Park on level ground.'], 'a list of one')
+      assert.equal(told(`${warn}\n\n${list}`, n, { all: true }).out.at(-1), 'Lift it.', 'who wants to hear all of it hears it')
+    } }
   // The names of sources are for the eye, and so is "here is how". Both were read out on a real PC.
   for (const [t, want] of [['Basil is harmed by cold [Serious Eats][Wedge Community Co-ops].', 'Basil is harmed by cold.'], ['It ended in 1945 [1]. It began in 1939[2, 3].', 'It ended in 1945. It began in 1939.'], ['It is 5% (see [Reuters](https://www.reuters.com/a), [BBC](https://bbc.com)). Good.', 'It is 5%. Good.'], ['It is cold. [Serious Eats] [BBC](https://bbc.com/x) Take a coat.', 'It is cold. Take a coat.'], ['It rains [Met Office].', 'It rains.'],
     ['Press [Enter].', 'Press Enter.'], ['You find it on [Reddit].', 'You find it on Reddit.'], ['Dear [Name], thank you.', 'Dear Name, thank you.'], ['Go to [your name] and then iCloud.', 'Go to your name and then iCloud.'], ['It is `list[0]`.', 'It is list[0].'], ['Use [VLC](https://vlc.org), [mpv](https://mpv.io).', 'Use VLC, mpv.'], ['The list [1, 2, 3] is sorted.'],
@@ -853,16 +867,18 @@ t.close()`, tarball])
     aloud = false; assert.equal(await free('How do people verify a signature?'), true, 'typed: as before'); assert.ok(demands > 0); aloud = true
     // The steps in an emergency: the app looks them up by itself, and from the page that it has opened the answer comes at once. A page about something else keeps the thought and the tools.
     const code = reply; reply = 'Call for help.'; letter = 'A'
-    const steps = async (page) => {
-      const sid = 'k' + ++n, question = 'What do I do when somebody chokes?', web = [...tools, { type: 'function', function: { name: 'research_web', description: 'w', parameters: { type: 'object', properties: { action: { type: 'string' } } } } }]
+    const steps = async (page, question = 'What do I do when somebody chokes?', ...told) => {
+      const sid = 'k' + ++n, web = [...tools, { type: 'function', function: { name: 'research_web', description: 'w', parameters: { type: 'object', properties: { action: { type: 'string' } } } } }]
       const ask = (step, ...more) => post('/v1/chat/completions', sid, JSON.stringify({ model: 'local', stream: true, tools: web, messages: [{ role: 'system', content: 'You help.' }, { role: 'user', content: question }, ...more], fc_session: { turn: 1, step, question, access: 'ask' } }))
       const got = []; bridge.follow = () => (aloud ? (x) => got.push(x) : undefined)
       await post('/event/start', sid); let from = sent.length; const first = await ask(1); assert.equal(sent.length, from, 'the app asks for this look itself'); assert.match(first, /web_search/)
       from = sent.length; await ask(2, { role: 'assistant', content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'research_web', arguments: JSON.stringify({ action: 'web_search', query: question }) } }] }, { role: 'tool', tool_call_id: 'c1', content: JSON.stringify({ query: question, count: 1, results: [{ title: 'T', url: 'https://www.cdc.gov/a' }], opened_page: { title: 'T', url: 'https://www.cdc.gov/a', text: page } }) })
-      assert.deepEqual(got.filter((x) => 'alarm' in x), aloud ? [{ alarm: true }] : [], 'whom to call is said once'); bridge.follow = undefined
+      assert.deepEqual(got.filter((x) => 'alarm' in x || x.risk), !aloud ? [] : told.length ? told : [{ alarm: true }], 'whom to call is said once'); bridge.follow = undefined
       return [sent[from].chat_template_kwargs.enable_thinking, sent[from].logit_bias]
     }
     assert.deepEqual(await steps('Somebody chokes: give five back blows.'), [false, [[7, false]]]); assert.deepEqual(await steps('Burns: cool them with water.'), [true, undefined])
+    // Nobody is in danger yet: the voice only hears that the first steps are to be told.
+    assert.deepEqual(await steps('How to can green beans: use a pressure canner.', 'How do I can green beans?', { risk: true }, { risk: true }), [false, [[7, false]]])
     aloud = false; assert.deepEqual(await steps('Somebody chokes: give five back blows.'), [true, undefined], 'typed: as before'); aloud = true; letter = 'K'; reply = code
     // A question of the model waits in the window. Whoever talks with the app hears it as the end of the reply, and the next words are the answer to it.
     { const { inWords } = require('../app/asked-enough.cjs'), o = (...l) => l.map((label) => ({ label })), call = (name, args, index = 0) => ({ index, id: 'c' + index, type: 'function', function: { name, arguments: JSON.stringify(args) } }), ask = (...questions) => call('ask_user_question', { questions: questions.map((q, i) => ({ id: 'q' + i, ...q })) })

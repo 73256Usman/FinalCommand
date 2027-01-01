@@ -980,6 +980,8 @@ class Bridge {
       if (follow && liveTurn?.careful === 'alarm' && !liveTurn.alarmed) (liveTurn.alarmed = true), follow({ alarm: liveTurn.truth?.alarm || false })
       // A look comes first, and it takes a few seconds. Whoever listens hears that at once, and not after a silence.
       else if (follow && body.tool_choice === 'required') follow({ look: true })
+      // Before dangerous work they hear the first steps as well.
+      if (follow && liveTurn?.careful === 'risk') follow({ risk: true })
       // What was asked in the pause before this request has been used by now, or nobody needs it.
       if (body.stream && liveTurn) require('./need.cjs').drop()
       if (!compress && !lookup) {

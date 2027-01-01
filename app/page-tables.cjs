@@ -54,15 +54,15 @@ const POINTS = /\btables? (?:\d|below)/i
 function cleaner(page, all, ask, app) {
   const known = new Set(measures(`${page}\n${ask}`).flatMap(({ is, press }) => (press ? [is, `${is} pressure`] : is)))
   const kinds = new Set(all.flatMap((t) => t.rows.flat().join(' ').match(/\p{L}+/gu)).map(unit)), made = (s) => measures(s).some(({ of, is, press }) => kinds.has(of) && !known.has(press ? `${is} pressure` : is))
-  const own = page.split(/\n|(?<=[.!?])\s+/).find((s) => POINTS.test(s) && /^\p{Lu}.{30,}\.$/u.test(s)), instead = own ? plain(own) : 'The numbers for this step stand in the table below.'
-  // "First": a line begins. "Mark": the number of a step whose first sentence was left out. "Copy": the model writes such tables by itself, as it saw them in an
-  // earlier answer. Nobody knows whether those are right, and the real ones follow: the app adds them behind the answer, in one piece.
-  let held = '', first = true, mark = '', told = false, copy = false
+  const points = page.split(/\n|(?<=[.!?])\s+/).find((s) => POINTS.test(s) && /^\p{Lu}.{30,}\.$/u.test(s)), instead = points ? plain(points) : 'The numbers for this step stand in the table below.'
+  // "First": a line begins. "Mark": the number of a step whose first sentence was left out. "Own": a line of a table that the model writes by itself, or the name
+  // of one. In 1 of 8 answers all of its minutes were made up. Such a line is left out, and the real tables follow: the app adds them behind the answer, in one piece.
+  let held = '', first = true, mark = '', told = false, own = false
   const show = (s) => {
     const begin = first ? /^\s*(?:(?:[-*+]|\d{1,3}[.)])\s+)?/.exec(s)[0] : mark || /^\s*/.exec(s)[0], said = s.slice(first ? begin.length : 0).trimStart(), wrong = made(said)
-    if (first) copy = s.startsWith(HEAD) || (copy && /^(?:\||\*\*|\\)/.test(s))
+    if (first) own = s.startsWith(HEAD) || /^\s*(?:\||(?:[#*]+ ?)*table \d+[.:])/i.test(s)
     first = false
-    if (copy) return ''
+    if (own) return ''
     if (wrong && told) { mark = begin; return '' }
     mark = ''
     // "Process as Table 1 below says" has pointed there already.
@@ -76,7 +76,7 @@ function cleaner(page, all, ask, app) {
       if (!at && !end) return out
       const to = !at ? held.length : at[0] === '\n' ? at.index : at.index + at[0].length
       if (to) out += show(held.slice(0, to))
-      else { out += copy ? '' : '\n'; first = true }
+      else { out += own ? '' : '\n'; first = true }
       held = held.slice(to || 1)
     }
     return out
