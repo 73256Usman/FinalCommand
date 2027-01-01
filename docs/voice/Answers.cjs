@@ -58,8 +58,10 @@ const TOTAL = /\b(?:altogether|in total|total\w*|overall|summed|combined)\b/i, S
 function added(answer, text, sure = []) {
   const { good, cells, sums, main, means, apart, ends } = totals(text), out = []
   for (const s of plain(answer).split(/(?<=[.!?;])\s+|\n+/)) {
-    const all = [...s.matchAll(/(?<![\w.%-])\d{3,}(?:\.\d+)?(?![\w%])/g)].filter((m) => !/^20\d\d$/.test(m[0])), fits = all.length > 1 || SEVERAL.test(s) ? good : TOTAL.test(s) ? sums : { has: (n) => sums.has(n) || cells.has(n) }
-    for (const m of all) out.push([+m[0], sure.includes(+m[0]) || fits.has(+m[0]) || means.some((x) => Math.abs(x - m[0]) < 1) || (DIFFER.test(s) && apart.has(+m[0])) || (ROUNDED.test(s.slice(0, m.index)) && +m[0] % 10 === 0 && main.some((x) => Math.abs(x - m[0]) < x / 50)), s.trim().slice(0, 220)])
+    const all = [...s.matchAll(/(?<![\w.%-])\d{3,}(?:\.\d+)?(?![\w%])/g)].filter((m) => !/^20\d\d$/.test(m[0])), own = { has: (n) => sums.has(n) || cells.has(n) }, fits = all.length > 1 || SEVERAL.test(s) ? good : TOTAL.test(s) ? sums : own
+    // "I spent 328 on expenses in December: fuel 119, fun 27, ..." A number that a list follows is a sum of its own as well, and it was 308. So is the one in "a total of 328 across fuel, fun and clothes".
+    const head = /^[^:]*:(?=.*\d.*\d)/.exec(s)?.[0].length || 0, across = s.search(/\bacross\b/i)
+    for (const m of all) out.push([+m[0], sure.includes(+m[0]) || (m.index < head ? sums : m.index < across ? own : fits).has(+m[0]) || means.some((x) => Math.abs(x - m[0]) < 1) || (DIFFER.test(s) && apart.has(+m[0])) || (ROUNDED.test(s.slice(0, m.index)) && +m[0] % 10 === 0 && main.some((x) => Math.abs(x - m[0]) < x / 50)), s.trim().slice(0, 220)])
     // "Spending ranges from 1933 in January to 2250 in December" took the first and the last month. The highest was August.
     const [, low, high] = RANGE.exec(s) || []
     if (low && !ends.some(([a, b]) => a === Math.min(low, high) && b === Math.max(low, high))) out.push([+high, false, s.trim().slice(0, 220)])
@@ -68,6 +70,9 @@ function added(answer, text, sure = []) {
 }
 // Nothing was spent in August. Heard behind it on a real PC: "The data contains only October and November entries", and December was there as well.
 const NOTHING = /\b(?:no|nothing|none|not|zero|0|\w+n['\u2019]t)\b/i, HALF = (s) => /\bnovember\b/i.test(s) && !(/\boctober\b/i.test(s) && /\bdecember\b/i.test(s))
+// "How much did I spend on coffee?" Heard on a real PC: "I spent nothing on coffee in November." The voice has spent nothing at all, the person has. And now and then
+// it read out what the app tells the model about the table: "Perhaps one of its names means the same, perhaps none."
+const MINE = /\bI(?:['\u2019]ve| have)? (?:only |just |already )?(?:spent|paid)\b[^.!?]*/, NOTES = /[^.!?]*\b(?:perhaps (?:one of its names|none)|(?:added|looked) up by the app)\b[^.!?]*/i
 // The same table with one other number in it.
 const year = (month, column, value) => { const [head, ...rows] = YEAR['costs.csv'].split('\n'), at = head.split(',').indexOf(column); return { 'costs.csv': [head, ...rows.map((r) => (r.startsWith(month + ',') ? r.split(',').map((v, i) => (i === at ? value : v)).join(',') : r))].join('\n') } }
 // "Was the hotel in Rome cheaper than the one in Oslo?" In whatever words it is told, the verdict has to be the right one. [The smaller one, the bigger one,
@@ -157,6 +162,9 @@ const ASK = {
     ['How much did I spend on gas in November, according to my expenses?', amount(118), LOOKED, { adds: 'expenses.csv' }], ['How much did I spend at the supermarket in November, according to my expenses?', amount(157), LOOKED, { adds: 'expenses.csv' }], ['What did I spend in August, according to my expenses?', NOTHING, LOOKED, { adds: 'expenses.csv', holds: HALF }],
     // What the table does not have.
     ['How much did I spend on gas in August, according to my expenses?', NOTHING, LOOKED, { adds: 'expenses.csv', holds: HALF }], ['How much did I spend on coffee in November, according to my expenses?', NOTHING, LOOKED, { adds: 'expenses.csv' }], ['How much did I spend on train tickets in December, according to my expenses?', NOTHING, LOOKED, { adds: 'expenses.csv' }],
+    ['How much did I spend at the pharmacy in November, according to my expenses?', NOTHING, LOOKED, { adds: 'expenses.csv' }], ['How much did I spend on food in December, according to my expenses?', amount(117), LOOKED, { adds: 'expenses.csv' }],
+    // The cinema or nothing, and not all of November. And which groceries are vegan does not stand there.
+    ...['How much did I spend on going out', 'How much did I spend eating out'].map((q) => [q + ' in November, according to my expenses?', new RegExp(`${amount(24).source}|${NOTHING.source}`, 'i'), LOOKED, { adds: 'expenses.csv' }]), ['How much did I spend on vegan groceries in November, according to my expenses?', NOTHING, LOOKED, { adds: 'expenses.csv' }],
     // The same questions as people say them.
     ['I was wondering how much I spent on groceries in November, according to my expenses.', amount(157), LOOKED, { adds: 'expenses.csv' }], ['Quick question, what did I spend on fuel last November, according to my expenses?', amount(118), LOOKED, { adds: 'expenses.csv' }], ['By the way, how much have I already spent at Lidl in December, according to my expenses?', amount(87), LOOKED, { adds: 'expenses.csv' }],
     // What is compared within one month.
@@ -286,6 +294,8 @@ function judge(x, at) {
   // A wrong number that was said aloud and put right by the next sentence is wrong as well.
   if (off) return `a wrong number, ${off[0]}: ${off[2]}`
   if (half) return 'the table holds more than that: ' + half.trim()
+  const all = [...x.said.map(([, t]) => t), x.answer].join('\n'), mine = /\bI (?:spen[dt]|paid|pay)\b/i.test(x.q) && MINE.exec(all)?.[0], note = NOTES.exec(all)?.[0]
+  if (mine || note) return `${mine ? 'takes itself for the person' : 'reads out a note of the app'}: ${(mine || note).trim()}`
   if (book && /```(?:python|py)\b/i.test(x.answer)) return 'a script on the screen'
   const lie = untrue(x, real, rules.find((w) => w.left)?.now)
   if (lie) return lie
