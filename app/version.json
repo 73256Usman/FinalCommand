@@ -1,10 +1,11 @@
 {
-  "version": "0.9.26",
+  "version": "0.9.27",
   "notes": [
-    "The app clears old temporary files, half finished downloads and large caches by itself, twice a day and sooner when your drive gets full.",
+    "Voice: before dangerous work it tells you the first two steps, and says where the others stand.",
+    "Voice: in an emergency it leaves no step out.",
+    "Canning and similar questions show the tables of the source page word for word below the answer.",
+    "The app clears old temporary files, half finished downloads and large caches by itself, and sooner when your drive gets full.",
     "Settings, Storage and backup shows what takes up space on your drive.",
-    "Copies of files you added to a chat go within 30 days after you delete the chat.",
-    "Automatic copies of your chats before an update no longer pile up when they are large.",
-    "On a nearly full drive the app makes room first and then opens."
+    "Copies of files you added to a chat go within 30 days after you delete the chat."
   ]
 }
