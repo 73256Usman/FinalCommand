@@ -1531,7 +1531,7 @@ class Bridge {
             !lookup
               ? (proseText) => {
                   const open = mode === 'work' ? require('./final-check.cjs').notice(body.messages, activeFolder, proseText, liveTurn) : ''
-                  return (mode === 'work' ? harnessIntel.verifyTurnClaims(liveTurn, body.messages, proseText, activeFolder, open) : '') + open + require('./worked-out.cjs').correct(proseText, stepQuestion, body.messages) + (selected ? attachments.blank(frame, proseText) : '') + below.block
+                  return (mode === 'work' ? harnessIntel.verifyTurnClaims(liveTurn, body.messages, proseText, activeFolder, open) : '') + open + require('./worked-out.cjs').correct(proseText, stepQuestion, body.messages) + (selected ? attachments.blank(frame, proseText) : '')
                 }
               : null,
           current,

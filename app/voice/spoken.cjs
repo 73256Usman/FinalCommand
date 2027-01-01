@@ -400,11 +400,10 @@ async function missing({ question, answer, said, looked = true, cut = false, lis
   const below = (s) => { const x = all[all.indexOf(s) + 1] || ''; return count(x) > 1 && !idle(x) ? `${s} ${x}` : '' }
   const not = listed ? bans(answer) : [], risks = left.filter((s) => PLAIN.test(s) || not.includes(s)).map((s) => (count(s) > 1 ? s : below(s))).filter((s) => count(s) <= 35 && heard(s, said) < 0.7)
   // Before dangerous work the warning and the first two steps were told. One more step that the model picks can be worse than none: "Park the donor car close but not touching, and
-  // start the good engine first" came without the clamps. So only what must not be done is added, as it stands there. Of several it is the longest, because that one names the most:
-  // "Do not wait for symptoms before calling for help." stood in front of "Do not apply a tourniquet, cut the wound, or suck out venom."
-  if (listed) risks.sort((a, b) => count(b) - count(a))
+  // start the good engine first" came without the clamps. So only what must not be done is added, as it stands there and in its order. About a snake bite the real model wrote eight such
+  // sentences, and one of them alone named the tourniquet in 11 of 28 answers. All of them together have 55 words in the middle.
+  if (listed) { let more = ''; for (const s of risks) if (count(more) + count(s) <= 80 && heard(s, `${said} ${more}`) < 0.7) more += ` ${s}`; return tidy(more) }
   const plainly = risks[0]
-  if (listed) return plainly ? tidy(plainly) : none
   const text = shown.length > 7000 ? shown.slice(0, 4500) + '\n(\u2026)\n' + shown.slice(-2300) : shown
   const pair = (q, s, a) => `The person said: ${q}\n\nThe answer on the screen:\n${a}\n\nYou have already said: ${s}`
   let more = ''

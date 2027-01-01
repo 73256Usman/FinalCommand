@@ -9,7 +9,7 @@ const ALOUD = 'The table of this page belongs to the steps. Copy it as it stands
 const HEAD = '**Word for word from this page:**', HOLDS = 'A number holds only in its own row and column. If the text above says something else or leaves a step out, this page is right, so read it before you begin.'
 // A cell with more letters than this is a text, on a page that is laid out with the help of a table.
 const CELL = 120
-const text = (m) => (typeof m?.content === 'string' ? m.content : m?.content?.[0]?.text || '')
+const text = (m) => (typeof m?.content === 'string' ? m.content : m?.content?.[0]?.text || ''), rewrite = (...a) => require('./dashes.cjs').rewrite(...a)
 const RULE = /^\|(?:\s*:?-{3,}:?\s*\|)+$/, ROW = /^\|.*\|$/, STAR = /^[*†‡§]/, TITLE = /^table \d/i
 const cells = (line) => line.slice(1, -1).split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|'))
 // What stands on a page is shown as it is. Nothing in it becomes a link, a picture or bold letters.
@@ -35,6 +35,12 @@ function tables(page) {
   return found.filter((t) => t.rows.some((r) => /\d/.test(r.join(' '))) && t.rows.flat().every((c) => c.length <= CELL))
 }
 
+// What the page itself says to do, from its only "Procedure:" down to the first table. In 5 of 6 answers about green beans the real model left out the lids or the hot liquid.
+function way(lines, { from, own, name }) {
+  const at = lines.flatMap((l, i) => (/^procedure:/i.test(l) ? [i] : []))
+  return at.length === 1 ? lines.slice(at[0], from - (name && !own ? 1 : 0)) : []
+}
+
 // What the model is told about the tables of a page that it gets, or ''.
 const note = (page, careful) => (!tables(page).length ? '' : careful === 'alarm' ? ALOUD : BELOW)
 
@@ -56,7 +62,7 @@ function cleaner(page, all, ask, app) {
   const kinds = new Set(all.flatMap((t) => t.rows.flat().join(' ').match(/\p{L}+/gu)).map(unit)), made = (s) => measures(s).some(({ of, is, press }) => kinds.has(of) && !known.has(press ? `${is} pressure` : is))
   const points = page.split(/\n|(?<=[.!?])\s+/).find((s) => POINTS.test(s) && /^\p{Lu}.{30,}\.$/u.test(s)), instead = points ? plain(points) : 'The numbers for this step stand in the table below.'
   // "First": a line begins. "Mark": the number of a step whose first sentence was left out. "Own": a line of a table that the model writes by itself, or the name
-  // of one. In 1 of 8 answers all of its minutes were made up. Such a line is left out, and the real tables follow: the app adds them behind the answer, in one piece.
+  // of one. In 1 of 8 answers all of its minutes were made up. Such a line is left out, and the real tables follow behind the answer.
   // "Row": the line belongs to a table. One with the steps in it stays, because somebody can have asked for it, and then each of its rows stays too.
   let held = '', first = true, mark = '', told = false, own = false, row = false
   const show = (s) => {
@@ -64,7 +70,7 @@ function cleaner(page, all, ask, app) {
     if (first) {
       const inside = row
       row = /^\s*\|/.test(s)
-      if (!row || !inside) own = row ? !/\bstep/i.test(s) : s.startsWith(HEAD) || /^[\s#*]*table \d+[.:]/i.test(s)
+      if (!row || !inside) own = row ? !/\bstep/i.test(s) : /^[\s#*]*table \d+[.:]/i.test(s)
     }
     first = false
     if (own) return ''
@@ -86,35 +92,83 @@ function cleaner(page, all, ask, app) {
     }
     return out
   }
-  return { push: (s) => { const last = s.endsWith(app); held += last ? s.slice(0, -app.length) : s; return run(last) + (last ? app : '') }, end: () => run(true) }
+  return { push: (s) => { held += s; return run() }, end: (reason) => run(true) + (done(reason) ? app : '') }
+}
+// The app puts its tables behind the last word. An answer that goes on with a tool is not over.
+const done = (reason) => !!reason && reason !== 'tool_calls'
+
+// "And for quarts at 3,000 feet?" is answered from the tables in the answer before. The real model wrote them down once more in 3 of 4 answers, and in one of these they had a heading
+// too many, so that each pressure stood below the wrong height. Such a copy is left out, and the tables of that page follow once more. It is one when its head is like one of the page
+// and when each row below stands there too, so nothing is lost. One in a form of its own stays, and so does one about other food or in another unit, even below the same head.
+const flat = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''), filled = (row) => row.map((c) => c.replace(/\D/g, '') || flat(c)).filter(Boolean)
+function copies(pages) {
+  const names = pages.flatMap(({ all }) => all.map((t) => flat(t.name))).filter(Boolean)
+  // An empty cell on a page means the one above it: "Hot and Raw" holds for the pints and for the quarts.
+  const held = pages.map(({ all, app }) => ({ app, rows: all.flatMap((t) => { let up = []; return t.rows.map((r) => filled((up = r.map((c, n) => c || up[n] || '')))) }) }))
+  const like = (row) => held.some(({ rows }) => rows.some((r) => r.filter((c) => row.includes(c)).length > 0.6 * Math.max(r.length, row.length)))
+  const shown = new Set()
+  // "Open": the line can be none of a table, so it is shown while it is being written. "Wait": the name and the lines of a table that can be a copy, until it is over. "Own": the line before it
+  // belongs to one that stays.
+  let line = '', open = false, wait = '', table = [], own = false
+  const judge = () => {
+    const [head, ...below] = table, page = head && held.findLast(({ rows }) => (below.length ? below : table).every((row) => rows.some((r) => row.every((c) => r.includes(c))))), out = page ? '' : wait
+    if (page) shown.add(page.app)
+    wait = ''
+    table = []
+    return out
+  }
+  const next = (part, end) => {
+    const over = end || part.endsWith('\n')
+    if (open) { open = !over; return part }
+    line += part
+    const is = /^\s*\|/.test(line), said = is ? '' : flat(line)
+    if (!over && (is || (line.length < 400 && (!said || names.some((n) => n.startsWith(said)))))) return ''
+    const row = is ? filled(cells(line)) : []
+    let out = !is && table.length ? judge() : ''
+    if (is ? table.length || (!own && like(row)) : over && (names.includes(said) || (wait && !said))) {
+      wait += line
+      if (row.length) table.push(row)
+    } else {
+      out += wait + line
+      wait = ''
+    }
+    own = is
+    line = ''
+    open = !over
+    return end ? out + judge() : out
+  }
+  return { push: (s) => s.split(/(?<=\n)/).map((part) => next(part)).join(''), end: (reason) => next('', true) + (done(reason) ? [...shown].join('') : '') }
 }
 
-// Takes the tables of such a page out of what the model gets, and leaves their names. Gives back the block that is put below the answer, with the tables of the
-// last page since the newest request, and the guard for the answer above it.
+// Takes the tables of such a page out of what the model gets, and leaves their names. Gives back the guard that puts the tables of the last page since the newest
+// request below the answer and watches the words above them, and the block that it puts there.
 function take(messages) {
-  const since = messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
-  let shown = { block: '', guard: (stream) => stream }
+  const since = messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m))), put = (m, content) => ({ ...m, content: typeof m.content === 'string' ? content : [{ ...m.content[0], text: content }, ...m.content.slice(1)] })
+  const before = []
+  let shown
   messages.forEach((m, i) => {
+    // The model copied these words of the app into its next answer, and the voice read them aloud. Of an earlier answer it gets the tables and where they come from.
+    if (m.role === 'assistant' && text(m).includes(HOLDS)) messages[i] = put(m, text(m).replace(HEAD, 'Source:').replace(` ${HOLDS}`, ''))
     // The result is one line. Behind it a note of the app can stand, see nameCheck in truth.cjs.
     const [first, ...rest] = m.role === 'tool' ? text(m).split('\n') : ['']
     if (first[0] !== '{' || !first.includes(BELOW)) return
     let got
     try { got = JSON.parse(first) } catch {}
-    const page = got?.opened_page
-    if (got && !page) return
+    const page = got?.opened_page, all = page ? tables(page.text) : []
+    if (got && !all.length) return
     // The chat program cuts a long result when a chat gets full. Then nothing may say that the tables stand below.
     let content = text(m).replace(BELOW, ALOUD)
     if (page) {
-      const all = tables(page.text), lines = page.text.split('\n')
+      const lines = page.text.split('\n'), todo = way(lines, all[0])
       for (const { from, to, own } of all.toReversed()) lines.splice(from, to - from + 1, `(${own && own.replace(/[.:]?$/, '. ')}This table stands below the answer.)`)
       page.text = lines.join('\n')
       content = [JSON.stringify(got), ...rest].join('\n')
-      const app = block(page, all)
-      if (i > since) shown = { block: app, guard: (stream) => require('./dashes.cjs').rewrite(stream, cleaner(page.text, all, text(messages[since]), app)) }
+      if (i > since) { const app = block(page, all, todo); shown = { block: app, guard: (stream) => rewrite(stream, cleaner(page.text, all, text(messages[since]), app)) } }
+      else before.push({ all, app: block(page, all) })
     }
-    messages[i] = { ...m, content: typeof m.content === 'string' ? content : [{ ...m.content[0], text: content }, ...m.content.slice(1)] }
+    messages[i] = put(m, content)
   })
-  return shown
+  return shown || { block: before.map((p) => p.app).join(''), guard: (stream) => (before.length ? rewrite(stream, copies(before)) : stream) }
 }
-const block = ({ title, url }, all) => ['', `${HEAD} [${plain(title)}](${url}). ${HOLDS}`, ...all.flatMap(({ name, width, rows, notes }) => [...(name ? [`**${plain(name)}**`] : []), rows.map((r) => `| ${r.map(plain).join(' | ')} |`).toSpliced(1, 0, '|' + '---|'.repeat(width)).join('\n'), ...notes.map(plain)])].join('\n\n')
+const block = ({ title, url }, all, todo = []) => ['', `${HEAD} [${plain(title || url)}](${url}). ${HOLDS}`, ...todo.map(plain), ...all.flatMap(({ name, width, rows, notes }) => [...(name ? [`**${plain(name)}**`] : []), rows.map((r) => `| ${r.map(plain).join(' | ')} |`).toSpliced(1, 0, '|' + '---|'.repeat(width)).join('\n'), ...notes.map(plain)])].join('\n\n')
 module.exports = { HEAD, HOLDS, BELOW, ALOUD, tables, note, take }
