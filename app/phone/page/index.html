@@ -28,6 +28,7 @@
       <symbol id="i-new" viewBox="0 0 24 24"><path d="M12 4H7a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-5M18.400 3.600a1.900 1.900 0 0 1 2.700 2.700L13 14.400l-3.600.900.900-3.600z" /></symbol>
       <symbol id="i-find" viewBox="0 0 24 24"><path d="M10.500 4a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM15.300 15.300L20 20" /></symbol>
       <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9.500l6 6 6-6" /></symbol>
+      <symbol id="i-photo" viewBox="0 0 24 24"><path d="M6 7h2l1.500-2h5L16 7h2a2.500 2.500 0 0 1 2.500 2.500v7A2.500 2.500 0 0 1 18 19H6a2.500 2.500 0 0 1-2.500-2.500v-7A2.500 2.500 0 0 1 6 7zM12 9.500a3.250 3.250 0 1 0 0 6.500 3.250 3.250 0 0 0 0-6.500z" /></symbol>
       <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5m-6 6l6-6 6 6" /></symbol>
       <symbol id="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2" /></symbol>
       <symbol id="i-copy" viewBox="0 0 24 24"><path d="M9 9h9a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2zM15 5.500V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h.5" /></symbol>
@@ -100,7 +101,12 @@
           <i class="halo" aria-hidden="true"></i>
           <i class="edge" aria-hidden="true"></i>
           <div class="card">
-            <textarea id="words" rows="1" aria-label="Your message" placeholder="Start a new chat"></textarea>
+            <div id="photos" hidden></div>
+            <div class="write">
+              <textarea id="words" rows="1" aria-label="Your message" placeholder="Start a new chat"></textarea>
+              <button type="button" id="photo" aria-label="Take or choose a photo" hidden><svg class="icon" aria-hidden="true"><use href="#i-photo" /></svg></button>
+              <input type="file" id="file" accept="image/jpeg,image/png" multiple hidden />
+            </div>
             <div class="tools">
               <div class="chips">
                 <button type="button" id="mode"><svg class="icon" aria-hidden="true"><use href="#i-shield" /></svg><span></span><svg class="icon" aria-hidden="true"><use href="#i-down" /></svg></button>

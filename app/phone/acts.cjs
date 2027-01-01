@@ -3,13 +3,17 @@
 // access, no sign-ins and no payments. Those stay at the PC. A step that a job asks for may get its yes from here, one step at a
 // time and with Face ID. Which steps that are is decided in may.cjs.
 const path = require('node:path'), { createHash } = require('node:crypto')
-const { Story, mode, MODES } = require('./story.cjs')
+const { Story, mode, photos, MODES } = require('./story.cjs')
 const ID = /^[a-zA-Z0-9_.-]{1,144}$/, LEVELS = ['Ping', 'Triage', 'Analysis', 'Forensics'], LONGEST = 40000
+// As many photos as the model looks at together, and room for them in one message.
+const PHOTOS = 8, ROOM = 24 * 1024 * 1024
+// The page draws every photo anew as a JPEG. Nothing else is taken from a phone.
+const jpeg = (p) => typeof p === 'string' && p.startsWith('/9j/') && Buffer.from(p, 'base64').toString('base64') === p
 const wrong = (text, more) => Object.assign(Error(text), { said: true, ...more })
 const lost = () => wrong('This chat is not there any more.', { lost: true })
-// host: link, asks, areas, home folder of new chats (work), models(), state(), change(id), level(n), removed()
+// host: link, asks, areas, home folder of new chats (work), models(), state(), change(id), level(n), removed(), small(photo, type)
 module.exports = (host) => {
-  const { link, asks, areas } = host
+  const { link, asks, areas, small } = host
   // The engine may still know a chat that was deleted here. For the phone it is gone at once.
   const chatId = (id) => { if (typeof id !== 'string' || !ID.test(id) || host.removed().includes(id)) throw lost(); return id }
   const PRESET = Object.fromEntries(Object.entries(MODES).map(([preset, m]) => [m, preset]))
@@ -19,7 +23,7 @@ module.exports = (host) => {
     const s = host.state()
     const models = host.models().map(({ id, label, hint }) => ({ id, label, hint }))
     // With Auto the PC picks one of them. The phone shows which one that is.
-    return { model: s.model, actual: models.some((m) => m.id === s.actual) ? s.actual : '', models, level: s.level, levels: LEVELS, busy: !!s.busy, loaded: !!s.loaded, phase: String(s.phase || '').slice(0, 80) }
+    return { model: s.model, actual: models.some((m) => m.id === s.actual) ? s.actual : '', models, level: s.level, levels: LEVELS, photos: !!s.photos, busy: !!s.busy, loaded: !!s.loaded, phase: String(s.phase || '').slice(0, 80) }
   }
   const rows = async () => (await link.call('session/list', { _request: {} })).items.filter((r) => !r.parentSessionId && !r.projections?.values?.subagent && !r.projections?.values?.sessionListMetadata?.blank)
   const places = async () => (await link.first('workspace/follow', {})).value
@@ -96,12 +100,30 @@ module.exports = (host) => {
         return Story.older(await link.call('session/events', { request: { address: { kind: 'session', sessionId: chatId(chat) }, beforeSeq: before, maxMessages: 40 } }))
       },
     },
+    /**
+     * A photo of a message, as small as the screen of a phone. The PC looks it up in this chat by itself: a phone says where
+     * it stands and never which picture it is, so it gets nothing that belongs to another chat.
+     */
+    photo: {
+      async run({ chat, at, n }) {
+        const sessionId = chatId(chat), none = () => wrong('This photo is not there any more.')
+        if (![at, n].every((x) => Number.isSafeInteger(x) && x >= 0)) throw none()
+        const { records = [] } = await link.call('session/events', { request: { address: { kind: 'session', sessionId }, beforeSeq: at + 1, maxMessages: 1 } })
+        const { type, seq, data } = records.at(-1)?.event || {}, mine = type === 'user/message' && seq === at && data.source?.kind === 'user'
+        const attachment = mine && photos(data.content)[n]
+        if (!attachment) throw none()
+        const whole = await link.call('session/attachment', { request: { sessionId, attachment } })
+        return small(Buffer.from(whole.data, 'base64'), attachment.mediaType)
+      },
+    },
     /** A message into a chat, or into a new one when no chat is named. */
     send: {
-      use: true, note: 'message',
-      async run({ chat, text, req, project, area, mode: m }, { phone }) {
+      use: true, note: 'message', size: ROOM,
+      async run({ chat, text, photos: shots = [], req, project, area, mode: m }, { phone }) {
         const words = typeof text === 'string' ? text.trim() : ''
-        if (!words) throw wrong('Write a message first.')
+        if (!Array.isArray(shots) || !shots.every(jpeg)) throw wrong('This photo could not be sent.')
+        if (shots.length > PHOTOS) throw wrong('Only eight photos fit in one message.')
+        if (!words && !shots.length) throw wrong('Write a message first.')
         if (words.length > LONGEST) throw wrong('This message is too long. Send it in two parts.')
         if (typeof req !== 'string' || !/^[0-9a-f-]{36}$/.test(req)) throw wrong('This message could not be sent.')
         const key = phone.id + ' ' + req
@@ -121,7 +143,8 @@ module.exports = (host) => {
             areas.set(sid, area === 'chat' ? 'chat' : 'work')
             await preset(sid, m)
           }
-          await link.call('session/prompt', { request: { requestId: req, sessionId: sid, mode: 'queue', content: [{ type: 'text', text: words }] } })
+          const content = [...shots.map((data) => ({ type: 'image', mediaType: 'image/jpeg', data })), ...(words ? [{ type: 'text', text: words }] : [])]
+          await link.call('session/prompt', { request: { requestId: req, sessionId: sid, mode: 'queue', content } }, shots.length ? 60000 : undefined).catch((e) => { throw e.code === 'session/attachment-invalid' ? wrong('Your PC could not take this photo. Start FinalCommand there again, then send it once more.') : e })
           return { chat: sid }
         })()
         sent.set(key, going)

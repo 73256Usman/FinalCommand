@@ -28,6 +28,14 @@ function parts() {
   return { version, files: files.set('/version.js', { type: JS, body: Buffer.from(`export const version = '${version}'\n`) }) }
 }
 const pause = (ms) => new Promise((r) => setTimeout(r, ms).unref())
+/** A photo as large as a phone shows it. One that is small already goes as it is, and so does one that Electron cannot open. */
+function small(bytes, type) {
+  const photo = require('electron').nativeImage.createFromBuffer(bytes), { width, height } = photo.getSize(), part = 720 / Math.max(width, height)
+  if (part >= 1) return { type, data: bytes.toString('base64') }
+  const less = photo.resize({ width: Math.ceil(width * part), height: Math.ceil(height * part) })
+  // Only a PNG has places to look through.
+  return type === 'image/png' ? { type, data: less.toPNG().toString('base64') } : { type: 'image/jpeg', data: less.toJPEG(80).toString('base64') }
+}
 // host: options, home, work, areas, save(), models(), state(), change(id), level(n), removed(), confirm(title, text, yes, signal, no),
 // outside(url), problem(e), stay: what stay.cjs says about closing and sleeping. net, Book and pace only change in the tests.
 function desk(host) {
@@ -55,7 +63,7 @@ function desk(host) {
     asks.at(url)
     way = new net.Way(moved)
     pairing = new Pairing({ book: kept, device: net.who, question })
-    const acts = require('./acts.cjs')({ link, asks, areas: host.areas, work: host.work, models: host.models, state: host.state, change, level: host.level, removed: host.removed })
+    const acts = require('./acts.cjs')({ link, asks, small, areas: host.areas, work: host.work, models: host.models, state: host.state, change, level: host.level, removed: host.removed })
     door = new Door({ book: kept, owner: () => owner, device: net.who, pairing, acts, ...page, problem, changed: () => asks.watch(door.sessions.size > 0) })
   }
   // The way changed: it stands, it needs a yes on the website of Tailscale, or it is gone.

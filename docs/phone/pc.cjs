@@ -60,7 +60,7 @@ async function pc({ place, port }) {
     over(state) { const c = this.child; this.child = null; c?.kill(); this.set(state) }
     close() { if (this.child || this.state) this.over('') }
   }
-  const state = { model: 'auto', actual: 'big', level: 2, busy: false, loaded: true, phase: 'Ready' }, options = { phone: false, phoneHost: '', phoneGuard: false }
+  const state = { model: 'auto', actual: 'big', level: 2, photos: true, busy: false, loaded: true, phase: 'Ready' }, options = { phone: false, phoneHost: '', phoneGuard: false }
   const areas = { area: 'work', kept: {}, of: (id) => areas.kept[id] || 'work', set: (id, a) => (areas.kept[id] = a) }
   const it = { net, chats, state, options, areas, asked: [], problems: [], gone: [], answer: () => true, port }
   const made = desk({

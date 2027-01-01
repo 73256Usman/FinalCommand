@@ -1,6 +1,6 @@
 'use strict'
 // Runs inside the window program, started by PhonePageChecks.cjs. Every check has a PC and an iPhone of its own.
-const { app, BrowserWindow, session } = require('electron')
+const { app, BrowserWindow, nativeImage, session } = require('electron')
 const crypto = require('node:crypto'), fs = require('node:fs'), os = require('node:os'), path = require('node:path'), assert = require('node:assert/strict')
 const { pc: makePc, DEVICE } = require('./phone/pc.cjs'), { Phone, accounts, until, wait, SITE, OWNER, PHONE } = require('./phone/stand-in.cjs')
 const CODE = process.env.FC_APP, port = +process.env.FC_PORT, dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fc-phone-page-')), ADDRESS = `https://${SITE}:${OWNER.port}/`
@@ -82,6 +82,17 @@ class Screen {
   lift() { return this.finger('touchEnd') }
   async write(words) { await this.tap('#words'); await this.cdp('Input.insertText', { text: words }) }
   async send(words) { await this.write(words); await this.tap('#send') }
+  /** A tap on the camera. What the person takes or chooses then comes from `pick`, as iOS would hand it over. */
+  async camera() {
+    await this.cdp('Page.setInterceptFileChooserDialog', { enabled: true })
+    const asked = new Promise((ok) => { const hear = (_e, name, more) => { if (name === 'Page.fileChooserOpened') { this.wc.debugger.off('message', hear); ok(more) } }; this.wc.debugger.on('message', hear) })
+    await this.tap('#photo')
+    const { backendNodeId, mode } = await asked
+    assert.equal(mode, 'selectMultiple')
+    this.pick = (...photos) => this.cdp('DOM.setFileInputFiles', { backendNodeId, files: photos.map((p) => { const file = path.join(dir, 'IMG_' + ++made + '.jpg'); fs.writeFileSync(file, p); return file }) })
+  }
+  /** Takes photos and waits until they lie in the message box, as many as are there then. */
+  async shoot(photos, there = photos.length) { await this.camera(); await this.pick(...photos); await this.until(`document.querySelectorAll('#photos img[src]').length === ${there} && !document.querySelector('#photos .wait')`, there + ' photos in the message box') }
   open(place = '') { return this.wc.loadURL(ADDRESS + place) }
   /** Up to the list of the chats. Face ID comes by itself. */
   async here() { await this.open(); await this.until(`document.querySelector('#rows .row')`, 'the list') }
@@ -108,6 +119,24 @@ async function world({ paired = true, chats, ...more } = {}) {
 }
 const worlds = []
 const ago = (hours) => Date.now() - hours * 3600000
+// The colors as the window program keeps them: blue, green, red, and how much of it one sees.
+const RED = [0, 0, 255, 255], GREEN = [0, 255, 0, 255], BLUE = [255, 0, 0, 255], GRAY = [128, 128, 128, 255]
+/**
+ * A photo as a camera makes it, with a color in each corner. The camera writes into the file where it was taken, and how the phone
+ * was held: with turn 6 whoever shows the photo has to turn it a quarter to the right.
+ */
+const shot = (width, height, turn = 1) => {
+  const row = (a, b) => Buffer.concat([Buffer.alloc(width * 2, Buffer.from(a)), Buffer.alloc(width * 2, Buffer.from(b))]), [top, low] = [row(RED, GREEN), row(BLUE, GRAY)]
+  const jpeg = nativeImage.createFromBitmap(Buffer.concat(Array.from({ length: height }, (_, y) => (y < height / 2 ? top : low))), { width, height }).toJPEG(90)
+  const about = Buffer.from(`Exif\0\0MM\0*\0\0\0\x08\0\x02\x01\x0e\0\x02\0\0\0\x0e\0\0\0&\x01\x12\0\x03\0\0\0\x01\0${String.fromCharCode(turn)}\0\0\0\0\0\0Taken at home\0`, 'latin1')
+  return Buffer.concat([jpeg.subarray(0, 2), Buffer.from([0xff, 0xe1, 0, about.length + 2]), about, jpeg.subarray(2)])
+}
+/** Which color lies in each corner of a photo, and how wide and high it is. */
+const corners = (data) => {
+  const photo = nativeImage.createFromBuffer(Buffer.from(data, 'base64')), { width: w, height: h } = photo.getSize(), dots = photo.toBitmap()
+  const name = (x, y) => { const at = 4 * (y * w + x); return ['RED', 'GREEN', 'BLUE', 'GRAY', 'WHITE', 'BLACK'].find((_, i) => [RED, GREEN, BLUE, GRAY, [255, 255, 255], [0, 0, 0]][i].slice(0, 3).every((v, k) => Math.abs(v - dots[at + k]) < 24)) }
+  return [w, h, name(9, 9), name(w - 9, 9), name(9, h - 9), name(w - 9, h - 9)].join(' ')
+}
 const few = async (c) => {
   c.add('plan', { title: 'Plan for the week', at: ago(2), place: 'w1' })
   c.add('code', { title: 'Fix the shop page', at: ago(30), place: 'w2', preset: 'auto-files' })
@@ -711,6 +740,15 @@ const CHECKS = {
       assert(at.head.top === from && at.below.end === from + 384 && at.box.end > from + 370 && at.name.end < at.last.top && at.last.end < at.box.top, JSON.stringify([from, root, at]))
     }
     assert.deepEqual(await keys(0), whole)
+    // With photos and a long text there is less room for both, and the head stays free above the smallest phone's keyboard too.
+    await s.shoot([shot(40, 30), shot(30, 40)])
+    await s.write('A long text that goes on and on. '.repeat(12))
+    for (const tall of [384, 250]) {
+      const at = await keys(tall), line = await s.js('words.clientHeight')
+      assert(at.box.top >= at.name.end && at.box.end > tall - 14 && at.box.end <= tall && line >= 40, JSON.stringify([tall, line, at]))
+    }
+    await keys(0)
+    await s.js(`words.value = ''; for (const b of document.querySelectorAll('#photos button')) b.click()`)
     // The greeting stands between the head and the box, and steps back where a long text leaves no room for it.
     await s.tap('#new')
     const hello = () => s.js(`const r = welcome.getBoundingClientRect(); return [welcome.checkVisibility({ visibilityProperty: true }), r.top >= chat.querySelector('header').getBoundingClientRect().bottom - 1, r.bottom <= below.getBoundingClientRect().top + 1]`)
@@ -850,7 +888,12 @@ const CHECKS = {
     // Of 402 points a keyboard leaves 110.
     const keys = async (tall) => { await s.js(`Object.defineProperty(visualViewport, 'height', { configurable: true, get: () => ${tall} }); visualViewport.dispatchEvent(new Event('resize'))`); await wait(450) }
     const place = (sel) => s.js(`const n = document.querySelector(${JSON.stringify(sel)}), r = n.getBoundingClientRect(); return n.checkVisibility() && [r.top, r.bottom].map(Math.round)`)
+    await s.shoot([shot(40, 30), shot(30, 40)]); await beside('photos')
     await s.tap('#words'); await keys(110)
+    // There is no room for the photos, so the camera says how many wait.
+    assert.deepEqual([await place('#photos'), await s.js(`getComputedStyle(photo, '::after').content`)], [false, '"2"'])
+    await s.js(`for (const b of document.querySelectorAll('#photos button')) b.click();`)
+    assert.equal(await s.js(`getComputedStyle(photo, '::after').content`), 'none')
     const [line, box, send] = [await place('.say:last-child p:last-child'), await place('#box'), await place('#send')]
     assert(line[0] > 0 && line[1] <= box[0] && box[1] <= 110 && send[0] >= box[0] - 1 && send[1] <= box[1] + 1, JSON.stringify([line, box, send]))
     assert.equal(await place('#chat header'), false)
@@ -1035,6 +1078,7 @@ const CHECKS = {
     const { pc, s } = await world({ chats: few })
     slow(pc.chats)
     await s.chat('Plan for the week', 'Can you plan')
+    await s.shoot([shot(40, 30)])
     await s.send('quick Remember this')
     await s.sees('Quick answer.')
     await s.tap('#back')
@@ -1049,7 +1093,7 @@ const CHECKS = {
     const now = await kept(), names = Object.keys(now.all)
     assert.deepEqual(names.filter((n) => !n.startsWith('page /')), ['local area', 'session half'])
     assert.deepEqual([now.base, now.workers, now.cookie], [0, 1, ''])
-    for (const words of ['Plan for the week', 'plan my week', 'Remember this', 'Quick answer']) assert(!Object.values(now.all).some((v) => v.includes(words)), words + ' is kept on the phone')
+    for (const words of ['Plan for the week', 'plan my week', 'Remember this', 'Quick answer', '/9j/']) assert(!Object.values(now.all).some((v) => v.includes(words)), words + ' is kept on the phone')
     await s.tap('#more'); await s.tap('Sign out this iPhone'); await s.sees('you need to scan a new code'); await s.tap('Sign out')
     await s.sees('Not connected yet')
     assert.deepEqual(await kept(), { all: {}, base: 0, workers: 0, cookie: '' })
@@ -1174,6 +1218,206 @@ const CHECKS = {
     await s.js(`words.value = ''; words.dispatchEvent(new Event('input'))`)
     await locked()
     assert.equal(await typed(), '')
+  },
+  async 'A photo goes along with the question, upright, smaller, and without the place where it was taken'() {
+    const { pc, s } = await world({ chats: few })
+    let go
+    await s.chat('Plan for the week', 'Can you plan')
+    await s.js(`const real = createImageBitmap; window.createImageBitmap = async (file) => { await new Promise((ok) => (window.testDraw = ok)); window.createImageBitmap = real; return real(file) }`)
+    await s.camera()
+    // The last one is a drawing with nothing behind it.
+    await s.pick(shot(4000, 3000), shot(400, 300, 6), nativeImage.createFromBitmap(Buffer.alloc(50 * 40 * 4), { width: 50, height: 40 }).toPNG())
+    await s.until(`document.querySelectorAll('#photos .wait').length === 3`, 'three places')
+    await s.write('What is this?')
+    assert.equal(await s.js('send.disabled'), true, 'nothing is sent before all of them are drawn')
+    await s.js('testDraw()')
+    await s.until(`document.querySelectorAll('#photos img[src]').length === 3 && !photos.hidden && !send.disabled`, 'three photos')
+    pc.chats.late = new Promise((r) => (go = r))
+    await s.tap('#send')
+    await s.until(`flow.lastElementChild.innerText === 'Sending' && photos.hidden && !words.value`, 'that it is on its way')
+    go()
+    await s.sees('You said: What is this?')
+    const { content } = pc.chats.all.get('plan').records.findLast((r) => r.event.type === 'user/message').event.data, sent = content.slice(0, 3).map((b) => pc.chats.shots.get(b.attachment.attachmentId))
+    assert.deepEqual(content[3], { type: 'text', text: 'What is this?' })
+    assert.deepEqual(sent.map(corners), ['2364 1773 RED GREEN BLUE GRAY', '300 400 BLUE RED GRAY GREEN', '50 40 WHITE WHITE WHITE WHITE'])
+    for (const p of sent) assert(!/Exif|Taken at home/.test(Buffer.from(p, 'base64').toString('latin1')))
+    // The phone still has them, so it asks the PC for none.
+    await wait(300)
+    assert.deepEqual([await s.js(`[...document.querySelectorAll('#flow .pics img')].filter((n) => n.src && n.naturalWidth).length`), pc.net.heard.includes('photo')], [3, false])
+    assert.equal(await s.js('file.files.length'), 0, 'the same photo can be chosen once more')
+  },
+  async 'A photo that is hard to keep small still fits, also one that is too large for the memory of the phone'() {
+    const { pc, s } = await world({ chats: few }), last = () => { const d = [...pc.chats.shots.values()].at(-1); return [d.length, corners(d)] }, go = async (n) => { await s.tap('#send'); await until(() => pc.chats.shots.size === n, 'photo ' + n); return last() }
+    await s.chat('Plan for the week', 'Can you plan')
+    // Nothing is harder to keep small than noise. Eight photos have to fit in one message.
+    await s.shoot([nativeImage.createFromBitmap(crypto.randomBytes(3000 * 2000 * 4), { width: 3000, height: 2000 }).toJPEG(90)])
+    const [letters, size] = await go(1)
+    assert(letters > 1e6 && letters < 2.9e6 && size.startsWith('2508 1672 '), letters + ' letters, ' + size)
+    await s.shoot([shot(9000, 90)])
+    assert.equal((await go(2))[1].slice(0, 7), '8192 81')
+    // Safari refuses to open a photo at its full size when there is no memory for it.
+    await s.js(`const real = createImageBitmap; window.createImageBitmap = (file, how) => (how ? real(file, how) : Promise.reject(Error('too large')))`)
+    await s.shoot([shot(4000, 3000)])
+    assert.match((await go(3))[1], /^2048 153[67] RED GREEN BLUE GRAY$/)
+    // A canvas without memory gives an empty picture, and no error.
+    await s.js(`HTMLCanvasElement.prototype.toDataURL = () => 'data:,'; return 1`)
+    await s.shoot([shot(40, 30)], 0)
+    await s.sees('This photo could not be opened.')
+  },
+  async 'A photo alone is a message, and until it is sent it waits in its own chat'() {
+    const { pc, s } = await world({ chats: few }), here = () => s.js(`document.querySelectorAll('#photos img').length`), back = async () => { await s.tap('#back'); await s.until(`inside.dataset.at === 'list'`, 'the list') }
+    await s.chat('Plan for the week', 'Can you plan')
+    await s.shoot([shot(40, 30)])
+    await back()
+    assert.deepEqual([await here(), await s.js(`(await import('/inside.js')).quiet()`)], [0, false], 'no newer page is loaded while it waits')
+    await s.tap('Fix the shop page'); await s.sees('It works again.')
+    assert.deepEqual([await here(), await s.js('send.disabled')], [0, true])
+    await back()
+    // The camera on the list begins a new chat.
+    await s.shoot([shot(40, 30), shot(30, 40)])
+    assert.equal(await s.js('inside.dataset.at'), 'chat')
+    await s.tap('[aria-label="Remove photo 1"]')
+    await s.until(`document.querySelectorAll('#photos img').length === 1 && !send.disabled`, 'the other one')
+    // Another one for the next message is there before the PC has made the chat.
+    let go
+    pc.chats.late = new Promise((r) => (go = r))
+    await s.tap('#send'); await s.sees('Sending')
+    await s.shoot([shot(50, 50)])
+    go()
+    await s.sees('You said:')
+    await s.until(`history.state?.chat`, 'the chat')
+    await s.tap('#send')
+    await until(() => pc.chats.shots.size === 2, 'the next message')
+    const [[, fresh], more] = [...pc.chats.all].filter(([id]) => id.startsWith('new'))
+    assert.equal(more, undefined, 'both are in one chat')
+    await until(() => fresh.records.filter((r) => r.event.type === 'user/message').length === 2, 'both messages')
+    assert.deepEqual(fresh.records.filter((r) => r.event.type === 'user/message').map((r) => r.event.data.content.map((b) => [b.type, b.attachment?.width])), [[['image', 30]], [['image', 50]]])
+    await back()
+    await s.tap('#words'); await s.until(`inside.dataset.at === 'chat'`, 'a new chat')
+    assert.equal(await here(), 0)
+    await back()
+    await s.tap('Plan for the week'); await s.sees('Can you plan')
+    assert.deepEqual([await here(), await s.js('send.disabled')], [1, false])
+  },
+  async 'Eight photos fit in a message, a file that is none is told, and a PC that cannot look at photos asks for none'() {
+    const { pc, s } = await world({ chats: few }), many = (n) => Array.from({ length: n }, () => shot(40, 30))
+    slow(pc.chats, WORDS + ' ' + WORDS)
+    pc.state.photos = false
+    await s.here()
+    assert.equal(await s.js('photo.hidden'), true)
+    pc.state.photos = true
+    await s.until('!photo.hidden', 'the camera')
+    await s.tap('Plan for the week'); await s.sees('Can you plan')
+    await s.shoot([shot(40, 30), Buffer.from('not a photo at all'), shot(40, 30)], 2)
+    await s.sees('This photo could not be opened.')
+    await s.shoot(many(9), 8)
+    await s.sees('Only eight photos fit in one message.')
+    await s.send('Look at them'); await s.sees('word3')
+    assert.equal(pc.chats.shots.size, 8)
+    // A message that is taken back may bring too many along. None of them gets lost, and it is up to the person which one goes.
+    await s.shoot(many(5)); await s.tap('#send'); await s.sees('Take back')
+    await s.shoot(many(4)); await s.tap('Take back')
+    await s.until(`document.querySelectorAll('#photos img').length === 9`, 'nine photos')
+    await s.js(`toast.textContent = ''`); await s.tap('#send'); await s.sees('Only eight photos fit in one message.')
+    await s.shoot(many(2), 9)
+    await s.tap('#photos button'); await s.until(`document.querySelectorAll('#photos img').length === 8`, 'one less')
+    await s.tap('#send')
+    await until(() => pc.chats.shots.size === 21, 'the eight that are left')
+  },
+  async 'A photo that is taken while the page locks is in its message box after Face ID'() {
+    const { pc, s } = await world({ chats: few })
+    pc.net.change = (_name, text) => text.replace('"idle":300000', '"idle":1500')
+    await s.chat('Plan for the week', 'Can you plan')
+    await s.shoot([shot(40, 30)])
+    await s.write('Before and after')
+    await s.camera()
+    await s.sees('Locked')
+    await s.pick(shot(30, 40))
+    await wait(400)
+    const all = await s.all()
+    assert(!/data:image|Before and after/.test(all), 'nothing of it is in the page while it is locked')
+    pc.net.change = (_name, text) => text
+    await s.tap('Open with Face ID'); await s.sees('Can you plan')
+    await s.until(`document.querySelectorAll('#photos img[src]').length === 2`, 'both photos')
+    assert.equal(await s.js('words.value'), 'Before and after')
+    // Once more while they are on their way.
+    let go
+    pc.chats.late = new Promise((r) => (go = r))
+    await s.tap('#send'); await s.sees('Sending')
+    await s.tap('#more, #back'); await s.tap('#more'); await s.tap('Lock now'); await s.sees('Locked')
+    assert(!/data:image|Before and after/.test(await s.all()))
+    await s.tap('Open with Face ID'); await s.tap('Plan for the week'); await s.sees('Before and after')
+    go()
+    await s.sees('You said: Before and after')
+    await s.until(`[...document.querySelectorAll('#flow .pics img')].filter((n) => n.src).length === 2`, 'the photos in the chat')
+    assert.deepEqual([pc.chats.shots.size, pc.chats.all.get('plan').records.filter((r) => r.event.type === 'user/message').length, await s.js('photos.hidden')], [2, 2, true])
+  },
+  async 'A message with photos can be taken back, and sent again with all of them'() {
+    const { pc, s } = await world({ chats: few }), c = pc.chats, there = (place) => s.js(`document.querySelectorAll('${place} img[src]').length`)
+    slow(c, WORDS + ' ' + WORDS)
+    await s.chat('Plan for the week', 'Can you plan')
+    await s.send('Write it all down')
+    await s.sees('word3')
+    await s.shoot([shot(40, 30), shot(30, 40)])
+    await s.send('quick And these')
+    await s.sees('Take back')
+    assert.equal(await there('#flow'), 2)
+    await s.tap('Take back')
+    await s.until(`words.value === 'quick And these' && !photos.hidden && !document.querySelector('#flow .pics')`, 'the message in the box again')
+    assert.deepEqual([await there('#photos'), c.all.get('plan').inbox.length], [2, 0])
+    // The chat program was started before the part for photos was there.
+    c.late = Promise.reject(Object.assign(Error('SECRET'), { code: 'session/attachment-invalid' }))
+    c.late.catch(() => {})
+    await s.tap('#send')
+    await s.sees('Your PC could not take this photo.')
+    assert.equal(await there('#flow'), 2)
+    c.late = null
+    await s.tap('Send again')
+    await s.sees('Quick answer.', 9000)
+    const mine = c.all.get('plan').records.filter((r) => r.event.type === 'user/message').at(-1).event.data.content
+    assert.deepEqual(mine.map((b) => b.attachment?.width || b.text), [40, 30, 'quick And these'])
+    assert.equal(await there('#flow'), 2)
+    // Behind the lock the phone keeps no photo that the PC has. So it can only say that there are some.
+    await s.send('Once more'); await s.sees('Once more')
+    await s.shoot([shot(40, 30)]); await s.send('quick Later'); await s.sees('Take back')
+    await s.js('history.back()'); await s.tap('#more'); await s.tap('Lock now'); await s.sees('Locked'); await s.tap('Open with Face ID'); await s.tap('Plan for the week')
+    await s.sees('With one photo')
+    assert.equal(await s.js(`flow.innerText.includes('Take back')`), false)
+  },
+  async 'The photos of a chat come from the PC, small, and only those that are in sight'() {
+    const { pc, s } = await world({ chats: async (c) => { c.add('nine', { title: 'Nine photos', place: 'w1' }); for (let i = 0; i < 9; i++) await c.turn('nine', 'Photo ' + i, [['Fine ' + i]], { photos: [c.shot(shot(1600, 1200).toString('base64'))] }); c.add('other', { title: 'Another chat', place: 'w1' }); await c.turn('other', 'At the same place', [], { photos: [c.shot(shot(300, 400).toString('base64'))] }) } })
+    const asked = () => pc.net.heard.filter((name) => name === 'photo').length, tall = () => s.js('chatScroll.scrollHeight')
+    await s.here()
+    // The way to the PC is gone for a moment, and the page asks again.
+    await s.js(`const real = fetch; window.fetch = (to, ...more) => (to === '/api/photo' ? ((window.fetch = real), Promise.reject(Error('gone'))) : real(to, ...more)); return 1`)
+    await s.tap('Nine photos'); await s.sees('Photo 8')
+    const before = await tall()
+    await s.until(`[...document.querySelectorAll('.pics img')].slice(-3).every((n) => n.naturalWidth)`, 'the last photos', 9000)
+    const some = asked()
+    assert(some > 2 && some < 9, some + ' were loaded')
+    assert.equal(corners((await s.js(`[...document.querySelectorAll('.pics img')].at(-1).src`)).replace('data:image/jpeg;base64,', '')), '720 540 RED GREEN BLUE GRAY')
+    await s.js('chatScroll.scrollTop = 0')
+    await s.until(`document.querySelector('.pics img').naturalWidth`, 'the first photo')
+    assert.deepEqual([await tall(), await s.js(`const r = document.querySelector('.pics span').getBoundingClientRect(); return [r.width, r.height]`)], [before, [260, 195]], 'a photo has its place before it is there')
+    // They stay for as long as the page is open.
+    await s.until(`[...document.querySelectorAll('.pics img')].every((n) => n.src) || (chatScroll.scrollTop += 200, false)`, 'all of them')
+    const all = asked()
+    await s.tap('#back'); await s.until(`inside.dataset.at === 'list'`, 'the list'); await s.tap('Nine photos'); await s.sees('Photo 8')
+    await s.until(`[...document.querySelectorAll('.pics img')].every((n) => n.naturalWidth)`, 'the photos again')
+    assert.equal(asked(), all)
+    await s.tap('#back'); await s.until(`inside.dataset.at === 'list'`, 'the list'); await s.tap('Another chat'); await s.sees('At the same place')
+    await s.until(`document.querySelector('.pics img')?.naturalWidth === 300`, 'its own photo')
+    await s.tap('#back'); await s.tap('#more'); await s.tap('Lock now'); await s.sees('Locked'); await s.tap('Open with Face ID'); await s.tap('Nine photos'); await s.sees('Photo 8')
+    await s.until(`[...document.querySelectorAll('.pics img')].at(-1).naturalWidth`, 'the last photo after Face ID')
+    assert(asked() > all + 1, 'the lock keeps none')
+    await s.js('chatScroll.scrollTop = 0')
+    await s.until(`[...document.querySelectorAll('.pics img')].every((n) => n.src) || (chatScroll.scrollTop += 200, false)`, 'all of them')
+    // A drawing stays one that can be looked through. What the window program cannot open goes to the phone as it is.
+    const c = pc.chats, webp = (await s.js(`const c = Object.assign(document.createElement('canvas'), { width: 900, height: 60 }); c.getContext('2d'); return c.toDataURL('image/webp')`)).split(',')[1]
+    await c.turn('nine', 'Two kinds', [], { photos: [c.shot(nativeImage.createFromBitmap(Buffer.alloc(1440 * 100 * 4), { width: 1440, height: 100 }).toPNG().toString('base64'), 'image/png'), c.shot(webp, 'image/webp', { width: 900, height: 60 })] })
+    await s.sees('Two kinds'); await s.js('chatScroll.scrollTop = 1e6')
+    await s.until(`document.querySelectorAll('.pics img').length === 11 && [...document.querySelectorAll('.pics img')].every((n) => n.naturalWidth)`, 'both kinds')
+    assert.deepEqual(await s.js(`return [...document.querySelectorAll('.pics img')].slice(-2).map((n) => [n.src.slice(5, 15), n.naturalWidth, n.naturalHeight].join(' '))`), ['image/png; 720 50', 'image/webp 900 60'])
   },
   async 'A keyboard from outside brings only a narrow bar, and the button stays free above it'() {
     const { s } = await world({ chats: few }), low = () => s.js('Math.round(box.getBoundingClientRect().bottom)')
@@ -1323,6 +1567,7 @@ for (const [width, height, letters, what] of [[320, 568, 0, 'the smallest phone'
           const off = [[0, -21.5], [0, 21.5], [-21.5, 0], [21.5, 0]].filter(([a, b]) => n.matches('button') && !n.contains(document.elementFromPoint(x + a, y + b)))
           if (off.length) out.push(what + ' is small, ' + [r.width, r.height].map(Math.round) + ', and is missed at ' + off.join(' and '))
         }
+        for (const n of document.querySelectorAll('.pics span')) { const r = n.getBoundingClientRect(); if (r.left < 0 || r.right > flow.getBoundingClientRect().right + 0.5) out.push('a photo is outside, at ' + [r.left, r.right].map(Math.round)) }
         const mode = document.querySelector('#mode span')
         if (on(mode) && mode.scrollWidth > mode.clientWidth) out.push('what it may do is cut off')
         if (on(words) && words.clientWidth < 0.38 * box.clientWidth) out.push('the words have only ' + words.clientWidth + ' of ' + box.clientWidth)
@@ -1335,7 +1580,9 @@ for (const [width, height, letters, what] of [[320, 568, 0, 'the smallest phone'
     await s.tap('#new'); await s.until('welcome.innerText'); await look('new')
     await s.write('Words that need more than one line in the box. '.repeat(3)); await look('typed')
     await s.js(`document.querySelector('#model span').textContent = 'A model of your own with quite a long name'`); await look('a long name')
-    await s.js(`words.value = ''; words.dispatchEvent(new Event('input'))`)
+    await s.shoot([shot(40, 30), shot(30, 40), shot(40, 30)]); await look('photos')
+    await s.js(`words.value = ''; words.dispatchEvent(new Event('input'))`); await s.tap('#send'); await s.sees('You said:'); await look('photos in a message')
+    await s.shoot([shot(400, 300)]); await s.tap('#send'); await s.until(`document.querySelectorAll('.pics').length === 2 && !document.querySelector('.now')`, 'one photo in a message'); await look('a photo alone')
     await s.tap('#back'); await s.until(`inside.dataset.at === 'list'`)
     const c = pc.chats, job = async (reply) => { c.folder = project; c.pace = 10; void c.turn('plan', 'Go on', reply, { pace: 10 }); await s.until(`document.querySelector('.ask')`, 'the card') }
     await s.tap('Plan for the week')
@@ -1385,5 +1632,5 @@ app.whenReady().then(async () => {
   app.exit(failed.length ? 1 : 0)
 })
 app.on('window-all-closed', () => {})
-if (!process.env.FC_LOOK) setTimeout(() => { console.log('FAIL the whole run took too long'); app.exit(2) }, 110000)
+if (!process.env.FC_LOOK) setTimeout(() => { console.log('FAIL the whole run took too long'); app.exit(2) }, 200000)
 process.on('exit', () => { try { fs.rmSync(dir, { recursive: true, force: true }) } catch {} })

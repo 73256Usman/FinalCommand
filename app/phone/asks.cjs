@@ -186,4 +186,4 @@ class Asks {
     }) }
   }
 }
-module.exports = { Asks, chosen, BEST }
+module.exports = { Asks, chosen }
