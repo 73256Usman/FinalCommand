@@ -1216,6 +1216,18 @@ async function units() {
   book('labels.xlsx', [['Region', 'Q1', 'Q2'], ['North', 5, 6], ['South', 7, 8]]); check(!/without a heading/.test(about('labels.xlsx', 'compare my homes')), '153: a table with all its headings is fine')
   spawnSync(python, ['-c', 'import openpyxl,sys\nw=openpyxl.Workbook();s=w.active\nfor r in (["Region","Plan","","Real",""],["North",5,6,7,8],["South",7,8,9,1]): s.append(r)\ns.merge_cells("B1:C1");s.merge_cells("D1:E1");w.save(sys.argv[1])', at('joined.xlsx')])
   check(!/without a heading/.test(about('joined.xlsx', 'compare my homes')), '153: so is one heading over two columns', about('joined.xlsx', 'compare my homes'))
+  // 380: what the attached workbook brought along is no fault of the finished one. What the job itself did is.
+  const given = [['Item', 'Pieces', '', 'Cost', 'Note', ''], ['Pen', 4, null, '=B2*$C$9', 'x', 0], ['Cap', 5, null, '=B3*$C$9', 'y', 3], ['Mug', 6, null, '=B4*$C$9', 'z', 9]], FAULTS = /without a heading|holds no number/
+  const back = (rows, asked = 'Put the number of pieces into B6 and save the workbook') => { book('given.xlsx', given); book('given_new.xlsx', rows); return defects(at('given_new.xlsx'), { asked, fresh: true, folder: dir, sources: [at('given.xlsx')] }).join('; ') }
+  const more = [...given, [], ['Pieces', 15]], alone = (book('given.xlsx', more), about('given.xlsx', 'Put the number of pieces into B6'))
+  check(/without a heading in the column F/.test(alone) && /holds no number \(C9\): D2/.test(alone), '380: both are named in a workbook of its own', alone)
+  check(!FAULTS.test(back(more)), '380: cells that stood in the attached workbook like that are not blamed on the job', back(more))
+  const worse = back([...more, ['Cost', '=B2*$C$8']])
+  check(/has a cell where the formula counts with a cell that holds no number \(C8\): B7/.test(worse) && !/C9|without a heading/.test(worse), '380: a new formula of that kind still is', worse)
+  check(FAULTS.test(back(more, 'Find the mistakes in my workbook and save it')), '380: and who wants mistakes found hears of the old ones too')
+  back(more)
+  const final = app('final-check.cjs').still('Put the number of pieces into B6 and save it as given_new.xlsx', dir, { at: begun, tables: [at('given.xlsx')] })
+  check(!FAULTS.test(final), '380: nor below the answer, where the request names the finished workbook', final)
   const many = (f, name, sheets) => spawnSync(python, ['-c', 'import openpyxl,sys,json\nw=openpyxl.Workbook();w.remove(w.active)\nfor n,rows in json.loads(sys.argv[2]):\n s=w.create_sheet(n)\n for r in rows: s.append(r)\nw.save(sys.argv[1])', at(f), JSON.stringify(sheets(name))])
   const three = (name) => [[name, [['Home', 'Price', 'Rent', 'Net', 'Rate'], ['Elm', 380000, 3400, 27600, '=D2/B2']]], ['Details', [['Home', 'Price', 'Rent', 'Net'], ['Elm', 380000, 3400, 27600], ['Cedar', 420000, 3600, 29400], ['Pine', 510000, 4100, 31800]]]]
   many('some.xlsx', 'Summary', three); many('best.xlsx', 'Best home', three)
@@ -1842,10 +1854,21 @@ async function readByCode() {
   check(!/CSV file was not made/.test(end.text + end.asked.join()), '308: the answer has no word about a CSV file', [end.text, end.asked])
 }
 
+// 362: an answer with the path of an attached file and of one in the project, from the request to what the person sees. The cases of the rule are in ShortPathChecks.
+async function noPaths() {
+  const bill = upload('water_bill.md', 'Amount 40. Due on 4 May.'), stored = attach.address(home, bill), made = put('march_close.md', 'x')
+  const said = `Due on 4 May, see [water_bill.md](<${stored}>) and [march_close.md](file://${made}).`
+  const end = await whole('due?', [bill], { said })
+  check(JSON.stringify(end.sent.messages).includes('readOnlyCopy'), '362: the model gets the path, since its tools need it')
+  check(end.text === 'Due on 4 May, see `water_bill.md` and [march_close.md](<march_close.md>).', '362: and the answer does not show it', end.text)
+  const asked = await whole('due? and what is the full path of the file', [bill], { said })
+  check(asked.text === said, '362: whoever asks for it gets it', asked.text)
+}
+
 async function main() {
   if (Number.isNaN(mine)) return shares()
   await open()
-  const all = [quoted, noteKept, lookedOnce, ownStep, beside, places, parts, restOfFile, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook, rowsKept, lastTries, shownWrong, finished, savedPages, longPage, chartPicture, firstPlace, unnamedTarget, intoFile, stoppedFile, readByCode]
+  const all = [quoted, noteKept, lookedOnce, ownStep, beside, places, parts, restOfFile, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook, rowsKept, lastTries, shownWrong, finished, savedPages, longPage, chartPicture, firstPlace, unnamedTarget, intoFile, stoppedFile, readByCode, noPaths]
   for (const part of all.filter((_, i) => i % SHARES === mine)) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)
