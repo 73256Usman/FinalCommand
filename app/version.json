@@ -1,11 +1,11 @@
 {
-  "version": "0.9.21",
+  "version": "0.9.22",
   "notes": [
-    "On websites the AI compares prices and tables row by row, also over several pages, so the wrong product is no longer called the cheapest.",
-    "A form that a website has accepted is no longer told as refused, and late search results are waited for.",
-    "Voice: small jobs on your files by their plain name, such as \"Add milk to my notes\" or \"Copy my budget and set the gym to 35\".",
-    "Voice: after a break it no longer stays silent for many seconds, and it says that something is done only when it is.",
-    "Dangerous instructions and emergencies: the steps are looked up on pages of authorities, hospitals and makers, which are named.",
-    "The way to the phone page comes back more reliably after a break in the connection."
+    "The browser blocks adverts and trackers. The shield beside the address switches that off for a single site.",
+    "Private details from your chats and files are kept out of web searches, or you are asked first.",
+    "A code file is read before it is replaced, and a number in the wrong column of a table is caught before it is written.",
+    "Voice: a second request such as \"Take the heater off\" changes the right file, and the same news is not told twice.",
+    "Questions about a photo start sooner, and the whole app moves more softly.",
+    "A result that belongs in a Word or Excel file is written there, not only shown in the chat."
   ]
 }
