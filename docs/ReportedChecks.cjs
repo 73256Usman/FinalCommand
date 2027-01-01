@@ -405,13 +405,13 @@ function untouched() {
   const turn = { at: Date.now() - 5000 }; ok(look('update deck.pptx with the new date', null, turn, 'peek') && look('update deck.pptx with the new date', null, turn) && !look('update deck.pptx with the new date', null, turn), 'told once, looked at as often as needed')
   fs.utimesSync(at('paper/deck.pptx'), new Date(), new Date()); ok(!look('update deck.pptx from rates.xlsx', ['changed deck.pptx']), 'the source stays as it is')
 }
-// A step that brings nothing for the third time is a loop, whatever its report calls the files. The answer after it is checked too.
+// A script that brings nothing new for the second time is a loop, whatever its report calls the files. The answer after it is checked too.
 async function repeating() {
   const { stuck } = app('file-feedback.cjs'), { gate } = app('tool-gate.cjs')
   const call = (id) => ({ id, type: 'function', function: { name: 'run_python', arguments: '{"code":"make()"}' } })
   const run = (id, word) => [{ role: 'assistant', content: '', tool_calls: [call(id)] }, { role: 'tool', tool_call_id: id, content: JSON.stringify({ exitCode: 0, durationMs: Number(id) * 7, stdout: 'Records: 0', fileChanges: [`${word} sum.xlsx (sheet "S", 1 rows: a)`] }) }]
   const ask = { role: 'user', content: 'reconcile the ledger' }
-  ok(!stuck([ask, ...run('1', 'created'), ...run('2', 'changed')], call('3')) && stuck([ask, ...run('1', 'created'), ...run('2', 'changed'), ...run('3', 'changed')], call('4')), 'created, changed, changed is three times the same')
+  ok(!stuck([ask, ...run('1', 'created')], call('2')) && stuck([ask, ...run('1', 'created'), ...run('2', 'changed')], call('3')), 'created, changed is twice the same')
   const tools = [{ type: 'function', function: { name: 'run_python', parameters: { type: 'object', properties: { code: { type: 'string' } } } } }], pack = (x) => Buffer.from('data: ' + JSON.stringify(x) + '\n\n')
   const answer = async (guard) => { let out = ''; const input = [pack({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, ...call('9') }] }, finish_reason: null }] }), pack({ choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] }), Buffer.from('data: [DONE]\n\n')]
     for await (const x of gate(input, { tools, current: () => true, stalled: (c) => c.function.arguments.includes('make'), permits: () => true, retry: async () => ({ choices: [{ finish_reason: 'stop', message: { content: 'All is right, here is the script to run.' } }] }), codeExecGuard: guard, truthVerify: () => ' NOTE' })) out += x

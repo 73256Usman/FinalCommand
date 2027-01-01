@@ -6,6 +6,7 @@
 // Small questions do not even need that: the engine has a second place for them beside the long chat, see aside().
 const text = (m) => (typeof m?.content === 'string' ? m.content : (m?.content || []).map((p) => p.text || '').join('\n'))
 const MiB = 1048576
+const APART = Symbol('beside the chat'), CHECKS = new Set(['read', 'edit', 'write', 'run_python', 'doc_analytics'])
 const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto')
 const whose = ({ quant, model: m }) => [quant, m?.name, m?.size, m?.sha256].join()
 const folder = () => path.join(process.env.FINALCOMMAND_STATE || path.resolve(__dirname, '../data'), 'cache', 'moving')
@@ -13,7 +14,7 @@ class Keep {
   constructor(engine) { this.engine = engine; this.boot() }
   // A new start of the engine: nothing is in it.
   boot() { this.clear(); this.filled = 0 }
-  clear() { this.main = null; this.sides = 0; this.most = Infinity; this.gone = this.dropped = this.back = false }
+  clear() { this.discard(this.spare); this.spare = null; this.main = null; this.sides = 0; this.most = Infinity; this.gone = this.dropped = this.back = false }
   // Memory in MiB that a saved chat of this length takes: its tokens and its saved states.
   size(tokens) {
     const s = this.engine.state || {}, step = Math.min(8192, Math.max(1024, Math.ceil((s.ctx || 32768) / 16)))
@@ -24,6 +25,8 @@ class Keep {
   fits(tokens = this.main?.tokens || 0) { return tokens < 6000 || tokens < this.most && this.size(tokens) + this.size(3000) < this.room() }
   // The chat on screen was just read by the engine.
   hold(body, tokens, session) {
+    this.discard(this.spare)
+    this.spare = null
     this.filled = tokens
     this.main = { body, tokens, session, start: this.start(body) }
     this.sides = 0
@@ -38,12 +41,24 @@ class Keep {
   // Is there room for a question of this size in the second place? Both places share the context. When it gets tight, the engine
   // empties the first one, and the long chat is gone.
   beside(tokens = 1500) { return !!this.engine.state?.places && this.filled + tokens + 512 <= (this.engine.state.ctx || 0) }
-  // Does this request go to the second place? Only a small question of the app. What brings tools begins like the chat itself, and
+  // Tokens that this PC reads in a second, as it was measured. 0: not yet.
+  speed() { const s = this.engine.state || {}; return s.read || require('./device-tuning.cjs').recall(s.backend === 'cpu' ? { ...s.hardware, gpu: null } : s.hardware, s.model).read || 0 }
+  // With a second place, and fast enough to read a few thousand tokens in there instead of moving the chat away for it.
+  quick() { const s = this.engine.state || {}, speed = this.speed(); return !!s.places && (speed ? speed >= 1000 : s.backend === 'cuda') }
+  // The check of a result sees the rules, its question and the files, and not the chat. In the place of the chat it pushed all of that out, and with it came
+  // all 39 tools, of which it uses five (issue 364). Where it can be read beside the chat, it gets only these. Otherwise it stays as it is: the first place
+  // knows the long list already.
+  apart(request, more = []) {
+    if (!this.main || !this.quick()) return request
+    const few = { ...request, tools: (request.tools || []).filter((t) => CHECKS.has(t.function?.name) || more.includes(t.function?.name)), [APART]: true }
+    return few.tools.length && this.aside(few) ? few : request
+  }
+  // Does this request go to the second place? Only a question of the app. What brings tools begins like the chat itself, and
   // the first place knows that beginning already.
   aside(data) {
-    if (!data?.messages || data.tools?.length || data.messages.some((m) => Array.isArray(m.content) && m.content.some((p) => p.type !== 'text'))) return false
-    const own = data.messages.reduce((n, m) => n + text(m).length, 0) / 2.5 + (data.max_tokens || 500)
-    return own <= 6000 && this.beside(own) && !(this.main && this.start(data) === this.main.start)
+    if (!data?.messages || (data.tools?.length && !data[APART]) || data.messages.some((m) => Array.isArray(m.content) && m.content.some((p) => p.type !== 'text'))) return false
+    const own = (data.messages.reduce((n, m) => n + text(m).length, 0) + (data.tools?.length ? JSON.stringify(data.tools).length : 0)) / 2.5 + (data.max_tokens || 500)
+    return own <= (this.quick() ? 20000 : 6000) && this.beside(own) && !(this.main && this.start(data) === this.main.start)
   }
   // The engine says that the chat was too large to wait beside a question. Nothing of it is left, not even the rules and tools of Work.
   drop() { if (this.main) this.most = Math.min(this.most, this.main.tokens); this.gone = true; this.dropped = !!this.main?.body.tools?.length }
@@ -69,12 +84,32 @@ class Keep {
   // on the drive cannot do that: it keeps chats with and without the part for pictures apart, and Windows ends the engine before it
   // writes. Null means: read it again.
   async pack(calm) {
-    const m = this.main, e = this.engine, s = e.state
+    const m = this.main, same = (x) => !!x && x.main === m && x.tokens === m.tokens && x.of === whose(this.engine.state) && !m.deleted
+    // A photo in the message box puts the chat into a file, and the question that comes a moment later needs that very file. It was written twice
+    // then, 700 MB each (issue 365).
+    const left = this.spare, now = this.packing
+    this.spare = null
+    if (same(left)) return left
+    this.discard(left)
+    if (same(now)) { now.users++; return now.done }
+    if (!m) return null
+    const one = { main: m, tokens: m.tokens, of: whose(this.engine.state), users: 1 }
+    one.done = this.write(m, calm).then((name) => (name && Object.assign(one, { name })) || null)
+    this.packing = one
+    return one.done.finally(() => { if (this.packing === one) this.packing = null })
+  }
+  // Whoever only got ready early has to make way for a question, and that question may want the same file.
+  leave(pack) {
+    if (pack && pack.users < 2 && pack.main === this.main && pack.tokens === this.main.tokens) this.spare = pack
+    else this.discard(pack)
+  }
+  async write(m, calm) {
+    const e = this.engine, s = e.state
     // After a question that went to the first place, the chat is not there. It waits in the memory of the engine, or it had no room in it. Where nobody waits,
     // it is called back: behind the first chat after a start the app reads the rules for the next new one, and at the next rest that first chat was lost.
     // Both begin with the same rules, so also a chat that had no room is read again in a moment.
     const away = this.gone || this.sides > 0
-    if (!m || m.tokens < 2000 || (away && !calm)) return null
+    if (m.tokens < 2000 || (away && !calm)) return null
     const speed = require('./device-tuning.cjs').recall(s.backend === 'cpu' ? { ...s.hardware, gpu: null } : s.hardware, s.model).read, again = speed ? m.tokens / speed : 20
     if (again < 2 || require('./platform-env.cjs').freeDiskMiB(path.dirname(__dirname)) < this.size(m.tokens) * 1.5 + 2048) return null
     if (away) {
@@ -90,7 +125,7 @@ class Keep {
       // On a slow drive reading the chat again is faster. Then this gives up in time.
       const r = await e.json('/slots/0?action=save', { filename: name }, AbortSignal.timeout(Math.round(Math.min(30000, again * 500))))
       require('./logger.cjs').logEvent('chat_packed', { tokens: r.n_saved, bytes: r.n_written, ms: Date.now() - began })
-      return { name, of: whose(s), main: m }
+      return name
     } catch (x) { require('./logger.cjs').logEvent('chat_pack_failed', { error: x.message, ms: Date.now() - began }); return null }
   }
   async unpack(pack) {
@@ -108,7 +143,7 @@ class Keep {
   }
   // Somebody is there again. What was read of the chat so far stays in the engine, and the rest of it can wait.
   halt() { this.calling?.abort() }
-  discard(pack) { if (pack) try { fs.rmSync(path.join(folder(), pack.name), { force: true }) } catch {} }
+  discard(pack) { if (pack && --pack.users < 1) try { fs.rmSync(path.join(folder(), pack.name), { force: true }) } catch {} }
   // Every start of the app and of the engine cleans up before and after, so nothing of a chat stays behind, also not after a power cut.
   sweep(but) {
     let names = []
@@ -116,4 +151,4 @@ class Keep {
     for (const n of names) if (!but || !n.startsWith(but)) try { fs.rmSync(path.join(folder(), n), { force: true }) } catch {}
   }
 }
-module.exports = { Keep, folder }
+module.exports = { Keep, folder, APART }

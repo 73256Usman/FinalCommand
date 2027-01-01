@@ -916,7 +916,7 @@ async function checkLong(engine, body, sent, { folder, turn, signal, measure, ca
   if (!large.isLong(ask)) return null
   const usage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }
   for await (const q of large.questions({ ask, folder, turn, signal, messages: body.messages.slice(start), only })) {
-    const request = {
+    let request = {
       ...body,
       messages: [
         ...sent.messages.slice(0, sent.messages[0]?.role === 'system' ? 1 : 0),
@@ -933,6 +933,9 @@ async function checkLong(engine, body, sent, { folder, turn, signal, measure, ca
       request.max_tokens = Math.min(body.max_tokens || 2048, free)
       request.reasoning_budget_tokens = Math.min(500, Math.floor(free / 3))
     }
+    if (engine.keep?.apart) request = engine.keep.apart(request)
+    // In the middle of the job the chat must not go for it.
+    if (only && !request[require('./chat-keep.cjs').APART] && engine.keep && !engine.keep.fits()) continue
     const reply = await engine.json('/v1/chat/completions', request, signal)
     for (const k of Object.keys(usage)) usage[k] += reply?.usage?.[k] || 0
     const call = reply?.choices?.[0]?.message?.tool_calls?.[0]
@@ -954,7 +957,7 @@ async function early(engine, body, sent, { folder, turn, signal, measure, capaci
   const calls = body.messages.slice(start + 1).flatMap((m) => m.tool_calls || [])
   if (start < 0 || calls.length < 2 || turn.earlyAt === calls.length) return null
   // Where the long chat cannot wait in memory, asking now would mean reading all of it again. The end check comes anyway.
-  if (engine.keep && !engine.keep.fits()) return null
+  if (engine.keep && !engine.keep.fits() && !(engine.keep.quick?.() && engine.keep.beside(8000))) return null
   turn.earlyAt = calls.length
   const last = String(calls.at(-1).function?.arguments || '').toLowerCase()
   const wrote = (f) => calls.slice(0, -1).some((c) => fixes.has(c.function?.name) && String(c.function.arguments || '').toLowerCase().includes(path.basename(f).toLowerCase()))
@@ -996,7 +999,7 @@ async function run(engine, body, sent, { folder, turn, signal, room, said, measu
   const ask = contrary || question(body.messages, folder, turn, said)
   if (!ask || (!measure && room < ask.length / 3 + 900)) return null
   const done = work(body.messages, folder), records = require('./trail.cjs').seen(turn)
-  const request = {
+  let request = {
     ...body,
     // A fresh view: only the request and the files. With its own history in sight, a small model
     // defends what it did. The rules and tools stay in front, so they are not read again.
@@ -1038,6 +1041,8 @@ async function run(engine, body, sent, { folder, turn, signal, room, said, measu
     }
   }
   turn.finalChecks = (turn.finalChecks || 0) + 1
+  const keep = engine.keep, { APART } = require('./chat-keep.cjs')
+  if (keep?.apart) request = keep.apart(request, ask.startsWith(SURE + MERGE) ? ['git_ops'] : [])
   let reply = await engine.json('/v1/chat/completions', request, signal)
   trace('', ask, reply)
   let calls = reply?.choices?.[0]?.message?.tool_calls
@@ -1050,6 +1055,7 @@ async function run(engine, body, sent, { folder, turn, signal, room, said, measu
     const free = measure ? capacity - (await measure(request.messages)) - 128 : room - now.length / 3
     if (free < 700) break
     request.max_tokens = Math.min(body.max_tokens || 2048, Math.floor(free))
+    if (request[APART] && !keep.aside(request)) break // No room is left beside the chat.
     reply = await engine.json('/v1/chat/completions', request, signal)
     trace('looked first', ask, reply)
     if (reply?.usage && before) reply.usage = Object.fromEntries(Object.entries(reply.usage).map(([k, v]) => [k, typeof v === 'number' ? v + (before[k] || 0) : v]))

@@ -238,8 +238,9 @@ async function pictures() {
     const { Ahead } = app('read-ahead.cjs'), looked = []
     let ahead
     const look = async (e) => { const n = seen.asked.length; await ahead.look(); looked.push(seen.asked.length - n) }
-    r = await run('Read ahead', { between: async (e, ask) => { ahead = new Ahead({ engine: e, home: empty, abort: new AbortController(), listens: () => true }); await look(e); await ask(); await rest(e) }, then: async (e) => { await e.load(o); await look(e) } })
-    check(looked[0] > 0 && looked[1] === 0 && r.known > 0.5, '289: reading ahead does not push out the chat that came back', [looked, r])
+    r = await run('Read ahead', { between: async (e, ask) => { ahead = new Ahead({ engine: e, home: empty, abort: new AbortController(), listens: () => true }); await look(e); e.keep.clear(); ahead.again(); await look(e); await ask(); await rest(e) }, then: async (e) => { await e.load(o); await look(e) } })
+    check(looked[0] === 0, '364: and not over the chat whose answer has just ended', looked)
+    check(looked[1] > 0 && looked[2] === 0 && r.known > 0.5, '289: reading ahead does not push out the chat that came back', [looked, r])
     // A photo is put into the message box. The part that looks at it is loaded then, and the question starts nothing any more.
     let early, by
     const box = async (e, photo = true) => { ahead = new Ahead({ engine: e, home: empty, turns: new Map(), abort: new AbortController(), opts: () => o, ...by }); ahead.photo = photo; const n = seen.args.length; await ahead.look(); early = seen.args.length - n }

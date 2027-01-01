@@ -444,7 +444,7 @@ with open(r"${pcapFile}", "wb") as f:
     }))
     await bridge.listen()
     try {
-      await check('RTX 3080 engine boots with --cache-disk + draft-mtp', async () => {
+      await check('RTX 3080 engine boots with draft-mtp', async () => {
         await engine.load({
           quant: 'auto',
           ctx: 32768,
@@ -453,7 +453,8 @@ with open(r"${pcapFile}", "wb") as f:
         })
         assert.equal(engine.state.loaded, true)
         assert.equal(engine.state.specType, 'draft-mtp')
-        assert.ok(fs.existsSync(path.join(ROOT, 'data', 'cache', 'kv')))
+        // A card that reads fast keeps no chats on the drive.
+        assert.equal(fs.existsSync(path.join(ROOT, 'data', 'cache', 'kv')), engine.state.diskCacheCapMiB > 0)
         return `ctx=${engine.state.ctx}, layers=${engine.state.layers}, spec=${engine.state.specType}`
       })
 
