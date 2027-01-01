@@ -389,6 +389,7 @@ function rules() {
     const opens = (said, name = 'budget.csv', action = 'open') => { wish.save(process.env.DSH_HOME, 's', said); return ask('full-files', 'desktop_ide', { action, name }).reason || '' }
     for (const said of ['Rename budget dot csv to costs dot csv.', 'Rename the file.', 'Move budget.csv to the folder old']) ok(/^Nothing was opened\..*pwsh with Rename-Item/.test(opens(said)), 'no program for this: ' + said)
     for (const said of ['Open budget.csv', 'Rename budget.csv to costs.csv and open it', 'Move on and show me the table']) is(opens(said), '', 'a program for this: ' + said); is(opens('Rename the file.', '', 'detect_ides'), '')
+    for (const action of ['', 'launch', ' Open ']) ok(/^Nothing was opened\./.test(opens('Rename the file.', 'budget.csv', action)), 'no program for this, however the step is named: ' + JSON.stringify(action))
     // The first try was edit, with the two names as its texts. Where the old name really stands in a file, edit is right.
     fs.writeFileSync(at('readme.md'), 'The table is in budget.csv.\n')
     const edits = (said, file_path, old_string, new_string) => { wish.save(process.env.DSH_HOME, 's', said); return ask('full-files', 'edit', { file_path, old_string, new_string }).reason || '' }, both = 'Rename budget.csv to costs.csv and change its name in readme.md'

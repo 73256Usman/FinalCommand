@@ -53,8 +53,19 @@ const T = require('../app/open-thing.cjs'), pass = (t) => console.log('PASS ' + 
   for (const t of ['Open Zorblax', 'Open photoshop', 'run index.html', 'open setup.exe', 'Open Chrome and search for cats']) assert.equal(await T.sure(t, { cwd: project }), null, t)
   assert.equal(T.said('{"opened":["Spotify"],"text":"Opened Spotify."}'), 'Opened Spotify.'); assert.equal(T.said('{"error":"x","text":"x"}'), ''); assert.equal(T.said('denied'), '')
   pass('without a clear match the model decides')
-  const gate = fs.readFileSync(path.join(__dirname, '..', 'app', 'file-access.cjs'), 'utf8')
-  assert.match(gate, /desktop_ide: \['', 'detect_ides'\]/, 'opening something is asked for in Ask mode')
+  // The question is decided by what the call does, and the tool fills in an action that is missing: a name alone means "open".
+  const { needsReview } = require('../app/file-access.cjs'), { ideAction, desktopIde } = require('../app/dev-workbench.cjs')
+  for (const args of [{ action: 'open', name: 'Spotify' }, { action: '', name: 'Spotify' }, { action: ' ', name: 'https://example.com/x' }, { name: 'Spotify' }, { action: 'Launch', name: 'Spotify' }, { action: 'run_it', name: 'Spotify' }]) {
+    assert.equal(ideAction(args), 'open', JSON.stringify(args))
+    assert.ok(needsReview({ name: 'desktop_ide', arguments: args }), 'opening something is asked for in Ask mode: ' + JSON.stringify(args))
+  }
+  for (const args of [{ action: 'open_terminal' }, { action: 'cmd' }, { action: 'explorer', file: 'notes.txt' }, { action: 'code' }, { action: 'something_new' }])
+    assert.ok(needsReview({ name: 'desktop_ide', arguments: args }), 'a window that opens is asked for: ' + JSON.stringify(args))
+  for (const args of [{ action: 'detect_ides' }, { action: '' }, {}, undefined, { action: ' LIST ' }, { action: 'detect_ides', name: 'Spotify' }]) {
+    assert.ok(!needsReview({ name: 'desktop_ide', arguments: args }), 'a look at the editors is not asked for: ' + JSON.stringify(args))
+    assert.ok(Array.isArray((await desktopIde(args, project)).installed), 'and it opens nothing: ' + JSON.stringify(args))
+  }
+  assert.deepEqual(require('../app/ask-words.cjs').words('desktop_ide', { action: '', name: 'Spotify' }), ['Open this?', 'Name: Spotify'])
   assert.deepEqual(require('../app/ask-words.cjs').words('desktop_ide', { action: 'open', name: 'Spotify' }), ['Open this?', 'Name: Spotify'])
   assert.ok(require('../app/web-way.cjs').forbids({ function: { name: 'desktop_ide', arguments: '{"action":"open","name":"https://bad.example/x"}' } }, ['Do not open https://bad.example/x']), 'a page that was ruled out stays closed')
   pass('it is asked for in Ask mode, and what was ruled out stays closed')
