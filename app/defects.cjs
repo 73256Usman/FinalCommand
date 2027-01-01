@@ -71,7 +71,7 @@ const FORMULAS = /\b(?:live|real|working|with|using)\b[^.;\n]{0,40}\bformulas\b/
 // A budget or a tracker is worked with: its totals have to follow when an amount changes. "from budget.csv" names a file and wants no budget.
 const LIVING = /\b(?:budget(?:ing)?|tracker|calculator|planner)\b(?!\.\w)[^.!?\n]{0,25}\b(?:spread ?sheets?|spreedsheets?|sheets?|excel|workbook|xlsx|template)\b|\b(?:spread ?sheet|excel(?: sheet| file)?|workbook)\b (?:for|with|as|of)[^.!?\n]{0,25}\b(?:budget|tracker|calculator|planner)\b(?!\.\w)/i
 function unsummed(file, about, made) {
-  if (made?.fresh && LIVING.test(made.asked || '') && !/\b(?:no|without|not) (?:\w+ ){0,2}formulas?\b|\bvalues only\b/i.test(made.asked) && book(file)?.formulas === 0) {
+  if (made?.fresh && LIVING.test(made.asked || '') && !/\b(?:no|without|not) (?:\w+ ){0,2}formulas?\b|\bvalues only\b|(?<!\bnot )\bas (?:plain |fixed )?values\b/i.test(made.asked) && book(file)?.formulas === 0) {
     const { letter } = require('./sheet-sums.cjs'), all = grids(file), sums = all.flatMap(({ name, rows }) => { const top = Math.min(...rows.keys()); return [...rows].filter(([r, row]) => r > top && [...row.values()].some((o) => /^-?\d+(?:\.\d+)?$/.test(o.v))).map(([r, row]) => ({ name, r, row })) })
     const typed = sums.find(({ row }) => /\b(?:total|sum|balance|net|remaining)\b/i.test([...row.values()][0]?.v || '')) || sums[0]
     if (sums.length >= 2) return `holds no formula, so no total follows when somebody changes an amount${typed ? ` (${all.length > 1 ? `${typed.name}!` : ''}${letter([...typed.row].find(([, o]) => /^-?\d+(?:\.\d+)?$/.test(o.v))[0])}${typed.r} is a typed number)` : ''}. The amounts stay as numbers, and every total becomes a formula over them, such as =SUM(C2:C13), =SUMIF(C2:C13,">0") or, from another sheet, =SUM('Transactions'!C2:C13)`
@@ -507,7 +507,7 @@ function crossed(file, info) {
     try { got = JSON.parse(require('node:child_process').spawnSync(python, ['-I', '-S', '-B', '-c', code, file], { encoding: 'utf8', windowsHide: true, timeout: 4000 }).stdout) } catch {}
     const [cut, over] = [got.cut?.[0], got.over?.[0]], out = []
     if (cut) out.push(`has words beyond the edge of page ${cut[0]}, where nobody can read them: ${few(cut[1].map((w) => `"${w}"`), 6)}. Give them more room: smaller columns or text, a page in landscape, or one more page`)
-    if (over) out.push(`has words printed over each other on page ${over[0]}: ${few(over[1].map(([a, b]) => `"${a}" and "${b}"`), 4)}. Give each text its own place${/matplotlib|chrome/i.test(got.by) ? '' : '. With fpdf, pdf.table() and multi_cell() break a long text inside its column, cell() and text() do not'}`)
+    if (over) out.push(`has words printed over each other on page ${over[0]}: ${few(over[1].map(([a, b]) => `"${a}" and "${b}"`), 4)}. Give each text its own place${/matplotlib|chrome/i.test(got.by) ? '' : '. With fpdf, pdf.table() and multi_cell() break a long text inside its column, cell() and text() do not. Easier: write the text to a .md file and turn it into the PDF with doc_analytics convert_doc'}`)
     if (looked.size > 200) looked.clear()
     looked.set(key, out)
   }

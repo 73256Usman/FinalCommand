@@ -764,7 +764,7 @@ async function fileLinks() {
       for (const m of text.matchAll(inText)) if (!/^\w+:\/\/|^www\./i.test(m[0])) spots.push({ body, n, from: m.index, to: m.index + m[0].length, name: m[0] })
     }
   }
-  const files = spots.length ? await ipcRenderer.invoke('fc-files', chatFolder(sid), [...new Set(spots.map((s) => s.name))]).catch(() => ({})) : {}
+  const files = spots.length ? await ipcRenderer.invoke('fc-files', chatFolder(sid), [...new Set(spots.map((s) => s.name))], sid).catch(() => ({})) : {}
   const keep = []
   for (const p of places)
     if (p.range.startContainer.isConnected && !fresh.includes(p.body)) keep.push(p)

@@ -277,6 +277,28 @@ function asking() {
   const quiet = (a) => calm.quiet('doc_analytics', { action: 'change_pdf', file: 'form.pdf', ...a }, dir)
   check(quiet({ change: 'fill_form' }) && !quiet({ change: 'fill_form', values: { a: 1 }, outputPath: 'f.pdf' }) && !quiet({ change: 'shrink', outputPath: 'f.pdf' }), 'only the list of the fields is read without a question')
 }
+// "Not enough horizontal space": fpdf does not say why, so the app does, and the advice has to work in a real PDF.
+function noRoom() {
+  const { repeats, stuck } = app('file-feedback.cjs'), line = "new_x='LMARGIN', new_y='NEXT'", code = (body) => `from fpdf import FPDF\np = FPDF(); p.add_page(); p.set_font('Helvetica', size=12)\n${body}\np.output('room.pdf')\nimport fc_seen; print(fc_seen.crossed('room.pdf'))`
+  const run = (body) => { fs.writeFileSync(at('room.py'), code(body)); return spawnSync(python, ['room.py'], { cwd: dir, encoding: 'utf8', env: { ...process.env, FC_SHOW_VALUES: '1' } }) }
+  const row = (end) => `p.cell(60, 8, 'Spend'); p.cell(0, 8, '48,500'${end})\np.multi_cell(0, 8, 'Revenue')`, full = (end) => `p.multi_cell(0, 8, 'Spend'${end})\np.multi_cell(0, 8, 'Revenue'${end})`
+  const steps = [{ role: 'user', content: 'make a one page pdf' }]
+  for (const [i, body] of [row(''), full(''), "p.cell(0, 8, 'Spend')\np.multi_cell(0, 8, 'Margin')"].entries()) {
+    const r = run(body)
+    check(r.status === 1 && /ended at the right edge[^]*new_x='LMARGIN', new_y='NEXT'/.test(r.stderr), 'a full line is named as the cause', r.stderr)
+    steps.push({ role: 'assistant', tool_calls: [{ id: 'r' + i, function: { name: 'run_python', arguments: JSON.stringify({ code: body }) } }] }, { role: 'tool', tool_call_id: 'r' + i, content: JSON.stringify({ exitCode: 1, stderr: r.stderr }) })
+  }
+  const notes = repeats(steps)
+  check(!notes.has(steps[2]) && /2 times now[^]*convert_doc/.test(notes.get(steps[4])) && /3 times now[^]*convert_doc/.test(notes.get(steps[6])), 'the same mistake with another text counts as the same', [...notes.values()])
+  const long = (end) => "p.cell(0, 8, 'Spend'" + end + ")\n" + 'p.set_font_size(12)\n'.repeat(30) + "p.multi_cell(0, 8, 'Margin')", call = (body) => ({ id: 'n', function: { name: 'run_python', arguments: JSON.stringify({ code: body }) } })
+  const failed3 = [1, 2, 3].flatMap((i) => [{ role: 'assistant', tool_calls: [{ ...call(long('') + ' #' + i), id: 'l' + i }] }, { role: 'tool', tool_call_id: 'l' + i, content: steps[6].content }])
+  check(!stuck([steps[0], ...failed3], call(long(', ' + line))), 'the repaired script may run, although the line that failed is the same')
+  for (const body of [row(', ' + line), full(', ' + line)]) { const r = run(body); check(r.status === 0 && /'over': \[\]/.test(r.stdout), 'the advice gives a PDF without texts on top of each other', r.stdout + r.stderr) }
+  const over = run("p.cell(0, 8, 'Spend')\np.set_x(p.l_margin); p.multi_cell(p.epw, 8, 'Revenue')")
+  check(over.status === 0 && !/'over': \[\]/.test(over.stdout), 'set_x alone prints over the line', over.stdout + over.stderr)
+  for (const body of ["p.multi_cell(2, 8, 'Wide')", "p.set_x(50); p.multi_cell(2, 8, 'Wide')", "with p.table() as t: t.row(['Word'] * 80)"]) { const r = run(body); check(/A width of \d\.\d is too narrow[^]*landscape/.test(r.stderr) && !/right edge/.test(r.stderr), 'a narrow column is named as the cause', r.stderr) }
+  const other = run("p.set_font('Nowhere')"); check(other.status === 1 && !/right edge|too narrow/.test(other.stderr), 'another error of fpdf gets no such advice', other.stderr)
+}
 ;(async () => {
   py(MAKE, dir)
   names()
@@ -284,6 +306,7 @@ function asking() {
   await pages(), await forms(), await rest(), await told()
   kept()
   asking()
+  noRoom()
   fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   console.log(failed.length ? `PdfChecks: ${failed.length} of ${count} failed\n- ${failed.join('\n- ')}` : `PdfChecks: ${count} passed`)
   process.exitCode = failed.length ? 1 : 0
