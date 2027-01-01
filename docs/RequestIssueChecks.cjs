@@ -1816,10 +1816,21 @@ async function readByCode() {
   check(!/CSV file was not made/.test(end.text + end.asked.join()), '308: the answer has no word about a CSV file', [end.text, end.asked])
 }
 
+// 362: an answer with the path of an attached file and of one in the project, from the request to what the person sees. The cases of the rule are in ShortPathChecks.
+async function noPaths() {
+  const bill = upload('water_bill.md', 'Amount 40. Due on 4 May.'), stored = attach.address(home, bill), made = put('march_close.md', 'x')
+  const said = `Due on 4 May, see [water_bill.md](<${stored}>) and [march_close.md](file://${made}).`
+  const end = await whole('due?', [bill], { said })
+  check(JSON.stringify(end.sent.messages).includes('readOnlyCopy'), '362: the model gets the path, since its tools need it')
+  check(end.text === 'Due on 4 May, see `water_bill.md` and [march_close.md](<march_close.md>).', '362: and the answer does not show it', end.text)
+  const asked = await whole('due? and what is the full path of the file', [bill], { said })
+  check(asked.text === said, '362: whoever asks for it gets it', asked.text)
+}
+
 async function main() {
   if (Number.isNaN(mine)) return shares()
   await open()
-  const all = [quoted, noteKept, lookedOnce, ownStep, beside, places, parts, restOfFile, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook, rowsKept, lastTries, shownWrong, finished, savedPages, longPage, chartPicture, firstPlace, unnamedTarget, intoFile, readByCode]
+  const all = [quoted, noteKept, lookedOnce, ownStep, beside, places, parts, restOfFile, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook, rowsKept, lastTries, shownWrong, finished, savedPages, longPage, chartPicture, firstPlace, unnamedTarget, intoFile, readByCode, noPaths]
   for (const part of all.filter((_, i) => i % SHARES === mine)) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)
