@@ -61,15 +61,17 @@ function again() {
   const steps = new Map([11, 12, 13, 14].map((k) => [k, step('read', { file_path: k + '.csv' }, rows(k))]))
   const files = (ask, ...n) => [system(), user('Who sold the most?'), ...n.flatMap((k) => steps.get(k)), ...(ask ? [{ role: 'assistant', content: 'South.' }, user(ask)] : [])]
   const cut = (ask, ...n) => { const body = { messages: files(ask, ...n) }; budget(body, { journal: { question: ask } }); return body.messages }
-  const long = (list, was, whole) => { const r = new AsRead(); r.keep('s', was, true); return r.again('s', list, 5000, whole) }
+  const long = (list, was) => { const r = new AsRead(); r.keep('s', was, true); return r.again('s', list, 5000) }
+  // What is left of the results with the next message, where the chat is so long. most: how long it may get before they are cut down.
+  const then = (ask, was, tokens, most, ...n) => { const r = new AsRead(), body = { messages: files(ask, ...n) }; r.keep('s', was, true); budget(body, { journal: { question: ask } }, 0, r.short('s', tokens, most), r.whole('s', tokens, most)); return body.messages }
   const read = files('', 11, 12, 13), shorter = cut('And the least?', 11, 12, 13), gone = JSON.stringify(read).length - JSON.stringify(shorter.slice(0, read.length)).length
   check(gone > 15000, '364: the long results are cut down for the next message', gone)
-  r = long(shorter, read, true)
-  check(begins(read.slice(0, -1).map(text), r.messages.map(text)) && text(r.messages[read.length - 1]) === rows(13) && r.kept.length > 15000 && rows(11).includes(r.kept.slice(0, 2000)), '364: what the model has read of them stays whole', r.kept.length)
-  r = long(shorter, read, false)
-  check(r.messages.slice(0, read.length).every((m, i) => text(m) === text(shorter[i])), '364: without room for all of them each one is cut down, so the next message finds them where they are')
-  check(begins(r.messages.map(text), long([...shorter, { role: 'assistant', content: 'North.' }, user('Why?')], shorter, true).messages.map(text)), '364: and they stay cut down')
-  check(text(long(files('Quote row 3 exactly', 11, 12, 13), shorter, true).messages[read.length - 1]) === rows(13), '364: a request that needs the exact text still gets all of it')
+  check(begins(read.map(text), then('And the least?', read, 30000, 39000, 11, 12, 13).map(text)), '364: what the model has read of them stays whole')
+  check(then('And the least?', read, 39001, 39000, 11, 12, 13).every((m, i) => text(m) === text(shorter[i])), '364: without room for all of them each one is cut down, so the next message finds them where they are')
+  check(then('And the least?', read, 30000, 39000, 11, 12, 13, 14).filter((m) => m.role === 'tool').map((m) => text(m).length > 8000).join() === 'true,true,true,false', '364: a result that it has not read whole is no reason to keep it')
+  check(begins(shorter.map(text), long([...shorter, { role: 'assistant', content: 'North.' }, user('Why?')], shorter).messages.map(text)), '364: and they stay cut down')
+  check(then('And the least?', shorter, 9000, 39000, 11, 12, 13).every((m, i) => text(m) === text(shorter[i])), '364: also where there is room again, because the model has read them like that')
+  check(text(long(files('Quote row 3 exactly', 11, 12, 13), shorter).messages[read.length - 1]) === rows(13), '364: a request that needs the exact text still gets all of it')
   // "Save it" used to bring all of them back, also where the chat was full already. The next message cut them down again, and so on.
   const last = new AsRead(), table = 'Write it down and save it as a table'
   last.keep('s', shorter, true)
@@ -81,7 +83,7 @@ function again() {
   check(last.short('s', 9000, 39000) === null && last.short('x', 90000, 39000) === null && String(asked(table, null)) === 'true,true,true,true', '364: with room for them they come back')
   check(String(asked('Save it exactly as it was', stay)) === 'true,true,true,true', '364: and always for the exact words')
   const other = shorter.map((m) => (m.role === 'tool' ? { ...m, content: m.content.replace('2026-03-11,branch 0,', '2026-03-11,branch 9,') } : m))
-  check(!JSON.stringify(long(other, read, true).messages).includes('branch 200,'), '364: a result that says something else now is given as it is now')
+  check(!JSON.stringify(long(other, read).messages).includes('branch 200,'), '364: a result that says something else now is given as it is now')
   const many = new AsRead()
   for (let i = 0; i < 30; i++) many.keep('s' + i, sent, true)
   check(many.chats.size === 20 && many.chats.has('s29'), '364: only the last chats are remembered')
@@ -128,10 +130,15 @@ async function turns() {
     const read = (q) => (q.chat_template_kwargs?.keep_thinking ? q.messages : shown(q.messages))
     check(a && b && begins(read(a).slice(0, -1), read(b)) && JSON.stringify(a.tools) === JSON.stringify(b.tools), '364: a second message only adds to the chat', [a?.messages.map(text), b?.messages.map(text)].map((l) => l?.map((t) => t.slice(0, 60))))
     raw.push(...step('run_python', { code: 'print(3)' }, JSON.stringify({ exitCode: 0, stdout: '3', stderr: '' }), 'Now I count.'), clock())
+    // A long file and a long output, as the harness gives them. The model gets both without the numbers and signs around them.
+    const many = Array.from({ length: 400 }, (_, i) => `2026-03-11,branch ${i},${i}.50`)
+    fs.writeFileSync(path.join(dir, 'bank.csv'), many.join('\n') + '\n')
+    raw.push(...step('read', { file_path: 'bank.csv' }, `<path>${path.join(dir, 'bank.csv')}</path>\n<type>file</type>\n<content>\n${many.map((l, i) => `${i + 1}: ${l}`).join('\n')}\n\n(End of file - total 400 lines)\n</content>`), clock())
+    raw.push(...step('run_python', { code: 'print(open("bank.csv").read())' }, JSON.stringify({ exitCode: 0, stdout: many.join('\r\n'), stderr: '', timedOut: false, durationMs: 12 })), clock())
     const c = await ask(copy(), 2, 2, two)
     raw.push({ role: 'assistant', content: 'It is 3.' }, user(three), clock())
     const d = await ask(copy(), 3, 1, three)
-    check(c && d && d.chat_template_kwargs.keep_thinking && begins(read(c).slice(0, -1), read(d)), '364: nor does a third', [c?.messages.length, d?.messages.length, d?.chat_template_kwargs])
+    check(c && d && d.chat_template_kwargs.keep_thinking && begins(read(c).slice(0, -1), read(d)) && read(d).filter((m) => text(m).length > 8000).length === 2, '364: nor does a third, with a long file and a long output in it', [c?.messages.map((m) => text(m).length), d?.messages.map((m) => text(m).length), d?.chat_template_kwargs])
     check(d.messages.some((m) => m.reasoning_content === 'Now I count.') && !d.messages.some((m) => m.reasoning_content === 'I look first.'), '364: the thoughts that were in sight stay, and the others do not come back', d.messages.map((m) => m.reasoning_content))
     // 364: steps that the app takes by itself are no reading of the chat.
     check(rows.length >= 4 && rows.every((r) => r.synthetic || r.cachedTokens === 800), '364: what the model has read is written down', rows)
