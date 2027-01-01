@@ -113,8 +113,12 @@ def _pages(path):
     return f"{len(pages)} pages, starts with: {_cut(text, 90)}" if text.strip() else f"{len(pages)} pages, no text on the first one"
 
 
+# "## Risks", "**Goal**" and "|---|---|" printed as they are: marks of a text file, which fpdf and reportlab do not turn into a look.
+MARKS = re.compile(r"(?m)^[ \t]*(#{2,6} \S.*)$|(?<![\w*])(\*\*(?=\S)[^*\n]{0,200}(?:\n[^*\n]{1,200})?[^\s*]\*\*)(?![\w*])|^[ \t]*(\|(?: ?:?-{2,}:? ?\|)+)[ \t]*$")
+
+
 def crossed(path):
-    """What nobody can read on the first pages of a PDF: words beyond the edge, and words that are printed over each other."""
+    """What nobody can read on the first pages of a PDF: words beyond the edge, and words that are printed over each other. And raw marks."""
     import ctypes
     import functools
     import itertools
@@ -142,7 +146,7 @@ def crossed(path):
                 if wide > 0.5 * min(a[2] - a[0], b[2] - b[0], 6) and high > 0.5 * min(a[3] - a[1], b[3] - b[1]) and 0.4 < (a[3] - a[1]) / (b[3] - b[1]) < 2.5:
                     yield a, b
 
-    doc, got, end = pdfium.PdfDocument(path), {"cut": [], "over": []}, time.process_time() + 1.5
+    doc, got, end = pdfium.PdfDocument(path), {"cut": [], "over": [], "marks": []}, time.process_time() + 1.5
     try:
         # Only what scripts and tools of this app make a PDF with (fpdf gives no name). The pages of other programs are the person's own.
         by = got["by"] = f"{doc.get_metadata_value('Producer')} {doc.get_metadata_value('Creator')}".strip()
@@ -150,6 +154,11 @@ def crossed(path):
             return got
         for n in range(min(len(doc), 30)):
             text, (left, low, right, high) = doc[n].get_textpage(), doc[n].get_bbox()
+            # A page that Chrome printed was made from a formatted text, and its marks belong to an example in it.
+            if "HeadlessChrome" not in by and "matplotlib" not in by:
+                raws = [" ".join(next(filter(None, m.groups())).split()) for m in MARKS.finditer(text.get_text_range().replace("\r", "")[:60000])]
+                if raws:
+                    got["marks"].append([n + 1, raws[0][:60], len(raws)])
             runs = [r for r in (text.get_rect(i) for i in range(text.count_rects())) if r[2] > r[0] and r[3] > r[1]]
             # Nearly every page is in order, and this shows it at once.
             if not any(r[0] < left or r[1] < low or r[2] > right or r[3] > high for r in runs) and not next(pairs(runs), None):

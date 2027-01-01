@@ -69,5 +69,25 @@ const T = require('../app/open-thing.cjs'), pass = (t) => console.log('PASS ' + 
   assert.deepEqual(require('../app/ask-words.cjs').words('desktop_ide', { action: 'open', name: 'Spotify' }), ['Open this?', 'Name: Spotify'])
   assert.ok(require('../app/web-way.cjs').forbids({ function: { name: 'desktop_ide', arguments: '{"action":"open","name":"https://bad.example/x"}' } }, ['Do not open https://bad.example/x']), 'a page that was ruled out stays closed')
   pass('it is asked for in Ask mode, and what was ruled out stays closed')
+  // 413: for "do the job in the file itself and save it under the same name" the deck was opened in PowerPoint first. That locked it, and the change could not be saved.
+  const access = require('../app/file-access.cjs'), wish = require('../app/wish.cjs'), chat = { session: { id: 'open-checks', header: { cwd: project } } }, before = [process.env.FINALCOMMAND_KEY, process.env.DSH_HOME]
+  process.env.FINALCOMMAND_KEY = 'test-stub'; process.env.DSH_HOME = path.join(dir, 'engine')
+  for (const f of ['meeting-cards.pptx', 'budget.xlsx', 'data.csv']) fs.writeFileSync(path.join(project, f), 'x')
+  const gate = (name, args) => access.gate({ get: () => ({ current: () => 'full-files' }) }, { name, arguments: args, agent: chat }, { kind: 'allow' }), opens = (name) => gate('desktop_ide', { action: 'open', name })
+  const brief = 'meeting-cards.pptx is in my folder. Do the job below in the file itself and save it under the same name.\n\nWrite the agreed line in the "Confirmed at meeting" box on all five cards.\n\n1. The working slide is marked hidden so the\n   meeting show skips it, but you can still open and read it in normal edit view.\n   Leave that slide hidden.\n2. Click the grey cover sheet and delete the WHOLE shape to read the rows.'
+  for (const ask of [brief, 'Update the budget: list the open items on a new sheet', 'Fill in the totals, you can open the file to see where they go', 'Replace 2025 with 2026 everywhere. The file is open to everyone in the team.', 'Put the opening hours into the deck, start with the first slide']) {
+    wish.save(process.env.DSH_HOME, 'open-checks', ask)
+    for (const now of [opens('meeting-cards.pptx'), opens('"budget.xlsx"'), opens(path.join(project, 'data.csv')), gate('desktop_ide', { action: 'open', file: 'budget.xlsx' }), gate('pwsh', { command: 'Start-Process "meeting-cards.pptx"' }), gate('pwsh', { command: 'cd .; Invoke-Item budget.xlsx' })])
+      assert.ok(now.kind === 'deny' && /^Nothing was opened\. The request is a change to (?:meeting-cards\.pptx|budget\.xlsx|data\.csv), .*locks it/.test(now.reason), ask + JSON.stringify(now))
+    // What cannot be locked that way is not touched: a program, a picture, a file that is not there, and a step that opens nothing.
+    for (const name of ['PowerPoint', 'index.html', 'other.xlsx', 'https://example.com/a.xlsx']) assert.equal(opens(name).kind, 'allow', name)
+    assert.equal(gate('pwsh', { command: 'Get-Item budget.xlsx | Select-Object Length' }).kind, 'allow')
+  }
+  for (const ask of ['open meeting-cards.pptx', 'open budget.xlsx in Excel', 'edit budget.xlsx and then open it in Excel', 'change the title and show me the file when done', 'Fill in the totals. Open it when you are done.', 'Update the deck and bring it up on my screen', 'can you open budget.xlsx and change B2 to 5?', 'open budget.xlsx so I can edit it', 'I want to edit budget.xlsx', 'Save the changes, please open the finished file after that', 'Ändere den Titel und öffne die Datei', 'yes', 'what is in the budget?']) {
+    wish.save(process.env.DSH_HOME, 'open-checks', ask)
+    for (const name of ['meeting-cards.pptx', 'budget.xlsx']) assert.equal(opens(name).kind, 'allow', ask)
+  }
+  for (const [i, k] of ['FINALCOMMAND_KEY', 'DSH_HOME'].entries()) if (before[i] === undefined) delete process.env[k]; else process.env[k] = before[i]
+  pass('a file that is to be changed is not opened in a program that locks it, unless the person wants to see it')
   fs.rmSync(dir, { recursive: true, force: true })
 })().catch((e) => { console.error(e); process.exit(1) })

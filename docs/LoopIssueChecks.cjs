@@ -481,6 +481,13 @@ async function identical() {
   const late = result(1, 'It was not done after 30 seconds and was stopped.', { timedOut: true })
   check(!back.stuck([ask, ...ran(30000, late)], at(120000)) && back.stuck([ask, ...ran(30000, late)], at(30000)) && back.stuck([ask, ...ran(30000, late)], at(31000)), '225: a script that ran out of time may have clearly more of it')
   check(back.stuck([ask, ...ran(30000, late), ...ran(120000, late)], at(120000)) && back.stuck([ask, ...ran(120000, late)], at(30000)), '225: and not when the longest time was not enough')
+  // 414: a warning names the file that the script ran from, and that file has another name each time. So the same run looked like a new one.
+  const warned = (said = 'total 14', line = 12, kind = 'RuntimeWarning: invalid value encountered in divide') => good(said).replace('"stderr":""', () => '"stderr":' + JSON.stringify(`C:\\FinalCommand\\data\\harness\\temp\\py\\run-${require('node:crypto').randomUUID()}.py:${line}: ${kind}\n  q = a / b`))
+  const plates = (...a) => step(...look, warned(...a)), last = (m) => [...back.repeats(m).values()].at(-1) || ''
+  check(back.why([ask, ...plates(), ...plates()], call(...look)).includes('went well'), '414: a script that warned twice in the same words is not run a third time')
+  check(/letter for letter/.test(last([ask, ...plates(), ...plates()])) && !last([ask, ...plates()]), '414: the second run says so already')
+  check(back.stuck([ask, ...plates('a', 12, 'DeprecationWarning: old'), ...plates('a', 12, 'DeprecationWarning: old')], call(...look)), '414: the same with any other warning')
+  check(![['total 15'], ['total 14', 13], ['total 14', 12, 'RuntimeWarning: overflow']].some((x) => back.stuck([ask, ...plates(), ...plates(...x)], call(...look))), '414: another result, line or warning is news')
   const greens = [...ran(0, green(1)), ...ran(0, green(2)), ...ran(0, green(3))]
   check(back.stuck([ask, ...greens], at()) && !back.stuck([ask, ...greens, ...step('pwsh', { command: 'Set-Content app.py "x = 1"' }, '')], at()), '225: a command may have changed the program, so the tests may run again')
   check(!back.stuck([user('Run the tests five times'), ...greens], at()), '225: the person wants the tests several times')

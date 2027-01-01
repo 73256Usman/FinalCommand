@@ -1,10 +1,11 @@
 {
-  "version": "0.9.28",
+  "version": "0.9.29",
   "notes": [
-    "Shops: where a product shows several prices, such as the old one, the new one and one per ounce, the right one is compared.",
-    "Follow-up questions about dangerous work, such as \"And for beef?\" after home canning, are answered from the same trusted page.",
-    "It asks for your altitude where the steps depend on it, and gives no number that the page does not have.",
-    "Phone page: the message box stays visible when the phone is on its side.",
-    "New photos in a chat are no longer mixed up with older ones."
+    "A chart that is asked for as a picture comes as a picture, and no longer inside a workbook.",
+    "Save a web page, list what was saved and search it in everyday words, such as \"keep this page for later\".",
+    "Totals, tax and averages of a screenshot are worked out with a script and no longer in the head.",
+    "Files that are to be changed stay closed. Before, PowerPoint or Excel could open first and lock them.",
+    "Hidden text in a web page that tells AI programs to drop your question is left out.",
+    "Links with a wrong folder lead to the file, marks such as ** in a PDF are noticed, and Auto asks less about harmless listings."
   ]
 }

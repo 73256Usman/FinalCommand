@@ -130,8 +130,8 @@ const covers = (text, folder) => STAR.test(text) && keyed(...starred(text, folde
 // What the parameters of a listing take: a place, a pattern for names, another value, or nothing. A short form counts when everything it can mean takes the same.
 const TAKES = { place: 'path literalpath lp pspath', like: 'filter include', value: 'exclude depth attributes erroraction ea warningaction wa informationaction infa', none: 'recurse s force name file af directory ad d hidden ah h readonly ar system as followsymlink relative verbose debug' }
 const takes = (name) => { const kinds = Object.keys(TAKES).filter((k) => TAKES[k].split(' ').some((n) => n.startsWith(name))); return kinds.length === 1 ? kinds[0] : '' }
-// Can a listing hand on a key? said are its words, and fed says whether something is piped into it.
-function lists(name, said, fed, folder) {
+// Can a listing hand on a key? said are its words, and fed says whether something is piped into it. only is the one ending that the next step lets through.
+function lists(name, said, fed, folder, only) {
   // Only these list what lies in a folder. The others hand on what they are given.
   const inside = /^(?:get-childitem|gci|ls|dir)$/.test(name), places = [], likes = []
   let kind = 'none', first = true, named = false, deep = false, wide = inside && fed !== 'none'
@@ -153,12 +153,12 @@ function lists(name, said, fed, folder) {
   }
   // A listing of what was piped in, or one that is not understood, can reach everything below the project.
   if (wide) return keyed(real(folder), undefined, Infinity)
-  const like = likes.length && likes.every(Boolean) ? likes : undefined
+  const like = only || (likes.length && likes.every(Boolean) ? likes : undefined)
   if (inside && !named) places.push('.')
   return places.some((text) => {
     const [at, ends, levels] = STAR.test(text) ? starred(text, folder) : [real(path.resolve(folder, text)), undefined, 0]
     // A folder that a star finds is listed as well, so that reaches one folder deeper.
-    if (levels) return keyed(at, ends || like, deep ? Infinity : levels + (inside && !ends ? 1 : 0))
+    if (levels) return keyed(at, only || ends || like, deep ? Infinity : levels + (inside && !ends ? 1 : 0))
     return inside && !!fs.statSync(at, { throwIfNoEntry: false })?.isDirectory() && keyed(at, like, deep ? Infinity : 1)
   })
 }
@@ -181,6 +181,20 @@ const VALUE = String.raw`(?:'(?:[^'\r\n]|'')*'|"[^"$\`\r\n]*"|-?\d+(?:\.\d+)?(?:
 const TEST = String.raw`(?:(?:!|-not\s)\s*)?${PROPERTY}(?:\s+-[ci]?(?:eq|ne|gt|ge|lt|le|like|notlike|match|notmatch|contains|notcontains)\s+${VALUE})?`
 const BLOCK = RegExp(String.raw`^\{\s*(${TEST}(?:\s+-(?:and|or)\s+${TEST})*)\s*\}(?=\s|[|;)]|$)`, 'i')
 const WHERE = /^(?:where-object|where|\?)$/, EACH = /^(?:foreach-object|foreach|%)$/
+// "Where-Object { $_.Name -like '*.csv' -and -not $_.PSIsContainer }" and "where Extension -eq .csv": the one ending that comes through, or undefined.
+// Each test is read as a whole, so that what stands in quotes cannot pass for one. With "-or" anything may come through.
+const ONE = RegExp(String.raw`^\s*(${TEST})(?:\s+-and\s+(?=\S)|\s*$)`, 'i')
+function narrowed(w) {
+  const tests = []
+  if (w[1].block) for (let rest = w[1].block, m; rest; rest = rest.slice(m[0].length)) { if (!(m = ONE.exec(rest))) return; tests.push(/^\$(?:_|PSItem)\.(\w+)\s+(-\w+)\s+(.*)$/is.exec(m[1])?.slice(1)) }
+  else if (w.length === 4) tests.push([w[1].text, w[2].text, w[3].text])
+  for (const [what, how, value] of tests.filter(Boolean)) {
+    const by = low(how).replace(/^-[ci](?=like|eq|match)/, '-'), said = value.replace(/^(['"])(.*)\1$/s, '$2')
+    const end = low(what) === 'name' ? (by === '-like' ? /^\*\.(\w+)$/ : by === '-match' ? /^\\\.(\w+)\$$/ : null) : low(what) === 'extension' && /^-(?:eq|like)$/.test(by) ? /^\.(\w+)$/ : null
+    const found = end?.exec(said)?.[1]
+    if (found) return [low(found)]
+  }
+}
 function looksOnly(command, folder, more) {
   let rest = String(command || '').trim()
   if (!rest || rest.length > 1500 || !project(folder)) return false
@@ -225,7 +239,18 @@ function looksOnly(command, folder, more) {
   const content = (l) => l.some((steps) => steps.some((w) => w.some((x, i) => (x.group ? content(x.group) : !i && SHOWS.has(low(x.text || ''))))))
   // Only a command that shows what is in files has to know which files a listing finds.
   const shown = !!line && content(line)
-  const chain = (steps) => steps.reduce((fed, w) => fed && step(w, fed), 'none')
+  const chain = (steps) => {
+    // The listing that the files come from, as long as the steps behind it hand them on unchanged.
+    let from = null
+    return steps.reduce((fed, w) => {
+      const got = fed && step(w, fed), name = low(w[0]?.text || '')
+      if (!w.length) return got
+      if (got !== 'keys' || LISTS.has(name)) from = got === 'keys' && fed === 'none' ? [name, w.slice(1)] : null
+      // Only files with one ending go on from here. When none of those is a key, the next step may show what is in them.
+      const only = from && fed === 'keys' && WHERE.test(name) && narrowed(w)
+      return only && !lists(...from, 'none', folder, only) ? 'files' : got
+    }, 'none')
+  }
   const inner = (x) => { const got = x.group.length === 1 && chain(x.group[0]); return got && (x.part ? 'made' : got) }
   function step(w, fed) {
     if (!w.length) return fed

@@ -243,6 +243,17 @@ const check = async (name, fn) => { await fn(); n++; console.log('ok', name) }
       for (const ask of ['what is on this picture?', 'who was elmar vostrikov-hale', 'is this nothere.txt?']) assert.equal((await go(ask, -0.6, { beside })).body.tool_choice, 'auto', ask)
       assert.equal((await go('how do I make contract.txt from this picture', -0.1, { beside })).body.tool_choice, 'auto')
     })
+    await check('406: figures on an attached picture are worked out with a script, and what only has to be read needs none', async () => {
+      const beside = [{ type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }], tools = ['read', 'run_python'], { figures } = require('../app/harness-intel.cjs')
+      const asks = ['someone sent me a screenshot of PO-7741 instead of the spreadsheet. can you give me the exact subtotal, the 8.5% tax, and the final total?', 'add up the prices in this screenshot', 'what is the average of these numbers?', 'split this bill between 3 people', 'what would it cost with 15% off?', 'how much do we each owe if we are four', 'Wie hoch ist die Summe der Beträge?']
+      const reads = ['How many people are in this picture?', 'what is the total on this receipt?', 'how much is the coffee?', 'what percentage does the battery show?', 'explain this diagram', 'which month had the highest sales?', 'count the cars', 'read the title', 'estimate the total calories', 'what does the subtotal mean?', 'add a caption to this', 'what is the difference between these two pictures?']
+      for (const ask of asks) { const r = await go(ask, -0.1, { beside, tools }); assert.equal(r.body.tool_choice, 'required', ask); assert.equal(r.turn.truth.tool, 'run_python', ask); assert.match(r.said, /Never add or multiply figures from a picture in your head/, ask) }
+      for (const ask of reads) { const r = await go(ask, -0.6, { beside, tools }); assert.equal(r.body.tool_choice, 'auto', ask); assert.equal(figures(ask), false, ask) }
+      // Without scripts, in a plain chat or without a picture nothing of it is said.
+      for (const over of [{ beside }, { beside, tools: [], mode: 'chat' }, { tools }]) assert.doesNotMatch((await go(asks[0], -0.1, over)).said, /figures from a picture/)
+      // A workbook from a receipt needs the script too, and keeps the note about its kind.
+      const book = await go('make an excel file of this receipt with totals', -0.1, { beside, tools: [...tools, 'write'] }); assert.equal(book.body.tool_choice, 'required'); assert.match(book.said, /figures from a picture/); assert.match(book.said, /\.xlsx/)
+    })
     await check('a question about one short text file opens it without the model', async () => {
       assert.equal((await go('how heavy is it in contract.txt', -0.1)).turn.truth.open, 'contract.txt')
       for (const ask of ['delete contract.txt', 'how many bytes is contract.txt', 'translate contract.txt', 'how many lines does contract.txt have', 'rename contract.txt to a.txt, what is the result']) assert.equal((await go(ask, -0.1)).turn.truth?.open, undefined, ask)

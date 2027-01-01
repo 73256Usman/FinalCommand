@@ -82,6 +82,36 @@ test('Whoever asks for a path gets it', async () => {
   assert.equal(await shown(answer, { ask: 'Newly attached files. Read 1 of 1 as text.\n{"text":"what is the full path"}\nEnd of quoted data.\ndue?' }), short)
 })
 
+// 412: a model that loses a folder on the way writes a link that leads nowhere.
+// The name of a Windows user can hold brackets, as in C:\Users\ana(pc), also only one of them.
+for (const name of ['fc-stray-', 'ana(pc)-', 'a (b-', "it's [1]-"]) test('A path with a wrong folder in it leads to the file of the project: ' + name, async () => {
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), name))), app = path.join(dir, 'Final Command'), root = path.join(app, 'workspace', 'Projects', 'Office 3')
+  const put = (...p) => { const f = path.join(...p); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, 'x') }, s = path.sep, work = app + s + 'workspace' + s
+  // A link with one bracket too many is no link yet, and becomes one when its path is cut. It leads to the same file without the signs around it.
+  const to = (f) => (name.includes('(') && !name.includes(')') ? f : `<${f}>`)
+  try {
+    put(root, 'clean.csv'); put(root, 'march close.xlsx'); put(root, 'out', 'plan.pdf'); put(root, 'a', 'twice.md'); put(root, 'b', 'twice.md'); put(app, 'workspace', 'Projects', 'Office 2', 'clean.csv')
+    await all([
+      [`[clean.csv](file://${work}Projects%203${s}clean.csv)`, `[clean.csv](${to('clean.csv')})`], [`[clean.csv](<${work}Projects${s}%20Office%203${s}clean.csv>)`, '[clean.csv](<clean.csv>)'],
+      [`- [Close](file:///${work}Office 3${s}march%20close.xlsx "x") is done.`, `- [Close](${to('march%20close.xlsx')} "x") is done.`], [`[the plan](<${work}Projects 3${s}out${s}plan.pdf#page=2>)`, '[the plan](<out/plan.pdf#page=2>)'],
+      [`[plan.pdf](<${app}${s}Projects${s}plan.pdf>)`, '[plan.pdf](<out/plan.pdf>)'], [`I saved \`${work}Projects 3${s}clean.csv\` for you.`, 'I saved `clean.csv` for you.'],
+      [`Saved as ${work}Projects 3${s}march close.xlsx, and ${work}Projects 3${s}clean.csv too.`, 'Saved as march close.xlsx, and clean.csv too.'],
+      [`It is ${work}Projects 3${s}clean.csv. Open it in Excel, or read.me first.`, 'It is clean.csv. Open it in Excel, or read.me first.'],
+      // Another project with a file of that name, a name that is there twice, one that is nowhere, and a place outside.
+      [`[clean.csv](<${work}Projects${s}Office 2${s}clean.csv>)`], [`[twice](<${work}Projects 3${s}twice.md>)`], [`[no](<${work}Projects 3${s}no.csv>)`], [`[c](<${dir}${s}Elsewhere${s}clean.csv>)`], ['```\n' + work + `Projects 3${s}clean.csv\n` + '```'],
+    ], { root })
+    const asked = `[clean.csv](<${work}Projects 3${s}clean.csv>)`
+    assert.equal(await shown(asked, { root, ask: 'give me the full path of it' }), asked)
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('A project in a folder with brackets in its name is cut like any other', async () => {
+  for (const top of ['C:\\Users\\ana(pc)\\Documents', 'D:\\a (b', 'D:\\it\'s [new]!']) {
+    const root = top + '\\Office', to = top.includes('(') && !top.includes(')') ? 'a.md' : '<a.md>', coded = root.replaceAll('\\', '/').replaceAll(' ', '%20')
+    await all([[`[a.md](<${root}\\a.md>)`, '[a.md](<a.md>)'], [`[a.md](file:///${coded}/a.md)`, `[a.md](${to})`], [`[a.md](file:///${coded.replaceAll('(', '%28').replaceAll(')', '%29')}/a.md)`, '[a.md](<a.md>)'], [`I saved ${root}\\a.md for you.`, 'I saved a.md for you.']], { root })
+  }
+})
+
 test('Without a project only the uploads are cut, and a drive is no project', async () => {
   for (const root of ['', 'G:\\']) assert.equal(await shown(`[a](<${store}a.md>) G:\\b\\c.txt`, { root }), 'a (`a.md`) G:\\b\\c.txt')
 })

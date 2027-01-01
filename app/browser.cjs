@@ -1226,7 +1226,7 @@ class Browser {
   }
   // What a page writes for AI programs is not said by the person.
   sifted(t, lines) {
-    const s = orders.curious(this.want) ? { lines, refs: [] } : orders.sift(lines), out = below(s.lines)
+    const s = orders.curious(this.want) ? { lines, refs: [] } : orders.sift(lines, false, this.want || ''), out = below(s.lines)
     for (const n of s.refs) (t.barred ||= new Set()).add(n)
     if (s.at) out.order = out.order ? out.order.map((i) => s.at[i]) : s.at
     return out
@@ -1323,7 +1323,7 @@ class Browser {
       if (type === 'application/pdf') {
         const url = t.view.webContents.getURL(), own = t.file?.url === url && t.file.path, file = own || (await this.paper(t, url).catch(() => ''))
         let said = file && await require('./document-search.cjs').view(file, find ? { find } : sheet ? { pages: String(sheet) } : {}).catch(() => '')
-        if (said && !own && !orders.curious(this.want)) said = orders.sift(said.split('\n')).lines.join('\n')
+        if (said && !own && !orders.curious(this.want)) said = orders.sift(said.split('\n'), false, this.want || '').lines.join('\n')
         if (said) said = said.replace(/^- pages: for example "1-10"\. It gives these (\w+)s in full\.$/m, '- part: the number of one $1. It gives that $1 in full.')
         return `The PDF is open in the browser panel now, so the person can see it there.\n${url}${said ? '\n\n' + said : own ? '' : '\n\nIts text could not be read.'}`
       }

@@ -58,6 +58,9 @@ for name, by in {"own.pdf": {}, "site.pdf": {"/Producer": "Skia/PDF m159", "/Cre
     w = PdfWriter(); w.append("cells.pdf"); w.add_metadata(by); w.write(name)
 p = pdf("pale.pdf"); p.set_font("Helvetica", size=24); p.set_text_color(215, 215, 215); p.text(12, 22, "SAMPLE COPY"); p.set_text_color(0, 0, 0); p.set_font("Helvetica", size=11); p.set_xy(10, 16); p.multi_cell(0, 5, "This agreement is made between the two parties. " * 6)
 p.set_font("Helvetica", size=30); [p.text(20 + p.get_string_width(a), 90, b) for a, b in (("", "Festival"), ("", "Fest"), ("Fest", "ival"))]; p.output(p.name)
+p = pdf("marks.pdf"); p.multi_cell(0, 6, "**Marketing ROI Report**\n\n## **Executive Summary**\n| Channel | ROAS |\n|--------|-------|\n| Email | 4.2 |\n**Total revenue for all of the channels together: $12,400 in the month of January, and $9,100 in the month before it**", new_x="LMARGIN", new_y="NEXT"); p.output(p.name)
+p = pdf("marks2.pdf"); p.multi_cell(0, 6, "All is well."); p.add_page(); p.multi_cell(0, 6, "## Risks"); p.output(p.name)
+p = pdf("signs.pdf"); p.multi_cell(0, 6, "# Item | Price\n#1 in town, ** see below, 2 ** 3 and 4**2\nTotal** 14 and net** 12\n** p < 0.05\n**** 4242\n| a | b |\n---\nC## is no note, a|--|b", new_x="LMARGIN", new_y="NEXT"); p.output(p.name)
 `
 
 // Builds a deck in every look and says which look is found in it and how well its palest text can be read.
@@ -104,6 +107,11 @@ function pdfs() {
   assert.match(said('cells.pdf'), /"neighbourhood" and "Bernd"[^]*multi_cell[^]*convert_doc/); assert.match(said('wide.pdf'), /words beyond the edge of page 1[^]*"Comment"/)
   assert.match(said('page.pdf'), /"neighbourhood" and "Bernd"/); assert.match(said('chart.pdf'), /Give each text its own place$/)
   for (const f of ['table.pdf', 'watermark.pdf', 'form.pdf', 'own.pdf', 'site.pdf', 'pale.pdf']) assert.equal(said(f), '', f)
+  // 415: a script that prints a Markdown text as it is. Word files and slides were looked at for that, and a PDF was not.
+  const fresh = (f, asked = 'a 1 page pdf summary for my boss') => defects(at(f), { asked, fresh: true }).join(' ')
+  assert.match(fresh('marks.pdf'), /shows the marks of a text file to the reader on page 1, such as "\*\*Marketing ROI Report\*\*" and 3 more\. fpdf prints[^]*convert_doc/); assert.match(fresh('marks2.pdf'), /on page 2, such as "## Risks"\. fpdf/)
+  assert.equal(said('marks.pdf'), '', 'A PDF of the person is left alone'); assert.equal(fresh('marks.pdf', 'a pdf cheat sheet for markdown'), '', 'Marks that are wanted stay')
+  for (const f of ['signs.pdf', 'table.pdf', 'page.pdf', 'chart.pdf']) assert.doesNotMatch(fresh(f), /marks of a text file/, f)
   const from = Date.now(); for (let i = 0; i < 40; i++) said('cells.pdf'); assert.ok(Date.now() - from < 400, 'One look at each version of a file is enough')
   fs.writeFileSync(at('cut.pdf'), fs.readFileSync(at('table.pdf')).subarray(0, 700)); assert.match(said('cut.pdf'), /broken PDF/)
   pass('a PDF with words over each other or beyond its edge is said, and a tidy one is left alone')

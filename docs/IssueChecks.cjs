@@ -487,6 +487,13 @@ for name, rent in (('years.xlsx', 1200), ('years2.xlsx', 1300)):
   const journal = app('turn-journal.cjs'), broken = turn(), log = step('read', { file_path: 'a.log' }, '1: powershell -EncodedCommand SQBuAHYA'); journal.observe(broken, 'Decode the command', [user('Decode the command'), ...log], log[0].tool_calls, new Map([[log[1].tool_call_id, log[1]]]))
   const asked = JSON.stringify(journal.answer(broken, true) || '')
   check(/Never decode Base64/.test(asked) && /was not done/.test(asked), '125: what no step has worked out is named as open', asked)
+  // 411: the answer after a broken step named the tools of the app, because it was given their names.
+  const wrote411 = [step('run_python', { code: 'x' }, '{"exitCode":0,"stdout":"74 lines","fileChanges":["changed report.docx"]}'), step('doc_analytics', { action: 'build_slides', outputPath: 'survey.pptx' }, '{"created":"survey.pptx","slideCount":2,"missing":"3 slides. Do it with doc_analytics build_slides, not with run_python"}'), step('read', { file_path: 'staff_ids.txt' }, 'S-101')]
+  const stopped = turn(), all411 = wrote411.flat()
+  journal.observe(stopped, 'Make 5 slides', [user('Make 5 slides'), ...all411], wrote411.map((s) => s[0].tool_calls[0]), new Map(wrote411.map((s) => [s[1].tool_call_id, s[1]])))
+  const told411 = journal.answer(stopped, true), sent411 = JSON.stringify(told411)
+  check(told411 && !/run_python|doc_analytics|build_slides|"name"/.test(sent411) && /making a presentation/.test(sent411) && /running a script/.test(sent411) && /reading a file/.test(sent411), '411: the last answer gets no name of a tool', sent411)
+  check(/report\.docx/.test(sent411) && /slideCount\D*2/.test(sent411) && /never the tools/.test(told411[0].content), '411: what was done and what is missing stays', sent411)
 }
 // Rules on words are easily too wide. Each one with what it is for and with ordinary requests beside it.
 async function wide() {
