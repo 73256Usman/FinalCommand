@@ -45,7 +45,7 @@ class Flow {
     const line = t.lastIndexOf('\n') + 1, rest = t.slice(line)
     // "3." at the beginning of a line is a number of a list, and a table row is only known at its end.
     let at = line
-    if (!/^\s*(?:\||#|\d*[.)]?\s*$)/.test(rest)) for (const m of rest.matchAll(/[.!?\u2026]+["'*_)\u201d]*(?=\s+\S)/g)) if (!/^\s*\d{1,3}$/.test(rest.slice(0, m.index)) && S.sentences(rest).length > S.sentences(rest.slice(0, m.index) + rest.slice(m.index + m[0].length)).length) at = line + m.index + m[0].length
+    if (!/^\s*(?:\||#|\d*[.)]?\s*$)/.test(rest)) for (const m of rest.matchAll(/(?<![.!?\u2026])[.!?\u2026]+["'*_)\u201d]*(?=\s+\S)/g)) if (!/^\s*\d{1,3}$/.test(rest.slice(0, m.index)) && S.sentences(rest).length > S.sentences(rest.slice(0, m.index) + rest.slice(m.index + m[0].length)).length) at = line + m.index + m[0].length
     return t.slice(0, at)
   }
   take(end) {

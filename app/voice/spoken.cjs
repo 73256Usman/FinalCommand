@@ -47,7 +47,7 @@ const sayable = (t) => plain(t).replace(/(?<![\p{L}\p{N}])\[(\p{L}[^\][\n]{1,60}
 function sentences(text) {
   const out = []
   let from = 0
-  for (const m of text.matchAll(/[.!?\u2026]+["')\u201d]*(?=\s|$)|\n/g)) {
+  for (const m of text.matchAll(/(?<![.!?\u2026])[.!?\u2026]+["')\u201d]*(?=\s|$)|\n/g)) {
     const end = m.index + m[0].length, part = text.slice(from, end)
     if (m[0] !== '\n' && (/(?:\b(?:Mr|Mrs|Ms|Dr|St|vs|etc|approx|No|Inc|Ltd|Co|Corp|Jr|Sr|Prof|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)|\b[a-z]\.[a-z]|(?:^|[\s.])[A-Z])\.$/.test(part) || (/^[.\u2026]/.test(m[0]) && /^ +["'(\u201c]?\p{Ll}/u.test(text.slice(end, end + 4))))) continue
     if (/[\p{L}\p{N}]/u.test(part)) out.push(part.trim())
@@ -171,7 +171,7 @@ const ACTS = /\b(?:delete|remove|clear|empty|move|rename|overwrite|replace|send|
 // "Below are the steps." only makes sense to somebody who reads. "If an AED is available for an unconscious person with no pulse, follow the AED instructions." is a step, and it was
 // the only one that nobody heard, on a real PC, after the question what to do with a heart attack. So a sentence that says whose instructions, or that holds a condition, is always told.
 const THINGS = '(?:\\w+ ){0,3}(?:steps?|details?|instructions?|list|table|guide|breakdown|overview|procedure|process|method|explanation)'
-const POINTS = new RegExp(`^(?:\\w+, )?(?:(?:to\\b|(?:if|when) you(?:['\u2019]d)? (?:want|need|like|prefer|would)\\b)[^,.;:!?]{0,90}, )?(?:please )?(?:(?:below|here) (?:is|are) (?:how\\b|(?:the|a|some|your) ${THINGS})|(?:the|all) ${THINGS} (?:is|are|stands?|follows?)(?: \\w+)? (?:below|here|follows)|(?:see|follow|find) (?:the |these )?(?:${THINGS} )?below|follow (?:these ${THINGS}|the (?:exact |following )?steps(?= (?:to|carefully|closely|exactly|in order)\\b|\\W*$)))\\b(?!.*\\b(?:if|when|only|unless|until|before|after)\\b)[^,:]*(?:, \\w+)?[.!]*$`, 'i')
+const POINTS = new RegExp(`^(?:\\w+, )?(?:(?:to\\b|(?:if|when) you(?:['\u2019]d)? (?:want|need|like|prefer|would)\\b)[^,.;:!?]{0,90}, )?(?:please )?(?:(?:below|here) (?:is|are) (?:how\\b|(?:the|a|some|your) ${THINGS})|(?:the|all) ${THINGS} (?:is|are|stands?|follows?)(?: \\w+)? (?:below|here|follows)|(?:see|follow|find) (?:the |these )?(?:${THINGS} )?below|follow (?:these ${THINGS}|the (?:exact )?steps(?= to\\b|\\W*$)))\\b(?!.*\\b(?:if|when|only|unless|until|before|after)\\b)[^,:]*(?:, \\w+)?[.!]*$`, 'i')
 // "The row for August reads: month,rent,food,gym,power with values 1250,459,45,30,61." A line of a table is for the eyes. Heard on a real PC, behind the one number that was asked for.
 // One long number such as 36,000,000,000,000 is no such line.
 const ROW = /(?<![^\s,;|])(?:[^\s,;|]+[,;|]){4,}[^\s,;|]/, ROUND = /(?<![\d,])\d{1,3}(?:,\d{3})*,000(?![\d,])/g
@@ -247,7 +247,7 @@ const stale = (s, told, question = '', before = '') => {
 const repeats = (s, told) => { const now = fold(s); return told.some((t) => { const had = fold(t); return had === now || (count(now) > 5 && had.includes(now)) }) }
 // The first step often is the warning once more: "... unless an expert has identified them", and then "... unless they've been identified by an expert". Only for what must not be
 // done, and only where both hold the same words, apart from the little ones.
-const core = (t) => fold(t).split(' ').filter((w) => !/^(?:an?|the|and|or|is|are|be|been|has|have|ve|by|it|they|them)$/.test(w)).sort().join(' ')
+const core = (t) => fold(t).split(' ').filter((w) => !/^(?:an?|the|and|or|is|are|been|has|have|ve|by|it|they|them)$/.test(w)).sort().join(' ')
 const echoes = (s, told) => /^(?:never|do not|don['\u2019]t)\b/i.test(s) && told.some((t) => core(t) === core(s))
 // How much of a sentence was heard already, from 0 to 1. Little words do not count.
 function heard(sentence, said) {
