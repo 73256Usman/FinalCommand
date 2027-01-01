@@ -785,7 +785,7 @@ class Voice {
       }
       if (s.over) break
       const l = this.live.get(s.sid)
-      if (s.said && !s.shown && l?.flow.full && speech.points(s.question, l.flow.text, l.flow.told.join(' '))) { s.list.push(s.shown = this.line('steps')); s.lines = true; continue }
+      if (s.said && !s.shown && l?.flow.full && (l.flow.listed || speech.points(s.question, l.flow.text, l.flow.told.join(' ')))) { s.list.push(s.shown = this.line('steps')); s.lines = true; continue }
       // Somebody who stands across the room cannot see that the work goes on. A look at a file, at this PC or at the web takes a few seconds, so a
       // short word comes at once, and so it is while the model is still on its way after a break. Without a look it comes after a while. When it takes
       // long, one more sentence says so. When the answer is being written already, its first sentence comes in a moment and would have to wait behind it.

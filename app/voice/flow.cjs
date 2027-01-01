@@ -23,7 +23,7 @@ class Flow {
   // "Wish": the request, when something is to be done.
   // "News": a step has changed something, and nobody has heard of it yet.
   // "Last": what was told of the answer before this one.
-  // "Listed": the first steps of a list were told as well, before dangerous work.
+  // "Listed": before dangerous work the first steps of a list were told, and the others stand on the screen.
   constructor({ most = MOST, all = false, rest = '', wish = '', last = '' } = {}) { Object.assign(this, { most, all, rest, wish, last, news: false, steps: false, risk: false, listed: false, text: '', given: 0, words: 0, told: [], before: [], full: false, cut: false }) }
   // Gives the sentences that became whole with these words.
   push(more) { this.text += more; return this.take(false) }
@@ -52,7 +52,7 @@ class Flow {
     const t = this.whole(end), short = !this.all || this.steps, first = this.steps ? { text: unnamed(t) } : this.all ? { text: t } : this.risk ? ahead(t) : S.opened(t), all = S.sentences(S.sayable(first.text)), out = []
     // "Full": no other sentence of this answer will be told. The empty line below the first paragraph shows it, before anything else is written. Before dangerous
     // work the steps still come, but nobody waits for them in front of the first word.
-    this.listed = !!first.list
+    this.listed = first.list > AHEAD
     this.full = !!(end || first.over || (!this.all && !first.list && first.text && /\n[ \t]*\n\s*$/.test(t)))
     for (; this.given < all.length; this.given++) {
       const s = all[this.given]

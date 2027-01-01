@@ -291,10 +291,10 @@ const MANY = new RegExp(`\\b(?:list|compare|overview|everything|every|all|each)\
 // so what counts is that clearly more stands there than was told. Seen on a real PC: "Connect the cables, then start both cars", and the order of the
 // clamps was only on the screen. "Left": the sentences that were not told.
 const HOW = /\bhow (?:to|(?:do|can|could) (?:i|we|you|one))\b|\b(?:show me how|walk me through|steps?|instructions|recipe)\b/i, MUCH = 40
-function shows(question, answer, said, looked, left) {
+function shows(question, answer, said, looked, left, listed) {
   const all = String(answer).replace(/```[\s\S]*?(?:```|$)/g, '').split('\n'), fresh = (x) => heard(x, said) < 0.5, more = (l) => l.filter(fresh).length > 1
   if (/\bscreen\b/i.test(said)) return ''
-  if (HOW.test(question) && (more(all.filter((l) => /^\s*\d{1,3}[.)]\s+\S/.test(l))) || count(left.filter(fresh).join(' ')) >= MUCH)) return 'steps'
+  if (listed || (HOW.test(question) && (more(all.filter((l) => /^\s*\d{1,3}[.)]\s+\S/.test(l))) || count(left.filter(fresh).join(' ')) >= MUCH))) return 'steps'
   if (!looked || !MANY.test(question)) return ''
   return more(all.filter((l) => /^\s*\|.*\p{L}/u.test(l)).slice(1)) ? 'table' : more(all.filter((l) => /^\s*(?:[-*\u2022+]|\d{1,3}[.)])\s+\S/.test(l))) ? 'list' : ''
 }
@@ -382,7 +382,7 @@ async function missing({ question, answer, said, looked = true, cut = false, lis
   const done = orders(question) && oneWish(question) && heeds.some((t) => claims(t, question)), news = (s) => !stale(s, heeds, question) && (!done || warns(s) || CATCH.test(s) || (claims(s, question) && fold((CLAIM.exec(s) || SHORT.exec(s))[0]).split(' ').some((w) => DEED.test(w))))
   const left = untold(answer, said).filter(news)
   // Where nothing has to be added, a list that the person asked for is at least mentioned.
-  const kind = shows(question, answer, said, looked, left), hint = kind ? manner.line(kind, { style }) : ''
+  const kind = shows(question, answer, said, looked, left, listed), hint = kind ? manner.line(kind, { style }) : ''
   const last = asks ?? (/\?["'*_)\u201d]*$/.test(all.at(-1)) && left.includes(all.at(-1)) && !idle(all.at(-1)) ? all.at(-1) : ''), none = `${hint} ${last}`.trim()
   if (!left.length) return none
   const tidy = (t) => `${kind === 'steps' ? hint : ''} ${t} ${last && !t.includes('?') ? last : ''}`.replace(/ +/g, ' ').trim()
@@ -395,9 +395,11 @@ async function missing({ question, answer, said, looked = true, cut = false, lis
   if (!looked && !left.some(warns)) return none
   // "Warning" often stands alone, as a heading or in bold letters, and what it warns of is the sentence below it. Heard on a real PC: "Warning." and nothing more.
   const below = (s) => { const x = all[all.indexOf(s) + 1] || ''; return count(x) > 1 && !idle(x) ? `${s} ${x}` : '' }
-  const plainly = left.filter((s) => PLAIN.test(s)).map((s) => (count(s) > 1 ? s : below(s))).find((s) => count(s) <= 35 && heard(s, said) < 0.7)
-  // Before dangerous work the warning and the first two steps were told. One more step from the middle of the list can be worse than none: "Park the donor car close but not
-  // touching, and start the good engine first" came without the clamps. So only a warning that stands there word for word is added.
+  // Before dangerous work the warning and the first two steps were told. One more step that the model picks can be worse than none: "Park the donor car close but not touching, and
+  // start the good engine first" came without the clamps. So only a step that says what must not be done is added, as it stands there: "Do not apply a tourniquet, cut the wound, or
+  // suck out venom." stood in the fourth one behind a snake bite.
+  const bans = listed ? answer.split('\n').filter((l) => /^\s*\d{1,2}[.)]\W+(?:do not|don['\u2019]t|avoid)\b/i.test(l)).map((l) => sentences(sayable(l))[0]) : []
+  const plainly = left.filter((s) => PLAIN.test(s) || bans.includes(s)).map((s) => (count(s) > 1 ? s : below(s))).find((s) => count(s) <= 35 && heard(s, said) < 0.7)
   if (listed) return plainly ? tidy(plainly) : none
   const text = shown.length > 7000 ? shown.slice(0, 4500) + '\n(\u2026)\n' + shown.slice(-2300) : shown
   const pair = (q, s, a) => `The person said: ${q}\n\nThe answer on the screen:\n${a}\n\nYou have already said: ${s}`
