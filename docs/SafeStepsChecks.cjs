@@ -103,9 +103,16 @@ const dial = ['| Jar | Time | 0 - 2,000 ft | Above 2,000 ft |', '| Pints | 20 mi
   // On two real pages about green beans the tables were cut off behind the last step, or the second one of them was.
   const filler = (n, what) => Array.from({ length: n }, (_, i) => `${what} ${i}: most of what stands in this line has nothing to do with the matter itself.`), todo = ['1. Wash the beans.', '2. Fill the jars.', '3. Adjust the lids and process as Table 1 or Table 2 says.']
   const part = (...lines) => run(`print(json.dumps(s.part(${JSON.stringify(lines.flat().join('\n'))}, "How do I can green beans?")))`).split('\n'), rows = (l) => l.filter((x) => x.startsWith('|'))
-  const both = ['Table 1. Dial gauge', ...dial, '*Ask first.', 'Table 2. Weighted gauge', ...weighted], got = part(filler(110, 'History'), todo, both, filler(110, 'Story'))
+  const both = ['Table 1. Dial gauge', ...dial, '*Not for wide jars.', 'Table 2. Weighted gauge', ...weighted], got = part(filler(110, 'History'), todo, both, filler(110, 'Story'))
   assert.deepEqual(got.slice(got.indexOf(todo[0]), -1), [...todo, ...both], 'both tables below the last step'); count++
-  const wide = Array.from({ length: 250 }, (_, i) => `| Kind ${i} | ${i} min | ${i} lb | ${i + 1} lb |`)
+  assert.deepEqual(part(filler(110, 'History'), todo, filler(3, 'Recent'), dial, filler(110, 'Story')).slice(-2), [todo[2], '[...]'], 'a table further down belongs to something else'); count++
+  const long = (n, what = 'Kind') => Array.from({ length: n }, (_, i) => `| ${what} ${i + 100} | ${i + 100} min | ${i + 100} lb | ${i + 101} lb |`), wide = long(250)
+  assert.equal(rows(part(filler(110, 'History'), todo, long(60), 'Table 2', long(60), filler(110, 'Story'))).length, 60, 'so many as there is room for'); count++
+  assert.deepEqual(part(filler(110, 'History'), todo, both).slice(-both.length), both, 'also as the last thing on the page'); count++
+  const beans = long(150, 'Green beans'); assert.deepEqual(rows(part(filler(110, 'History'), long(100), beans, filler(110, 'Story'))), beans, 'rows about just that are the part itself'); count++
+  assert.deepEqual(rows(part('History '.repeat(1200), dial, todo, filler(110, 'Story'))), dial, 'a whole table above the steps stays'); count++
+  ok(part(filler(110, 'History'), `|${' x'.repeat(50)} `.repeat(90) + '|', 'A word below it.', todo, filler(110, 'Story')).includes('A word below it.'), 'and the line below a table is no row of it')
+  assert.equal(part('How to can beans. ' + 'Fill the jar up to the rim. '.repeat(900)).join('\n').length, 11500, 'a page without lines is cut'); count++
   assert.deepEqual(rows(part(filler(110, 'History'), todo, wide, filler(110, 'Story'))), [], 'one that is too long is left out, and not cut'); count++
   assert.deepEqual(rows(part(filler(110, 'History'), wide, filler(20, 'More'), todo, filler(110, 'Story'))), [], 'nor does the part begin in the middle of one'); count++
   const laid = filler(110, 'History').map((x) => `| ${x.repeat(2)} |`)

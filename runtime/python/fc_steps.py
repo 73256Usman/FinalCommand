@@ -128,14 +128,11 @@ def part(text: str, asked: str, room: int = ROOM) -> str:
             best = (total, first, last + 1)
     _, first, end = best
     # Of two tables for two kinds of canners, a page lost the second one here, and another page lost both. Between two of them stand a name and a word about a star.
-    row, more = [*map(_row, lines), False, False, False], 0
+    row, more = [*map(_row, lines), False], 0
     while any(row[end:end + 3]):
         stop = row.index(False, row.index(True, end))
-        more += sum(len(s) + 1 for s in lines[end:stop])
+        more += sum(map(len, lines[end:stop]))
         if more > TABLES:
-            # Half a table is worse than none.
-            while row[end - 1] and row[end]:
-                end -= 1
             break
         end = stop
     # Room that is left goes to the lines above, which say what the steps are for.
@@ -143,7 +140,8 @@ def part(text: str, asked: str, room: int = ROOM) -> str:
     while first and size + len(lines[first - 1]) + 1 <= room:
         first -= 1
         size += len(lines[first]) + 1
-    while first < end and row[first] and row[first - 1]:
+    # Half a table is worse than none, unless it is about just what was asked.
+    while row[first] and row[first - 1] and not points[first]:
         first += 1
     rest = ["[...]"] if end < len(lines) else []
     return "\n".join(lines[:end] + rest if first <= len(head) else head + ["[...]"] + lines[first:end] + rest)[:ROOM + 500 + TABLES]
