@@ -696,7 +696,7 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
         turn.careful = danger
         const out = danger === 'alarm' && n.leaves(ask), hurry = out ? lookup.LEAVE : lookup.ALARM
         // "And which clamp comes off first?" may stand on the page that this chat has read already.
-        turn.truth = lookup.browsed(before) && lookup.covered(n.bare(ask), before, missingWords) ? { note: lookup.RISKY + (danger === 'alarm' ? hurry : '') } : { ...(await outside(lookup.RISK + (danger === 'alarm' ? hurry : lookup.WARN))), alarm: out ? 'out' : danger === 'alarm' }
+        turn.truth = lookup.browsed(before) && lookup.covered(n.bare(ask), before, missingWords) ? { note: lookup.RISKY + (danger === 'alarm' ? hurry : '') } : { ...(await outside(lookup.RISK + (danger === 'alarm' ? hurry : lookup.WARN + (n.guides(ask) ? lookup.LIST : '')))), alarm: out ? 'out' : danger === 'alarm' }
         // The app types the question into the search by itself, which saves the time of a step. One that leans on the chat is worded by the model.
         const query = turn.truth.tool && (alone || !LEANS.test(ask.replace(/\bis it\b|\bthere(?: is|['’]s| are)\b/gi, ' '))) && n.topic(ask)
         if (query) turn.truth.page = { tool: turn.truth.tool, input: { action: 'web_search', query } }

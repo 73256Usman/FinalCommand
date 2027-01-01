@@ -38,11 +38,60 @@ function tables(page) {
 // What the model is told about the tables of a page that it gets, or ''.
 const note = (page, careful) => (!tables(page).length ? '' : careful === 'alarm' ? ALOUD : BELOW)
 
-// Takes the tables of such a page out of what the model gets, and leaves their names. Gives back what is put below the answer: the tables of the last page
-// since the newest request.
+// Told that the numbers stand below, the real model still wrote "process at 10 psi for 25 minutes" in 2 of 5 answers, and that canner needs 11. So a sentence with a
+// measure of these tables that stands neither in the rest of the page nor in the question is not shown. What the page says about its tables takes its place, once.
+const ONES = 'one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ')
+const TENS = 'twenty thirty forty fifty sixty seventy eighty ninety'.split(' ')
+const NUMBER = String.raw`(?:\d+(?:,\d{3})*(?:\.\d+)?(?:/\d+| ?[½¼¾])?|[½¼¾]|(?:(?:${TENS.join('|')})(?:[ -](?:${ONES.slice(0, 9).join('|')}))?|${ONES.join('|')})(?: hundred| thousand)?)`
+const UNITS = ['psi|lbs?|pounds?', 'min(?:ute)?s?', 'hrs?|hours?', 'ft|feet|foot', 'mg|milligrams?', 'ml|millilit(?:er|re)s?', 'tsps?|teaspoons?', 'tab(?:let)?s?']
+const MEASURE = new RegExp(String.raw`(?<![\p{L}\d.])(${NUMBER}(?:\s*(?:[-–—,]|to|or|and)\s*${NUMBER})*)[\s*_-]*(${UNITS.join('|')})(?![\p{L}\d])`, 'giu')
+const digits = (n) => (/\p{L}/u.test(n) ? n.toLowerCase().split(/[ -]/).reduce((sum, w) => (w === 'hundred' ? sum * 100 : w === 'thousand' ? sum * 1000 : sum + (ONES.indexOf(w) + 1 || (TENS.indexOf(w) + 2) * 10)), 0) : n.replaceAll(',', ''))
+const unit = (word) => UNITS.findIndex((u) => new RegExp(`^(?:${u})$`, 'i').test(word))
+// "14 pounds" of beans on the page are no pressure of 14 pounds.
+const measures = (s) => [...s.matchAll(MEASURE)].flatMap((m) => {
+  const of = unit(m[2]), press = /psi/i.test(m[2]) || /^\W*(?:of )?pressure/i.test(s.slice(m.index + m[0].length))
+  return m[1].match(new RegExp(NUMBER, 'gi')).map((n) => ({ of, is: `${digits(n)} ${of}`, press }))
+})
+const POINTS = /\btables? (?:\d|below)/i
+function cleaner(page, all, ask) {
+  const known = new Set(measures(`${page}\n${ask}`).flatMap(({ is, press }) => (press ? [is, is + ' pressure'] : [is])))
+  const kinds = new Set(all.flatMap((t) => t.rows.flat().join(' ').match(/\p{L}+/gu) || []).map(unit)), made = (s) => measures(s).some(({ of, is, press }) => kinds.has(of) && !known.has(press ? is + ' pressure' : is))
+  const own = page.split(/\n|(?<=[.!?])\s+/).find((s) => POINTS.test(s) && /^\p{Lu}.{30,250}\.$/u.test(s) && !TITLE.test(s) && !made(s))
+  const instead = own ? plain(own) : 'The numbers for this step stand in the table below.'
+  // "First": a line begins. "Mark": the number of a step whose first sentence was left out. "Over": here the tables of the app begin, and nothing below is the model's.
+  let held = '', first = true, mark = '', told = false, over = false
+  const show = (s) => {
+    const at = first, begin = at ? /^\s*(?:(?:[-*+]|\d{1,3}[.)])\s+)?/.exec(s)[0] : mark || /^\s*/.exec(s)[0], said = s.slice(at ? begin.length : 0).trimStart(), wrong = made(said)
+    first = false
+    if ((over = at && s.startsWith(HEAD))) return s
+    if (wrong && told) { if (at) mark = begin; return '' }
+    // "Process as Table 1 below says" has pointed there already.
+    told ||= wrong || POINTS.test(said)
+    mark = ''
+    return begin + (wrong ? instead : said)
+  }
+  const run = (end) => {
+    let out = ''
+    while (held && !over) {
+      const at = /\n|(?<!^\s*\d{1,3})[.!?][\]*_)"'”]*(?=\s)/.exec(held)
+      if (!at && !end) return out
+      const to = !at ? held.length : at[0] === '\n' ? at.index : at.index + at[0].length
+      if (to) out += show(held.slice(0, to))
+      else { out += '\n'; first = true; mark = '' }
+      held = held.slice(to || 1)
+    }
+    out += held
+    held = ''
+    return out
+  }
+  return { push: (s) => ((held += s), run(false)), end: () => run(true) }
+}
+
+// Takes the tables of such a page out of what the model gets, and leaves their names. Gives back the block that is put below the answer, with the tables of the
+// last page since the newest request, and the guard for the answer above it.
 function take(messages) {
   const since = messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
-  let shown = ''
+  let shown = { block: '', guard: (stream) => stream }
   messages.forEach((m, i) => {
     // The result is one line. Behind it a note of the app can stand, see nameCheck in truth.cjs.
     const [first, ...rest] = m.role === 'tool' ? text(m).split('\n') : ['']
@@ -58,7 +107,7 @@ function take(messages) {
       for (const { from, to, own } of all.toReversed()) lines.splice(from, to - from + 1, `(${own && own.replace(/[.:]?$/, '. ')}This table stands below the answer.)`)
       page.text = lines.join('\n')
       content = [JSON.stringify(got), ...rest].join('\n')
-      if (i > since) shown = block(page, all)
+      if (i > since) shown = { block: block(page, all), guard: (stream) => require('./dashes.cjs').rewrite(stream, cleaner(page.text, all, text(messages[since]))) }
     }
     messages[i] = { ...m, content: typeof m.content === 'string' ? content : [{ ...m.content[0], text: content }, ...m.content.slice(1)] }
   })

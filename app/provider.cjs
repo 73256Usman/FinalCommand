@@ -1534,7 +1534,7 @@ class Bridge {
             !lookup
               ? (proseText) => {
                   const open = mode === 'work' ? require('./final-check.cjs').notice(body.messages, activeFolder, proseText, liveTurn) : ''
-                  return (mode === 'work' ? harnessIntel.verifyTurnClaims(liveTurn, body.messages, proseText, activeFolder, open) : '') + open + require('./worked-out.cjs').correct(proseText, stepQuestion, body.messages) + (selected ? attachments.blank(frame, proseText) : '') + below
+                  return (mode === 'work' ? harnessIntel.verifyTurnClaims(liveTurn, body.messages, proseText, activeFolder, open) : '') + open + require('./worked-out.cjs').correct(proseText, stepQuestion, body.messages) + (selected ? attachments.blank(frame, proseText) : '') + below.block
                 }
               : null,
           current,
@@ -1585,7 +1585,7 @@ class Bridge {
       }
       if ((mode === 'work' || mode === 'chat') && body.stream && !lookup && mime.includes('text/event-stream')) {
         // What the app told the model about its search is no part of the answer.
-        upstream = require('./own-notes.cjs').guard(upstream, body.messages)
+        upstream = below.guard(require('./own-notes.cjs').guard(upstream, body.messages))
         const claims = require('./claims.cjs')
         const name = mode === 'work' && liveTurn?.unknownName
         upstream = claims.guard(upstream, await settle('claims', () => claims.watch({
@@ -1593,7 +1593,7 @@ class Bridge {
           unknown: name ? `I found nothing under the name "${name}". This is only the closest match, and it may be about something else:` : '',
         })), (k) => (this.problems = [...(this.problems || []).slice(-49), 'false ' + k]))
         // People do not write with long dashes everywhere. What stands in a file or was asked for stays as it is.
-        upstream = require('./dashes.cjs').guard(upstream, [...body.messages, { role: 'tool', content: below }])
+        upstream = require('./dashes.cjs').guard(upstream, [...body.messages, { role: 'tool', content: below.block }])
       }
       if (brief?.url && !body.tools?.length && mime.includes('text/event-stream')) {
         this.stats.webSummary = true

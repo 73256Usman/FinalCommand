@@ -200,6 +200,8 @@ const leaves = (ask) => OUT.test(ask)
 // "How do I can green beans?" was taken for growing them, four times of four, also by the question below. Food that was heated wrongly in its jar can kill.
 const CANS = /\b(?:how\b[^.?!]*\b(?:do|does|should|would|can|could|must) (?:i|you|we|one|people)|(?:how|safe|okay|ok|possible|want|need|have|like|plan|try|trying|going) to|can (?:i|you|we)) (?:safely |properly |home )?can\b/i
 const wants = (s) => DOES.test(s) && (question(s) || (GUIDE.test(s) && !MORE.test(s)))
+// "Can I mix ...?" and "how much ...?" ask for no steps.
+const guides = (ask) => GUIDE.test(ask) || /\bhow (?:do|can|should|would|to)\b/i.test(ask)
 const acts = (ask) => !AIMED.test(ask) && (String(ask).split(/(?<=[.!?])\s+|\n+/).some(wants) || (ask.length < 200 && HAPPENS.test(ask) && !MORE.test(ask)))
 // Nothing but these steps is wanted: no file of them, no mail and no other wish behind it.
 const alone = (ask) => !THEIRS.test(ask) && !MORE.test(String(ask).trim().replace(/[!?\n]+\s*(?=\S)/g, '. '))
@@ -383,4 +385,4 @@ const search = (query, ask, before) => `${before ? `Before: ${plain(before)}\n` 
 const wished = (engine, query, ask, before, signal) => verdict(engine, ASKED, search(query, ask, before), 0.45, signal, 0.15)
 const beside = (engine, query, ask, before, told, signal) => verdict(engine, BESIDE, `File: ${told.join('\n')}\n${search(query, ask, before)}`, 0.6, signal)
 const single = async (engine, ask, { words, to, rows }, signal) => (await letters(engine, LEFT, 'YN', `Request: ${String(ask).slice(0, 4000)}\nChanged: "${words}" to "${to}"\nStill there: ${rows.slice(0, 5).map((r) => r.trim().slice(0, 160)).join(' / ')}`, signal)).N > 0.5
-module.exports = { kind, sort, soon, early, drop, works, question, acts, alone, leaves, topic, bare, danger, elsewhere, offline, answered, gives, wished, beside, single, greeting, ALARM }
+module.exports = { kind, sort, soon, early, drop, works, question, acts, guides, alone, leaves, topic, bare, danger, elsewhere, offline, answered, gives, wished, beside, single, greeting, ALARM }

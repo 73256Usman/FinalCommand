@@ -7,8 +7,11 @@ const CHAIN = 'The answer to this question hangs on several facts that build on 
 const RISK = 'One wrong step in this can badly hurt somebody, and what comes to mind may be wrong. So the steps come from a page and not from you: search with research_web, action web_search. Here it finds only pages of people who answer for them, and it opens the best one by itself: its text comes with the results. Give its steps as a numbered list in its order, each in one short sentence with its numbers and its warning. Leave out everything else that stands there, and add no step of your own. Behind the list write the name of the page. If that page does not show the steps, open another one of the list with fetch_url. If none does, say that you could not check the steps, and whom to ask.'
 // Eight steps that are squeezed into two sentences lose what matters, such as which clamp goes where. What must never be done and what comes first do not.
 // Asked for the warning alone, the voice told somebody with a burnt hand only what not to do, and the cool water stood on the screen. Asked for the first step
-// and then the warning, it left out the tester for the wall outlet, and the steps behind it were missing now and then.
-const WARN = ' The first paragraph is two short sentences, nearly in the words of that page: one with what must never be done or when not to begin at all, and one with what has to be done and checked first. Then all of its steps follow as the numbered list.'
+// and then the warning, it left out the tester for the wall outlet, and the steps behind it were missing now and then. Without a limit in words all steps were
+// squeezed into the first paragraph, in 2 of 8 answers about a car on a jack, and no list stood below it.
+const WARN = ' The first paragraph is two short sentences, at most thirty words together and nearly in the words of that page: one with what must never be done or when not to begin at all, and one with what has to be done and checked first.'
+// Only for a question that asks for steps. Behind "Can I mix bleach with vinegar?" the model made some up, because the page has none.
+const LIST = ' Below it follows the numbered list with all of its steps, also with what you have just said.'
 // Who holds a choking child reads nothing, so here the voice reads every step (hurry in voice/flow.cjs). What comes to mind first is often what must not be done.
 const ALARM = ' Somebody may be in danger right now, and whoever helps has no hand free to read. So this time the voice reads the whole answer, and it needs no summary. The first paragraph is two short sentences: one to call emergency services, and one with what the page says must never be done. Then the numbered steps of the page follow at once, each in one short sentence and none of them twice. Fewer than ten are better than a single one that does not stand there. Behind them write only the name of the page.'
 // With gas or a fire in the house the call comes after the way out.
@@ -270,4 +273,4 @@ function hint(messages, start) {
     if (m.role === 'tool' && typeof m.content === 'string' && m.content.length < 1500 && !m.content.includes(NOHOST) && /\bENOTFOUND\b|could not resolve the host name/i.test(m.content) && /\bweb fetch failed|WebError|WEB_FETCH|fetch/i.test(m.content)) messages[i] = { ...m, content: m.content + NOHOST }
   }
 }
-module.exports = { WEB, CHAIN, RISK, RISKY, WARN, ALARM, LEAVE, AGAIN, POINT, STRANDED, names, years, parts, asks, riddle, clued, core, worked, ANYONE, LEAD, story, chained, problem, specs, foreign, lacks, showed, browsed, readPc, covered, doubted, checks, stranded, hint }
+module.exports = { WEB, CHAIN, RISK, RISKY, WARN, LIST, ALARM, LEAVE, AGAIN, POINT, STRANDED, names, years, parts, asks, riddle, clued, core, worked, ANYONE, LEAD, story, chained, problem, specs, foreign, lacks, showed, browsed, readPc, covered, doubted, checks, stranded, hint }

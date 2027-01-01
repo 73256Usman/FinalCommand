@@ -131,7 +131,7 @@ const dial = ['| Jar | Time | 0 - 2,000 ft | Above 2,000 ft |', '| Pints | 20 mi
   assert.deepEqual([named('| For | Against |', '| Fast | Loud |'), named('| 1. Wash the beans. |', '| 2. Fill the jars. |'), named('|  | ' + '1. Fill the canner with water. '.repeat(6) + '|', '|  | 2. Wait. |'), named('*No table.'), tables()], [[], [], [], [], []], 'no numbers, one column, a page laid out as a table, and none')
   const got = (page, told = note(page, 'risk')) => ({ role: 'tool', content: JSON.stringify({ note: told, opened_page: { title: 'Beans [1]', url: us, text: page } }) }), head = `\n\n${HEAD} [Beans \\[1\\]](${us}). ${HOLDS}\n\n`, ask = { role: 'user', content: 'How do I can green beans?' }, call = { role: 'assistant', content: '' }, one = [...dial, '*Ask [us](http://a.b).'].join('\n'), two = weighted.join('\n')
   const shown = `${head}${dial[0]}\n${line}\n${dial[1]}\n| Quarts\\* | 25 min |  |  |\n\n\\*Ask \\[us\\](http://a.b).`, place = '(This table stands below the answer.)', page = (m) => JSON.parse(m.content.split('\n')[0]).opened_page.text
-  const gone = (...list) => { const given = structuredClone(list); return [take(given), given] }
+  const gone = (...list) => { const given = structuredClone(list); return [take(given).block, given] }
   assert.deepEqual(gone(ask, call, got(one)), [shown, [ask, call, { role: 'tool', content: JSON.stringify({ note: BELOW, opened_page: { title: 'Beans [1]', url: us, text: place } }) }]], 'word for word, nothing in it becomes a link, and the model does not get it')
   assert.equal(page(gone(got(['(Never do without.)', dial[0], line, dial.slice(1), '*Ask first.', 'Table 2. Weighted gauge', weighted, name('Table 3. Both.'), weighted, name('Table 4. Doses:'), weighted, 'Recent'].flat().join('\n')))[1][0]), ['(Never do without.)', place, 'Table 2. Weighted gauge', place, '(Table 3. Both. This table stands below the answer.)', '(Table 4. Doses. This table stands below the answer.)', 'Recent'].join('\n'), 'of each one its name stays, and every line around them')
   const more = app('own-notes.cjs').compared(['Ada']), behind = gone(ask, call, { role: 'tool', content: [{ type: 'text', text: got(one).content + more }, { type: 'image' }] })
@@ -179,6 +179,24 @@ const dial = ['| Jar | Time | 0 - 2,000 ft | Above 2,000 ft |', '| Pints | 20 mi
   // What the model has to know about the tables of a page stands in front of it. Behind it, the model went to open one of the links.
   const { BELOW, ALOUD } = app('page-tables.cjs'), search = async (careful, text, note) => { play = () => ({ query: 'q', ...(note ? { note } : {}), opened_page: { url: us, text } }); const { note: told, ...out } = await researchWeb({ action: 'web_search', query: 'can green beans' }, dir, undefined, ask, '', careful); return [told, Object.keys(out).at(-1)] }
   assert.deepEqual([await search('risk', dial.join('\n')), await search('alarm', dial.join('\n')), await search('risk', dial.join('\n'), 'From abroad.'), await search('risk', steps), await search('risk', steps, 'From abroad.')], [[BELOW, 'opened_page'], [ALOUD, 'opened_page'], ['From abroad. ' + BELOW, 'opened_page'], [undefined, 'opened_page'], ['From abroad.', 'opened_page']]); count++
+  // Without these numbers the real model still wrote "process at 10 psi" in 2 of 5 answers, for a canner that needs 11. The page's own words take the place of such a sentence, once.
+  const { take } = app('page-tables.cjs'), own = 'Adjust the lids and process as Table 1 or Table 2 says for your canner.', about = `About 14 pounds of beans fill a canner.\nBoil them for 5 minutes. Add \u00bd teaspoon of salt.\n${own}`
+  const told = async (answer, { page = about, asked = 'How do I can green beans at 3,000 feet?', size = 1 } = {}) => {
+    const { block, guard } = take([{ role: 'user', content: asked }, { role: 'tool', content: JSON.stringify({ note: BELOW, opened_page: { title: 'Beans', url: us, text: [page, 'Table 1. What a canner with a dial needs for its beans.', ...dial, 'Weighted gauge', ...weighted].join('\n') } }) }]), all = answer + '\n' + block
+    let out = ''
+    for await (const part of guard((async function* () { for (let i = 0; i < all.length; i += size) yield `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: all.slice(i, i + size) } }] })}\n\n`; yield 'data: [DONE]\n\n' })())) for (const l of part.split('\n')) if (l.startsWith('data: {')) out += JSON.parse(l.slice(6)).choices[0].delta.content
+    ok(out.endsWith('\n' + block), 'the tables themselves stay: ' + out); return out.slice(0, -block.length - 1)
+  }
+  const made = '8. Adjust the lids.\n9. Dial-gauge pressure canner: process at **10 psi** for 25 minutes (pints) or 30 minutes (quarts).\n10. Weighted-gauge pressure canner: process at 11\u201312 psi.\n\nSource: Beans', only = `8. Adjust the lids.\n9. ${own}\n\n\nSource: Beans`
+  for (const size of [1, 7, 5000]) assert.equal(await told(made, { size }), only)
+  for (const [answer, want] of [
+    ['Use ten pounds of pressure at zero to two thousand feet. Let it cool down. Process them for twenty-five minutes.', own + ' Let it cool down.'], ['- Process at 10 lb.\n- Process at 15 lb. Let it cool down.', `- ${own}\n- Let it cool down.`],
+    // The model has pointed to the table itself.
+    ['3. Process as the table below says.\n4. Dial gauge: 11, 12, 13 or 14 lb.\n5. Let it cool down.', '3. Process as the table below says.\n\n5. Let it cool down.'],
+    ['Put 14 pounds of beans in it. Use 14 pounds pressure.', `Put 14 pounds of beans in it. ${own}`], ['Process at 1,001 to 6,000 feet', own],
+  ]) assert.equal(await told(answer), want, answer)
+  for (const right of ['Never use another canner! It is unsafe.\n\n1. Boil them for five minutes, and use 14 pounds of them.\n2. At 3,000 feet the table below holds.\n3. Leave 1 inch of space and add 2 teaspoons of salt. ', 'Is it 2.5 inches? "Yes." It is']) assert.equal(await told(right), right, right)
+  assert.equal(await told('1. Process for 20 minutes.', { page: 'Use the table.' }), '1. The numbers for this step stand in the table below.'); const free = []; ok(take([{ role: 'user', content: ask }]).guard(free) === free, 'and every other answer goes its way'); count += 11
   assert.deepEqual(turned('risk'), ['research_web', { action: 'fetch_url', url: forum }]); assert.deepEqual(turned(), ['web_fetch', { url: forum }]); count += 2
   console.log(`Safe steps: ${count} checks passed.`)
 })().catch((e) => { console.error(e); process.exitCode = 1 })
