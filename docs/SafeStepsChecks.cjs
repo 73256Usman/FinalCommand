@@ -329,7 +329,7 @@ const dial = ['| Jar | Time | 0 - 2,000 ft | Above 2,000 ft |', '| Pints | 20 mi
     ['And for quarts at 3,000 feet?', 'Add five minutes. Above 2,000 or 5,000 feet it is 12 pounds.', , { page: ends }], ['Is 11 pounds enough?', 'No, 11 pounds are too little for your 9 pounds.', , { first: 'I live at 3,000 feet. How do I can 9 pounds of beans?' }],
     ['And for quarts at 1,000 feet?', 'Weighted gauge, sir.\nWeighted gauge: 10 lb.'], ['And at 1,000 feet?', 'Add 7.5 ml of it. Or add 5 ml.', 'Add 7.5 ml of it. ' + step, { page: ['| Jar | Salt | Up to 1,000 ft |\n| Pints | 1 ml | 7.5 |'] }],
   ]) assert.equal(await on(asked, said, more), want || said, said)
-  const steps = '<table>\n<tr><td>Wash the jars.</td></tr>\n</table>'; assert.equal((await told(steps)).trimEnd(), steps, 'the steps themselves can stand in one')
+  const html = '<table>\n<tr><td>Wash the jars.</td></tr>\n</table>'; assert.equal((await told(html)).trimEnd(), html, 'the steps themselves can stand in one')
   // Somebody can have pasted a long list of numbers into the chat, and the guard looks at the person's words.
   const from1 = Date.now(), list = 'How do I can these? ' + '1, '.repeat(3e4); assert.equal(await on('And for quarts at 3,000 feet?', right, { first: list }), right); assert.equal(await told(right, { asked: list }), own); ok(Date.now() - from1 < 2000, `a long list takes ${Date.now() - from1} ms`)
   const plainly = [...canning(...beans), { role: 'assistant', content: 'Wash them.' + take(canning(...beans)).block }, { role: 'user', content: 'And for quarts?' }]; take(plainly); ok(plainly[2].content.includes(weighted[1]) && plainly[2].content.includes('Source: [Beans]'), 'without these columns it gets all of them')
