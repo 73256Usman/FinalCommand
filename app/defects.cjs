@@ -435,6 +435,12 @@ function garbled(value) {
   const line = value.split('\n').findIndex((l) => l.search(GARBLED) >= 0) + 1
   return `holds unreadable characters (first in line ${line}), as if a document had been opened like a plain text file: in a script use from read_any import text; text(path) for Word, RTF, OpenDocument, PDF and mail`
 }
+// Issue 382: a table that was read is shown to the model as JSON, and it wrote that into the .csv. JSON in a cell is fine, and so is one column that holds it.
+function jsonInside(value) {
+  const [head = '', ...rest] = value.split(/\r?\n/).filter((l) => l.trim())
+  const rows = rest.length && /[,;\t]/.test(head) && rest.every((l) => /^\s*\{\s*["'].*\},?\s*$/.test(l))
+  return rows || /^\s*(?:\{\s*["'}]|\[\s*[{["'\]])/.test(value) ? 'holds JSON and no table, so no program can read it as one: write the whole file once more as plain lines, first the names of the columns, then the values of one row in each line, without { } and without the names in each row' : ''
+}
 const nothing = (v) => v === null || v === undefined || (typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length > 0 && ('value' in v ? nothing(v.value) : Object.values(v).every(nothing)))
 // Two sources with their columns in another order, joined by position: a mail address stands under "ticket".
 const KINDS = [
@@ -642,6 +648,8 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
           out.push(...gaps(head, list.map((x) => head.map((k) => x[k])), 0, asked, part))
         }
       } else {
+        const json = jsonInside(value)
+        if (json) return [json]
         const first = value.slice(0, value.indexOf('\n') + 1 || undefined)
         const rows = split(value, ext === 'tsv' ? '\t' : (first.match(/;/g) || []).length > (first.match(/,/g) || []).length ? ';' : ',')
         const [head, ...rest] = rows
