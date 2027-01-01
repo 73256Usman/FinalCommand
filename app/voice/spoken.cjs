@@ -384,7 +384,9 @@ async function missing({ question, answer, said, looked = true, cut = false, bef
   const known = (s) => heard(s, said) >= 0.7 || (again(s, before) && !warns(s))
   if (prose && !cut && count(left.join(' ')) <= 12) return [...left.filter((s) => !known(s)), asks].filter(Boolean).join(' ')
   if (!looked && !left.some(warns)) return none
-  const plainly = left.find((s) => PLAIN.test(s) && count(s) <= 35 && heard(s, said) < 0.7)
+  // "Warning" often stands alone, as a heading or in bold letters, and what it warns of is the sentence below it. Heard on a real PC: "Warning." and nothing more.
+  const below = (s) => { const x = all[all.indexOf(s) + 1]; return x && !idle(x) ? `${s} ${x}` : '' }
+  const plainly = left.filter((s) => PLAIN.test(s)).map((s) => (count(s) > 1 ? s : below(s))).find((s) => count(s) <= 35 && heard(s, said) < 0.7)
   const text = shown.length > 7000 ? shown.slice(0, 4500) + '\n(\u2026)\n' + shown.slice(-2300) : shown
   const pair = (q, s, a) => `The person said: ${q}\n\nThe answer on the screen:\n${a}\n\nYou have already said: ${s}`
   let more = ''
@@ -392,7 +394,7 @@ async function missing({ question, answer, said, looked = true, cut = false, bef
     const got = sayable(await ask([{ role: 'system', content: LATER(name, style, call) }, ...MISSED.flatMap(([q, s, a, m]) => [{ role: 'user', content: pair(q, s, a) }, { role: 'assistant', content: m }]), { role: 'user', content: pair(String(question).slice(0, 1200), said || first, text) }], 110)).replace(/^["\u201c]([\s\S]*)["\u201d]$/, '$1').replace(/\n/g, ' ')
     if (/^\W*nothing\b/i.test(got)) return plainly ? tidy(plainly) : none
     // It may use other words than the answer, but not words about something else. What the model knows by itself has to stand there nearly as it is said.
-    more = sentences(checked(got, question, answer, `${name} ${call}`).text).map((s) => [bound(s, all, answer), s]).filter(([s, t]) => s && !known(s) && !idle(s) && news(s) && !(pick && s.includes('?')) && !twice(s) && meant(t, answer) && !/^\p{Ll}+ /u.test(s) && heard(s, answer) >= (looked ? 0.2 : 0.6) && (looked || warns(s) || warns(t))).map(([s]) => (kind === 'steps' ? whole(s, all) : s)).join(' ')
+    more = sentences(checked(got, question, answer, `${name} ${call}`).text).map((s) => [bound(s, all, answer), s]).filter(([s, t]) => count(s) > 1 && !known(s) && !idle(s) && news(s) && !(pick && s.includes('?')) && !twice(s) && meant(t, answer) && !/^\p{Ll}+ /u.test(s) && heard(s, answer) >= (looked ? 0.2 : 0.6) && (looked || warns(s) || warns(t))).map(([s]) => (kind === 'steps' ? whole(s, all) : s)).join(' ')
     if (count(more) > 30) more = ''
   } catch (e) { if (e.name === 'AbortError') throw e; return kind === 'steps' ? none : tidy(manner.line('more', { style })) }
   return more || plainly ? tidy(more || plainly) : none
