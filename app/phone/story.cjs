@@ -8,6 +8,8 @@ const mode = (preset) => MODES[preset] || 'other'
 const ENDS = {
   aborted: 'Stopped.', interrupted: 'Stopped before it was done.', blocked: 'This was not allowed.',
   'max-tokens': 'The answer reached its longest length.', error: 'This stopped with an error. Your PC shows what happened.',
+  // Photos take a lot of room, and the person is often far from the PC.
+  CONTEXT_WINDOW_EXCEEDED: 'This is too much for the model at once. Send fewer photos or less text, or begin a new chat.',
 }
 // What never ran did not fail either: the person said no, or the job was stopped before it came to that.
 const UNDONE = new Map([['APPROVAL_REJECTED', 'no'], ['SANDBOX_ESCALATION_REJECTED', 'no'], ['ABORTED_BEFORE_DISPATCH', 'off'], ['ASK_ABORTED', 'off']])
@@ -58,10 +60,13 @@ const words = (content, gap) => {
   const text = parts(content).filter((c) => c?.type === 'text' && typeof c.text === 'string').map((c) => c.text).join(gap)
   return text.length > LONGEST ? text.slice(0, LONGEST) + '\n\n… Your PC has the rest.' : text
 }
-// A message of the person: its words, how many files hang on it, and the number under which the phone sent it.
+/** The photos in a message, as the engine names them. They lie on this PC, and a phone asks for each one that it shows. */
+const photos = (content) => parts(content).flatMap((c) => (c?.type === 'image' && c.attachment ? [c.attachment] : []))
+// A message of the person: its words, how wide and high each photo is, how many other files hang on it, and the number under
+// which the phone sent it.
 const letter = ({ content, source } = {}) => {
-  const files = parts(content).filter((c) => c?.type !== 'text').length
-  return { text: words(content, '\n'), ...(files && { files }), ...(source?.rpcId && { req: String(source.rpcId) }) }
+  const sizes = photos(content).map((a) => [a.width, a.height]), files = parts(content).filter((c) => c?.type !== 'text').length - sizes.length
+  return { text: words(content, '\n'), ...(sizes.length && { photos: sizes }), ...(files && { files }), ...(source?.rpcId && { req: String(source.rpcId) }) }
 }
 // The name of a step. A model may use the same number for a call again and again, so the place in the chat belongs to it.
 const place = (at, call) => 't' + at.turn + '.' + at.step + '.' + call
@@ -151,7 +156,7 @@ class Story {
       return [{ t: 'run', on: true }]
     }
     if (type === 'turn/end') {
-      const why = ENDS[data.reason?.kind]
+      const why = ENDS[data.reason?.error?.code] || ENDS[data.reason?.kind]
       this.runs = false
       // After a stop the engine keeps what waits until somebody writes again.
       const waits = this.moved(() => { this.taken = []; for (const list of Object.values(this.lists)) for (const x of list) x.on = false })
@@ -233,4 +238,4 @@ class Story {
     return []
   }
 }
-module.exports = { Story, mode, step, names, place, MODES }
+module.exports = { Story, mode, step, names, place, photos, MODES }

@@ -24,6 +24,7 @@ S = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 SPACE = "{http://www.w3.org/XML/1998/namespace}space"
 MARK = re.compile(r"^\[((?:sheet|slide) .+|text)\]$")
+SEEN = re.compile(r"(?m)^\[pictures? [^\]\n]+, (?:read from the picture|not read|without text)\]$")
 
 
 class No(Exception):
@@ -120,6 +121,15 @@ def pairs(old, new):
                     out.append((a + i, None))
                     i += 1
     return out
+
+
+IN_PICTURE = "This text stands in a picture of the file, and edit cannot change a picture. Nothing was changed. New lines belong above the first line that begins with [picture."
+
+
+def apart(text):
+    """The text of a Word file, and what was read from its pictures."""
+    m = SEEN.search(text)
+    return (text[: m.start()].rstrip(), text[m.start() :]) if m else (text, "")
 
 
 def split(text):
@@ -1604,7 +1614,17 @@ def run(job):
     path, ext = job["path"], os.path.splitext(job["path"])[1].lower()
     book = ext in (".xlsx", ".xlsm")
     parts = reader.text(path, job["cache"])
-    text = "\n\n".join(("" if place == "text" else f"[{place}]\n") + body.replace("\r\n", "\n").strip() for place, body in parts)
+    whole = text = "\n\n".join(("" if place == "text" else f"[{place}]\n") + body.replace("\r\n", "\n").strip() for place, body in parts)
+    if ext in (".docx", ".docm"):
+        # What is read from the pictures of a Word file stands behind its text. It is shown, but it cannot be changed.
+        text, seen = apart(text)
+        if "content" in job:
+            job["content"], given = apart(job["content"])
+            # Which pictures were not read yet may have changed since the file was shown.
+            if any(x.strip() not in seen and not SEEN.match(x.strip()) for x in given.split("\n")):
+                raise No(IN_PICTURE)
+        elif job["old"].strip() and job["old"].strip() in seen and job["old"] not in text:
+            raise No(IN_PICTURE)
     pack, data, sets = Package(path), None, []
     if book and "old" in job and job["old"] not in text and (rows := as_lines(job["old"])) and (more := as_lines(job["new"]) or " | " in job["new"] and job["new"]):
         job["old"], job["new"] = rows, more
@@ -1639,7 +1659,7 @@ def run(job):
     if not said:
         raise No("Nothing in the file would change. Nothing was changed.")
     pack.save()
-    return {"before": text, "said": said, "kept": kept}
+    return {"before": whole, "said": said, "kept": kept}
 
 
 if __name__ == "__main__":

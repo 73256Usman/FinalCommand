@@ -40,7 +40,7 @@ The list is in `app/phone/acts.cjs`. What is not in it does not exist for a phon
 
 | From the phone | Only at the PC |
 | --- | --- |
-| Read chats and write messages | Full access |
+| Read chats, write messages and send photos along | Full access |
 | Take back a message that still waits | A terminal, and settings that protect or run the PC |
 | Start and stop jobs in Ask or Auto | Sign-ins, stored passwords and connected services |
 | Allow one step with Face ID, or turn it down | The folder of FinalCommand, with the chats and settings in it |
@@ -71,17 +71,24 @@ would vanish without a word.
 
 `page/` is plain text, styles and scripts. Nothing in it comes from elsewhere, and the rules that the door sends along
 (`Content-Security-Policy`) forbid it. Whatever stands in a chat becomes text and never a part of the page, so an answer
-of the model or a file cannot bring in a script or a picture. Links lead out only with a tap, and only to the web or to mail.
+of the model or a file cannot bring in a script or a picture. The only pictures are the photos of the messages, and the page
+gets them from the door and from nowhere else. Links lead out only with a tap, and only to the web or to mail.
 
 - **Live answers.** `api/chat` stays open and sends one line of JSON for each small change. An empty line comes every 15
   seconds, so the page knows when the way is gone. It asks again by itself then. While a finger rests on the chat, nothing
   new is drawn for a moment, so a tap meets what the person sees.
 - **Messages.** Each one carries a number that the page makes. The page sends it again when the answer got lost, and the
   engine takes a number only once. While a job runs, a message waits at the PC, and "Take back" fetches it from there.
+- **Photos.** The camera in the message box opens what iOS offers for a picture: its camera and its photos. The page draws
+  each one anew before it is sent, smaller and upright. So the place where it was taken, the time and the name of the file
+  never leave the phone. The PC takes up to eight in one message, and only as JPEG. A photo is large, so this is the only
+  request that may have 24 MB and four minutes, and the door looks at the sign-in first. Of the photos in a chat the phone
+  gets small copies, each one when it comes into sight. It names the chat and the message, never the photo itself, so it
+  cannot ask for one of another chat. The camera is only there when the PC has the part of the model that looks at pictures.
 - **The lock.** The page covers itself in the background and locks after five minutes without a touch. Then every chat leaves
-  the screen and the memory. Only what the person has typed or chosen and not sent yet waits for the next Face ID. The small
-  picture among the open apps of the iPhone still shows the chat, because iOS takes it before the page hears that it went into
-  the background. No page can change that.
+  the screen and the memory. Only what the person has typed, taken or chosen and not sent yet waits for the next Face ID. The
+  small picture among the open apps of the iPhone still shows the chat, because iOS takes it before the page hears that it
+  went into the background. No page can change that.
 - **The keyboard.** iOS lays it over the page and tells how much of the page can still be seen. The head, the chat and the
   message box then share that part, and they go there together with the keyboard. Safari would push the whole page up as well,
   so the page takes the tap on the message box itself, and a finger always finds something else to move. Safari may also make
@@ -98,13 +105,13 @@ of the model or a file cannot bring in a script or a picture. Links lead out onl
   whatever was last fixed there. On the Home Screen iOS blurs the place under the clock, and a part of the title with it. A
   strip in the colour of the page prevents that. iOS only heeds it when it is as wide as the screen and more than 10 points
   high. It makes way for a sheet, which darkens this place too.
-- **What stays on the phone.** The empty page (`worker.js` keeps it, so it opens without the PC too), one half of the
-  sign-in until the page closes, and two settings: Chat or Work, and Ask or Auto. No chat, no name of a chat, no password.
+- **What stays on the phone.** The empty page (`worker.js` keeps it, so it opens without the PC too), one half of the sign-in
+  until the page closes, and two settings: Chat or Work, and Ask or Auto. No chat, no name of a chat, no photo, no password.
   "Sign out this iPhone" removes all of it.
 - **A new version.** Every answer names the version of the page on the PC. When it is another one, the page throws away what
-  it kept and loads itself once an hour at most, but never while somebody writes or while words wait that were not sent. The
-  page must not name its scripts in advance (`modulepreload`): Safari takes those out of its memory when a page loads anew, so
-  old scripts would run next to new ones.
+  it kept and loads itself once an hour at most, but never while somebody writes or while words or photos wait that were not
+  sent. The page must not name its scripts in advance (`modulepreload`): Safari takes those out of its memory when a page
+  loads anew, so old scripts would run next to new ones.
 
 ## Within reach
 

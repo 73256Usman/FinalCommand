@@ -1,13 +1,16 @@
 """Reads the text of a photo or scan. A photo is often tilted, noisy, unevenly lit or lies on its side.
 A clean picture is read as it is and costs nothing more. Only when that goes badly is it put right first."""
 import re
+import time
 
 GOOD = 86  # Average certainty of the text recognition from which a result is taken at once.
 
 
-def _sure(api, im):
+def _sure(api, im, until=None):
     """The text, how certain it is, and the weight of the words that are likely to be real."""
     api.SetImage(im)
+    if until and not api.Recognize(max(1, int((until - time.monotonic()) * 1000))):
+        raise TimeoutError
     text = (api.GetUTF8Text() or "").strip()
     sure = api.AllWordConfidences() if text else []
     words = text.split()
@@ -86,9 +89,27 @@ def _flat(im):
     return Image.fromarray(np.clip((out - lo) / max(hi - lo, 1) * 255, 0, 255).astype("uint8"))
 
 
-def _upright(api, im):
-    """The same picture with straight lines, read in columns and read row by row. A price stays beside its thing in the second."""
+def _by_row(api, im, one, until=None):
+    """What was read in columns, or the same picture read row by row when that went as well. A price stays beside its thing there."""
     import tesserocr
+
+    old = api.GetPageSegMode()
+    try:
+        api.SetPageSegMode(tesserocr.PSM.SINGLE_BLOCK)
+        two = _sure(api, im, until)
+    finally:
+        api.SetPageSegMode(old)
+    near = 0.96 if _apart(one[0]) else 1.08
+    return two if two[2] > one[2] * near and two[1] > one[1] - 12 else one
+
+
+def _apart(text):
+    """Lines with nothing but a number: a table that was read column by column."""
+    return sum(1 for x in text.splitlines() if re.fullmatch(r"[\s\d.,:~€$£-]*\d[\s\d.,:~€$£-]*", x)) > 1
+
+
+def _upright(api, im, until=None):
+    """The same picture with straight lines, read in columns or row by row."""
     from PIL import Image, ImageOps
 
     angle = _tilt(im)
@@ -98,33 +119,32 @@ def _upright(api, im):
     else:
         im = _paper(im)
     flat = ImageOps.expand(_flat(im), 20, 255)
-    one = _sure(api, flat)
-    old = api.GetPageSegMode()
-    try:
-        api.SetPageSegMode(tesserocr.PSM.SINGLE_BLOCK)
-        two = _sure(api, flat)
-    finally:
-        api.SetPageSegMode(old)
-    apart = sum(1 for x in one[0].splitlines() if re.fullmatch(r"[\s\d.,:~€$£-]*\d[\s\d.,:~€$£-]*", x))
-    near = 0.96 if apart > 1 else 1.08
-    return two if two[2] > one[2] * near and two[1] > one[1] - 12 else one
+    return _by_row(api, flat, _sure(api, flat, until), until)
 
 
-def read(api, im):
+def read(api, im, until=None, table=False):
+    """until: when to stop, by time.monotonic(). TimeoutError: nothing was read by then. table: a clean one is read row by row too."""
     im = im.convert("RGB")
-    first = _sure(api, im)
-    if first[1] >= GOOD and first[2] >= 12:
-        return first[0]
+    first = _sure(api, im, until)
+    tried, late = [first], False
     try:
-        tried = [first, _upright(api, im)]
+        if first[1] >= GOOD and first[2] >= 12:
+            return _by_row(api, im, first, until)[0] if table and _apart(first[0]) else first[0]
+        tried.append(_upright(api, im, until))
         # On its side or upside down nearly nothing can be read.
         if tried[1][1] < 70 or tried[1][2] < 12:
             for turn in (90, 270, 180):
-                tried.append(_upright(api, im.rotate(turn, expand=True)))
+                tried.append(_upright(api, im.rotate(turn, expand=True), until))
                 if tried[-1][1] >= 80 and tried[-1][2] >= 12:
                     break
-        best = max(tried, key=lambda t: (t[2] * (t[1] / 100) ** 2, t[1]))
-        # Leaves and clouds give letters too, but none that is certain.
-        return best[0] if best[1] >= 58 or best[2] >= 30 else ""
+    except TimeoutError:
+        late = True
     except (ImportError, ValueError, MemoryError):
         return first[0]
+    best = max(tried, key=lambda t: (t[2] * (t[1] / 100) ** 2, t[1]))
+    # Leaves and clouds give letters too, but none that is certain.
+    if best[1] >= 58 or best[2] >= 30:
+        return best[0]
+    if late:
+        raise TimeoutError
+    return ""
