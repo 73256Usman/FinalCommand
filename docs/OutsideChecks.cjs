@@ -314,15 +314,15 @@ test('Several at once, ties, and buttons beside the row', () => {
 test('Cards over several lines belong together', () => {
   const c = ['# Shop', ...['A 4.5 20.00', 'B 3.9 8.50', 'C 4.9 108.50', 'D 4.1 18.50'].flatMap((x, i) => { const [n, s, p] = x.split(' '); return ['### Lamp ' + n, `Rated ${s} stars`, '$' + p, `[${i + 1}] button "Add"`] }), 'Imprint[9]']
   const t = ranked(c, 'the best rated lamp')
-  assert.match(t, /highest: 4.9 stars: ### Lamp C[^\n]*\(its button: \[3\]/); assert(!/# Shop, /.test(t))
+  assert.match(t, /highest: 4.9 stars: Lamp C[^\n]*\(its button: \[3\]/); assert(!/# Shop, /.test(t))
   // The reviews at the end of a card do not go to its neighbour, also where a line with a number stands over the first one.
   const goods = (over) => ['# Tents', ...over, ...[['Fjord 2', 199, 7], ['Oslo 3', 249, 2], ['Alta 2', 149, 14], ['Bergen 4', 399, 5], ['Kiruna 1', 99, 1]].flatMap(([n, p, r], i) => ['(picture: item)', '$' + p, `#### ${n}[${i + 1}]`, 'Light, dry and quickly put up.', `${r} reviews`]), '[9] button "Support"']
-  for (const over of [[], ['21 items'], ['Sorted by name']]) assert.match(ranked(goods(over), 'which one has the most reviews?'), /over 5 rows\. Use this[^]*review, highest: 14 reviews: \(picture: item\), \$149, #### Alta 2, /, over[0])
+  for (const over of [[], ['21 items'], ['Sorted by name']]) assert.match(ranked(goods(over), 'which one has the most reviews?'), /over 5 rows\. Use this[^]*review, highest: 14 reviews: Alta 2, \(picture: item\), \$149, /, over[0])
   // A fetched page has an empty line between any two others.
-  for (const over of [[], ['21 items'], ['Sorted by name']]) assert.match(ranked(goods(over).flatMap((l) => [l, '']), 'which one has the most reviews?'), /over 5 rows\. Use this[^]*review, highest: 14 reviews: \(picture: item\), \$149, #### Alta 2, /, over[0])
+  for (const over of [[], ['21 items'], ['Sorted by name']]) assert.match(ranked(goods(over).flatMap((l) => [l, '']), 'which one has the most reviews?'), /over 5 rows\. Use this[^]*review, highest: 14 reviews: Alta 2, \(picture: item\), \$149, /, over[0])
   // The heading is the name of an entry, also with a button or a line between it and the numbers.
   const parts = [['tide_table', 12, 140], ['harbour_3p', 80, 100], ['knots', 7, 150], ['sail_kit', 31, 90], ['rope', 5, 10]].flatMap(([n, l, p], i) => [`### ${n}[${i * 2 + 1}]`, ...(i % 2 ? ['(picture: new) Added 5 days ago'] : []), `[${i * 2 + 2}] button "Copy"`, `${l} LIKES ${p} POINTS`, 'Draws what a boat needs to know, in a few lines.', ...(i % 3 ? [] : ['MIT'])])
-  assert.match(ranked(parts, 'which one has the most likes?'), /over 5 rows\. Use this[^]*like, highest: 80 LIKES: ### harbour_3p, 80 LIKES 100 POINTS/)
+  assert.match(ranked(parts, 'which one has the most likes?'), /over 5 rows\. Use this[^]*like, highest: 80 LIKES: harbour_3p, [^\n]*80 LIKES 100 POINTS/)
   // The names of the columns stand in the list once more for every page, with other numbers behind them.
   const staff = [['Ann', '$210'], ['Bo', '$95'], ['Cy', '$480'], ['Di', '$120']], page = (at, l) => [`Name[${at}] | Salary[${at + 1}] |`, ...l.map((r) => r.join(' | ') + ' |')]
   assert.match(ranked([...page(1, staff.slice(0, 2)), ...page(7, staff.slice(2))], 'who has the highest salary?'), /over 4 rows\. Use this[^]*Salary, highest: \$480: Cy/)
@@ -659,6 +659,8 @@ test('A fetched page that is one of twenty is not taken for the whole list', () 
   for (const ask of ['summarize it', 'what is the page about?', 'the newest lamps']) assert.equal(read(TWENTY, ask), is, ask)
   const one = read(TWENTY, 'the cheapest lamp on the first page'); assert.match(one, six); assert(one.endsWith('\n\n' + is), one)
   for (const ask of ['all the lamps on this page', 'every lamp on the front page']) assert.equal(read(TWENTY, ask), is, ask)
+  // Beside its links the page also counts what it shows.
+  const twice = web('/lamps', '1', turns('/lamps?page=', 2, 3), '6 of 18 items', LAMPS); assert.match(read(twice, 'the cheapest lamp'), /^Seen by the app: this is only page 1 of a list with at least 3 pages\. The request needs the rest too, so call web_browser /); assert.match(read(twice, 'the cheapest lamp on this page'), six)
   // Whoever gives the address of page 5 means that one, unless the whole list is asked for.
   const five = web('/lamps?page=5', LAMPS, turns('/lamps?page=', 1, 2, 3, 4), '5', turns('/lamps?page=', 6, 7))
   assert.match(read(five, 'the cheapest lamp'), /^Compared by the app over 6 rows\. Use this[^]*\n\nSeen by the app: this is only page 5 of a list with at least 7 pages\.$/); assert.match(read(five, 'the cheapest lamp of the whole list'), /^Seen by the app: this is only page 5 [^]*\/lamps\?page=5" and all true, which reads every page\.$/)
@@ -715,6 +717,21 @@ test('The app opens the rest of a list by itself, once and only on the site that
   assert.equal(next(wish, TWENTY, [{ role: 'assistant', tool_calls: [{ id: 'b', function: { name: 'web_browser', arguments: JSON.stringify(all.input) } }] }, { role: 'tool', tool_call_id: 'b', content: 'Error: the page does not open' }]), null)
   // Only this page, where the middle of it is missing.
   assert.deepEqual(next(`What is the cheapest lamp on this page? ${SITE}/lamps`, TWENTY.replace('\n\n#### $75', '\n\n[...]\n\n#### $75') + '\n\n(Omitted 28708 bytes. Full formatted result stored at: C:\\spill\\a.txt. Use read.)').input, { action: 'open', url: SITE + '/lamps' })
+})
+test('Where a fetched page does not say how good its things are, the browser looks at it once', () => {
+  const { onwards } = require('../app/web-way.cjs'), tools = new Set(['web_fetch', 'web_browser']), page = web('/lamps', LAMPS), ask = `Which lamp on ${SITE}/lamps has the best rating?`, lacks = 'these rows only say how many ratings there are, and not how good they are.'
+  const next = (said, more = [], has = tools) => { const m = [...asked('web_fetch', { url: SITE + '/lamps' }, said, ask), ...more]; sift(m, has); return onwards(ask, m.slice(1), has) }, look = { action: 'open', url: SITE + '/lamps' }
+  // Many shops load the stars afterwards or draw them as pictures with a name.
+  assert.equal(read(page, ask), `Seen by the app: ${lacks} The request needs the rest too, so call web_browser with action "open" and url "${SITE}/lamps", which reads the whole page.`); assert.deepEqual(next(page), { tool: 'web_browser', input: look })
+  assert.equal(next(page, [{ role: 'assistant', tool_calls: [{ id: 'b', function: { name: 'web_browser', arguments: JSON.stringify(look) } }] }, { role: 'tool', tool_call_id: 'b', content: 'Error: the page does not open' }]), null)
+  // Of a long list all pages are read at once anyway, and without the browser the answer says what is missing.
+  assert.equal(read(TWENTY, ask), `Checked by the app: ${lacks}\n\nSeen by the app: this is only page 1 of a list with at least 20 pages. The request needs the rest too, so call web_browser with action "open", url "${SITE}/lamps" and all true, which reads every page.`)
+  assert.equal(read(page, ask, ['web_fetch']), `Checked by the app: ${lacks} So say in the answer that this cannot be told from them.`); assert.equal(next(page, [], new Set(['web_fetch'])), null)
+  // The stars between two lamps can be those of either one, where the first and the last lamp have none. The browser knows where each lamp begins.
+  const between = web('/lamps', [['Fjord 2', 48, 4.1], ['Oslo 3', 129, 4.8], ['Alta 2', 75, 3.9], ['Bergen 4', 210, 4.4], ['Kiruna 1', 39, 4.6], ['Narvik 2', 64]].flatMap(([n, p, r]) => [`### ${n}`, `$${p}`, ...(r ? [`${r} out of 5 stars`] : [])]))
+  assert.equal(read(between, ask), `Seen by the app: these rows do not tell which rating belongs to which of them. The request needs the rest too, so call web_browser with action "open" and url "${SITE}/lamps", which reads the whole page.`); assert.deepEqual(next(between), { tool: 'web_browser', input: look })
+  // With the stars in its text, the page is enough.
+  const stars = web('/lamps', LAMPS.map((l) => l.replace(/^(\d+) reviews$/, (_m, n) => `${(4.9 - n / 10).toFixed(1)} out of 5 stars, ${n} reviews`))); assert.match(read(stars, ask), /^(?:Sorted by the app over 6 rows, by star, highest first\.[^\n]*\n1\. |Compared by the app over 6 rows\.[\s\S]*\n- star, highest: )4\.8 stars: [^\n]*Kiruna 1/); assert.equal(next(stars), null)
 })
 // Further requests about a page that was read before: what the app does by itself. at: what the browser had said.
 const talk = (first, name, args, text, ...more) => [...asked(name, args, text, first), { role: 'assistant', content: 'Here it is.' }, ...more.flatMap((x) => (Array.isArray(x) ? [{ role: 'assistant', tool_calls: [{ id: x[0] + x[1], function: { name: x[0], arguments: JSON.stringify(x[1]) } }] }, { role: 'tool', tool_call_id: x[0] + x[1], content: x[2] }] : [{ role: 'user', content: x }, { role: 'assistant', content: 'Fine.' }]))]

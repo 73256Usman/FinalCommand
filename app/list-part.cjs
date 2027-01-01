@@ -100,23 +100,23 @@ function wants(said, now) {
   const all = LIST.test(said) || (ALL.test(said) && !ONE.test(said)), one = !all && (ONE.test(said) || now > 1)
   return { all, one, some: !one && !FRONT.test(said) && !SHORT.test(said) && /\p{L}{3}/u.test(said) }
 }
-// ends: the signs that the rows of the text are not all of them.
+// ends: the signs that the rows of the text are not all of them. null: as if they were all.
 // earlier: the requests before it about the same text, see goesOn() in web-way.cjs.
 function compared(text, ask, ends, earlier) {
   if (!(compares(ask) || earlier?.some(seeks)) || text.length >= 400000) return ''
   const lines = (/^\s*[{[]/.test(text) ? text.replace(/\\n/g, '\n') : text).split('\n'), on = carried(lines, ask, earlier, ends)
-  return [...[totals, within, ranked].map((f) => f(lines, on?.want || ask, ends)), on?.besides].filter(Boolean).join('\n')
+  return [...new Set([...[totals, within, ranked].map((f) => f(lines, on?.want || ask, ends)), on?.besides])].filter(Boolean).join('\n')
 }
 // So many pages of a list the browser reads one after the other. MEASURED: "the cheapest wooden lamp" needs all of the lamps, also where the app cannot tell which of them are of wood.
 const FAR = 40, MEASURED = /\b(?:cheap(?:er|est)|expensive|(?:low|high|small|larg|bigg|short|long|old|young|light|heavi|slow|fast|near|clos|few)est)\b/i
 const SURE = /\. Use this instead|^(?:Counted|Added up) by the app/m
 // What is added to a result: the comparison where that is safe, and otherwise what is missing and how to get it. browser: whether the page can be opened there.
-function seen(text, ask, browser, earlier) {
+function more(text, ask, browser, earlier) {
   const p = part(text)
   if (!p) return compared(text, ask, undefined, earlier)
   const words = ask.replace(/https?:\/\/\S+/gi, ' '), { url, now, of, cut, stored, torn, next, ends } = p, { all, one, some } = wants(words, now), list = !one && (of > 1 || !!next)
   // The rows as if they were all. Nobody knows how long the news goes on, and "the story with the most comments" is about those in view.
-  const rows = compared(text.split('\n').filter((_, i) => !ends.some((e) => e.line === i)).join('\n'), ask, undefined, earlier)
+  const rows = compared(text.split('\n').filter((_, i) => !ends.some((e) => e.line === i)).join('\n'), ask, null, earlier)
   const sure = cut || all || (of > 1 && !one) ? compared(text, ask, ends, earlier) : of > 1 ? rows : compared(text, ask, undefined, earlier)
   const short = !sure && (SURE.test(rows) || (!!rows && MEASURED.test(words)) || (torn && compares(words)))
   const is = of > 1 ? `this is only page ${now} of a list with at least ${of} pages` : next ? `this is only the first part of a list. It goes on behind "${next}"` : short ? `only some of this ${url ? 'page' : 'result'} is shown here, the rest was left out` : ''
@@ -129,6 +129,14 @@ function seen(text, ask, browser, earlier) {
     : list && of > FAR ? ` These are too many to read. Sort, filter or search the list there with web_browser, or ${instead}`
     : must ? ` The request needs the rest too, so ${get}` : ` If the request is about more than this part, ${get} Otherwise ${instead}`
   return [sure, `Seen by the app: ${is}.${how}`].filter(Boolean).join('\n\n')
+}
+// Where the rows do not have what the request goes by, see lacks() in extremes.cjs. Many shops load the ratings afterwards or draw them as pictures with a name, and the browser has both.
+const LACKS = /^Checked by the app: (these rows [^\n]*)\. So say in the answer that this cannot be told from them\.$/m
+function seen(text, ask, browser, earlier) {
+  const said = more(text, ask, browser, earlier), what = LACKS.exec(said)?.[1], url = browser && HEAD.exec(text)?.[1]
+  if (!what || !url) return said
+  if (/ web_browser/.test(said)) return said.replace(LACKS, `Checked by the app: ${what}.`).replace(/ If the request is about more than this part, (.*?) Otherwise .*$/m, ' The request needs the rest too, so $1')
+  return said.replace(LACKS, () => `Seen by the app: ${what}. The request needs the rest too, so call web_browser with action "open" and url "${url}", which reads the whole page.`)
 }
 // Whether a result gives the order to read on, and how: { all }. The app follows it by itself, see onwards() in web-way.cjs.
 function rest(text) {
