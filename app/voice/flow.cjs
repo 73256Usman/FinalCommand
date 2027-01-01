@@ -11,12 +11,13 @@ const STEPS = 200
 // Behind the steps stands the name of their page, for whoever wants to see it later. Read aloud it only holds up somebody who helps: "PSE and G Gas Leak Safety Page".
 const ITEM = /^\s*(?:[-*\u2022]|\d{1,2}[.)])\s/, PAGE = /^[\W\d]*(?:(?:sources?|page)\s*:|(?:the|this) (?:page|source) is\b)/i, ENDS = /[.!?:\u2026]["'*_)\u201d]*\s*$|(?:\p{L}{3}|\d)["'*_)\u201d]*[.!?\u2026]["'*_)\u201d]*\s/u, WARNS = /^[\W_]*(?:never|do not|don['\u2019]t|always|important|warning|caution|call)\b/i
 const unnamed = (t) => { let list = false; return t.split('\n').filter((l) => { const item = ITEM.test(l); list ||= item; return !list || !l.trim() || (!PAGE.test(l) && (item || /^\s/.test(l) || ENDS.test(l) || WARNS.test(l))) }).join('\n') }
-// Before dangerous work the first two steps are told behind the first paragraph, as they stand in the list. The paragraph holds the warning, and with five other
+// Before dangerous work the first two steps are told behind the first paragraph, as they stand in the list. The paragraph holds the warning, and with four other
 // wordings that asked it for the first step as well, the real model left out a warning or squeezed the whole list into it.
 const AHEAD = 2
+// A step can have lines of its own below it, and its numbers stand further in than those of the list.
 function ahead(t) {
-  const first = S.opened(t), lines = first.over ? t.split('\n') : [], at = lines.flatMap((l, i) => (/^\s*\d{1,2}[.)]\s/.test(l) ? [i] : [])).slice(0, AHEAD)
-  return { text: [first.text, ...at.map((i) => lines[i])].join('\n'), over: at.length === AHEAD && at[AHEAD - 1] < lines.length - 1 }
+  const at = [...t.matchAll(/^ {0,2}\d{1,2}[.)]\s/gm)].map((m) => m.index)
+  return { text: S.lead(t) + (at.length ? '\n' + unnamed(t.slice(at[0], at[AHEAD])) : ''), over: at.length > AHEAD, list: at.length }
 }
 class Flow {
   // "Wish": the request, when something is to be done.
@@ -37,8 +38,7 @@ class Flow {
   anew() { Object.assign(this, { all: true, steps: false, given: 0, words: 0, told: [], before: [] }) }
   // Only up to the last place where a sentence or a line is over. A block of code that is still open is left alone.
   whole(end) {
-    // The tables that the app puts below dangerous steps are for the eyes, also when somebody wants to hear every word.
-    let t = this.text.replace(/<think>[\s\S]*?(?:<\/think>|$)/g, '').split(S.TABLES)[0]
+    let t = this.text.replace(/<think>[\s\S]*?(?:<\/think>|$)/g, '')
     if ((t.match(/^\s*```/gm) || []).length % 2) t = t.slice(0, t.lastIndexOf('```'))
     if (end) return t
     const line = t.lastIndexOf('\n') + 1, rest = t.slice(line)
@@ -49,8 +49,9 @@ class Flow {
   }
   take(end) {
     const t = this.whole(end), short = !this.all || this.steps, first = this.steps ? { text: unnamed(t) } : this.all ? { text: t } : this.risk ? ahead(t) : S.opened(t), all = S.sentences(S.sayable(first.text)), out = []
-    // "Full": no other sentence of this answer will be told. The empty line below the first paragraph shows it, before anything else is written.
-    this.full = !!(end || first.over || (!this.all && !this.risk && first.text && /\n[ \t]*\n\s*$/.test(t)))
+    // "Full": no other sentence of this answer will be told. The empty line below the first paragraph shows it, before anything else is written. Before dangerous
+    // work the steps still come, but nobody waits for them in front of the first word.
+    this.full = !!(end || first.over || (!this.all && !first.list && first.text && /\n[ \t]*\n\s*$/.test(t)))
     for (; this.given < all.length; this.given++) {
       const s = all[this.given]
       // The number of a list is not a sentence.

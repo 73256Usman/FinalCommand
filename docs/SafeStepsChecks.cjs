@@ -193,6 +193,9 @@ const dial = ['| Jar | Time | 0 - 2,000 ft | Above 2,000 ft |', '| Pints | 20 mi
   // Above the right tables the real model wrote two of its own, with made-up minutes and no unit beside them. And a chat can hold such tables from an earlier answer.
   for (const table of ['**Table 1.** Recommended process time in a dial-gauge canner.\n| Altitude (ft) | Process time (minutes) |\n|---|---|\n| 0\u20131,000 | 25 |\n\n### Table 2: Weighted gauge\n  | All altitudes | 30 |\n\n', `${HEAD} [Beans](${us}). It is right.\n\n| Pints | 10 lb |\n`, '**Table 1. Dial gauge:**\n\n\n\n'])
     assert.equal(await told(`8. Adjust the lids.\n\n${table}9. Table 1 shows it. Open it.\n\n**Done.**`), '8. Adjust the lids.\n\n9. Table 1 shows it. Open it.\n\n**Done.**', table)
+  // The steps themselves in a table, as somebody can ask for them, lose no row. Only the numbers in it go the same way as in a list.
+  const rows = (...cells) => ['| Step | What to do |', '|---|---|', '| 1 | Wash the beans. |', ...cells, '| 4 | Open it. |'].join('\n')
+  assert.equal(await told(`${rows('| 2 | Process at 10 lb. Let it cool down. |', '| 3 | Weighted gauge: 15 lb |')}\n\n| Altitude | Pressure |\n|---|---|\n| 0 | 10 |\n\nDone.`), `${rows(`| 2 | ${own} Let it cool down. |`, `| 3 | ${own}`)}\n\nDone.`)
   for (const [answer, want] of [
     ['Use ten pounds of pressure at zero to two thousand feet. Let it cool down. Process them for twenty-five minutes.', own + ' Let it cool down.'], ['- Process at 10 lb.\n- Process at 15 lb. Let it cool down.', `- ${own}\n- Let it cool down.`],
     // The model has pointed to the table itself.
@@ -215,7 +218,7 @@ const dial = ['| Jar | Time | 0 - 2,000 ft | Above 2,000 ft |', '| Pints | 20 mi
   for (const gap of ['-', '\u2013', '\u2014', ', ', ' to ', ' or ', ' and ']) assert.equal(await told(`Boil them for 3${gap}5 minutes`), own, gap)
   for (const [page, other] of [['7.5 mL', '2.5 mL'], ['1 \u00bd tsp', '2 \u00bd tsp'], ['1/2 tab', '2 tabs'], ['5 min', '3, 5 or 5 min']]) assert.notEqual(await told(other, { page, held }), other, other)
   for (const before of ['Wash them\n', 'Go on! ', 'Is it clean? ']) assert.equal(await told('Use 10 lb.', { page: before + own }), own, before)
-  for (const none of ['As often minutes matter, leave 3 minor gaps', 'About 2.5 lb fit in', `${'100,'.repeat(60)}100 beans`]) assert.equal(await told(none, { page: 'Take 2.5 lb of them.' }), none); count += 28
+  for (const none of ['As often minutes matter, leave 3 minor gaps', 'About 2.5 lb fit in', `${'100,'.repeat(60)}100 beans`, '*'.repeat(60)]) assert.equal(await told(none, { page: 'Take 2.5 lb of them.' }), none); count += 30
   assert.deepEqual(turned('risk'), ['research_web', { action: 'fetch_url', url: forum }]); assert.deepEqual(turned(), ['web_fetch', { url: forum }]); count += 2
   console.log(`Safe steps: ${count} checks passed.`)
 })().catch((e) => { console.error(e); process.exitCode = 1 })

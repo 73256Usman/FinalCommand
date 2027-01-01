@@ -29,9 +29,9 @@ const BELONGS = /[^\p{L}\p{N}%)"'\u201d.!?]$|(?<!\p{L})(?:a|an|the|my|your|our|h
 const unsourced = (text) => SOURCES.reduce((t, r, i) => t.replace(r, (m, at, all) => { const before = all.slice(0, at); return before.split('`').length % 2 && !(i === 3 && BELONGS.test(before)) ? '' : m }), text)
 // "It is easy, and if you wish to do it yourself, here is how." The end of it only makes sense to somebody who reads.
 const TAIL = /[,;](?: (?:and|but|so))?(?: (?:if|when|to)\b[^,.;:!?\n]{0,80},)? here(?:['\u2019]s| is| are) (?:how|the steps|the instructions|what to do|a [\w -]{0,20}guide)(?: (?:to|you can|it)\b[^,.;:!?\n]{0,40})?(?:[.!]|:(?=\s*(?:\n|$)))/gi
-// What a picture, a table or code would sound like helps nobody, so only their place is kept.
+// What a picture, a table or code would sound like helps nobody, so only their place is kept. The tables that the app puts below dangerous steps are the last thing.
 function plain(answer) {
-  return unsourced(String(answer || '')
+  return unsourced(String(answer || '').split(TABLES)[0]
     .replace(/<think>[\s\S]*?(?:<\/think>|$)/g, '')
     .replace(/```[\s\S]*?(?:```|$)/g, '\n(code, on the screen)\n'))
     .replace(TAIL, (m, at, all) => (/^\W*(?:to|if|when|for)\b[^,]*$/i.test(all.slice(0, at).split(/[.!?\n]/).at(-1)) ? m : '.'))
@@ -345,7 +345,7 @@ function choices(answer) {
 // What the app itself found wrong with an answer stands below it: "> **Not confirmed:** the last command stopped with an error (...), so part of this may not be done." Whoever only
 // listens has heard an answer that does not hold. So this is always told, in the words of the app, and the model is not asked whether it matters. Gives back the answer without
 // it, and "but", which is what to say. "Far": a hint for when it is too long to be listened to. The words of an error can hold a new line, so it goes on to the next empty one.
-// "> **Note:** Take it with food." is the model's own, and nothing is wrong with the answer. The tables that the app puts below dangerous steps are for the eyes.
+// "> **Note:** Take it with food." is the model's own, and nothing is wrong with the answer.
 // "> **Added up by the app:** 117 is a sum from your table. 40 + 30 = 70, ..." is about the amounts on the screen. The sum that was told is right, so nothing more is said.
 const REMARK = /^> \*\*(Not confirmed|This did not happen|Left unchanged|Look again|Changed in two places|Recalculated|Added up by the app|Checked by the app(?:, still open)?):\*\*[ \t]*(\S[^]*?)(?=\n[ \t]*\n|(?![^]))/gm
 const clear = (t) => { for (let was; was !== t; ) { was = t; t = t.replace(/(?<!\s)\s*\([^()]*\)/g, '') } return t }
@@ -592,4 +592,4 @@ function glue(a, b) {
   if (!unfinished(a) && !bare(a) && !ONLY.test(a)) return (a + ' ' + b).trim()
   return (a.replace(/[\s,.!?\u2026-]+$/, '') + ' ' + b.replace(/^(?:To|The|A|An|And|Or|But|How|What|Where|When|Why|Who|If|In|On|At|For|From|With|My|Your|Some|About|It|That|This|Which|Of)\b/, (w) => w.toLowerCase())).trim()
 }
-module.exports = { idle, claims, stays, orders, another, stale, remarks, choices, repeats, retold, points, patience, STYLE, units, system, plain, sayable, sentences, numbers, opened, lead, heard, recital, missing, wantsAll, whether, apart, self, reads, checked, opening, spoken, aloud, LONG, size, pieces, enough, onward, unfinished, bare, hesitates, nod, bye, echo, person, glue, count, TABLES }
+module.exports = { idle, claims, stays, orders, another, stale, remarks, choices, repeats, retold, points, patience, STYLE, units, system, plain, sayable, sentences, numbers, opened, lead, heard, recital, missing, wantsAll, whether, apart, self, reads, checked, opening, spoken, aloud, LONG, size, pieces, enough, onward, unfinished, bare, hesitates, nod, bye, echo, person, glue, count }

@@ -57,13 +57,18 @@ function cleaner(page, all, ask, app) {
   const points = page.split(/\n|(?<=[.!?])\s+/).find((s) => POINTS.test(s) && /^\p{Lu}.{30,}\.$/u.test(s)), instead = points ? plain(points) : 'The numbers for this step stand in the table below.'
   // "First": a line begins. "Mark": the number of a step whose first sentence was left out. "Own": a line of a table that the model writes by itself, or the name
   // of one. In 1 of 8 answers all of its minutes were made up. Such a line is left out, and the real tables follow: the app adds them behind the answer, in one piece.
-  let held = '', first = true, mark = '', told = false, own = false
+  // "Row": the line belongs to a table. One with the steps in it stays, because somebody can have asked for it, and then each of its rows stays too.
+  let held = '', first = true, mark = '', told = false, own = false, row = false
   const show = (s) => {
-    const begin = first ? /^\s*(?:(?:[-*+]|\d{1,3}[.)])\s+)?/.exec(s)[0] : mark || /^\s*/.exec(s)[0], said = s.slice(first ? begin.length : 0).trimStart(), wrong = made(said)
-    if (first) own = s.startsWith(HEAD) || /^\s*(?:\||(?:[#*]+ ?)*table \d+[.:])/i.test(s)
+    const begin = first ? /^\s*(?:(?:[-*+]|\d{1,3}[.)])\s+|\|[^|]*\|\s*)?/.exec(s)[0] : mark || /^\s*/.exec(s)[0], said = s.slice(first ? begin.length : 0).trimStart(), wrong = made(said)
+    if (first) {
+      const inside = row
+      row = /^\s*\|/.test(s)
+      if (!row || !inside) own = row ? !/\bstep/i.test(s) : s.startsWith(HEAD) || /^[\s#*]*table \d+[.:]/i.test(s)
+    }
     first = false
     if (own) return ''
-    if (wrong && told) { mark = begin; return '' }
+    if (wrong && told && !row) { mark = begin; return '' }
     mark = ''
     // "Process as Table 1 below says" has pointed there already.
     told ||= wrong || POINTS.test(said)
@@ -76,7 +81,7 @@ function cleaner(page, all, ask, app) {
       if (!at && !end) return out
       const to = !at ? held.length : at[0] === '\n' ? at.index : at.index + at[0].length
       if (to) out += show(held.slice(0, to))
-      else { out += own ? '' : '\n'; first = true }
+      else { out += own ? '' : '\n'; row &&= !first; first = true }
       held = held.slice(to || 1)
     }
     return out
