@@ -270,6 +270,7 @@ function sizes() {
   const four = { id: 'four', name: 'four.gguf', size: 3954 * 1048576, header: { arch: 'qwen35', ctxTrain: 262144, isQwen35: true } }, job = (free, more) => plan(pc(free), { ...o, ...eyes, ...more }, [four])
   check([8065, 8534].every((f) => job(f).along && filled(job(f).ctx) > 48100) && job(8065).ctx < 84000 && job(9900).ctx === 98304, '365: a model of 4B has room for a long job from the start, with the part for pictures', [8065, 8534, 9900].map((f) => job(f).ctx))
   check(!job(7200).along && job(7200).ctx >= 65536, '365: with less room it waits, and the chat has what it had', [job(7200).along, job(7200).ctx])
+  check(job(8534, { talks: true }).along && job(8534).ctx - job(8534, { talks: true }).ctx > 10000 && !at(9400, { ...eyes, talks: true }).along, '289: the natural voice finds its room beside that', [job(8534).ctx, job(8534, { talks: true }).ctx])
   const grown = job(8900, { needs: 48100, grow: { prior: 69120, eyes: false } })
   check(grown.along && grown.ctx >= 69120 * 1.25, '289: a chat that makes a new start for its length takes that part along', [grown.along, grown.ctx])
   check(!job(8100, { needs: 48100, grow: { prior: 69120, eyes: false } }).along, '289: but not where the chat would hardly get longer then')

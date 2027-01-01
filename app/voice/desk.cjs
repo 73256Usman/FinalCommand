@@ -129,7 +129,8 @@ function desk(host) {
   return {
     sync,
     // What the engine asks before it uses the memory of the card.
-    guest: { held: () => !!voice?.held(), speaking: () => !!voice?.speaking(), leave: async () => { await voice?.leave() } },
+    // wants: the natural voice is chosen, so it comes onto the card whenever somebody talks.
+    guest: { wants: () => !!options.voice && options.voiceKind === 'natural', held: () => !!voice?.held(), speaking: () => !!voice?.speaking(), leave: async () => { await voice?.leave() } },
     event: (kind, sid) => voice?.event(kind, sid),
     answered: (sid) => voice?.answered(sid),
     follow: (sid) => voice?.follow(sid),

@@ -134,7 +134,8 @@ const ROOMY = 98304 // and where the model leaves much of the card free, so that
 // Such a start leaves at least 1.5 GB for everything else, or 1.2 GB with the part for pictures. Measured on a card of 10 GB: 65,536 words with a model of 9B took
 // 7.1 GB, and 73,728 with one of 4B and pictures 6.7. So a chat alone needs these MiB more to spare, and a MiB holds about 37 words. EYES already holds the room to
 // work that contextFor() adds once more.
-const SPARE = { chat: 800, eyes: -384 }
+// The natural voice needs 1.4 GB whenever somebody talks. Where it is chosen, that much stays free beside the pictures too.
+const SPARE = { chat: 800, eyes: -384, voice: 0 }
 const enough = (needs) => Math.max(START, budget.align(Math.min((needs || 0) * 3.5, Math.max((needs || 0) * 2, 131072))))
 // A chat that is this long needs more room. The harness sums a chat up at 80 percent, or where 16,384 words for the answer and 1,024 more are left (pressure() in
 // session-context.cjs). That has to come later, also when the next step brings a long result or writes a long file.
@@ -225,9 +226,9 @@ function plan(h, o, files = available()) {
   // so it is used while enough is left for this chat.
   let eyes = o.vision ? 'cpu' : undefined, along = false
   const beside = (more) => devicesKnown.limit(contextFor(h, model, margin + EYES + more, true, tuning.kvType), devicesKnown.recall(h, model), effectiveSpace)
-  const alone = !!gpu && !gpu.shared && !gpu.unified && !useMultiGpu && !spread
+  const alone = !!gpu && !gpu.shared && !gpu.unified && !useMultiGpu && !spread, spare = o.talks ? SPARE.voice : SPARE.eyes
   if (o.vision && o.eyes !== 'cpu' && !eco && alone) {
-    const near = beside(0), most = beside(SPARE.eyes)
+    const near = beside(0), most = beside(spare)
     if (o.autoContext ? near >= 32768 && near * 0.7 > (o.needs || 0) : near >= ctx) {
       eyes = 'card'
       if (o.autoContext) ctx = Math.min(ctx, most >= START ? most : near)
@@ -236,7 +237,7 @@ function plan(h, o, files = available()) {
   // A model that can read pictures has that part from the start on, where a long chat and other programs still have room beside it. Any job may want to
   // look at a page or a chart in its middle, and to load the part then takes a new start of the engine (issue 289).
   if (!o.vision && o.autoContext && o.able?.(model) && o.eyes !== 'cpu' && !eco && alone && free >= 5000 && !o.resize) {
-    const near = beside(SPARE.eyes)
+    const near = beside(spare)
     // A longer chat that makes a new start anyway takes the part along as well, so that a picture needs no second one.
     if (near >= Math.max(START, (o.needs || 0) * 1.6, o.grow && !o.grow.eyes ? o.grow.prior * 1.25 : 0)) {
       along = true
@@ -644,7 +645,7 @@ class Engine {
     let h = await this.scan(o)
     if (v !== this.ver) throw Error('Stopped')
     if (h.notice) o = { ...o, backend: h.backend }
-    o = { ...o, able: (m) => !this.blind && require('./vision.cjs').exists(m) }
+    o = { ...o, talks: !!this.guest?.wants?.(), able: (m) => !this.blind && require('./vision.cjs').exists(m) }
     // The same file stays. Unloading has just made room, and Auto would take that for room for a larger one.
     const same = o.grow?.model || o.resize?.model
     const wish = same ? { ...o, quant: same } : o
