@@ -244,6 +244,16 @@ function spares(exec) {
   const a = exec.arguments || {}, script = exec.name === 'run_python'
   return exec.host === undefined && (script || commands.has(exec.name)) ? require('./file-job.cjs').spare(require('./wish.cjs').load(exec.agent.session?.id).ask || '', folderOf(exec), String((script ? a.code || a.script || a.source : a.command) ?? ''), script) : ''
 }
+// A file that is to be changed must not stand open in PowerPoint or Excel meanwhile, whichever tool opens it.
+const STARTS = /(?:^|[;&|\n{(])\s*(?:cmd(?:\.exe)?\s+\/c\s+)?(?:Start-Process|saps|start|Invoke-Item|ii|explorer(?:\.exe)?)\s+([^;|\n]*)/gi
+function keptShut(exec) {
+  const a = exec.arguments || {}, ide = exec.name === 'desktop_ide' && actionOf(exec) === 'open'
+  if (exec.host !== undefined || (!ide && !commands.has(exec.name))) return ''
+  const names = ide ? [a.name || a.app || a.program || a.url || a.file || a.file_path || a.path] : [...String(a.command ?? '').matchAll(STARTS)].flatMap(([, s]) => [...s.matchAll(/"([^"]+)"|'([^']+)'|([^\s"',]+)/g)].map((m) => m[1] || m[2] || m[3]))
+  if (!names.length) return ''
+  const { closed } = require('./file-place.cjs'), { ask } = require('./wish.cjs').load(exec.agent.session?.id)
+  return names.map((n) => closed(ask, n, folderOf(exec))).find(Boolean) || ''
+}
 // "Add milk to my notes" is no entry for the notes, and no memory either.
 function strayed(exec) {
   const { ask = '', on } = require('./wish.cjs').load(exec.agent.session?.id), a = exec.arguments || {}, whole = exec.name === 'write', file = whole && target(exec)
@@ -326,6 +336,8 @@ function gate(ctx, exec, base) {
   if (moved) return { kind: 'deny', reason: moved }
   // Seen on a real PC: for "Rename budget.csv to costs.csv" the file was opened in a program first.
   if (exec.name === 'desktop_ide' && actionOf(exec) === 'open' && require('./file-place.cjs').unopened(require('./wish.cjs').load(exec.agent.session?.id).ask)) return { kind: 'deny', reason: 'Nothing was opened. The request wants a file to have another name or place, and no program is needed for that. Use pwsh with Rename-Item -LiteralPath and -NewName, or with Move-Item. If the name of the file or its new name is missing in the request, ask for it.' }
+  const shut = mild(keptShut, exec)
+  if (shut) return { kind: 'deny', reason: `Nothing was opened. The request is a change to ${shut}, and a program that shows the file locks it, so the change could not be saved. Leave it closed: read it with read, and change it with edit or run_python.` }
   // These files are packed. The text tools cannot change them, so nobody has to be asked for it.
   const packed = !office && ['edit', 'write'].includes(exec.name) && /\.(xlsx|xlsm|docx|pptx|pdf)$/i.exec(String(exec.arguments?.file_path ?? ''))
   // "Then copy budget.xlsx to budget_final.xlsx": edit was called for the copy that was not there yet, and this answer sent the model to build it by hand.

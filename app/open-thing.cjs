@@ -172,4 +172,4 @@ async function sure(text, { cwd, places, signal } = {}) {
 function said(result) {
   try { const v = JSON.parse(typeof result === 'string' ? result : (result || []).map((p) => p.text || '').join('')); return v.opened?.length ? v.text : '' } catch { return '' }
 }
-module.exports = { said, wants, find, pick, open, sure, address, launch }
+module.exports = { said, wants, find, pick, open, sure, address, launch, place, folders }

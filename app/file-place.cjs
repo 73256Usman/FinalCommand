@@ -134,4 +134,25 @@ function renamed(did) {
 }
 // A file that gets another name or place needs no program for that.
 const unopened = (ask) => MOVES.test(undotted(String(ask || ''))) && !/(?<!\p{L})(?:open\p{L}*|show|view|look|see|start|launch|run|play|bring up|pull up|öffne\p{L}*|zeig\p{L}*|starte?)(?!\p{L})/iu.test(ask)
-module.exports = { place, there, all, every, undotted, alike, named, copyOf, movedFrom, renaming, renamed, unopened }
+// A program that shows an Office file or a table locks it on Windows. Seen on a real PC: for "do the job in the file itself and save it under the same name" the deck was
+// opened in PowerPoint first, and the change five steps later could not be saved any more (issue 413). Whoever asks to see the file gets it opened.
+const LOCKS = /\.(?:ppt[xm]?|xls[xmb]?|doc[xm]?|csv|tsv|od[tsp])$/i
+const CHANGES = /(?<!\p{L})(?:in the file itself|same (?:file ?)?name|in place|edit|change|modify|replace|update|fill|write|rewrite|add|insert|append|put|set|fix|repair|correct|delete|remove|save|convert|format|type|enter|copy|paste|highlight|sort|translate|apply|mark|clean|make|create|move|swap|reorder|shorten|redo|complete|finish|ändere?\p{L}*|ersetz\p{L}*|ergänz\p{L}*|schreib\p{L}*|trag\p{L}*|speicher\p{L}*|lösch\p{L}*|korrigier\p{L}*|cambia\p{L}*|añad\p{L}*|agrega\p{L}*|guarda\p{L}*|escrib\p{L}*|ajout\p{L}*|modifi\p{L}*|remplac\p{L}*|enregistr\p{L}*)(?!\p{L})/iu
+// "Open it", "then show me the deck", "can you bring it up in Excel?". In "you can still open and read it in the edit view" a brief only says how the file works, and "open items" are not opened.
+const FILED = String.raw`(?:it|them|this|that|(?:(?:the|my|our|this|that|a|an|both|finished|new|saved|updated|final|changed) ){1,3}(?:file|deck|slides?|presentation|powerpoint|workbook|spreadsheet|excel|sheet|table|csv|document|doc|word|report|result|copy|version)s?|(?:\S+ ){0,3}?\S+\.\w{3,4}|(?:\w+ ){0,4}?(?:in|with|on) (?:\w+ )?(?:excel|word|powerpoint|libreoffice|calc|impress|writer|numbers|pages|keynote|(?:my|the) (?:screen|desktop|pc|computer)))(?!\w)`
+const TOLD = String.raw`(?:^|[.!?;,:\n(]\s*(?:[-*•]\s*|\d+[.)]\s*)?|\b(?:and|then|please|pls|also|just|now|finally|lastly|afterwards?|after that|when (?:you(?:'|’)?(?:re| are) )?(?:done|finished|ready)|once (?:it(?:'|’)?s |you(?:'|’)?(?:re| are) )?(?:done|finished|ready|saved)|(?<!\w )(?:can|could|would|will) (?:you|u)|(?:want|need|like) (?:you )?to|let me|let(?:'|’)?s|hey|ok(?:ay)?|hi)\s+)`
+const OPENED = [
+  new RegExp(TOLD + String.raw`(?:open(?: up)?|launch|bring up|pull up|start|show(?: me| us)?|let me see|view|display|preview|see|look at)\s+${FILED}`, 'iu'),
+  new RegExp(TOLD + String.raw`(?:bring|pull) ${FILED} up\b`, 'iu'), /\bopen (?:it |them |the \w+ )?(?:for me|so (?:that )?i)\b/i, /^\W*(?:\w+\W+){0,3}?open\s+\S+\W*$/i, /\bopen\W*$/i,
+  /(?<!\p{L})(?:öffne\p{L}*|zeig\p{L}*|mach\p{L}* \p{L}+ auf|abre|abrir|ábr\p{L}*|muéstra\p{L}*|ouvr\p{L}*|montre\p{L}*|apri\p{L}*|mostra\p{L}*)(?!\p{L})/iu,
+  // "So I can edit it", "I want to change it myself": the person does the work and needs the program.
+  /\b(?:so (?:that )?i (?:can|could)|let me|i(?:'|’)?ll|i will|i(?: would|(?:'|’)d)? (?:want|like|need) to|i(?: can| could|(?:'|’)m going to)) (?:\w+ ){0,2}?(?:edit|change|modify|work on|update|fill|write|add|type|finish|check|review|see|look)\b|\bmyself\b/i,
+]
+// The name of the file that stays closed, or nothing.
+function closed(ask, name, folder) {
+  const said = String(ask || ''), want = String(name || '').trim().replace(/^["'`“]+|["'`”]+$/g, '')
+  if (!LOCKS.test(want) || !CHANGES.test(said) || OPENED.some((r) => r.test(said))) return ''
+  const open = require('./open-thing.cjs'), at = open.place(want, folder, open.folders())
+  return at?.kind === 'file' ? path.basename(at.at) : ''
+}
+module.exports = { place, there, all, every, undotted, alike, named, copyOf, movedFrom, renaming, renamed, unopened, closed }
