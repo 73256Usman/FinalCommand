@@ -846,16 +846,39 @@ def _open_to(req: dict, file) -> bool:
     return at in {os.path.normcase(os.path.realpath(f)) for f in req["only"]["files"]} or any(Path(at).is_relative_to(os.path.normcase(os.path.realpath(d))) for d in req["only"]["folders"])
 
 
+def _databases(req: dict, sql: str) -> list:
+    """The SQLite files that were given, that the query names, or that lie in this folder. DuckDB reads them only with an add-on that the app does not have."""
+    out = []
+    named = [Path(f) for f in re.findall(r"""['"]([^'"\n]+)['"]""", sql) if not re.match(r"[\\/]{2}", f)]  # a share is not looked for: a query reaches none
+    for f in [*_given(req), *(f for f in [*named, *sorted(Path.cwd().iterdir())] if f.suffix.lower() in (".db", ".db3", ".sqlite", ".sqlite3"))]:
+        try:
+            if f.resolve() not in [o.resolve() for o in out] and _open_to(req, f) and f.open("rb").read(15) == b"SQLite format 3":
+                out.append(f)
+        except OSError:
+            pass
+    return out
+
+
+def _no_sql(bases: list) -> str:
+    """Names the step that works instead. A file taken for JSON, or an empty list of tables, sent the model round in circles."""
+    return (f"{', '.join(f.name for f in bases[:4])}: SQLite, which sql_query cannot read. Use run_python: import sqlite3, pandas as pd; con = sqlite3.connect({bases[0].as_posix()!r}); "
+            "print(pd.read_sql('SELECT name, sql FROM sqlite_master', con)) shows the tables with their columns, and pd.read_sql runs the query.")
+
+
+def _given(req: dict) -> list:
+    values = [req.get("file"), req.get("path"), *(req.get("files") if isinstance(req.get("files"), list) else [req.get("files")])]
+    return [f for f in dict.fromkeys(Path(str(v)) for v in values if v) if f.is_file()]
+
+
 def _run_sql(con, sql: str, req: dict, notes: list, made: dict, limit: int):
     """Runs the query and takes the rows. A table that is not there yet is a file: the one that was given, or one of this folder with that name."""
     import duckdb
-    given = []
-    for value in [req.get("file"), req.get("path"), *(req.get("files") if isinstance(req.get("files"), list) else [req.get("files")])]:
-        if value and Path(str(value)).is_file() and Path(str(value)) not in given:
-            given.append(Path(str(value)))
-    only = req.get("only")
+    given, only = _given(req), req.get("only")
     if not all(_open_to(req, f) for f in given):
         raise _Beyond
+    bases = _databases(req, sql)
+    alone = len(given) == 1  # with a database beside it, a table without a file is a table of the database
+    given = [f for f in given if f not in bases]
     whole = False
     # A query works on the files of this PC and reaches nothing else. Left open, DuckDB fetches any address that a query names, and it fetches add-ons
     # from its stores: by itself for a query that uses something of one, and when a query says so, then also from a share that the query names.
@@ -920,11 +943,11 @@ def _run_sql(con, sql: str, req: dict, notes: list, made: dict, limit: int):
             name = name.group(1).strip('"')
             here = sorted(f for f in Path.cwd().iterdir() if f.is_file() and _unpacked(f).suffix.lower() in _TABLES and not f.name.startswith("~$") and _open_to(req, f))
             fits = [f for f in given + here if _bare(name) in (_bare(_unpacked(f).stem), _bare(_unpacked(f).name), _bare(f.name))]
-            if not fits and len(given) == 1:
+            if not fits and alone:
                 fits = given
             if not fits:
                 files = ", ".join(f.name for f in (given or here)[:12])
-                raise ValueError(f"There is no table {name}." + (f" Files that can be queried by their name, without the ending: {files}." if files else " Give the path of the data file as file.")) from None
+                raise ValueError(f"There is no table {name}." + (f" Files that can be queried by their name, without the ending: {files}." if files else "" if bases else " Give the path of the data file as file.") + (" " + _no_sql(bases) if bases else "")) from None
             made[name] = fits[0].resolve()
             _as_table(con, name, made[name], notes, ", sample_size=-1" if whole and _unpacked(made[name]).suffix.lower() in _TABLES[:5] else "")
     rel = con.execute(sql)
@@ -996,6 +1019,8 @@ def action_sql_query(req: dict) -> dict:
                     raise ValueError(all_of_them) from None
                 raise
             raise ValueError(f"{error}\nThe fields of {late[0].name} were taken from its first 20480 rows. For a field that comes later write FROM {_from(late[0], ', sample_size=-1')}.") from None
+        if not rows and re.search(r"^\s*show\b|\bfrom\s+(?:sqlite_(?:master|schema)|information_schema)\b", sql, re.I) and (bases := _databases(req, sql)):
+            raise ValueError(_no_sql(bases))
         cols = [d[0] for d in (rel.description or [])]
         truncated = len(rows) > limit
         rows = rows[:limit]
@@ -1014,6 +1039,12 @@ def action_sql_query(req: dict) -> dict:
             notes.append(fc_counts.ones(sql, cols, rows))
         note = " ".join(dict.fromkeys(filter(None, notes)))
         return {"columns": cols, "rowCount": len(records), "truncated": truncated, **({"note": note} if note else {}), "rows": records}
+    except duckdb.Error:
+        # 'shop.sqlite'.orders, sqlite_scan('shop.sqlite', 'orders') and ATTACH 'shop.sqlite'
+        named = [f for f in _databases(req, sql) if re.search(rf"(?:\b(?:from|join|attach|database)\s+|scan\s*\(\s*)['\"]?(?:[^'\"\n]*[\\/])?{re.escape(f.name)}(?![\w.]*\w)", sql, re.I)]
+        if named:
+            raise ValueError(_no_sql(named)) from None
+        raise
     finally:
         con.close()
 

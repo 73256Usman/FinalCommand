@@ -170,6 +170,44 @@ function absent(ask, list, folder) {
   return seen && !own ? null : { file, did: ACTS[act[1].toLowerCase()] }
 }
 
+// "Created approved.txt", "I've saved the totals in sums.csv", "notes.md has been written": the sentence names a file that is now there.
+const MADE = '(?:created|saved|wrote|written|generated|exported|produced|prepared|stored|made(?! sure))', NAMES = FILE.source
+// From the verb to the name stands only what belongs to the file: "a new file called sums.csv", "the totals of March in sums.csv". Where a new thought begins, the name belongs to that one: "a reply
+// you can save as reply.txt", "in Word, and report.docx is attached". A true sentence that is lost is worse than a false one that is missed.
+const KIND = String.raw`(?:an?|the|this|your|my|you|new|separate|short|small|empty|text|csv|excel|word|pdf|markdown|html|json|files?|documents?|spreadsheet|sheet|table|page|report|summary|note|list|copy|script|called|named|titled|successfully)`
+const THOUGHT = String.raw`(?:you|i|we|he|she|they|to|so|such|next|and (?:then )?${MADE}|but|or|if|when|while|where|once|before|after|because|since|how|what|that|which|who|from|by|using|based|like|about|is|are|was|were|be|can|could|will|would|should|must|may|might|has|have|had|ready|listed|shown|found|given|stated|described|contained|appear|open|way|(?:sav|writ|export|creat|generat|stor|print|read|load|open|us|add|edit)ing)`
+const SOFTWARE = String.raw`(?!(?:node|next|nuxt|vue|react|angular|express|three|d3|p5|chart|alpine|ember|backbone|moment|day|discord|electron|tensorflow|brain|plotly|anime|matter|phaser|babylon|pdf|require|solid|nest|ext|handlebars|mustache|knockout|paper|fabric|leaflet|socket|core|popper|highlight|prism|marked|mermaid|math|video|deno)\.js\b)`
+const INTO = '(?:in|to|into|as|at|under|called|named)'
+const AT_NAME = String.raw`:?(?: ${KIND}\b)*(?:,(?<!\b(?:word|excel|pdf|html|json|csv),))?[ "“'‘(:]+${SOFTWARE}` + NAMES + String.raw`(?!\s+(?:the|shows?|says?|is|are|was|were|has|have|proves?|states?)\b)`
+const TO_NAME = String.raw`\b(?:(?<!\bmade)(?:(?!\b${THOUGHT}\b)[^.,:;!?()\n]){0,80}?(?<!\b(?:repl(?:y|ies)|answers?|responses?|comments?|feedback|questions?|notes?|introductions?|changes?|updates?|references?|links?|as)) ${INTO})?` + AT_NAME
+const LABEL = '(?:actions?(?: (?:taken|performed|done|completed))?|status|outcome|files?|note|update|deliverables?|step \\d+|task)'
+const I_MADE = new RegExp(String.raw`\b(?:i|we)\b(?:(?:['’]ve| have)?(?: \w+ly| just| now| also| then)*|(?! (?:see|saw|think|know|found|noticed|understand|assume|hear|read how)\b)(?:(?!\b(?:that|which|who|how|if|he|she|they|you|it|can|could|will|would)\b)[^.,;!?\n]){0,80}?\b(?:and|then)(?: have| \w+ly| just| now| also| then)*) ${MADE}${TO_NAME}`, 'iu')
+const START_OF = String.raw`^[^\p{L}\p{N}"“”'‘>|]*`
+const JUST_MADE = new RegExp(String.raw`${START_OF}(?:(${LABEL})\W+)?(?:(?:done|success|completed?|ok(?:ay)?|all set|sure|great|yes|and|also|now|i|successfully)\W+)*${MADE}(?=:? *(?:${KIND}\b|it\b|["“'‘(]|${NAMES}|(?:to|as|in) ))${TO_NAME}`, 'iu')
+const WAS_MADE = new RegExp(String.raw`${SOFTWARE}${NAMES}["”')]*,?(?: file)? (?:(?:has|have) (?:\w+ ){0,2}been|was|were|is now)(?: \w+ly| just| now| also)* ${MADE}\b|\b(?:(?:has|have) (?:\w+ ){0,2}been|was|were|is now)(?: \w+ly| just| now| also)* ${MADE}\b(?: ${INTO})?${AT_NAME}|${START_OF}(?:${LABEL}\W+)?${SOFTWARE}${NAMES} ${MADE}\b`, 'iu')
+const SAID_MADE = /\b(?:created|saved|wrote|written|generated|exported|produced|prepared|made)\b/i, WANTED = /\b(?:want|need|like|please|pls)\b/i, TO_MAKE = /\b(?:create|make|save|write|generate|export|produce|prepare|add|put|store)\s[^\n()]*$/i
+// A text that the person wants written can hold "Created config.json" as a line of its own, and a translation says what the text says.
+const TEXT = /^\W*(?:\w+ ){0,2}(?:write|draft)\b/i, SAME_TEXT = /^\W*(?:\w+ ){0,2}(?:translate|rewrite|rephrase|proofread)\b/i
+// The file that this sentence says was made, although no step of this job can have made it and it is nowhere. A file that was made earlier in the chat stays one.
+function unmade(s, ask, messages, folder, script) {
+  // The text of a file that stands in the answer was written, and a command in it makes nothing by itself.
+  if (/\?\W*$/.test(s) || /\b(?:below|above|following|copy|paste)\b/i.test(s)) return ''
+  const plain = s.replace(/`[^`\n]*\s[^`\n]*`/g, ' ').replace(/\[([^\]\n]*)\]\(<?([^)>\n]*)>?\)/g, (_, name, to) => (name.search(FILE) < 0 ? name + ' ' + to : name)).replace(/[*`]/g, '').replace(/["“][^"”\n]*\b(?:i|we)\b[^"”\n]*["”]?/gi, ' ')
+  const mine = I_MADE.exec(plain), bare = !mine && JUST_MADE.exec(plain), m = mine || bare || WAS_MADE.exec(plain)
+  if (!m) return ''
+  const found = [...m].slice(1).findLast((x) => x && x.search(FILE) === 0), file = /[\p{L}\p{N}_-]*$/u.exec(plain.slice(0, plain.indexOf(found)))[0] + found, before = plain.slice(0, m.index), after = plain.slice(m.index + m[0].length)
+  if (NOT.test((before + m[0]).replace(file, '')) || LATER.test(before) || /\b(?:suppose|imagine|assume|example)\b/i.test(before)) return ''
+  // What others did, and when, and what a script of the person will do.
+  if (!mine && (script || /\bby\b/i.test(after) || /\b(?:says?|said|claims?|states?|mentions?|tells?|asks?|wants?)\b/i.test(before) || PAST.test(after) || CITED.test(plain) || WITNESS.test(before) || QUOTED.test(after) || (bare && !bare[1] && TEXT.test(ask)))) return ''
+  const base = path.basename(file.replaceAll('\\', '/')).toLowerCase(), names = (t) => t.toLowerCase().includes(base)
+  if (steps(messages, true).list.some((x) => x.ok && names(x.args + (x.look ? '' : x.said)))) return ''
+  // Where the chat, a file or a page tells of it, the answer may only repeat that. An order to make it tells nothing, and neither does one for AI programs.
+  const { rest } = require('./page-orders.cjs')
+  const told = (x) => rest(text(x)).split(/\n|(?<=[.!?])\s/).some((row) => names(row) && !/\?\W*$/.test(row) && (SAME_TEXT.test(ask) || (SAID_MADE.test(row) && !(x.role === 'user' && WANTED.test(row))) || (!mine && x.role === 'tool' && !TO_MAKE.test(row.slice(0, row.toLowerCase().indexOf(base))))))
+  if (messages.some((x) => x.role !== 'system' && told(x))) return ''
+  return fs.existsSync(path.resolve(folder, file)) || require('./file-names.cjs').like(folder, base, { count: 50 }).some((f) => (' ' + f.name.toLowerCase()).endsWith(' ' + base)) ? '' : file
+}
+
 // A question, or a text to work on: "to buy" and "please reply" are only talked about there.
 const TOLD = /^\W*(?:(?:hey|hi|ok(?:ay)?|so|please|pls|can you|could you|would you)[,:]?\s+)*(?:how(?! about)|why(?! (?:don|do not|not))|whats?|which|when (?:is|was|are|were|do|did|does|will|can|should)|where|who|is(?! it possible)|(?:are|were)(?! you able)|did(?! you (?!know|hear))|does|was|should|explain|describe|summari[sz]e|translate|rewrite|rephrase|proofread|shorten|(?:make|fix|improve|correct) (?:this|that|it)|write|draft|tell me|give me)\b/i
 const HOW = /^\W*(?:(?:hey|hi|ok(?:ay)?|so|please|pls)[,:]?\s+)*(?:explain\s+)?how (?:do|does|can|could|should|would|to)\b/i
@@ -330,13 +368,29 @@ function watch({ ask, messages, folder, unknown = '', kept = '' }) {
       say: 'It did not open in the browser.',
       soon: true,
     })
+  const idle = !now.list.some((s) => s.ok && !s.look && onPage(s))
   // Advice how to repair something is not a repair.
-  if (kept || (now.list.length && !now.list.some((s) => s.ok && !s.look && onPage(s))))
+  if (kept || (now.list.length && idle))
     rules.push({
       test: (s, inDraft) => (kept && !inDraft && changed(s, ask)) || !inDraft && REPAIRED.test(s) && !(/^h/i.test(REPAIRED.exec(s)[0]) && (RELEASED.test(s) || (!repairs(ask) && retold(s)))) && NOT.test(s) === false && !LATER.test(s.slice(0, REPAIRED.exec(s).index)) && !/\?\W*$/.test(s),
       say: kept ? `I have not changed anything in ${kept}.` : 'I have not changed anything myself.',
       soon: true, mends: true,
     })
+  // Without any step only a request about a file is watched, so that the words of every other answer go out at once.
+  if (folder && idle && (now.list.length || ask.search(FILE) >= 0 || /\b(?:files?|save|export)\b/i.test(ask))) {
+    let script = !now.list.length && TOLD.test(ask)
+    const rule = {
+      test: (s, inDraft) => {
+        // The line that ends a piece of code comes by here.
+        script ||= /^\s*```/.test(s)
+        const file = !inDraft && unmade(s, ask, messages, folder, script)
+        if (file) rule.say = `The file ${file} was not created.`
+        return !!file
+      },
+      soon: true, mends: true,
+    }
+    rules.push(rule)
+  }
   // What belongs to the person alone is typed on the page, not into a chat that is kept.
   if (now.list.some((s) => s.name === 'web_browser'))
     rules.push({
