@@ -529,7 +529,7 @@ function crossed(file, info) {
     try { got = JSON.parse(require('node:child_process').spawnSync(python, ['-I', '-S', '-B', '-c', code, file], { encoding: 'utf8', windowsHide: true, timeout: 4000 }).stdout) } catch {}
     const [cut, over] = [got.cut?.[0], got.over?.[0]], out = []
     if (cut) out.push(`has words beyond the edge of page ${cut[0]}, where nobody can read them: ${few(cut[1].map((w) => `"${w}"`), 6)}. Give them more room: smaller columns or text, a page in landscape, or one more page`)
-    if (over) out.push(`has words printed over each other on page ${over[0]}: ${few(over[1].map(([a, b]) => `"${a}" and "${b}"`), 4)}. Give each text its own place${/matplotlib|chrome/i.test(got.by) ? '' : '. With fpdf, pdf.table() and multi_cell() break a long text inside its column, cell() and text() do not'}`)
+    if (over) out.push(`has words printed over each other on page ${over[0]}: ${few(over[1].map(([a, b]) => `"${a}" and "${b}"`), 4)}. Give each text its own place${/matplotlib|chrome/i.test(got.by) ? '' : '. With fpdf, pdf.table() and multi_cell() break a long text inside its column, cell() and text() do not. Easier: write the text to a .md file and turn it into the PDF with doc_analytics convert_doc'}`)
     if (looked.size > 200) looked.clear()
     looked.set(key, out)
   }

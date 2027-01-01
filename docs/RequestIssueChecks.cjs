@@ -1809,6 +1809,32 @@ async function intoFile() {
   const end = await whole(ask, [], { steps, said: answer })
   check(end.sent.tools.some((x) => x.function.name === 'edit') && end.asked.some((x) => /Your answer was not shown/.test(x)) && /Left unchanged:\*\* nothing in carrying-orders\.docx or stage-book\.xlsx was changed\. The result only stands in this answer/.test(end.text), '310: the whole way through the app', [end.asked, end.text])
 }
+// 225: a job went round in circles, and when it was stopped nobody said that the file was as before.
+async function stoppedFile() {
+  for (const f of ['duty-list.docx', 'notes.txt']) fs.utimesSync(put(f, 'x'), 1e9, 1e9)
+  const { targets } = app('into-file.cjs'), ask = 'duty-list.docx is in my folder. Do the job below in the file itself and save it under the same name.\n\nWork out the right order for each of the five lists, and write it over the wrong line. Edit nothing else.'
+  for (const [end, want] of [['Edit nothing else.', 'duty-list.docx'], ['Change nothing else in the file.', 'duty-list.docx'], ['Edit nothing.', ''], ['Touch nothing yet.', ''], ['Write nothing else into it.', '']])
+    check(targets(ask.replace('Edit nothing else.', end), dir).join() === want, '225: the file is to be changed or not: ' + end, targets(ask.replace('Edit nothing else.', end), dir))
+  const out = 'List 1: bold, italic, underlined, bold, italic, bold', look = (i) => ({ code: `for p in parts[:${i + 9}]:\n    print(style(p))` })
+  // The engine wants one more look each time. Gives the words at the end and how many scripts ran.
+  const run = async (ask, script) => {
+    const { session } = await whole(ask, [], { said: ['read', { file_path: 'notes.txt' }] }), steps = []
+    for (let n = 0; n < 30; n++) {
+      const r = await whole(ask, [], { session, step: n + 2, steps, said: ['run_python', script(n)] })
+      if (!r.calls.length) return { n, text: r.text }
+      steps.push(...ran(out, r.calls[0][1].code))
+    }
+    return { n: Infinity, text: '' }
+  }
+  const long = ask.padEnd(1600, ' Look at every list.')
+  for (const [what, script] of [['other scripts with the same result', look], ['the same script', () => look(0)]]) {
+    const r = await run(long, script)
+    check(r.n <= 10 && /I stopped/.test(r.text) && / duty-list\.docx is exactly as before\.$/.test(r.text), '225: stopped with a word about the file: ' + what, r)
+  }
+  const asked = await run('Which of the lists in duty-list.docx is right?'.padEnd(1600, ' Look at every list.'), look)
+  check(/I stopped/.test(asked.text) && !/exactly as before/.test(asked.text), '225: a question wants no file changed', asked)
+}
+
 // 308: a csv that a program reads or makes, and one that is turned into something else, is no file that has to be handed in.
 async function readByCode() {
   const { wanted } = app('wanted-kind.cjs'), kinds = (s) => wanted(s).map((k) => k.ext[0]).join()
@@ -1828,10 +1854,21 @@ async function readByCode() {
   check(!/CSV file was not made/.test(end.text + end.asked.join()), '308: the answer has no word about a CSV file', [end.text, end.asked])
 }
 
+// 362: an answer with the path of an attached file and of one in the project, from the request to what the person sees. The cases of the rule are in ShortPathChecks.
+async function noPaths() {
+  const bill = upload('water_bill.md', 'Amount 40. Due on 4 May.'), stored = attach.address(home, bill), made = put('march_close.md', 'x')
+  const said = `Due on 4 May, see [water_bill.md](<${stored}>) and [march_close.md](file://${made}).`
+  const end = await whole('due?', [bill], { said })
+  check(JSON.stringify(end.sent.messages).includes('readOnlyCopy'), '362: the model gets the path, since its tools need it')
+  check(end.text === 'Due on 4 May, see `water_bill.md` and [march_close.md](<march_close.md>).', '362: and the answer does not show it', end.text)
+  const asked = await whole('due? and what is the full path of the file', [bill], { said })
+  check(asked.text === said, '362: whoever asks for it gets it', asked.text)
+}
+
 async function main() {
   if (Number.isNaN(mine)) return shares()
   await open()
-  const all = [quoted, noteKept, lookedOnce, ownStep, beside, places, parts, restOfFile, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook, rowsKept, lastTries, shownWrong, finished, savedPages, longPage, chartPicture, firstPlace, unnamedTarget, intoFile, readByCode]
+  const all = [quoted, noteKept, lookedOnce, ownStep, beside, places, parts, restOfFile, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook, rowsKept, lastTries, shownWrong, finished, savedPages, longPage, chartPicture, firstPlace, unnamedTarget, intoFile, stoppedFile, readByCode, noPaths]
   for (const part of all.filter((_, i) => i % SHARES === mine)) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)

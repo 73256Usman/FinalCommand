@@ -1242,16 +1242,13 @@ html.fc-in .uV2eYG_root.uV2eYG_hero {
   font-size: calc(16px + var(--dsh-content-font-delta, 0px));
   line-height: 1.5;
 }
-/* Files named in an answer. A click opens them beside the chat. */
+/* Files named in an answer. A click opens them beside the chat. The color of the text itself can be read in light and dark. */
 ::highlight(fc-file) {
-  text-decoration: underline 1px;
-  text-decoration-color: var(--c-white-a89);
+  text-decoration: underline 1px currentcolor;
 }
 ::highlight(fc-file-on) {
-  color: var(--c-white);
-  background: var(--c-white-a20);
-  text-decoration: underline 1px;
-  text-decoration-color: var(--c-white);
+  background: color-mix(in srgb, currentcolor 20%, transparent);
+  text-decoration: underline 1px currentcolor;
 }
 [data-fc-point] {
   cursor: pointer;
