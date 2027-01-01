@@ -671,8 +671,23 @@ async function wrapped() {
   for (const s of ['Need a check '.repeat(400) + ': ' + hood, hood + ' Convert it to m.'.repeat(400), 'If you add '.repeat(400) + '?', '(guess '.repeat(300) + hood + ' and also then'.repeat(300), hood + ' the final'.repeat(400)]) { look.core(s); look.worked(s); truth.factual(s) }
   check(Date.now() - at < 1000, '288: a long text does not hold the app up', Date.now() - at)
 }
+// 373: typed in a hurry, in small letters and without the last question mark. "us" can be a country or the end of a title, and is the person everywhere else.
+async function hurried() {
+  const mayor = 'who is kendrick lamars not like us about, and what country is that guy from? then the mayor of the capital of that country (april 2025), who is the mayor married to'
+  for (const ask of [mayor, mayor + '?', mayor.replace('? then', '? Then'), mayor.replace('not like us', 'humble'), 'who founded ikea? and what country was the guy who did that from, and who was the king of that country in 1943', 'who is the mayor of the capital of the country that won the world cup in 1998'])
+    for (const sure of [-0.02, -0.9]) { const r = await go(ask, { sure }); check(truth.factual(ask) && look.chained(ask) && web(r) && !r.engine.measured, '373: looked up in steps: ' + ask, [truth.factual(ask), look.chained(ask), r.tool]) }
+  for (const [ask, n] of [[mayor, 2], ['who wrote dune? and when was it published', 2], ['who won? what was the score? where did they play', 3], ['is it 5? or 6?', 1], ['who sang "where are you? tonight"', 1]]) check(look.parts(ask).length === n, `373: ${n} part(s): ` + ask, look.parts(ask))
+  for (const ask of ['who sang not like us', "Who is Kendrick Lamar's Not Like Us about?", 'when did among us come out', 'how many copies did the last of us sell', 'Who composed the music of The Last of Us?', 'who was the us president in 1990', 'what is the capital of the us?', 'who wrote dune? and when was it published'])
+    check(truth.factual(ask) && web(await go(ask, { sure: -0.9 })), '373: a fact: ' + ask, truth.factual(ask))
+  // Words about the person stay here, also with a year and several links in them, and in any part of the message.
+  for (const ask of ['help us with my files', 'tell us about our project', 'who told us about the trip in april 2025', 'who told us that? then tell us who paid for the bus that we took in 2024', 'who among us has the key', 'who is the tallest among us', 'who was the last of us to leave the office', 'when did the last of us leave on friday', 'why are they not like us', 'are there others not like us in the group', 'which of our clients are in the us',
+    'what is in our budget? then who of the people that are on the list that i made in 2024 has paid', 'what is in my folder? and when was the file from 2024 changed that is in that folder', 'hi there. who made pong? then where are my files', 'who sent us the invoice? then the address of the firm that sent it in 2024, who is the owner of that firm', 'my sister moved to the town where the man who lives next to her was born in 1980, who is he', 'help us find the photos that were made in the town that we visited in 2019, who is in them'])
+    { const r = await go(ask, { sure: -0.9 }); check(!truth.factual(ask) && r.tool !== 'research_web', '373: no search for this: ' + ask, [truth.factual(ask), r.tool]) }
+  // "Then save it" is work and no question, so the question before it is still one.
+  check(truth.factual('What is the capital of Peru? Then save it in a file.'), '373: a fact with work behind it')
+}
 ;(async () => {
-  try { for (const part of [first, wrong, computer, questions, apart, names, sums, side, own, versions, wrapped]) await part() } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+  try { for (const part of [first, wrong, computer, questions, apart, names, sums, side, own, versions, wrapped, hurried]) await part() } finally { fs.rmSync(dir, { recursive: true, force: true }) }
   console.log(`LookUpChecks: ${passed} passed, ${failed.length} failed`)
   process.exit(failed.length ? 1 : 0)
 })().catch((e) => { console.error(e); process.exit(1) })
