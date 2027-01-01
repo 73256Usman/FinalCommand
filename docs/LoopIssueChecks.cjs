@@ -364,12 +364,13 @@ function failing() {
   // Most of the script is the same each time, and no two are the same letters.
   const script = (i) => ['run_python', { code: Array.from({ length: 20 }, (_, k) => `row_${k} = data.iloc[${k}]`).concat(Array.from({ length: 8 }, (_, k) => `title_${k} = "v${i} ${k}"`), lines[i % 2]).join('\n') }]
   const fails = (i, error = errors[i % 2], files) => step(...script(i), crash(error, lines[i % 2], files)), works = (i, files) => step('run_python', { code: `print(data.head(${i}))` }, good('Brand  Sales ' + i, files))
+  const saves = (i) => works(i, ['changed sales.xlsx (4 rows)']), solved = (i) => step('run_python', { code: script(i)[1].code.replace(lines[i % 2], "print(data['Sales'].sum())") }, good('total ' + i))
   const job = (size, count, make, turn = safety.turn()) => {
     const list = [user('Build the workbook from the data. '.padEnd(size, 'Include the totals. '))], told = []
     for (let i = 0; i < count; i++) {
       for (const m of make(i)) list.push(m)
       const body = { messages: structuredClone(list), tools: structuredClone(tools) }, end = route(body, 'work', '', turn), said = body.messages.at(-1).content
-      told.push(/scripts in a row failed/.test(said) ? said : '')
+      told.push(/scripts (?:in a row|for the same step) failed/.test(said) ? said : '')
       if (end === 'limited') return { ran: i + 1, told, turn }
     }
     return { ran: Infinity, told, turn }
@@ -387,14 +388,24 @@ function failing() {
   check(/Leave this part open now and go on with summary\.docx/.test(job(1600, 6, (i) => fails(i), open).told[5]), '225: a file that is still open is named')
   // The other side: long jobs that get on.
   const on = (what, make, count = 120) => { const r = job(1600, count, make); check(r.ran === Infinity, '225: goes on: ' + what, r.ran); return r }
-  on('five failures and then a script that works', (i) => (i % 6 === 5 ? works(i) : fails(i)))
-  on('nine failures and then a script that works', (i) => (i % 10 === 9 ? works(i) : fails(i)))
+  on('five failures and then a script that saves the file', (i) => (i % 6 === 5 ? saves(i) : fails(i)))
+  on('nine failures and then a script that saves the file', (i) => (i % 10 === 9 ? saves(i) : fails(i)))
+  on('five failures and then the same script without the fault, which only prints', (i) => (i % 6 === 5 ? solved(i) : fails(i)))
   on('each script saves a new file before it fails', (i) => fails(i, errors[i % 2], [`created part${i}.csv (4 rows)`]))
   on('the code is corrected between the runs', (i) => (i % 2 ? fails(i) : step('edit', { file_path: 'a.py', old_string: 'x' + i, new_string: 'y' }, 'The file a.py has been updated successfully.')))
-  on('fifteen different errors, each solved', (i) => (i % 16 === 15 ? works(i) : fails(i, `ValueError: row ${i} has no date`)))
+  on('fifteen different errors, each solved', (i) => (i % 16 === 15 ? saves(i) : fails(i, `ValueError: row ${i} has no date`)))
+  on('a piece that fails, a look, and then another piece with another error', (i) => (i % 2 ? works(i) : step('run_python', { code: `part_${i} = load(${i})\nprint(part_${i}['x'])` }, crash(`KeyError: 'x${i}'`, `print(part_${i}['x'])`))))
   on('bare assertions on other lines', (i) => (i % 16 === 15 ? works(i) : step('run_python', { code: `t(${i})` }, crash('AssertionError', `assert total(${i}) == 4`))))
   check(!on('scripts that work', (i) => works(i, [`created out${i}.csv`])).told.some(Boolean), '225: scripts that work get no word about failures')
   check(job(1600, 60, (i) => fails(i, `ValueError: row ${i} has no date`)).ran === 20, '225: with a new error each time it takes twice as long')
+  // Seen on 0.9.23: three scripts that failed, one that only printed the columns, three that failed the same way, and so on. Each look began the count anew.
+  for (const [what, look] of [['a script that only prints', (i) => works(i)], ['a script that saved the file as it was', (i) => works(i, ['saved sales.xlsx, but NOTHING in it is different: no cell was changed'])], ['a command that only shows a file', (i) => step('pwsh', { command: `Get-Content part${i}.csv` }, 'a,b')]]) {
+    const r = job(1600, 60, (i) => (i % 4 === 3 ? look(i) : fails(i)))
+    check(r.ran === 13 && r.turn.failed.n === 10, `225: ${what} does not start the count again`, [r.ran, r.turn.failed.n])
+    check(/^(?:<system-reminder>)?4 scripts for the same step failed/.test(r.told[4]?.trim()) && /What you printed in between is above/.test(r.told[4]) && /This way does not work/.test(r.told[6]), `225: after ${what} the model is told to use what it printed`, r.told.slice(0, 9))
+  }
+  const other = job(1600, 7, (i) => (i % 4 === 3 ? works(i) : i < 4 ? fails(i) : step('run_python', { code: `chart(${i})` }, crash(`TypeError: chart ${i}`, `chart(${i})`))))
+  check(other.turn.failed.n === 3 && !other.told[4] && !other.told[5] && /3 scripts in a row failed/.test(other.told[6]), '225: after a look another script with another error is a new piece of the work', [other.turn.failed.n, other.told])
   const wait = job(1600, 4, (i) => step(...script(i), crash('This script changes a.csv, and the user has to allow that. Send exactly the same script once more, then the user is asked.', 'x')))
   check(!wait.told.some(Boolean) && !wait.turn.failed?.n, '225: a script that waits for a yes has not failed')
 }
@@ -407,25 +418,52 @@ async function identical() {
   const result = (exitCode, stderr, more) => JSON.stringify({ exitCode, stdout: '', stderr, timedOut: false, durationMs: 900 + ids, ...more })
   const red = (i) => result(1, `F.\nFAIL: test_add\nAssertionError: 409 != 201\n\nRan 12 tests in 1.${100 + i}s\n\nFAILED (failures=1)`), green = (i) => result(0, `...\nRan 12 tests in 1.${100 + i}s\n\nOK`)
   // A model that wants the same thing whatever it is told, through the gate and the step limit as in a chat.
-  const job = async (make, answer, between = () => [], ask = 'Build the app and run the tests. ') => {
-    const messages = [user(ask.padEnd(1600, 'Write the README too. '))], turn = safety.turn()
+  const job = async (make, answer, between = () => [], ask = 'Build the app and run the tests. ', { size = 1600, rescue } = {}) => {
+    const messages = [user(ask.padEnd(size, 'Write the README too. '))], turn = safety.turn(), told = []
     for (let ran = 0; ran < 30; ran++) {
-      const next = () => call(...make(ran)), r = await through(asks(next()), { seen: turn.ids, stalled: (x) => (back.stuck(messages, x) ? 'again' : false), why: (x) => back.why(messages, x), once: (x) => back.once(turn, x), retry: async () => ({ choices: [{ finish_reason: 'tool_calls', message: { tool_calls: [next()] } }] }) })
-      if (!r.calls.length) return { ran, words: r.words }
+      const next = () => call(...make(ran)), r = await through(asks(next()), { seen: turn.ids, stalled: (x) => (back.stuck(messages, x) ? 'again' : false), why: (x) => back.why(messages, x), fine: (x) => back.fine(messages, x), once: (x) => back.once(turn, x), rescue, retry: async () => ({ choices: [{ finish_reason: 'tool_calls', message: { tool_calls: [next()] } }] }) })
+      if (!r.calls.length) return { ran, words: r.words, told }
       messages.push({ role: 'assistant', content: '', tool_calls: [r.calls[0]] }, { role: 'tool', tool_call_id: r.calls[0].id, content: answer(ran) }, ...between(ran))
-      if (route({ messages: structuredClone(messages), tools: structuredClone(tools) }, 'work', '', turn) === 'limited') return { ran: ran + 1, words: 'limited' }
+      const body = { messages: structuredClone(messages), tools: structuredClone(tools) }, end = route(body, 'work', '', turn)
+      told.push(/going round in circles/.test(body.messages.at(-1).content))
+      if (end === 'limited') return { ran: ran + 1, words: 'limited', told }
     }
-    return { ran: Infinity }
+    return { ran: Infinity, told }
   }
   const most = async (what, n, ...a) => { const r = await job(...a); check(r.ran <= n, `225: ${what} runs ${n} times at most`, r); return r }
   const on = async (what, ...a) => { const r = await job(...a); check(r.ran === Infinity, '225: goes on: ' + what, r) }
   await most('the same failing test with other time limits', 2, (i) => py(tests, [60000, 120000, 90000, 30000][i % 4]), red)
-  const well = await most('a test that went well', 4, () => py(tests), green)
+  const well = await most('a test that went well', 3, () => py(tests), green)
   check(/already gone well/.test(well.words) && !/command failed/.test(well.words), '225: nobody is told that it failed', well.words)
   await most('the same workbook with the time in it', 4, () => py('ws["A1"] = datetime.now()\nwb.save("a.xlsx")'), () => good('', ['changed a.xlsx (1 row)']))
   await most('the same error in a script that asks for the day', 3, () => py('d = date.today()\nprint(row["a"])'), () => crash("KeyError: 'a'", 'print(row["a"])'))
   await most('the same error with "now" in a comment', 2, () => py('# now the totals\nprint(row["a"])'), () => crash("KeyError: 'a'", 'print(row["a"])'))
+  // Seen on 0.9.23: two scripts that took turns, and each wrote over what the other one had saved. Nobody said a word until the fifth of them.
+  const save = (n) => py(`wb = fill(${n})\nwb.save("races.xlsx")`), saved = (i) => good('done ' + (i % 2), ['changed races.xlsx (28 rows)'])
+  for (const size of [100, 1600]) {
+    const turns = await most(`two scripts in turn, request of ${size} characters,`, 6, (i) => save(i % 2), saved, undefined, 'Fill the races. ', { size })
+    check(turns.told.indexOf(true) === 3, '225: the model is told once both ran twice', turns.told)
+    const looks = await most(`two looks in turn, request of ${size} characters,`, 6, (i) => py(`print(part[${i % 2}])`), (i) => good('part ' + (i % 2)), undefined, 'Fill the races. ', { size })
+    check(looks.told.indexOf(true) === 3, '225: also when they only print', looks.told)
+  }
+  const twice = [user('Fill the races'), ...[0, 1, 0, 1].flatMap((i) => step(...save(i), saved(i)))]
+  check(/taken turns/.test(back.why(twice, call(...save(0)))) && back.fine(twice, call(...save(0))) && !back.fine([user('x'), ...step(...save(0), crash("KeyError: 'a'", 'fill(0)'))], call(...save(0))), '225: a script that took turns went well, and one that failed did not')
+  const turned = await job((i) => save(i % 2), saved, undefined, 'Fill the races. ')
+  check(/already gone well/.test(turned.words) && !/command failed/.test(turned.words), '225: nobody is told that such a script failed', turned.words)
+  const answered = await job(() => py('print(total)'), () => good('total 14'), undefined, 'How many? ', { rescue: async () => ({ text: 'There are 14.' }) })
+  check(answered.words === 'There are 14.', '225: the person gets an answer from what was found', answered.words)
+  // Six notices with not one new file or change between them end a long job too. One that saves something in between goes on.
+  const rounds = (made) => { const t = safety.turn(); let n = 0; for (; n < 30; n++) { for (let k = 0; k < 6; k++) t.ids.add(`${n} ${k}`), t.counts.set(`${n} ${k}`, 1); if (made) t.gain = t.ids.size; if (!safety.aside(t, [], [call('git_ops', { action: 'commit' })], new Map(), 5000)) break } return n }
+  check(rounds(false) === 6 && rounds(true) === 30, '225: a long request is not told forty times for nothing', [rounds(false), rounds(true)])
   // Ordinary work stays as it was.
+  const fix = (i) => step('run_python', { code: `patch(${i})` }, good('patched ' + i, [`changed part${i}.csv`]))
+  await on('the same look after each script that changed something', () => py('print(total())'), () => good('ok'), fix)
+  const look = py('print(total())'), same = () => step(...look, good('ok')), order = (i) => step('pwsh', { command: `Copy-Item in${i}.csv data.csv` }, '')
+  check(back.stuck([user('Fill it'), ...same(), ...same()], call(...look)) && !back.stuck([user('Fill it'), ...same()], call(...look)), '225: a look that said the same twice is not run a third time')
+  check(!back.stuck([user('Fill it'), ...same(), ...order(1), ...same(), ...order(2)], call(...look)), '225: a command in between may have changed what it reads')
+  check(!back.stuck([user('Check the state every minute until it is ready'), ...same(), ...same()], call(...look)), '225: whoever waits for something may look again')
+  const add = safety.turn(), parts = [user('Write all parts. ')]
+  check(![1, 2, 3, 4].some((i) => { parts.push(...step(...py('add_next()'), good('part ' + i, ['changed all.xlsx']))); return safety.track(add, parts) }), '225: a script that adds the next part each time brings something new')
   const edit = (i) => step('edit', { file_path: 'app.py', old_string: 'x' + i, new_string: 'y' }, 'The file app.py has been updated successfully.')
   await on('the tests after each change, failing', () => py(tests, 60000), red, edit)
   await on('the tests after each change, going well', () => py(tests, 60000), green, edit)

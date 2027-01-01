@@ -14,9 +14,14 @@ function missing(sheets, ask) {
   const gone = typed.filter(([n]) => !there.has(n) && !there.has(+(n / 100).toFixed(6)))
   return gone.length >= 2 && gone.length * 3 >= typed.length ? `has these numbers of the request nowhere in it: ${gone.slice(0, 12).map(([, s]) => s).join(', ')}. The rows they belong to are missing. Make the file again with all of them` : ''
 }
-// Anna, Ben, Cleo and Dan: three of them are in the table and one is not.
+// The first word of a sentence has a capital letter too: "Everything is in my folder.", "Note: Use the second sheet."
+const COMMON = /^(?:An?|The|Th(?:is|at|ese|ose|ere|ey|en)|Here|Its?|He|She|We|You|My|Our|Your|His|Her|Their|(?:Every|Some|Any|No)(?:thing|one|body)?|Each|All|Both|Many|Most|More|Others?|None|Not|Only|Also|And|Or|But|So|If|When|While|Once|Since|Because|As|At|By|For|From|In|On|To|With|Without|After|Before|Until|Per|Next|First|Second|Third|Last|Finally|Now|Please|Thanks?|Hi|Hello|Dear|Notes?|What|Which|Who|Where|Why|How|Do|Does|Is|Are|Was|Were|Can|Could|Should|Would|Must|Let|Make|Create|Build|Write|Read|Add|Put|Use|Give|Show|Tell|List|Keep|Leave|Save|Include|Exclude|Replace|Remove|Delete|Change|Update|Fix|Set|Sort|Check|Verify|Review|Compare|Calculate|Count|Find|Explain|Summary|Totals?|Der|Die|Das|Eine?|Alles?|Jede[rs]?|Nichts|Ich|Wir|Sie|Es|Und|Oder|Aber|Wenn|Bitte|Danke|Mit|Ohne)$/
+// Anna, Ben, Cleo and Dan: three of them are in the table and one is not. A new line begins with a name only where a number belongs to it, as in "Anna paid 45",
+// and behind a colon also where the next name follows: "our club: Anna, who pays in May, and Ben".
+const LINE = /^\n|^:\s*\n|\n\s*\n/, COUNTS = /^(?:\s+\p{Lu}\p{Ll}+)?(?:\s+\p{Ll}+){0,2}\s+[$€£]?\d/u, FOLLOWS = /^(?:[^.!?\n]|\.\d)*?(?:[,;]|\b(?:and|und)\b)\s+\p{Lu}/u
+const opens = (front, rest) => COUNTS.test(rest) || (!LINE.test(front) && (front[0] !== ':' || FOLLOWS.test(rest)))
 function person(sheets, ask) {
-  const named = [...new Set([...String(ask || '').slice(0, 4000).matchAll(/(?:[:,;]|\band\b|\n)\s+(\p{Lu}\p{Ll}+(?:-\p{Lu}\p{Ll}+)?)(?=\s)/gu)].map((m) => m[1]))], all = sheets.flatMap((s) => [...s.rows.values()].flatMap((r) => [...r.values()].map((o) => ` ${o.v} `.toLowerCase())))
+  const named = [...new Set([...String(ask || '').slice(0, 4000).matchAll(/((?:[:,;]|\band\b|\n)\s+)(\p{Lu}\p{Ll}+(?:-\p{Lu}\p{Ll}+)?)(?=(\s[^\n]*))/gu)].filter(([, front, name, rest]) => !COMMON.test(name) && opens(front, rest)).map((m) => m[2]))], all = sheets.flatMap((s) => [...s.rows.values()].flatMap((r) => [...r.values()].map((o) => ` ${o.v} `.toLowerCase())))
   const gone = named.filter((n) => !all.some((v) => v.includes(n.toLowerCase())))
   return gone.length && named.length - gone.length >= 2 && gone.length <= named.length / 2 ? `leaves out ${gone.slice(0, 6).join(', ')} from the request, although the others are in it. Add the missing row${gone.length > 1 ? 's' : ''}, and let the totals count them` : ''
 }
