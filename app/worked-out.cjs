@@ -307,6 +307,6 @@ function correct(answer, asked, messages = []) {
   // "40 + 30 = 117", and 117 is what the app added up. So the sum is right, and a row was left out in front of it.
   const right = all.filter((x) => own.has(amount(x.said))), list = all.filter((x) => !right.includes(x))
   return (list.length ? `\n\n> **Recalculated:** ${list.map((x) => `${x.is}, not ${x.said}`).join('. ')}.${sums.length ? ` Results that build on ${list.length > 1 ? 'these numbers' : 'this number'} change too.` : ''}` : '') +
-    (right.length ? `\n\n> **Added up by the app:** ${right.map((x) => `${x.said} is right. ${x.is}, so the answer does not show the right amounts for it`).join('. ')}.` : '')
+    (right.length ? `\n\n> **Added up by the app:** ${right.map((x) => `${x.said} is a sum from your table. ${x.is}, so these are not the right amounts for it`).join('. ')}.` : '')
 }
 module.exports = { needed, puzzle, think, plan, work, roots, evaluate, wrong, correct, apart, show }
