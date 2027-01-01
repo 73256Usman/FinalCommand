@@ -945,7 +945,7 @@ Play`)
   })
   await check('Of several lists on a page of a player, the season, the past week and the recent friends are told apart', async () => {
     for (const want of ['Which hero does this player play the most this season, how many games, and what win rate?', 'which hero does Kite play the most?']) {
-      const t = await go('/season', { want }); assert.match(t, /Hero \| Win rate \|/); assert.match(t, /by the app over 4 rows without "All", which stands for all of them together[^\n]*\. Use this[^\n]*\n(?:1\. |- game, highest: )71 games: Yara/); assert.doesNotMatch(t.slice(0, t.indexOf('# Kite')), /640|23W/); assert.match(t, /### S2031 most-played heroes\nYara[^]*\nSuri[^\n]*\nAll \(all entries of this list together, not one of them\), CS 204/)
+      const t = await go('/season', { want }); assert.match(t, /Hero \| Win rate \|/); assert.match(t, /by the app over 4 rows without "All", which stands for all of them together[^\n]*\. Use this[^\n]*\n(?:1\. |- game, highest: )71 games: Yara/); assert.doesNotMatch(t.slice(0, t.indexOf('# Kite')).replace(base, ''), /640|23W/); assert.match(t, /### S2031 most-played heroes\nYara[^]*\nSuri[^\n]*\nAll \(all entries of this list together, not one of them\), CS 204/)
     }
     const top = async (want) => { const t = await go('/season', { want }); return t.slice(0, t.indexOf('# Kite')) }
     assert.doesNotMatch(await top('which hero had the best win rate in the past 7 days?'), /71 games|66 ?%/); assert.match(await top('who did this player recently play with the most?'), /over 4 rows, by game, highest first\.[^\n]*\n1\. 3 games: Cafe Tide/)
@@ -1625,7 +1625,7 @@ Two goals`)
     for (const p of ['/names', '/stuck']) { const from = Date.now(); assert.match(await act({ action: 'search', url: base + p, text: 'x' }), /^No field to search in/, p); assert(Date.now() - from < 6000); assert.match(b.current.view.webContents.getURL(), new RegExp(p + '$')) }
   })
   await check('Private values stay with the person, whatever their field is called', async () => {
-    const t = await go('/hidden'); assert.match(t, /field "Card number" \(private, filled in\)/); assert.match(t, /choice "Password" \(private, filled in\)/); assert.doesNotMatch(t, /4111|hunter2/)
+    const t = await go('/hidden'); assert.match(t, /field "Card number" \(private, filled in\)/); assert.match(t, /choice "Password" \(private, filled in\)/); assert.doesNotMatch(t.replace(base, ''), /4111|hunter2/)
   })
   await check('What went out is not called unsent', async () => {
     const t = await go('/editor'), r = await act({ action: 'type', ref: ref(t, 'Message'), text: 'See you', enter: true })
@@ -1637,7 +1637,7 @@ Two goals`)
   })
   await check('A box to tick carries its own words, and a field those above it', async () => {
     const t = await go('/pizza'); assert.match(t, /field "Your name" = ""\nSize:\n\[\d+\] radio "Small" \(off\)\n\[\d+\] radio "Large" \(off\)/); assert.match(t, /checkbox "" for "2027-1" \(off\)/); assert.match(t, /field "query" = ""/)
-    const f = await go('/shop'); assert.match(f, /field "mail" = "ana@mail\.test"/); assert.match(f, /field "town" = "Oslo"/); assert.match(f, /field "f2" \(private, filled in\)/); assert.doesNotMatch(f, /4242/)
+    const f = await go('/shop'); assert.match(f, /field "mail" = "ana@mail\.test"/); assert.match(f, /field "town" = "Oslo"/); assert.match(f, /field "f2" \(private, filled in\)/); assert.doesNotMatch(f.replace(base, ''), /4242/)
   })
   await check('A number stays with its row', async () => {
     for (const p of ['/members', '/places']) {
