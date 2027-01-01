@@ -13,6 +13,16 @@ test('Costs beside each other: every column, every row, and all of it', () => {
   // A month with several rows says what it is made of.
   all('date,groceries,fuel\n2026-11-02,45,60\n2026-11-09,32,0\n2026-12-03,40,58', 'all 3 rows: groceries 117, fuel 118. By month, all columns together: November 137 (groceries 77, fuel 60), December 98. Everything together: 235.')
 })
+test('The lowest and the highest of many months', () => {
+  // Heard on a real PC: "Spending ranges from 1933 in January to 2250 in December." These were the first and the last month, and the highest was August.
+  const year = (...food) => 'month,rent,food\n' + food.map((n, i) => `${'January February March April May June'.split(' ')[i]},1200,${n}`).join('\n')
+  all(year(400, 380, 520, 410, 390), 'all 5 rows: rent 6000, food 2100. By month, all columns together: January 1600, February 1580, March 1720, April 1610, May 1590. Lowest month: February 1580. Highest month: March 1720. Everything together: 8100.')
+  // Two that are alike are neither, and up to four are seen at a glance.
+  all(year(380, 380, 520, 410, 390), 'all 5 rows: rent 6000, food 2080. By month, all columns together: January 1580, February 1580, March 1720, April 1610, May 1590. Highest month: March 1720. Everything together: 8080.')
+  assert.doesNotMatch(line(year(400, 380, 520, 410)), /owest|ighest/)
+  // The highest shop is not the dearest purchase.
+  all('date,shop,amount\n' + 'Lidl Aldi Shell Zara Cinema Lidl'.split(' ').map((s, i) => `2026-11-0${i + 1},${s},${20 + i * 3}`).join('\n'), 'all 6 rows: amount 165. By shop: Lidl 55, Aldi 23, Shell 26, Zara 29, Cinema 32.')
+})
 test('A list of purchases: every shop and every kind of thing has its months beside it', () => {
   all('date,shop,category,amount\n2026-11-02,Lidl,groceries,45\n2026-11-09,Shell,fuel,60\n2026-12-03,Lidl,groceries,40\n2026-12-08,Shell,fuel,58',
     'all 4 rows: amount 203. By month: November 105, December 98. By shop: Lidl 85 (November 45, December 40), Shell 118 (November 60, December 58). By category: groceries 85 (November 45, December 40), fuel 118 (November 60, December 58).')
@@ -67,11 +77,15 @@ test('Sums of tables that are made by chance are right to the cent', () => {
         if (inside) for (const part of inside.split(', ')) { const [other, n] = part.split(' '); assert.equal(cents(n), total(name, other), name + ' ' + other + '\n' + said); seen++ }
       }
     } else {
-      const months = ['August', 'October', 'November', 'December'].slice(any(3)), heads = ['rent', 'food', 'fuel', 'gym', 'travel'].slice(any(4)), rows = months.map(() => heads.map(value))
+      const months = 'January February March April May June July August September October November December'.split(' ').slice(any(11)), heads = ['rent', 'food', 'fuel', 'gym', 'travel'].slice(any(4)), rows = months.map(() => heads.map(value))
       const said = line(['month', ...heads].join() + '\n' + months.map((m, r) => [m, ...rows[r].map(money)].join()).join('\n')), n = (name) => cents(new RegExp(name + ' ([\\d.]*\\d)').exec(said)[1])
       heads.forEach((h, c) => assert.equal(n(h), of(sum(rows.map((r) => r[c]))), h + '\n' + said))
       months.forEach((m, r) => assert.equal(n(m), of(sum(rows[r])), m + '\n' + said))
       assert.equal(n('Everything together:'), of(sum(rows.flat())), said); seen += 3
+      for (const [w, f] of [['lowest', Math.min], ['highest', Math.max]]) {
+        const sums = rows.map(sum), at = sums.flatMap((x, r) => (x === f(...sums) ? [months[r]] : [])), [, name, x] = new RegExp(w + ' month: (\\w+) ([\\d.]*\\d)', 'i').exec(said) || []
+        assert.deepEqual([name, x && cents(x)], months.length < 5 || at.length > 1 ? [undefined, undefined] : [at[0], of(f(...sums))], w + '\n' + said)
+      }
     }
   }
   assert.ok(seen > 2000, String(seen))
