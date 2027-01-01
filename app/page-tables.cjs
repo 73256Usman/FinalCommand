@@ -1,0 +1,66 @@
+'use strict'
+// Steps that can hurt somebody come from one page (runtime/python/fc_steps.py), and some of them need a table that stands there: the pressure for a jar of
+// green beans depends on the kind of canner and on the height above the sea. The real model never copied such a table, in 12 of 12 answers. It told the
+// pressure of one canner as if it held for every canner, and for the other kind it was too low. So the app puts the tables of that page below the answer by
+// itself, word for word, and the model gets only their names: told not to name a number of theirs, it named one all the same, and a wrong one.
+const BELOW = 'The tables of this page are left out here, because their numbers hold only in their own row and column. The app puts them below your answer by itself, word for word. In the step that needs one, say that the numbers stand in the table below, and name no number of your own there.'
+// In an emergency the voice reads every step aloud, because nobody has a hand free to read. There the numbers have to be told.
+const ALOUD = 'The table of this page belongs to the steps. Copy it as it stands, because its numbers hold only in their own row and column.'
+const HEAD = '**From the page that this answer comes from, word for word.** A number holds only in its own row and column. If the text above says something else, the table is right.'
+// A cell with more letters than this is a text, on a page that is laid out with the help of a table.
+const CELL = 120
+const text = (m) => (typeof m?.content === 'string' ? m.content : m?.content?.[0]?.text || '')
+const RULE = /^\|(?:\s*:?-{3,}:?\s*\|)+$/, ROW = /^\|.*\|$/, STAR = /^[*†‡§]/, TITLE = /^table \d/i
+const cells = (line) => line.slice(1, -1).split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|'))
+// What stands on a page is shown as it is. Nothing in it becomes a link, a picture or bold letters.
+const plain = (s) => s.replace(/[\\`*_~<>[\]|]/g, '\\$&')
+
+// The line above a table is its name, if it is no sentence.
+const named = (s = '') => (TITLE.test(s) || !/^[|*†‡§]|[.!?\]][)"'”’]*$/.test(s) ? s : '')
+
+// The tables of a page that hold numbers. The name of one fills its first row, or it stands above. The next one can follow without a line between them, and then a
+// rule stands below its head. A star in a cell is explained right below the table.
+function tables(page) {
+  const lines = String(page || '').split('\n'), found = []
+  let open
+  lines.forEach((line, i) => {
+    if (RULE.test(line)) return
+    if (!ROW.test(line)) return open && STAR.test(line) ? (open.notes.push(line), open.to = i) : (open = undefined)
+    const row = cells(line), name = row.slice(1).some(Boolean) ? '' : row[0]
+    if (!open || open.notes.length || open.width !== row.length || (open.rows.length && (RULE.test(lines[i + 1]) || TITLE.test(name)))) found.push(open = { from: i, own: '', name: named(lines[i - 1]), width: row.length, rows: [], notes: [] })
+    if (name && !open.rows.length) open.name = open.own = name
+    else open.rows.push(row)
+    open.to = i
+  })
+  return found.filter((t) => t.width > 1 && t.rows.some((r) => /\d/.test(r.join(' '))) && t.rows.flat().every((c) => c.length <= CELL))
+}
+
+// What the model is told about the tables of a page that it gets, or ''.
+const note = (page, careful) => (!tables(page).length ? '' : careful === 'alarm' ? ALOUD : BELOW)
+
+// Takes the tables of such a page out of what the model gets, and leaves their names. Gives back what is put below the answer: the tables of the last page
+// since the newest request.
+function take(messages) {
+  const since = messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
+  let shown = ''
+  messages.forEach((m, i) => {
+    if (m.role !== 'tool' || !text(m).includes(BELOW)) return
+    // Behind the result a note of the app can stand, see nameCheck in truth.cjs.
+    const [first, ...rest] = text(m).split('\n')
+    let content
+    try {
+      const got = JSON.parse(first), lines = got.opened_page.text.split('\n'), all = tables(got.opened_page.text)
+      for (const { from, to, own } of all.toReversed()) lines.splice(from, to - from + 1, `(${own && own.replace(/[.:]?$/, '. ')}This table stands below the answer.)`)
+      got.opened_page.text = lines.join('\n')
+      content = [JSON.stringify(got), ...rest].join('\n')
+      if (i > since) shown = block(all)
+    } catch {
+      // The chat program cuts a long result when a chat gets full. Then nothing may say that the tables stand below.
+      content = text(m).replace(BELOW, ALOUD)
+    }
+    messages[i] = { ...m, content: typeof m.content === 'string' ? content : [{ ...m.content[0], text: content }, ...m.content.slice(1)] }
+  })
+  return shown
+}
+const block = (all) => ['', HEAD, ...all.flatMap(({ name, width, rows, notes }) => [...(name ? [`**${plain(name)}**`] : []), rows.map((r) => `| ${r.map(plain).join(' | ')} |`).toSpliced(1, 0, '|' + '---|'.repeat(width)).join('\n'), ...notes.map(plain)])].join('\n\n')
+module.exports = { HEAD, BELOW, ALOUD, tables, note, take }

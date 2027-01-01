@@ -993,6 +993,8 @@ class Bridge {
           m.content = rest.length ? [{ type: 'text', text: short }, ...rest] : short
         }
       }
+      // A table of a page with dangerous steps goes below the answer, and the model gets only its name.
+      const below = mode === 'work' ? require('./page-tables.cjs').take(body.messages) : ''
       const kept = (this.cuts ||= new Map()), left = (this.gone ||= new Map()), gone = (!compress && left.get(session)) || new Set()
       // Each chat has its own list, and a summary starts a new one.
       left.delete(session)
@@ -1532,7 +1534,7 @@ class Bridge {
             !lookup
               ? (proseText) => {
                   const open = mode === 'work' ? require('./final-check.cjs').notice(body.messages, activeFolder, proseText, liveTurn) : ''
-                  return (mode === 'work' ? harnessIntel.verifyTurnClaims(liveTurn, body.messages, proseText, activeFolder, open) : '') + open + require('./worked-out.cjs').correct(proseText, stepQuestion) + (selected ? attachments.blank(frame, proseText) : '')
+                  return (mode === 'work' ? harnessIntel.verifyTurnClaims(liveTurn, body.messages, proseText, activeFolder, open) : '') + open + require('./worked-out.cjs').correct(proseText, stepQuestion) + (selected ? attachments.blank(frame, proseText) : '') + below
                 }
               : null,
           current,
@@ -1591,7 +1593,7 @@ class Bridge {
           unknown: name ? `I found nothing under the name "${name}". This is only the closest match, and it may be about something else:` : '',
         })), (k) => (this.problems = [...(this.problems || []).slice(-49), 'false ' + k]))
         // People do not write with long dashes everywhere. What stands in a file or was asked for stays as it is.
-        upstream = require('./dashes.cjs').guard(upstream, body.messages)
+        upstream = require('./dashes.cjs').guard(upstream, [...body.messages, { role: 'tool', content: below }])
       }
       if (brief?.url && !body.tools?.length && mime.includes('text/event-stream')) {
         this.stats.webSummary = true

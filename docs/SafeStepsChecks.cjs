@@ -97,6 +97,49 @@ const forum = 'https://www.reddit.com/r/cars/1', british = 'https://www.theaa.co
   ok(text.length < 8600 && text.startsWith('# Choking') && ['Call 911', 'five back blows', 'abdominal thrusts', 'Repeat until'].every((x) => text.includes(x)) && text.includes('[...]'), 'the steps of a long page: ' + text.length)
 }
 
+// ---- tables that belong to the steps: the shapes in which real pages hold them
+const dial = ['| Jar | Time | 0 - 2,000 ft | Above 2,000 ft |', '| Pints | 20 min | 11 lb | 12 lb |', '| Quarts* | 25 min |  |  |'], weighted = ['| Jar | Time | 0 - 1,000 ft | Above 1,000 ft |', '| Pints | 20 min | 10 lb | 15 lb |']
+{
+  // On two real pages about green beans the tables were cut off behind the last step, or the second one of them was.
+  const filler = (n, what) => Array.from({ length: n }, (_, i) => `${what} ${i}: most of what stands in this line has nothing to do with the matter itself.`), todo = ['1. Wash the beans.', '2. Fill the jars.', '3. Adjust the lids and process as Table 1 or Table 2 says.']
+  const part = (...lines) => run(`print(json.dumps(s.part(${JSON.stringify(lines.flat().join('\n'))}, "How do I can green beans?")))`).split('\n'), rows = (l) => l.filter((x) => x.startsWith('|'))
+  const both = ['Table 1. Dial gauge', ...dial, '*Ask first.', 'Table 2. Weighted gauge', ...weighted], got = part(filler(110, 'History'), todo, both, filler(110, 'Story'))
+  assert.deepEqual(got.slice(got.indexOf(todo[0]), -1), [...todo, ...both], 'both tables below the last step'); count++
+  const wide = Array.from({ length: 250 }, (_, i) => `| Kind ${i} | ${i} min | ${i} lb | ${i + 1} lb |`)
+  assert.deepEqual(rows(part(filler(110, 'History'), todo, wide, filler(110, 'Story'))), [], 'one that is too long is left out, and not cut'); count++
+  assert.deepEqual(rows(part(filler(110, 'History'), wide, filler(20, 'More'), todo, filler(110, 'Story'))), [], 'nor does the part begin in the middle of one'); count++
+  const laid = filler(110, 'History').map((x) => `| ${x.repeat(2)} |`)
+  ok(rows(part(laid, todo.map((x) => `| ${x} ${filler(2, 'Why').join(' ')} |`), laid)).length > 30, 'a page that is laid out as a table is text')
+}
+{
+  const { HEAD, BELOW, ALOUD, tables, note, take } = app('page-tables.cjs'), named = (...l) => tables(l.flat().join('\n')).map((x) => [x.name, x.rows.length, x.notes.length]), line = '|---|---|---|---|'
+  const name = (s) => `| ${s} |  |  |  |`
+  assert.deepEqual(named('Process them.', name('Table 1. Dial gauge'), dial, name('Table 2. Weighted gauge'), weighted, 'Recent'), [['Table 1. Dial gauge', 3, 0], ['Table 2. Weighted gauge', 2, 0]], 'the name is the first row')
+  assert.deepEqual(named('Dial gauge', dial, '*Ask first.', 'Weighted gauge', weighted), [['Dial gauge', 3, 1], ['Weighted gauge', 2, 0]], 'the name stands above, and a star is explained below')
+  assert.deepEqual(named(dial, '*Ask first.', weighted).map(([n]) => n), ['', ''], 'which is no name for the next one')
+  assert.deepEqual(named('[...]', dial[0], line, dial.slice(1), weighted[0], line, weighted[1]), [['', 3, 0], ['', 2, 0]], 'a line below its head begins a table')
+  assert.deepEqual(named(name('Table 1. Dial gauge'), line, dial[0], line, dial[1], name('Green beans'), dial[1]), [['Table 1. Dial gauge', 4, 0]], 'below its name as well, and a row with one cell can stand in the middle')
+  assert.deepEqual(named('1. Process them.', dial, 'Table 3. Dial gauge.', dial).map(([n]) => n), ['', 'Table 3. Dial gauge.'], 'a sentence above is no name')
+  assert.deepEqual([named('| For | Against |', '| Fast | Loud |'), named('| 1. Wash the beans. |', '| 2. Fill the jars. |'), named('|  | ' + '1. Fill the canner with water. '.repeat(6) + '|', '|  | 2. Wait. |'), named('No table.')], [[], [], [], []], 'no numbers, one column, a page laid out as a table, and none')
+  const got = (page, told = note(page, 'risk')) => ({ role: 'tool', content: JSON.stringify({ note: told, opened_page: { text: page } }) }), ask = { role: 'user', content: 'How do I can green beans?' }, call = { role: 'assistant', content: '' }, one = [...dial, '*Ask [us](http://a.b).'].join('\n'), two = weighted.join('\n')
+  const shown = `\n\n${HEAD}\n\n${dial[0]}\n${line}\n${dial[1]}\n| Quarts\\* | 25 min |  |  |\n\n\\*Ask \\[us\\](http://a.b).`, place = '(This table stands below the answer.)', page = (m) => JSON.parse(m.content.split('\n')[0]).opened_page.text
+  const gone = (...list) => { const given = structuredClone(list); return [take(given), given] }
+  assert.deepEqual(gone(ask, call, got(one)), [shown, [ask, call, { role: 'tool', content: JSON.stringify({ note: BELOW, opened_page: { text: place } }) }]], 'word for word, nothing in it becomes a link, and the model does not get it')
+  assert.equal(page(gone(got(['(Never do without.)', dial[0], line, dial.slice(1), '*Ask first.', 'Table 2. Weighted gauge', weighted, name('Table 3. Both.'), weighted, 'Recent'].flat().join('\n')))[1][0]), ['(Never do without.)', place, 'Table 2. Weighted gauge', place, '(Table 3. Both. This table stands below the answer.)', 'Recent'].join('\n'), 'of each one its name stays, and every line around them')
+  const more = app('own-notes.cjs').compared(['Ada']), behind = gone(ask, call, { role: 'tool', content: [{ type: 'text', text: got(one).content + more }, { type: 'image' }] })
+  assert.equal(behind[0], shown); assert.deepEqual(behind[1][2].content, [{ type: 'text', text: got(place, BELOW).content + more }, { type: 'image' }], 'also with a note of the app behind the result')
+  const last = gone(ask, call, got(one), { role: 'user', content: '<system-reminder>x</system-reminder>' }, got(two), { role: 'tool', content: 'No JSON.' })
+  assert.deepEqual([last[0], page(last[1][2]), page(last[1][4])], [`\n\n${HEAD}\n\n${weighted[0]}\n${line}\n${weighted[1]}`, place, place], 'of the last page')
+  const next = gone(ask, call, got(one), { role: 'assistant', content: 'Done.' }, ask, call)
+  assert.deepEqual([next[0], page(next[1][2])], ['', place], 'not for the next request, and what the model has read of this chat stays as it was')
+  for (const told of ['This page is from another country.', ALOUD]) assert.deepEqual(gone(ask, call, got(one, told)), ['', [ask, call, got(one, told)]], 'not where the model was not told so')
+  const cut = got(one).content.slice(0, -30)
+  assert.deepEqual(gone(ask, { role: 'tool', content: cut }), ['', [ask, { role: 'tool', content: cut.replace(BELOW, ALOUD) }]], 'a result without its middle promises no table')
+  assert.equal(tables('| A \\| B | 1 |')[0].rows[0][0], 'A | B')
+  assert.deepEqual([note(one, 'risk'), note(one, 'alarm'), note('1. Wash the beans.', 'risk')], [BELOW, ALOUD, ''])
+  count += 18
+}
+
 // ---- how the app hands it on
 ;(async () => {
   // The program that looks at the web can be played as well.
@@ -123,6 +166,9 @@ const forum = 'https://www.reddit.com/r/cars/1', british = 'https://www.theaa.co
   ok((await page(other)).text && (await page(us, 'What does a jump start cost?')).text, 'another page, or another request')
   // Of the two tools that read a page, only one looks at who has written it.
   const turned = (careful) => { const c = { function: { name: 'web_fetch', arguments: JSON.stringify({ url: forum }) } }; redirect(c, ask, new Set(['web_fetch', 'research_web', 'web_browser']), careful); return [c.function.name, JSON.parse(c.function.arguments)] }
+  // What the model has to know about the tables of a page stands in front of it. Behind it, the model went to open one of the links.
+  const { BELOW, ALOUD } = app('page-tables.cjs'), search = async (careful, text, note) => { play = () => ({ query: 'q', ...(note ? { note } : {}), opened_page: { url: us, text } }); const { note: told, ...out } = await researchWeb({ action: 'web_search', query: 'can green beans' }, dir, undefined, ask, '', careful); return [told, Object.keys(out).at(-1)] }
+  assert.deepEqual([await search('risk', dial.join('\n')), await search('alarm', dial.join('\n')), await search('risk', dial.join('\n'), 'From abroad.'), await search('risk', steps), await search('risk', steps, 'From abroad.')], [[BELOW, 'opened_page'], [ALOUD, 'opened_page'], ['From abroad. ' + BELOW, 'opened_page'], [undefined, 'opened_page'], ['From abroad.', 'opened_page']]); count++
   assert.deepEqual(turned('risk'), ['research_web', { action: 'fetch_url', url: forum }]); assert.deepEqual(turned(), ['web_fetch', { url: forum }]); count += 2
   console.log(`Safe steps: ${count} checks passed.`)
 })().catch((e) => { console.error(e); process.exitCode = 1 })

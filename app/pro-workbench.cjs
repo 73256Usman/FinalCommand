@@ -192,8 +192,13 @@ async function researchWeb(args = {}, cwd, signal, ask, before, careful, held) {
   if (careful && action === 'fetch_url') { const site = /([\w-]+)(?:\.(?:co|com|org|net))?\.[a-z]{2,}(?=[/:?#]|$)/i.exec(String(norm.url || '').replace(/^https?:\/\//i, ''))?.[1]; norm.careful = !site || !new RegExp(`(?<![\\w-])${site}(?![\\w-])`, 'i').test(ask || '') }
   // The model opened the page that it already had once more, behind its first paragraph. Whoever listens would only wait for it. If it insists, it gets the whole page.
   if (careful && action === 'fetch_url' && handed.ask === ask && handed.url === bare(norm.url)) { handed = {}; return { url: norm.url, note: 'This page is open already: the part with its steps stands above. Go on with those steps, without saying again what you have already said. If one is missing there, open another page of the list.' } }
-  const found = await runProPython(norm, cwd, signal, args.timeoutMs || 30000)
-  if (careful && found?.opened_page) handed = { ask, url: bare(found.opened_page.url) }
+  let found = await runProPython(norm, cwd, signal, args.timeoutMs || 30000)
+  if (careful && found?.opened_page) {
+    const { opened_page: page, ...list } = found, told = require('./page-tables.cjs').note(page.text, careful)
+    handed = { ask, url: bare(page.url) }
+    // The page stays last, see look() in fc_steps.py.
+    if (told) found = { ...list, note: [list.note, told].filter(Boolean).join(' '), opened_page: page }
+  }
   // Without this the model said "nothing found about Anna Schulz" and left the question about the dose open.
   return less && !found?.error ? { left_out: 'The name of a private person was left out of this search, because the web knows nothing about them. Answer the question itself from these results, and do not say that nothing was found about the person.', ...found } : found
 }
