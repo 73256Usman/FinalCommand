@@ -221,9 +221,9 @@ async function run() {
       v.free = 9900
       await v.load({ ...see, eyes: 'cpu' })
       const had = v.state.ctx
-      check(v.state.eyes === 'cpu' && plan({ ...desk, cpu: 'Eyes', gpu: { ...desk.gpu, free: 9900 } }, { ...see, needs: had * 0.6 }).eyes === 'card', 'The card could read the pictures here')
+      check(v.state.eyes === 'cpu' && plan({ ...desk, cpu: 'Eyes', gpu: { ...desk.gpu, free: 9900 } }, { ...see, needs: had * 0.65 }).eyes === 'card', 'The card could read the pictures here')
       v.spare = 3000
-      await v.load({ ...see, needs: had * 0.6 })
+      await v.load({ ...see, needs: had * 0.65 })
       check(v.state.ctx > had && v.state.eyes === 'cpu', `The processor goes on reading the pictures: ${v.state.ctx}, ${v.state.eyes}`)
       v.stop()
       const n = other('First picture')

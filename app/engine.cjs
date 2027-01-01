@@ -130,7 +130,11 @@ function available() {
 }
 const valid = (x, arr, d) => (arr.includes(x) ? x : d)
 const START = 65536 // words of a chat that have room from the start on, on a card of a normal size
-const enough = (needs) => Math.max(START, budget.align((needs || 0) * 3.5))
+const ROOMY = 98304 // and where the model leaves much of the card free, so that a long job needs no new start in its middle (issue 365)
+const SPARE = 1500 * 37 // such a start leaves 1.5 GB for everything else, and a MiB holds about 37 words
+const enough = (needs) => Math.max(START, budget.align(Math.min((needs || 0) * 3.5, Math.max((needs || 0) * 2, 131072))))
+// A chat that is this long needs more room. The harness sums it up at about two thirds, and that has to come later.
+const filled = (ctx) => ctx * (ctx < START ? 0.5 : 0.62)
 // Files that only make search lists often have the type of a chat model, so their name decides.
 const answers = (m) => !weights.unfit(weights.of(m)?.arch) && !/embedding|rerank/i.test(m.name)
 function plan(h, o, files = available()) {
@@ -200,9 +204,10 @@ function plan(h, o, files = available()) {
   // A mixture of experts may be far larger than the card. Its experts then wait in normal memory.
   const experts = weights.layout(inside, { free: cardFree, margin, most: Math.min(budget.ceiling, caps?.ctxTrain || budget.ceiling), shared: !!(gpu?.shared || gpu?.unified), freeRam: free, cuda: gpu?.type === 'cuda' })
   const spread = !!experts?.split && !!experts.card
+  const about = { eco, spread, size, read: devicesKnown.recall(gpu ? h : { ...h, gpu: null }, model).read }
   const tuning = spread
-    ? { ...plat.tuneForHardware({ ...h, freeRam: Math.max(0, free - experts.ram) }, 0, cardFree, root), allowSpec: false }
-    : plat.tuneForHardware(h, size, cardFree, root)
+    ? { ...plat.tuneForHardware({ ...h, freeRam: Math.max(0, free - experts.ram) }, 0, cardFree, root, about), allowSpec: false }
+    : plat.tuneForHardware(h, size, cardFree, root, about)
   if (!knownModel) ctx = Math.min(ctx, 8192)
   else if (o.autoContext)
   {
@@ -213,18 +218,30 @@ function plan(h, o, files = available()) {
   }
   // On the card a picture is read in half a second, on the processor in fifteen. It costs room for the chat there,
   // so it is used while enough is left for this chat.
-  let eyes = o.vision ? 'cpu' : undefined
-  if (o.vision && o.eyes !== 'cpu' && !eco && gpu && !gpu.shared && !gpu.unified && !useMultiGpu && !spread) {
-    const near = devicesKnown.limit(contextFor(h, model, margin + EYES, true, tuning.kvType), devicesKnown.recall(h, model), effectiveSpace)
+  let eyes = o.vision ? 'cpu' : undefined, along = false
+  const beside = (more) => devicesKnown.limit(contextFor(h, model, margin + EYES + more, true, tuning.kvType), devicesKnown.recall(h, model), effectiveSpace)
+  const alone = !!gpu && !gpu.shared && !gpu.unified && !useMultiGpu && !spread
+  if (o.vision && o.eyes !== 'cpu' && !eco && alone) {
+    const near = beside(0)
     if (o.autoContext ? near >= 32768 && near * 0.7 > (o.needs || 0) : near >= ctx) {
       eyes = 'card'
       if (o.autoContext) ctx = Math.min(ctx, near)
     }
   }
+  // A model that can read pictures has that part from the start on, where a long chat and other programs still have room beside it. Any job may want to
+  // look at a page or a chart in its middle, and to load the part then takes a new start of the engine (issue 289).
+  if (!o.vision && o.autoContext && o.able?.(model) && o.eyes !== 'cpu' && !eco && alone && free >= 5000 && !o.resize && (!o.grow || o.grow.eyes)) {
+    const near = beside(o.grow ? 0 : 350)
+    if (near >= Math.max(START, (o.needs || 0) * 1.6)) {
+      along = true
+      eyes = 'card'
+      ctx = Math.min(ctx, near)
+    }
+  }
   // Room for a chat that is far from needing it takes the last graphics memory away from everything else. Windows then
   // moves parts of the model out of it, and every answer becomes slow. The room grows with the chat instead.
   if (o.autoContext && gpu && !gpu.shared && !gpu.unified && !spread && cardFree < 15000)
-    ctx = Math.min(ctx, enough(o.needs))
+    ctx = Math.min(ctx, Math.max(enough(o.needs), Math.min(ROOMY, eyes === 'card' ? beside(350) : budget.align(ctx - SPARE))))
   if (caps?.ctxTrain > 0) ctx = Math.min(ctx, caps.ctxTrain)
   const cap = Math.max(1, Math.min(16, Math.floor(h.logical / 2)))
   const threads =
@@ -291,6 +308,9 @@ function plan(h, o, files = available()) {
     ctx,
     spread,
     eyes,
+    along,
+    quick: tuning.quick,
+    oneRam: tuning.oneRam,
     expertCache: spread ? experts.cache || 0 : 0,
     margin,
     threads,
@@ -407,10 +427,10 @@ class Engine {
       this.polling = false
     }
   }
-  // A chat that fills half of its context gets more, if memory has become free since the model started.
+  // A chat that fills much of its context gets more, if memory has become free since the model started.
   async roomToGrow(o) {
     const s = this.state
-    if (!this.adaptive || !s.model || !(o.needs > s.ctx * 0.5) || this.onBattery()) return 0
+    if (!this.adaptive || !s.model || !(o.needs > filled(s.ctx)) || this.onBattery()) return 0
     if (Date.now() - (this.grewAt || 0) < 60000) return 0
     if (this.guest?.speaking()) return 0
     this.grewAt = Date.now()
@@ -568,18 +588,21 @@ class Engine {
         // Measured without the part that reads pictures, this size says nothing about a start with it.
         if (o.vision && !this.state.vision) to = 0
         // The same model file stays, so a longer chat never changes its answers' style halfway.
-        o = { ...o, pack, vision: o.vision || this.state.vision, eyes: this.state.eyes || o.eyes, grow: { model: this.state.quant, prior: this.state.ctx, to } }
+        // The part for pictures that no picture has used yet comes along only where the longer chat leaves room for it.
+        const spare = this.state.along && !o.vision
+        o = { ...o, pack, vision: o.vision || (this.state.vision && !spare), eyes: (!spare && this.state.eyes) || o.eyes, grow: { model: this.state.quant, prior: this.state.ctx, to, eyes: !!this.state.vision } }
         this.stop('Making room for a longer chat')
       }
     }
     if (this.proc && this.state.loaded) {
+      if (o.vision && this.state.along) this.state.along = false // From now on a picture is in the chat.
       if (!o.vision || this.state.vision) return
       if (ram() < 2600)
         throw Error(NO_ROOM)
       const before = this.ver, pack = await this.keep.pack()
       if (before !== this.ver) return this.load(o)
       // Nobody waits for an early start. Whoever has asked something meanwhile comes first.
-      if (o.early && (this.busy || turn !== this.turn)) return this.keep.discard(pack)
+      if (o.early && (this.busy || turn !== this.turn)) return this.keep.leave(pack)
       o = { ...o, pack }
       this.stop('Getting ready for pictures')
     }
@@ -615,6 +638,7 @@ class Engine {
     let h = await this.scan(o)
     if (v !== this.ver) throw Error('Stopped')
     if (h.notice) o = { ...o, backend: h.backend }
+    o = { ...o, able: (m) => !this.blind && require('./vision.cjs').exists(m) }
     // The same file stays. Unloading has just made room, and Auto would take that for room for a larger one.
     const same = o.grow?.model || o.resize?.model
     const wish = same ? { ...o, quant: same } : o
@@ -640,7 +664,8 @@ class Engine {
       } catch {}
     }
     this.status('Choosing a model', { hardware: h, notice: h.notice || null })
-    const options = [first]
+    // Where the part for pictures does not fit after all, the model starts without it.
+    const options = [first], bare = () => (first.along ? { ...first, along: false, eyes: undefined } : first)
     if (o.grow) {
       // The earlier size was running a moment ago, so it is always a safe minimum. The larger one was worked out from
       // the memory that is really free. Forgetting it here would start the same size again and again.
@@ -651,10 +676,11 @@ class Engine {
       first.ctx = Math.min(first.ctx, o.resize.target)
       first.reason = 'Other programs need graphics memory'
     }
+    if (first.along) options.push(bare())
     const prior = o.grow?.prior < first.ctx ? o.grow.prior : 0
-    if (prior) options.push({ ...first, ctx: prior, reason: 'Shorter chats fit better' })
+    if (prior) options.push({ ...bare(), ctx: prior, reason: 'Shorter chats fit better' })
     if (o.autoContext && first.device && (prior || first.ctx) > 32768)
-      options.push({ ...first, ctx: 32768, reason: 'Shorter chats fit better' })
+      options.push({ ...bare(), ctx: 32768, reason: 'Shorter chats fit better' })
     if (o.backend === 'auto' && first.device) {
       if (o.quant === 'auto') {
         const smaller = available()
@@ -662,7 +688,7 @@ class Engine {
           .sort((a, b) => a.size - b.size)[0]
         if (smaller)
           options.push({
-            ...first,
+            ...bare(),
             quant: smaller.id,
             ctx: Math.min(first.ctx, 32768),
             model: smaller,
@@ -684,7 +710,7 @@ class Engine {
         if (!gpu) continue
         try {
           const other = { ...h, freeRam: ram(), gpu, gpus, totalGpuFree: gpu.free }
-          choice = { ...plan(other, o), reason: 'The NVIDIA way did not start, so another one is used' }
+          choice = { ...plan(other, { ...o, able: undefined }), reason: 'The NVIDIA way did not start, so another one is used' }
           this.status('Choosing a model', { hardware: other })
           other.lost = h.gpu
           h = other
@@ -705,8 +731,8 @@ class Engine {
       if (!choice.model) continue
       if (o.vision && !require('./vision.cjs').exists(choice.model))
         throw Error('This model cannot see pictures. Please choose another one.')
-      choice.vision = !!o.vision
-      if (choice.vision && ram() < 2600)
+      choice.vision = !!o.vision || !!choice.along
+      if (o.vision && ram() < 2600)
         throw Error('There is too little free memory to read pictures. Closing another app helps.')
       this.status('Loading ' + library.label(choice.quant), {
         ...choice,
@@ -722,7 +748,8 @@ class Engine {
           this.retire()
           await this.drain(v)
           await wait(450)
-          await this.boot(v, { ...choice, noSpec: true, noDiskCache: true, expertCache: 0, onePlace: true })
+          // With one place every question of the app pushes the chat out of it, so there is memory to put the whole chat aside.
+          await this.boot(v, { ...choice, noSpec: true, noDiskCache: true, expertCache: 0, onePlace: true, cacheRam: Math.max(choice.cacheRam, choice.oneRam || 0) })
         }
         if (v !== this.ver) throw Error('Stopped')
         await this.keep.unpack(o.pack)
@@ -748,6 +775,7 @@ class Engine {
         if (v !== this.ver) throw Error('Stopped')
         fail = e.message
         refused ??= choice
+        if (choice.along) this.blind = true // Not once more with every start.
         this.retire()
         await this.drain(v)
         await wait(900)
@@ -771,6 +799,8 @@ class Engine {
     const kvCacheDir = at('data', 'cache', 'kv')
     // A chat was deleted, and its words may stand in the saved prompts. No engine has them open now.
     if (fs.existsSync(kvCacheDir + '.old')) try { for (const x of [kvCacheDir, kvCacheDir + '.old']) fs.rmSync(x, { recursive: true, force: true }) } catch {}
+    // Where chats are read in a moment, writing them to the drive costs more time than it ever saves (issue 365). What was kept there before is of no use then.
+    if (c.quick && !c.diskCacheCapMiB) try { fs.rmSync(kvCacheDir, { recursive: true, force: true }) } catch {}
     const diskCap = Number(c.diskCacheCapMiB ?? 4096)
     let useDiskCache = !c.noDiskCache && (c.cacheRam ?? 4096) > 0 && diskCap >= 512
     if (useDiskCache) {
@@ -920,6 +950,7 @@ class Engine {
             this.state.ctx = Math.min(allocated, this.state.ctx)
           this.state.specType = specType || 'none'
           this.state.places = places > 1
+          this.state.cacheRam = c.cacheRam ?? 4096
           this.state.capabilities = caps
           logEvent('engine_ready', {
             model: c.model.name,
@@ -960,7 +991,7 @@ class Engine {
     throw Error((fail || 'Model startup timed out.') + ' ' + why)
   }
   async json(route, data, signal) {
-    if (data?.messages && !this.ownTemplate) data = { ...data, messages: require('./added.cjs').fold(data.messages) }
+    if (data?.messages) data = this.ownTemplate ? require('./as-read.cjs').ready(data) : { ...data, messages: require('./added.cjs').fold(data.messages) }
     const chat = route === '/v1/chat/completions', back = chat && this.keep.before(data)
     // Every request names its place. Otherwise the engine takes the one that was idle longest, and that may be the long chat.
     if (this.state.places && data && (chat || route === '/completion')) data = { ...data, id_slot: chat && this.keep.aside(data) ? 1 : 0 }
