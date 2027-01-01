@@ -396,7 +396,6 @@ function remaining(after, oldText, newText) {
 }
 // After replacing a whole file: name the lines that disappeared, so a loss is noticed.
 // A long code file written anew for a few lines costs minutes, so edit is named for the next change (issue 370).
-const LONG = 40
 function replaced(before, after, file = '') {
   if (typeof before !== 'string') return ''
   const kept = new Map(), old = before.split(/\r?\n/), now = after.split(/\r?\n/)
@@ -409,7 +408,7 @@ function replaced(before, after, file = '') {
     else if (row.trim()) gone.push(row)
   }
   const most = Math.max(old.length, now.length)
-  const hint = old.length >= LONG && same < most && same >= most * 0.7 && require('./file-access.cjs').CODE.test(file)
+  const hint = old.length >= 40 && same < most && same >= most * 0.7 && require('./file-access.cjs').CODE.test(file)
     ? `\nThe file is saved. Most of its lines are the same as before. For the next small change to ${path.basename(file)} do not write the whole file again. Use edit: old_string holds only the lines to change, exactly as they stand in the file now, and new_string holds the new ones.` : ''
   if (!gone.length) return hint
   return `\n${gone.length} earlier line${gone.length > 1 ? 's are' : ' is'} no longer in the file:\n` +
