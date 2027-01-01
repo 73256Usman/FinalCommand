@@ -36,6 +36,16 @@ check(f.edited(Array(9).fill({ newText: 'z' })).endsWith('[3 more changed places
 check(f.edited([{ newText: 'q'.repeat(90000) }]).length < 1800, 'A large change stays short')
 check(f.replaced('a\nb\nc', 'a\nB\nc').endsWith('1 earlier line is no longer in the file:\nb'), 'Lost lines are named')
 check(f.replaced('a\nb', 'a\nb\nc') === '' && f.replaced(null, 'a') === '', 'Added lines need no warning')
+// Issue 370: a test file of 130 lines was written anew five times, for six to nine new lines each.
+{
+  const rows = (n, word = 'x') => Array.from({ length: n }, (_, i) => `${word}${i} = ${i}`), swap = (list, n, word = 'new') => list.map((r, i) => (i < n ? word + r : r)).join('\n')
+  const long = rows(130), was = long.join('\n'), hints = (...a) => /do not write the whole file again\. Use edit: old_string/.test(f.replaced(...a))
+  check(hints(was, swap(long, 6), 'test_app.py') && hints(was, swap(long, 9).replaceAll('\n', '\r\n'), '/p/web/app.js') && hints(was, was + '\nmore = 1', 'a.py') && hints(was, rows(120).join('\n'), 'a.py'), 'A long code file written anew for a few lines names edit for the next time')
+  check(f.replaced(was, swap(long, 1), '/p/test_app.py').startsWith('\n1 earlier line is no longer in the file:\nx0 = 0\n') && f.replaced(was, swap(long, 1), '/p/test_app.py').includes('change to test_app.py do not'), 'The lost lines are still named first')
+  check(hints(was, swap(long, 39), 'a.py') && !hints(was, swap(long, 40), 'a.py') && !hints(was, rows(130, 'y').join('\n'), 'a.py') && !hints(was, rows(300).join('\n'), 'a.py') && !hints(was, rows(60).join('\n'), 'a.py'), 'A real rewrite, a file that grew and one that was cut down get no such remark')
+  check(!hints(was, was, 'a.py') && !hints(was, [...long].reverse().join('\n'), 'a.py') && !hints(null, was, 'a.py') && hints(rows(40).join('\n'), swap(rows(40), 2), 'a.py') && !hints(rows(39).join('\n'), swap(rows(39), 2), 'a.py'), 'The same lines, a new order, a new file and a short one neither')
+  check(['a.csv', 'a.json', 'notes.md', 'a.txt', undefined].every((name) => !hints(was, swap(long, 6), name)), 'Only code: tables have their own remarks')
+}
 
 const code = 'def total(items):\n    result = 0\n    for item in items:\n        result += item.price\n    return result\n'
 check(f.closest(code, 'result += item.cost').includes('        result += item.price\n'), 'A missed edit shows the closest text')
@@ -251,6 +261,8 @@ fs.writeFileSync(half, 'item,price\nA,5\n')
   const call = (name, args) => tools.get(name).execute({ file_path: file, ...args }, { signal: new AbortController().signal, arguments: {} }), now = () => fs.readFileSync(file, 'utf8')
   fs.writeFileSync(file, '\ufeffName;Ort\r\nMüller;Köln\r\n'); let r = await call('edit', { old_string: 'Köln', new_string: 'Bonn' }); check(now() === '\ufeffName;Ort\r\nMüller;Bonn\r\n' && !/\ufeff/.test(r.before + r.after), 'An edit keeps the mark of the file')
   r = await call('write', { content: 'Name;Ort\nJürgen;Ulm\n' }); check(now() === '\ufeffName;Ort\nJürgen;Ulm\n' && !/\ufeff/.test(r.before + r.after) && r.operation === 'update', 'So does writing the whole file')
+  const code = path.join(dir, 'test_app.py'), body = Array.from({ length: 130 }, (_, i) => `n${i} = ${i}`).join('\n'), put = async (content) => { const a = { file_path: code, content }; return tools.get('write').output.render(a, await call('write', a))[0].text }
+  check(!/Use edit/.test(await put(body)) && /^<path>[^]*<\/content>\n1 earlier line[^]*change to test_app\.py do not write the whole file again/.test(await put(body.replace('n7 = 7', 'n7 = 8'))), 'The real write tool says so too')
   fs.writeFileSync(file, 'a\n'); await call('edit', { old_string: 'a', new_string: 'b' }); await call('write', { content: now() + 'c' }); check(now() === 'b\nc', 'A file without the mark gets none')
   // Issue 89: the first 550 lines of a large log filled the context, and the line that mattered stood behind them.
   const log = Array.from({ length: 2000 }, (_, i) => `2026-12-20T08:${String(i % 60).padStart(2, '0')}:11Z ${['auth', 'mail', 'search'][i % 3]} INFO request ${1000 + i} took ${20 + (i * 37) % 400} ms`)
