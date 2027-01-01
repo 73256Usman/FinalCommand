@@ -9,9 +9,11 @@ const AGAINST = /\b(?:no|without|hide|skip|remove|drop|avoid|stop)\b[^.!?\n]{0,3
 const SEP = '[\\\\/]+'
 const text = (m) => (typeof m?.content === 'string' ? m.content : Array.isArray(m?.content) ? m.content.map((p) => p?.text || '').join('\n') : '')
 const safe = (c) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-// A folder as a model writes it: either slash, one or two of them, and a space also as %20.
+// A folder as a model writes it: either slash, one or two of them, and a space also as %20. encodeURIComponent leaves brackets as they are, and "C:\\Users\\ana(pc)"
+// was not found then, because a bracket means something else in a pattern.
+const coded = (c) => { const s = encodeURIComponent(c); return s === c ? '%' + c.charCodeAt(0).toString(16) : s }
 const folder = (f) => (/^[\\/]/.test(f) ? SEP : '') + f.toWellFormed().split(/[\\/]+/).filter(Boolean)
-  .map((part) => [...part].map((c) => (/[\w.-]/.test(c) ? safe(c) : `(?:${safe(c)}|${encodeURIComponent(c)})`)).join('')).join(SEP)
+  .map((part) => [...part].map((c) => (/[\w.-]/.test(c) ? safe(c) : `(?:${safe(c)}|${coded(c)})`)).join('')).join(SEP)
 const plain = (s) => { try { return decodeURIComponent(s) } catch { return s } }
 
 // A small model also drops or bends a folder on the way: "workspace\\Projects%203\\clean.csv" for "workspace\\Projects\\Office 3\\clean.csv" (issue 412).
