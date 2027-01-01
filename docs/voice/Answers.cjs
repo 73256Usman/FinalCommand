@@ -165,6 +165,9 @@ const ASK = {
     ['How much did I spend at the pharmacy in November, according to my expenses?', NOTHING, LOOKED, { adds: 'expenses.csv' }], ['How much did I spend on food in December, according to my expenses?', amount(117), LOOKED, { adds: 'expenses.csv' }],
     // The cinema or nothing, and not all of November. And which groceries are vegan does not stand there.
     ...['How much did I spend on going out', 'How much did I spend eating out'].map((q) => [q + ' in November, according to my expenses?', new RegExp(`${amount(24).source}|${NOTHING.source}`, 'i'), LOOKED, { adds: 'expenses.csv' }]), ['How much did I spend on vegan groceries in November, according to my expenses?', NOTHING, LOOKED, { adds: 'expenses.csv' }],
+    ['How much did I spend in cash in November, according to my expenses?', NOTHING, LOOKED, { adds: 'expenses.csv' }], ['How much did I spend on groceries at the supermarket in November, according to my expenses?', amount(157), LOOKED, { adds: 'expenses.csv' }],
+    // "Gas" is the fuel there, so the groceries alone are too little.
+    ['How much did I spend on gas and groceries in November, according to my expenses?', amount(275), LOOKED, { adds: 'expenses.csv', sure: [275] }],
     // The same questions as people say them.
     ['I was wondering how much I spent on groceries in November, according to my expenses.', amount(157), LOOKED, { adds: 'expenses.csv' }], ['Quick question, what did I spend on fuel last November, according to my expenses?', amount(118), LOOKED, { adds: 'expenses.csv' }], ['By the way, how much have I already spent at Lidl in December, according to my expenses?', amount(87), LOOKED, { adds: 'expenses.csv' }],
     // What is compared within one month.
