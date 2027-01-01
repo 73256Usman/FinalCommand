@@ -346,6 +346,7 @@ test('No answer says that a file was created when nothing created it (issue 374)
     'I have created two versions, one short and one like plan.pdf.', 'Your text was prepared for letter.docx.', 'Saved time compared to plan.pdf: 2 hours.', 'Saved to your clipboard, ready for notes.md.', 'The table has been generated, and you can paste it in sums.csv.', 'The draft has been written, now add plan.pdf.',
     'The file was written in TypeScript, like app.ts.', 'The mail was written to Bo about plan.pdf.', 'The letter was written to the owner of plan.pdf.', 'The sheet was prepared in Excel, and sums.csv is the source.', 'The backup was stored in the cloud, not in backup.zip.', 'The page was generated with index.html as its base.',
     'I have written this in the style of README.md.', 'Note: created files appear in index.html.', 'Files saved in backup.zip are safe.', 'Files saved in Excel open as sums.csv.',
+    'Your invoice was created on the portal as invoice.pdf.', 'The book was written in 1950 and scanned as book.pdf.', 'The report was written in German, in report.docx you find both.',
   ]) for (const [q, steps] of [[ask, plain], ['make me a text file', []]]) assert.equal(await shown(q, steps, answer), answer)
   const code = 'Run this:\n\n```python\nopen("result.csv", "w")\n```\n\nThe file result.csv was created in the folder.'
   for (const [q, steps] of [[ask, plain], ['how do i write a file in python', []]]) assert.equal(await shown(q, steps, code), code)
