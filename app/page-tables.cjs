@@ -152,8 +152,9 @@ const SMALL = /^(?:and|but|for|the|with|whats?|which|how|long|many|much|about|sa
 const HOW = /\bhow (?:do|does|can|should|to)\b|\bhow much (?!(?:pressure|time)\b)|\b(?:pounds?|lbs?) of (?!pressure\b)|\bwhat(?:['’]?s| is) an?\b/i
 const words = (s) => (s.toLowerCase().match(/\p{L}+/gu) || []).filter((w) => (w.length > 2 || unit(w) >= 0) && !SMALL.test(w)).map((w) => w.replace(/s$/, ''))
 // Without a height the model named all six pressures, in ninety words. Whoever listens wants the one that is theirs. So a sign stands in their place. Told so below the table, the model read
-// that out as if it were a line of the page, and it took the time for what depends on the height.
-const ASK = 'Where "?" stands, the number depends on the height above the sea, and the person has not told it. Say which one that is, and ask how many feet above the sea the person lives.'
+// that out as if it were a line of the page. And told only here that some number depends on the height, it made up longer times for higher places, in 4 of 4 answers to "How long do quarts
+// take?". So the head of each column says it, see cut.
+const ASK = 'Where "?" stands, the person has not told the height above the sea yet. Say which number is missing, and ask how many feet above the sea the person lives.'
 // At 9,000 feet it made up 14 pounds and 10 pounds for a table that ends at 8,000, and "standard pressure should be used". So it does not get such a table, and the app itself says that.
 const END = 'The app itself says this in front of your answer: ', ends = ({ name }) => (name ? `the table "${plain(name.replace(/^table \d+\W+(?=\w)|\W+$/gi, ''))}"` : 'one of the tables')
 // "2,001 - 4,000 ft", "Above 1,000 ft", "I live at 3,000 feet", "at sea level": from which height to which one. "3,000 feet above sea level" begins nowhere else than "3,000 feet".
@@ -180,10 +181,12 @@ function cut(t, height) {
   if (heads.length !== 1 || of.some((s) => s && s[0] === s[1])) return t
   const fits = of.map((s) => !s || (height && s[0] <= height[1] && height[0] <= s[1])), first = of.findIndex(Boolean), blank = !fits.some((f, i) => f && of[i])
   if (blank) fits[first] = true
+  // A star below the table can say that more time is needed up there.
+  const fixed = !/\b(?:altitude|elevation|height|feet|ft)/i.test(t.notes), says = blank && of.map((s, i) => (s ? 'depends on the height' : fixed && t.rows.slice(at + 1).some((r) => /\d/.test(r[i])) ? 'the same at every height' : ''))
   let up = []
   const rows = t.rows.map((r, n) => {
     // The name of these columns stands above the first of them.
-    if (n <= at) return r.map((c, i) => (blank && n === at && i === first ? 'not told yet' : c || (of[i] && r.slice(first, i).findLast(Boolean)) || ''))
+    if (n <= at) return r.map((c, i) => (n === at && says[i] ? [!of[i] && c, says[i]].filter(Boolean).join(', ') : c || (of[i] && r.slice(first, i).findLast(Boolean)) || ''))
     // Below, an empty cell means the one above it, and where there is a number for one height only, that cell has none. A row with nothing but its first cell is the name of the next ones.
     const none = r.every((c, i) => !c || !of[i])
     return (up = r.slice(1).some(Boolean) ? r.map((c, i) => c || ((none || !of[i]) && up[i]) || '') : r)
