@@ -101,7 +101,7 @@ async function pages() {
 function pdfs() {
   const { defects } = app('defects.cjs'), said = (f) => defects(at(f)).join(' ')
   assert.match(said('heading.pdf'), /words printed over each other on page 1: "Timeline" and "14:02"/)
-  assert.match(said('cells.pdf'), /"neighbourhood" and "Bernd"[^]*multi_cell/); assert.match(said('wide.pdf'), /words beyond the edge of page 1[^]*"Comment"/)
+  assert.match(said('cells.pdf'), /"neighbourhood" and "Bernd"[^]*multi_cell[^]*convert_doc/); assert.match(said('wide.pdf'), /words beyond the edge of page 1[^]*"Comment"/)
   assert.match(said('page.pdf'), /"neighbourhood" and "Bernd"/); assert.match(said('chart.pdf'), /Give each text its own place$/)
   for (const f of ['table.pdf', 'watermark.pdf', 'form.pdf', 'own.pdf', 'site.pdf', 'pale.pdf']) assert.equal(said(f), '', f)
   const from = Date.now(); for (let i = 0; i < 40; i++) said('cells.pdf'); assert.ok(Date.now() - from < 400, 'One look at each version of a file is enough')

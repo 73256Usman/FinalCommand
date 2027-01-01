@@ -133,7 +133,7 @@ for d,x,a in [("2026-03-01","Pay","3200.00"),("2026-03-02","Rent","-1450.00"),("
 wb.save("typed.xlsx")`)
   const one = sees('typed.xlsx')
   check(/holds no formula, so no total follows/.test(one) && /the numbers under "Amount" as text \(C2, C3, C4 on the sheet "Log"\)/.test(one) && /D2 is 8905\.6, but 6850 minus 2055\.6 is 4794\.4\. Take them away: =B2-C2/.test(one), '144: all three faults are named', one)
-  check(!/holds no formula/.test(sees('typed.xlsx', 'compare budget.csv with actual.csv')) && !/holds no formula/.test(sees('typed.xlsx', 'a budget spreadsheet with values only, no formulas')), '144: typed totals are fine where nobody wants a budget', [sees('typed.xlsx', 'compare budget.csv with actual.csv')])
+  check(!/holds no formula/.test(sees('typed.xlsx', 'compare budget.csv with actual.csv')) && !/holds no formula/.test(sees('typed.xlsx', 'a budget spreadsheet with values only, no formulas')) && !/holds no formula/.test(sees('typed.xlsx', 'a budget spreadsheet, and write the results as values')), '144: typed totals are fine where nobody wants a budget', [sees('typed.xlsx', 'compare budget.csv with actual.csv')])
   py(`ws.append(["Item","Value"]);[ws.append(r) for r in [["Total Income",5000],["Total Expenses",2075],["Net","=B2+B3"]]];wb.save("below.xlsx")`)
   check(/adds the costs to the income under "Net": B4 is 7075, but 5000 minus 2075 is 2925\. Take them away: =B2-B3/.test(sees('below.xlsx')), '153: the same below each other', sees('below.xlsx'))
   py(`ws.append(["Item","Value"]);[ws.append(r) for r in [["Total Income",5000],["Total Expenses",-2075],["Net","=B2+B3"]]]
