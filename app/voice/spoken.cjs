@@ -345,11 +345,13 @@ function choices(answer) {
 // listens has heard an answer that does not hold. So this is always told, in the words of the app, and the model is not asked whether it matters. Gives back the answer without
 // it, and "but", which is what to say. "Far": a hint for when it is too long to be listened to. The words of an error can hold a new line, so it goes on to the next empty one.
 // "> **Note:** Take it with food." is the model's own, and nothing is wrong with the answer.
-const REMARK = /^> \*\*(?:Not confirmed|This did not happen|Left unchanged|Look again|Changed in two places|Recalculated|Checked by the app(?:, still open)?):\*\*[ \t]*(\S[^]*?)(?=\n[ \t]*\n|(?![^]))/gm
+// "> **Added up by the app:** 117 is a sum from your table. 40 + 30 = 70, ..." is about the amounts on the screen. The sum that was told is right, so nothing more is said.
+const REMARK = /^> \*\*(Not confirmed|This did not happen|Left unchanged|Look again|Changed in two places|Recalculated|Added up by the app|Checked by the app(?:, still open)?):\*\*[ \t]*(\S[^]*?)(?=\n[ \t]*\n|(?![^]))/gm
 const clear = (t) => { for (let was; was !== t; ) { was = t; t = t.replace(/(?<!\s)\s*\([^()]*\)/g, '') } return t }
 function remarks(answer, said = '', far = '') {
-  const found = [], rest = String(answer || '').replace(REMARK, (_, t) => { found.push(t); return '' }).trimEnd(), all = found.flatMap((t) => sentences(sayable(clear(t)))).filter((s) => heard(s, said) < 0.7)
-  const text = all.join(' ').replace(/^(?:The|This|That|These|Those|Every|No|It|In|There)\b/, (w) => w.toLowerCase())
+  // "12 × 12 = 144, not 154": of these numbers only the 144 was not heard before, and just that has to be told. And the brackets of a sum are a part of it.
+  const found = [], rest = String(answer || '').replace(REMARK, (_, what, t) => { const sum = what === 'Recalculated'; if (what !== 'Added up by the app') found.push(...sentences(sayable(sum ? t : clear(t))).filter((s) => sum || heard(s, said) < 0.7)); return '' }).trimEnd()
+  const text = found.join(' ').replace(/^(?:The|This|That|These|Those|Every|No|It|In|There)\b/, (w) => w.toLowerCase())
   return { rest, but: !text ? '' : count(text) > 40 ? far : `But ${text}` }
 }
 // "Kind regards, R. Halloran" stood below the lines of a letter.
@@ -400,8 +402,11 @@ async function missing({ question, answer, said, looked = true, cut = false, bef
 // A voice reads letters, not signs: "31\u00b0F" and "9 GB" are written out before it gets them.
 const SIZES = { KB: 'kilobyte', MB: 'megabyte', GB: 'gigabyte', TB: 'terabyte', KiB: 'kibibyte', MiB: 'mebibyte', GiB: 'gibibyte', TiB: 'tebibyte' }, MONEY = { $: 'dollar', '\u20ac': 'euro', '\u00a3': 'pound' }
 const many = (n, word) => (n === '1' ? word : word + 's')
+const SIGN = { '\u00d7': 'times', x: 'times', '\u00f7': 'divided by', '/': 'divided by', '+': 'plus', '-': 'minus', '\u2212': 'minus', '^': 'to the power of' }
 // Of a path only the name at its end is said.
 const aloud = (text) => String(text)
+  // "12 times 12 is 144", and only a size is "12 by 12". Without spaces a "-" or a "/" can belong to a date.
+  .replace(/\d[\d.,%() $\u20ac\u00a3\u00d7x\u00f7/+\u2212^-]*(?= = [-.$\u20ac\u00a3\d])/g, (sum) => sum.replace(/(?: ?([\u00d7x\u00f7+^]) ?| ([-\u2212/]) )(?=[-\d.($\u20ac\u00a3])/g, (_, a, b) => ` ${SIGN[a || b]} `))
   .replace(/(?:\b[A-Z]:[\\/]|(?<![\w.:/\\])[~.]{0,2}[\\/])(?:[^\s\\/"'`,;:]+(?: [^\s\\/"'`,;:]+){0,3}[\\/])+(?=[^\s\\/])/gi, '').replace(/\b[A-Z]:[\\/](?=\w)/gi, '')
   .replace(/([$\u20ac\u00a3]) ?(\d+(?:[.,]\d+)*)( (?:thousand|million|billion|trillion))?/gi, (_, sign, n, big = '') => `${n}${big} ${big ? MONEY[sign] + 's' : many(n, MONEY[sign])}`)
   .replace(/(\d) ?\u00b0 ?[CF]?\b/g, '$1 degrees').replace(/\u00b0 ?[CF]?/g, ' degrees')
