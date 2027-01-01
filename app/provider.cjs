@@ -982,6 +982,8 @@ class Bridge {
       if (follow && liveTurn?.careful === 'alarm' && !liveTurn.alarmed) (liveTurn.alarmed = true), follow({ alarm: liveTurn.truth?.alarm || false })
       // A look comes first, and it takes a few seconds. Whoever listens hears that at once, and not after a silence.
       else if (follow && body.tool_choice === 'required') follow({ look: true })
+      // Before dangerous work they hear the first steps as well.
+      if (follow && liveTurn?.careful === 'risk') follow({ risk: true })
       // What was asked in the pause before this request has been used by now, or nobody needs it.
       if (body.stream && liveTurn) require('./need.cjs').drop()
       if (!compress && !lookup) {
@@ -995,6 +997,8 @@ class Bridge {
           m.content = rest.length ? [{ type: 'text', text: short }, ...rest] : short
         }
       }
+      // A table of a page with dangerous steps goes below the answer, and the model gets only its name.
+      const below = require('./page-tables.cjs').take(body.messages)
       const kept = (this.cuts ||= new Map()), left = (this.gone ||= new Map()), gone = (!compress && left.get(session)) || new Set()
       // Each chat has its own list, and a summary starts a new one.
       left.delete(session)
@@ -1580,7 +1584,7 @@ class Bridge {
       }
       if ((mode === 'work' || mode === 'chat') && body.stream && !lookup && mime.includes('text/event-stream')) {
         // What the app told the model about its search is no part of the answer.
-        upstream = require('./own-notes.cjs').guard(upstream, body.messages)
+        upstream = require('./own-notes.cjs').guard(below.guard(upstream), body.messages)
         const claims = require('./claims.cjs')
         const name = mode === 'work' && liveTurn?.unknownName
         upstream = claims.guard(upstream, await settle('claims', () => claims.watch({
@@ -1588,7 +1592,7 @@ class Bridge {
           unknown: name ? `I found nothing under the name "${name}". This is only the closest match, and it may be about something else:` : '',
         })), (k) => (this.problems = [...(this.problems || []).slice(-49), 'false ' + k]))
         // People do not write with long dashes everywhere. What stands in a file or was asked for stays as it is.
-        upstream = require('./dashes.cjs').guard(upstream, body.messages)
+        upstream = require('./dashes.cjs').guard(upstream, [...body.messages, { role: 'tool', content: below.block }])
         // A file is named by its name. Where it lies on this PC is shown to whoever asks.
         upstream = require('./short-paths.cjs').guard(upstream, body.messages, activeFolder, this.home)
       }

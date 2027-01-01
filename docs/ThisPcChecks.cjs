@@ -164,5 +164,5 @@ test('The PC really answers, and it is right', { skip: process.platform !== 'win
   // Programs that Windows protects have a processor time as well, and often the largest one. Some have no description.
   assert.ok(most.text.split('\n').length > 5 && !/object/.test(most.text), most.text)
   const busy = JSON.parse(require('node:child_process').execFileSync('powershell.exe', ['-NoProfile', '-Command', "Get-CimInstance Win32_Process -Filter \"Name='svchost.exe'\" | Measure-Object KernelModeTime -Sum | ForEach-Object { $_.Sum / 6e8 }"], { encoding: 'utf8' }))
-  if (busy > 2) assert.doesNotMatch((await pc.look({ view: 'running', name: 'svchost' })).text, /\b0 min processor time/)
+  if (busy > 2) assert.doesNotMatch((await pc.look({ view: 'running', name: 'svchost' })).text, /(?<!\d h )\b0 min processor time/)
 })

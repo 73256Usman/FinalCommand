@@ -42,6 +42,8 @@ HOW = re.compile(r"\bhow (?:do|can|should|would|to)\b|\bwhat (?:do|should|can) (
 COMMON = {"what", "some", "someb", "when", "with", "that", "this", "does", "have", "your", "from", "shoul", "could", "would", "somet", "emerg", "there", "about"}
 # So many letters of a page are handed on. With all of it the answer would come later, and most of a long page is about something else.
 ROOM = 8000
+# And so many more for the tables below the last step. "Process it as Table 1 says" without Table 1 is a number out of the model's own mind.
+TABLES = 3000
 
 
 def answers(url: str) -> bool:
@@ -58,8 +60,6 @@ NO_STEP = "Say that you could not check them, and whom to ask. Give no step from
 HURRY = ("Behind the call to emergency services give only the few steps of first aid that everybody learns, with what to do with the hands and how often. "
          "Then say that they come from memory and could not be checked.")
 ABROAD = "This page is from another country. Do not name its emergency number, say: your local emergency number."
-# Two tables for two kinds of canners became one sentence, with a pressure that was too low for one of them.
-TABLE = "The table of this page belongs to the steps. Copy it as it stands, because its numbers hold only in their own row and column."
 OTHERS = ("This page is not written by somebody who answers for such steps. Search with web_search: it finds only pages of people who do. "
           "If none shows the steps, say that you could not check them, and whom to ask.")
 
@@ -93,6 +93,11 @@ def helps(text: str, asked: str) -> bool:
     return sum(1 for s in said if STEP.match(s)) >= 3 or (not HOW.search(asked) and sum(1 for s in said if len(s) > 60 and len(_words(s) & about) >= min(2, len(about))) >= 2)
 
 
+def _row(line: str) -> bool:
+    """Of a table, and not of a page that is laid out as one: there a cell holds a whole text."""
+    return line.startswith("|") and max(len(c) for c in line.split("|")) <= 120
+
+
 def part(text: str, asked: str, room: int = ROOM) -> str:
     """The part of a page with the most steps in it, behind the first lines. On a page about choking they stood below causes and signs."""
     lines = [s for s in (x.strip() for x in text.replace("’", "'").splitlines()) if s]
@@ -122,13 +127,24 @@ def part(text: str, asked: str, room: int = ROOM) -> str:
         if total > best[0] + 1e-9:
             best = (total, first, last + 1)
     _, first, end = best
+    # Of two tables for two kinds of canners, a page lost the second one here, and another page lost both. Between two of them stand a name and a word about a star.
+    row, more = [*map(_row, lines), False], 0
+    while any(row[end:end + 3]):
+        stop = row.index(False, row.index(True, end))
+        more += sum(map(len, lines[end:stop]))
+        if more > TABLES:
+            break
+        end = stop
     # Room that is left goes to the lines above, which say what the steps are for.
     size = sum(len(s) + 1 for s in lines[first:end])
     while first and size + len(lines[first - 1]) + 1 <= room:
         first -= 1
         size += len(lines[first]) + 1
+    # Half a table is worse than none, unless it is about just what was asked.
+    while row[first] and row[first - 1] and not points[first]:
+        first += 1
     rest = ["[...]"] if end < len(lines) else []
-    return "\n".join(lines[:end] + rest if first <= len(head) else head + ["[...]"] + lines[first:end] + rest)[:ROOM + 500]
+    return "\n".join(lines[:end] + rest if first <= len(head) else head + ["[...]"] + lines[first:end] + rest)[:ROOM + 500 + TABLES]
 
 
 def look(query: str, country: str, search, read, alarm: bool = False) -> dict:
@@ -157,10 +173,9 @@ def look(query: str, country: str, search, read, alarm: bool = False) -> dict:
                 text = part(str(page.get("text") or ""), query)
                 if page.get("status") == 200 and helps(text, query):
                     more = [{"title": x["title"], "url": x["url"]} for x in seen if x is not r and x["url"] not in shut][:4]
-                    notes = [w for w, yes in ((ABROAD, abroad(r["url"], country)), (TABLE, re.search(r"^\|.*\d.*\|$", text, re.M))) if yes]
                     # The page stands last. With the list of links behind it the model went to open one of them, and it was this page again.
                     return {"query": query, "provider": found.get("provider"), "count": len(more) + 1, "results": [{"title": r["title"], "url": r["url"]}, *more],
-                            **({"note": " ".join(notes)} if notes else {}), "opened_page": {"title": page.get("title") or r["title"], "url": r["url"], "text": text}}
+                            **({"note": ABROAD} if abroad(r["url"], country) else {}), "opened_page": {"title": page.get("title") or r["title"], "url": r["url"], "text": text}}
         # The model opened a page once more that had just refused the app, and whoever listened waited three seconds for nothing.
         shut |= {r["url"] for r, job in zip(best, jobs) if not job.done() or job.exception() or job.result().get("status") != 200}
     left = [r for r in seen if r["url"] not in shut][:6]

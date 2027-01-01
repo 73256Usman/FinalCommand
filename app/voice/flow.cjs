@@ -6,16 +6,26 @@
 const S = require('./spoken.cjs')
 // So many words are told at once. It is enough for the steps to jump start a car or to tie a bow tie. A first paragraph that is longer was no summary.
 const MOST = 100
-// In an emergency nobody has a hand free to read, so the steps below the first paragraph are told as well. That is a little more than a minute.
-const STEPS = 200
+// In an emergency nobody has a hand free to read, so the steps below the first paragraph are told as well. With 200 words the last warning about a seizure was cut off,
+// "Do not offer water or food until they are fully alert." So the limit is further away than any answer of a real model went. It only ends one that goes on and on.
+const STEPS = 300
 // Behind the steps stands the name of their page, for whoever wants to see it later. Read aloud it only holds up somebody who helps: "PSE and G Gas Leak Safety Page".
 const ITEM = /^\s*(?:[-*\u2022]|\d{1,2}[.)])\s/, PAGE = /^[\W\d]*(?:(?:sources?|page)\s*:|(?:the|this) (?:page|source) is\b)/i, ENDS = /[.!?:\u2026]["'*_)\u201d]*\s*$|(?:\p{L}{3}|\d)["'*_)\u201d]*[.!?\u2026]["'*_)\u201d]*\s/u, WARNS = /^[\W_]*(?:never|do not|don['\u2019]t|always|important|warning|caution|call)\b/i
 const unnamed = (t) => { let list = false; return t.split('\n').filter((l) => { const item = ITEM.test(l); list ||= item; return !list || !l.trim() || (!PAGE.test(l) && (item || /^\s/.test(l) || ENDS.test(l) || WARNS.test(l))) }).join('\n') }
+// Before dangerous work the first two steps are told behind the first paragraph, as they stand in the list. The paragraph holds the warning, and with four other
+// wordings that asked it for the first step as well, the real model left out a warning or squeezed the whole list into it.
+const AHEAD = 2
+// A step can have lines of its own below it, and its numbers stand further in than those of the list.
+function ahead(t) {
+  const at = [...t.matchAll(/^ {0,2}\d{1,2}[.)]\s/gm)].map((m) => m.index)
+  return { text: S.lead(t) + (at.length ? '\n' + unnamed(t.slice(at[0], at[AHEAD])) : ''), over: at.length > AHEAD, list: at.length }
+}
 class Flow {
   // "Wish": the request, when something is to be done.
   // "News": a step has changed something, and nobody has heard of it yet.
   // "Last": what was told of the answer before this one.
-  constructor({ most = MOST, all = false, rest = '', wish = '', last = '' } = {}) { Object.assign(this, { most, all, rest, wish, last, news: false, steps: false, text: '', given: 0, words: 0, told: [], before: [], full: false, cut: false }) }
+  // "Listed": before dangerous work the first steps of a list were told, and the others stand on the screen.
+  constructor({ most = MOST, all = false, rest = '', wish = '', last = '' } = {}) { Object.assign(this, { most, all, rest, wish, last, news: false, steps: false, risk: false, listed: false, text: '', given: 0, words: 0, told: [], before: [], full: false, cut: false }) }
   // Gives the sentences that became whole with these words.
   push(more) { this.text += more; return this.take(false) }
   end() { return this.take(true) }
@@ -36,22 +46,26 @@ class Flow {
     const line = t.lastIndexOf('\n') + 1, rest = t.slice(line)
     // "3." at the beginning of a line is a number of a list, and a table row is only known at its end.
     let at = line
-    if (!/^\s*(?:\||#|\d*[.)]?\s*$)/.test(rest)) for (const m of rest.matchAll(/[.!?\u2026]+["'*_)\u201d]*(?=\s+\S)/g)) if (!/^\s*\d{1,3}$/.test(rest.slice(0, m.index)) && S.sentences(rest).length > S.sentences(rest.slice(0, m.index) + rest.slice(m.index + m[0].length)).length) at = line + m.index + m[0].length
+    if (!/^\s*(?:\||#|\d*[.)]?\s*$)/.test(rest)) for (const m of rest.matchAll(/(?<![.!?\u2026])[.!?\u2026]+["'*_)\u201d]*(?=\s+\S)/g)) if (!/^\s*\d{1,3}$/.test(rest.slice(0, m.index)) && S.sentences(rest).length > S.sentences(rest.slice(0, m.index) + rest.slice(m.index + m[0].length)).length) at = line + m.index + m[0].length
     return t.slice(0, at)
   }
   take(end) {
-    const t = this.whole(end), short = !this.all || this.steps, first = this.steps ? { text: unnamed(t) } : this.all ? { text: t } : S.opened(t), all = S.sentences(S.sayable(first.text)), out = []
-    // "Full": no other sentence of this answer will be told. The empty line below the first paragraph shows it, before anything else is written.
-    this.full = !!(end || first.over || (!this.all && first.text && /\n[ \t]*\n\s*$/.test(t)))
+    const t = this.whole(end), short = !this.all || this.steps, first = this.steps ? { text: unnamed(t) } : this.all ? { text: t } : this.risk ? ahead(t) : S.opened(t), all = S.sentences(S.sayable(first.text)), out = []
+    // "Full": no other sentence of this answer will be told. The empty line below the first paragraph shows it, before anything else is written. Before dangerous
+    // work the steps still come, but nobody waits for them in front of the first word.
+    this.listed = first.list > AHEAD
+    this.full = !!(end || first.over || (!this.all && !first.list && first.text && /\n[ \t]*\n\s*$/.test(t)))
     for (; this.given < all.length; this.given++) {
       const s = all[this.given]
       // The number of a list is not a sentence.
       if (/^\d{1,2}[.)]$/.test(s) && (!end || this.given)) continue
       // An answer that is nothing but an offer is still an answer.
-      if (short && this.words && S.idle(s)) continue
+      // In an emergency "follow these steps" is no hint at the screen, because every step is read.
+      if (short && this.words && (this.steps ? S.offers(s) : S.idle(s))) continue
       // "Call 911 if the fire is large" was the first sentence and the ninth step.
-      if (this.steps && S.count(s) > 3 && S.repeats(s, this.told)) continue
-      if (short && this.words && this.words + S.count(s) > this.most) {
+      if ((this.steps || this.risk) && S.count(s) > 3 && (S.repeats(s, this.told) || S.echoes(s, this.told))) continue
+      // Behind a warning of fifty words the second step for a car jack, with the brake and the blocked wheel, had no room. So there is twice as much before dangerous work.
+      if (short && this.words && this.words + S.count(s) > this.most * (this.risk ? 2 : 1)) {
         // It belongs to the summary as well, so nobody may think that this was all of it.
         if (!this.cut && this.rest) { out.push(this.rest); this.told.push(this.rest) }
         this.cut = this.full = true

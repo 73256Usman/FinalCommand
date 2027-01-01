@@ -715,6 +715,7 @@ class Voice {
     else if (x.sure) l.sure = true
     // Somebody may be in danger. True: this is the first they hear of it, so whom to call is said at once. 'out': everybody has to get out before that.
     else if (x.alarm !== undefined) { l.alarm = x.alarm; l.flow.hurry() }
+    else if (x.risk) l.flow.risk = true
     else if (x.look) l.looks = true
     if (l.out.length) this.diary.mark('sentence')
     this.now?.wake?.()
@@ -784,7 +785,7 @@ class Voice {
       }
       if (s.over) break
       const l = this.live.get(s.sid)
-      if (s.said && !s.shown && l?.flow.full && speech.points(s.question, l.flow.text, l.flow.told.join(' '))) { s.list.push(s.shown = this.line('steps')); s.lines = true; continue }
+      if (s.said && !s.shown && l?.flow.full && (l.flow.listed || speech.points(s.question, l.flow.text, l.flow.told.join(' ')))) { s.list.push(s.shown = this.line('steps')); s.lines = true; continue }
       // Somebody who stands across the room cannot see that the work goes on. A look at a file, at this PC or at the web takes a few seconds, so a
       // short word comes at once, and so it is while the model is still on its way after a break. Without a look it comes after a while. When it takes
       // long, one more sentence says so. When the answer is being written already, its first sentence comes in a moment and would have to wait behind it.
@@ -810,7 +811,7 @@ class Voice {
       if (!mine()) return
       // What the app itself found wrong with it is always told, and a question still comes last.
       const { rest: answer, but } = speech.remarks(whole, before, this.line('doubt'))
-      let text = before ? (flow.all ? '' : await this.lacking(s.question, answer, `${before} ${s.shown || ''}`.trim(), !!this.live.get(s.sid)?.used, flow.cut)) : await this.brief(s.question, answer)
+      let text = before ? (flow.all ? '' : await this.lacking(s.question, answer, `${before} ${s.shown || ''}`.trim(), !!this.live.get(s.sid)?.used, flow.cut, flow.listed)) : await this.brief(s.question, answer)
       if (!mine()) return
       if (but) { const list = speech.sentences(text), asks = before ? list : /\?["'\u201d)]*$/.test(text) ? list.splice(-1) : []; text = [...(before ? [] : list), but, ...asks].join(' ') }
       // The summary was over long before the whole answer was written. Out of the silence, a sentence needs a word ahead of it.
@@ -843,7 +844,7 @@ class Voice {
   who() { return { name: this.name, style: this.options.voiceStyle, call: this.call, ask: (m, max) => this.short(m, max) } }
   // A finished answer in a few sentences, or all of it when the person asked for a story.
   async brief(question, answer) { return (speech.wantsAll(question) ? speech.recital(answer) : await speech.spoken({ question, answer, ...this.who() })) || this.line('done') }
-  lacking(question, answer, said, looked, cut) { return speech.missing({ question, answer, said, looked, cut, before: this.last?.before, ...this.who() }) }
+  lacking(question, answer, said, looked, cut, listed) { return speech.missing({ question, answer, said, looked, cut, listed, before: this.last?.before, ...this.who() }) }
   // "Read me all of it." The answer stands in the chat already, so it is read from there, and the model has nothing to do.
   async recite(which) {
     const last = this.last, times = this.diary.x
