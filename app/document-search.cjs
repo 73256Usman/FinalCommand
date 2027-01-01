@@ -69,7 +69,7 @@ function parts(file, signal) {
       if (/\.msg$/i.test(file) && r?.error) return reject(Error(`"${path.basename(file)}": ${r.error.replace(/^\w+: /, '')}`))
       if (!Array.isArray(r?.parts)) return reject(Error(`"${path.basename(file)}" could not be opened${r?.error ? ': ' + r.error : ''}. It may be damaged or locked with a password.`))
       if (!r.parts.some(([, t]) => t.trim())) return reject(Error(`"${path.basename(file)}" has no text inside, also not in its pictures.`))
-      resolve({ left: r.left, links: r.links || [], marked: r.marked || [], list: r.parts.map(([place, t]) => ({ place, text: t.replace(/\r\n?/g, '\n').replace(/[\ufffe\uffff]/g, '').trim() })) })
+      resolve({ left: r.left, links: r.links || [], marked: r.marked || [], list: r.parts.map(([place, t]) => ({ place, text: t.replace(/\r\n?/g, '\n').replace(/[\ufffe\uffff]/g, '').trim(), ...(r.columns?.[place] && { columns: r.columns[place] }) })) })
     }),
   )
 }
@@ -94,6 +94,10 @@ function orders(list) {
   }
   return ''
 }
+// "row 3: 44" does not say that the 44 stands in H3. A model that took the first value for column A told the person that their column H does not exist.
+const LETTERS = 'The rows leave out empty cells. Those cells and their columns exist all the same. The values stand, from left to right, in these columns:'
+const places = (list) => list.filter((p) => p.columns).map((p) => `[${p.place}] ${p.columns}`).join('\n').replace(/^([^]{3000})[^]+/, '$1… For the rest see cell.coordinate in openpyxl')
+const columns = (list) => (places(list) ? `\n[Not part of the text: ${LETTERS}\n${places(list)}]\n` : '')
 // A link in a PDF or Word file can show one address and lead to another.
 const targets = (links) => (links.length ? `\n[Not part of the text: links whose address the text does not show, as shown text -> real address]\n${links.join('\n')}\n` : '')
 const unread = (left) => (left ? `\n${left} page${left > 1 ? 's are pictures and were' : ' is a picture and was'} not read in time. Open the file again to go on.\n` : '')
@@ -104,14 +108,20 @@ const LOOKS = {
   d: ['python-docx', 'run.text with run.bold, run.italic, run.underline, run.font.color.rgb, run.font.highlight_color or run.font.strike, for the runs in doc.paragraphs and in the cell.paragraphs of each row of doc.tables'],
   p: ['python-pptx', 'shape.fill, shape.line or run.font (bold, italic, underline, color)'],
 }
+const UNSEEN = 'Bold, italic, underline, borders, colors, fonts and other looks are not in this text'
 function looks(file) {
   if (!require('./office-edit.cjs').KIND.test(file)) return ''
   const [by, at] = LOOKS[path.extname(file)[1].toLowerCase()]
-  return `. Bold, italic, underline, borders, colors, fonts and other looks are not in this text, and read_any does not give them either. If the job depends on them, open the file in run_python with ${by} and look at ${at}`
+  return `. ${UNSEEN}, and read_any does not give them either. If the job depends on them, open the file in run_python with ${by} and look at ${at}`
 }
 // Where a Word file itself says "take the underlined item", no note was enough: the 9B made the item up or wrote a script that missed the tables.
 // So the app looks the words up itself. Shown inside the text, their marks ended up in the edits. "A bold new plan" is no such look.
 const NAMED = /\b(?:(?:in|is|are|set|marked) bold|bold(?:ed|face| (?:cells?|items?|text|type|print|words?|entr(?:y|ies)|values?|names?|rows?|columns?|lines?|figures?|numbers?|letters?))|italics?|italici[sz]ed|underlined|highlighted (?:in|cells?|items?|text|words?|entr(?:y|ies)|values?|names?|rows?|columns?|lines?|figures?|numbers?)|struck[ -](?:out|through)|strike-?through)\b/i
+// "The yellow values", "the green cells", "what is marked red". "Green energy" and "in the red" speak of something else.
+const COLOR = String.raw`(?:(?:light|dark|bright|pale)[ -]?)?(?:yellow|green|red|blue|orange|purple|violet|pink|gr[ae]y|turquoise|brown|black|white)`
+const COLORED = new RegExp(String.raw`\b${COLOR}(?:[ -](?:marked|highlighted|shaded|colou?red|filled))?[ -](?:cells?|values?|numbers?|rows?|columns?|fields?|entr(?:y|ies)|ones|names?|amounts?|figures?|dates?|box(?:es)?|text|font|background|fill)\b|\b(?:are|is|that['’]?s|in|marked|colou?red|highlighted|shaded|filled|painted)(?: in)? ${COLOR}(?=\s*(?:[.,;:!?)]|$|and\b|or\b|cells?\b))|\bcolou?red\b|\bcolou?r[ -]?cod(?:ed|ing)\b|\b(?:cell|fill|font|background|text|row) colou?rs?\b|\b(?:by|same|which|what) colou?rs?\b`, 'i')
+// What an attached file does not show of the looks that the question speaks of. In a chat without tools nobody can look them up.
+const unseen = (file, question, tools) => (!(NAMED.test(question) || COLORED.test(question)) || !looks(file) ? '' : tools ? looks(file).slice(2) + '.' : `${UNSEEN}. Say so if the answer depends on them.`)
 function marks(marked, all) {
   const word = marked.length && NAMED.exec(all)?.[0]
   return word ? `\n[This text speaks of "${word}". The words with such a look are:]\n${marked.join('\n')}\n` : ''
@@ -123,10 +133,10 @@ function text(file, signal) {
     const all = whole(r.list), pages = r.list.length
     if (all.length < 60000) {
       const mark = pages > 1 && all.includes(`[${r.list[0].place}]`) ? ` The marks like [${r.list[0].place}] stand only here, not in the file.` : ''
-      return `[This is the text taken out of ${path.basename(file)}.${mark} A script gets the same with: from read_any import ${mark ? 'parts; parts(path)' : 'text; text(path)'}${/\.(?:xlsx|xlsm)$/i.test(file) ? `. To work with the rows, use from read_any import table; table(path, ${JSON.stringify((r.list[0]?.place || '').replace(/^sheet /, '') || 'Sheet1')}) gives one dict per row by column name. Without a sheet name it gives the rows of all sheets` : ''}${require('./office-edit.cjs').KIND.test(file) ? `. To change it, use edit on this file with these lines: change, add or take out a line, and the ${/\.x/i.test(file) ? 'row, with formulas and totals,' : 'text, or the table row where a line has |,'} changes in the real file` : ''}${looks(file)}]\n` + orders(r.list) + all + targets(r.links) + marks(r.marked, all) + unread(r.left)
+      return `[This is the text taken out of ${path.basename(file)}.${mark} A script gets the same with: from read_any import ${mark ? 'parts; parts(path)' : 'text; text(path)'}${/\.(?:xlsx|xlsm)$/i.test(file) ? `. To work with the rows, use from read_any import table; table(path, ${JSON.stringify((r.list[0]?.place || '').replace(/^sheet /, '') || 'Sheet1')}) gives one dict per row by column name. Without a sheet name it gives the rows of all sheets` : ''}${require('./office-edit.cjs').KIND.test(file) ? `. To change it, use edit on this file with these lines: change, add or take out a line, and the ${/\.x/i.test(file) ? 'row, with formulas and totals,' : 'text, or the table row where a line has |,'} changes in the real file` : ''}${looks(file)}]\n` + orders(r.list) + all + columns(r.list) + targets(r.links) + marks(r.marked, all) + unread(r.left)
     }
     // Reading a long document line by line fills the context before the job has begun.
-    return `[${pages > 1 ? pages + ' parts, ' : ''}${(all.match(/\S+/g) || []).length} words. To find something in it use grep on this file, or doc_analytics extract_doc with find or pages${looks(file)}. For the same facts from all of it use run_python on this plain text: ${keep(file, all)}]\n` + all + targets(r.links) + marks(r.marked, all) + unread(r.left)
+    return `[${pages > 1 ? pages + ' parts, ' : ''}${(all.match(/\S+/g) || []).length} words. To find something in it use grep on this file, or doc_analytics extract_doc with find or pages${looks(file)}. For the same facts from all of it use run_python on this plain text: ${keep(file, all)}]\n` + all + columns(r.list) + targets(r.links) + marks(r.marked, all) + unread(r.left)
   })
 }
 // The plain text of a document in a file, so that a script can work on all of it.
@@ -189,7 +199,7 @@ function near(file, terms, signal) {
 const KEY = /^[a-z]+(?:_[a-z]+)+$/i
 async function view(file, { pages, find } = {}, signal) {
   const { list, left, links, marked } = await parts(file, signal)
-  const kind = (/^(page|slide|sheet)/.exec(list[0].place) || [, 'part'])[1], all = whole(list), tail = marks(marked, all).trimEnd()
+  const kind = (/^(page|slide|sheet)/.exec(list[0].place) || [, 'part'])[1], all = whole(list)
   const count = list.length === 1 && kind === 'part' ? '' : `${list.length} ${kind}${list.length > 1 ? 's' : ''}, `
   const top = `${path.basename(file)}: ${count}${(all.match(/\S+/g) || []).length.toLocaleString('en-US')} words${looks(file)}.` + unread(left).trimEnd()
   const say = (rows) => rows.map((p) => (p.place === 'text' ? '' : `[${p.place}]\n`) + p.text).join('\n\n')
@@ -197,7 +207,7 @@ async function view(file, { pages, find } = {}, signal) {
   const terms = (Array.isArray(find) ? find : String(find ?? '').split(/[,;\n|]+/)).map((t) => String(t).trim().replace(/^["'“]|["'”]$/g, '')).filter(Boolean).slice(0, 40).map((t) => (KEY.test(t) ? (keys.add(t.replaceAll('_', ' ')), t.replaceAll('_', ' ')) : t))
   const some = pages != null && String(pages).trim() !== '' && !/^all$/i.test(String(pages).trim()) ? chosen(list, pages) : null
   if (some && !some.length) return `${top}\nThere is no ${kind} "${pages}". ${kind === 'sheet' ? 'Sheets: ' + list.map((p) => p.place.slice(6)).join(', ') : `They go from 1 to ${list.length}`}.`
-  const within = some ? some.map((i) => list[i]) : list
+  const within = some ? some.map((i) => list[i]) : list, tail = (columns(within) + marks(marked, all)).trimEnd()
   if (terms.length) {
     const same = new Map(), all = terms.map((t) => hits(within, t))
     const other = await near(file, terms.filter((t, i) => !all[i].length || all[i][0].close || (all[i].length > 8 && (keys.has(t) || /\s/.test(t)))), signal), places = new Set(within.map((p) => p.place))
@@ -280,4 +290,4 @@ async function page(file, number, signal) {
     return { data: fs.readFileSync(out), pages: r.pages }
   } finally { fs.rmSync(out, { force: true }) }
 }
-module.exports = { OPENS, opens, search, near, describe, text, parts, view, whole, inside, member, page }
+module.exports = { OPENS, opens, search, near, describe, text, parts, view, whole, inside, member, page, places, LETTERS, unseen }

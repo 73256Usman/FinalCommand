@@ -248,6 +248,24 @@ def formulas(path):
     return out
 
 
+def columns(rows, most=12):
+    """Where the values stand, as "rows 3 to 18: H". rows: [(row, [the numbers of its columns with a value])].
+    Nothing for a table that leaves no column empty: there the headings say it."""
+    from openpyxl.utils import get_column_letter as letter
+
+    used = {c for _, own in rows for c in own}
+    if len(used) == max(used, default=0):
+        return ""
+    runs = []
+    for n, own in rows:
+        if runs and runs[-1][2] == own:
+            runs[-1][1] = n
+        else:
+            runs.append([n, n, own])
+    said = [(f"row {a}: " if a == b else f"rows {a} to {b}: ") + ", ".join(map(letter, own[:30])) + (" and more" if len(own) > 30 else "") for a, b, own in runs[:most]]
+    return "; ".join(said) + (f"; from row {runs[most][0]} on see cell.coordinate in openpyxl" if len(runs) > most else "")
+
+
 def sheets(path):
     import openpyxl
 
@@ -256,12 +274,13 @@ def sheets(path):
     try:
         out = []
         for s in book.worksheets:
-            rows, own = [], sums.get(s.title, {})
+            rows, own, at = [], sums.get(s.title, {}), []
             for n, r in enumerate(s.iter_rows(values_only=True), 1):
                 # A formula whose result was never stored would look like an empty cell.
-                cells = [str(own.get((n, i), "") if c is None else c) for i, c in enumerate(r, 1) if c is not None or (n, i) in own]
+                cells = {i: str(own.get((n, i), "") if c is None else c) for i, c in enumerate(r, 1) if c is not None or (n, i) in own}
                 if cells:
-                    rows.append(f"row {n}: " + " | ".join(cells))
+                    rows.append(f"row {n}: " + " | ".join(cells.values()))
+                    at.append((n, list(cells)))
                 if len(rows) >= 20000 or n >= 300000:
                     break
             if own:
@@ -269,15 +288,22 @@ def sheets(path):
 
                 some = [f"{letter(c)}{r} {f}" for (r, c), f in list(own.items())[:20]]
                 rows.append("formulas: " + ", ".join(some) + (f" and {len(own) - 20} more" if len(own) > 20 else ""))
-            out.append([f"sheet {s.title}", "\n".join(rows)])
+            out.append([f"sheet {s.title}", "\n".join(rows), columns(at)])
         return out
     finally:
         book.close()
 
 
+def bare(parts):
+    """The parts as [place, text]. Where the values of a sheet stand is kept beside them."""
+    COLUMNS.clear()
+    COLUMNS.update({p[0]: p[2] for p in parts if len(p) > 2 and p[2]})
+    return [p[:2] for p in parts]
+
+
 def text(path, cache, seconds=0):
     info = os.stat(path)
-    key = hashlib.sha256(f"8|{os.path.abspath(path).lower()}|{info.st_size}|{info.st_mtime_ns}".encode()).hexdigest()[:32]
+    key = hashlib.sha256(f"9|{os.path.abspath(path).lower()}|{info.st_size}|{info.st_mtime_ns}".encode()).hexdigest()[:32]
     kept = os.path.join(cache, key + ".json")
     ext = os.path.splitext(path)[1].lower()
     if ext in more.FRESH:
@@ -288,7 +314,7 @@ def text(path, cache, seconds=0):
             parts = json.load(f)
         # Pictures of pages are only read when somebody opens the file, not in a search over many files.
         if ext != ".pdf" or not seconds or all(len(t.strip()) >= 12 for _, t in parts):
-            return parts
+            return bare(parts)
     except (OSError, ValueError):
         pass
     parts = parts or (picture if ext in PICTURES else more.READ[ext] if ext in more.READ else pdf if ext == ".pdf" else word if ext in (".docx", ".docm") else slides if ext in (".pptx", ".pptm") else sheets)(path)
@@ -300,12 +326,12 @@ def text(path, cache, seconds=0):
     if ext == ".pdf":
         filled(path, parts)
     if not cache:
-        return parts
+        return bare(parts)
     os.makedirs(cache, exist_ok=True)
     with open(kept + str(os.getpid()), "w", encoding="utf-8") as f:
         json.dump(parts, f)
     os.replace(kept + str(os.getpid()), kept)
-    return parts
+    return bare(parts)
 
 
 def hidden(path, most=100):
@@ -495,7 +521,7 @@ def page(path, number, out):
         doc.close()
 
 
-LEFT, END = 0, 0
+LEFT, END, COLUMNS = 0, 0, {}
 if __name__ == "__main__":
     if sys.argv[1] in ("--page", "--member"):
         try:
@@ -524,7 +550,7 @@ if __name__ == "__main__":
                 looks = marked(sys.argv[2])
             except Exception:
                 looks = []
-            print(json.dumps({"parts": parts, "left": LEFT, "links": links, "marked": looks}))
+            print(json.dumps({"parts": parts, "left": LEFT, "links": links, "marked": looks, "columns": COLUMNS}))
         except Exception as e:
             print(json.dumps({"error": f"{type(e).__name__}: {e}"[:300]}))
         sys.exit()
