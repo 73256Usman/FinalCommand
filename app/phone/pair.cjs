@@ -113,4 +113,4 @@ class Pairing {
     throw old()
   }
 }
-module.exports = { Pairing, LAST, TRIES }
+module.exports = { Pairing, LAST }
