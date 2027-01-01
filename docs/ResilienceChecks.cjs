@@ -372,6 +372,7 @@ async function main(root) {
       'Case ' + i + ' status ' + (i === 613 ? 'uniqueamber' : 'routine') + '\n',
     )
   fs.writeFileSync(path.join(dir, 'credentials.txt'), 'neverindexed')
+  fs.writeFileSync(path.join(dir, 'team-passwords.txt'), 'neverindexed')
   fs.writeFileSync(path.join(dir, 'report.txt'), 'password=neverindexed')
   const search = (query) => index.search({ dir, file: sql, query })
   const match = await search('uniqueamber')

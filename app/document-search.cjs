@@ -21,12 +21,13 @@ function opens(file) {
   }
 }
 
-function search({ pattern, path: where, include }, cwd, signal) {
+// skip: a pattern for the names of files that are not opened, see the grep tool.
+function search({ pattern, path: where, include }, cwd, signal, skip) {
   // "*.py" asks for code. Documents are then of no interest.
   if (include && !/^\**\/?\*(?:\.\*)?$/.test(include) && !KINDS.test(include)) return Promise.resolve('')
   const only = include && /^[^{}/\\]*$/.test(include) && KINDS.test(include) ? include : ''
   const home = process.env.DSH_HOME || path.join(root, 'data', 'harness')
-  const argv = ['-I', path.join(root, 'app', 'document_search.py'), path.resolve(cwd, where || '.'), pattern, only, path.join(home, 'cache', 'documents'), '12']
+  const argv = ['-I', path.join(root, 'app', 'document_search.py'), path.resolve(cwd, where || '.'), pattern, only, path.join(home, 'cache', 'documents'), '12', ...(skip ? [skip] : [])]
   return new Promise((resolve) =>
     execFile(path.join(root, 'runtime', 'python', 'python.exe'), argv, { windowsHide: true, timeout: 20000, maxBuffer: 8 * 1024 ** 2, signal }, (e, out) => {
       try {

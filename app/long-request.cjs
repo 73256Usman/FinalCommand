@@ -104,10 +104,10 @@ function logLines(file) {
     return pasted(all.slice(0, 2000).join('\n'))?.data ? all : []
   } catch { return [] }
 }
-// Added to a search that found nothing. A wrong word is no proof that there is none.
-function unlike(place) {
+// Added to a search that found nothing. A wrong word is no proof that there is none. shut says which names are not opened.
+function unlike(place, shut) {
   let files = [place]
-  try { if (fs.statSync(place).isDirectory()) files = fs.readdirSync(place).filter((n) => /\.(?:log|txt|csv|tsv|jsonl?|ndjson)(?:\.\d+)?$/i.test(n)).slice(0, 6).map((n) => path.join(place, n)) } catch { return '' }
+  try { if (fs.statSync(place).isDirectory()) files = fs.readdirSync(place).filter((n) => /\.(?:log|txt|csv|tsv|jsonl?|ndjson)(?:\.\d+)?$/i.test(n) && !shut?.(n)).slice(0, 6).map((n) => path.join(place, n)) } catch { return '' }
   const found = files.map((f) => {
     // How a program starts is unlike the rest as well. Those lines only fill the places that are left.
     const all = logLines(f), late = odd(all, 60)
