@@ -234,7 +234,8 @@ const PAGE = 'This request is about a page that is open in web_browser. Do every
 const ONWARD = 'This question goes on with a page that was read before. Of a long page, only its two ends are left above. So the app has looked at all of it once more for this question, and the result shows what it found. Answer from that. If the answer is not in it, look further with web_browser.'
 const CHECKED = 'web_browser has tried out the page of this request. Explain each fault it found: the cause, and the exact line that fixes it. Look further with web_browser if something the person named is not covered. If the source of the page is in the project, read it before you change it. Otherwise give only the lines to change. Never write out a page or a file that you have not seen.'
 const LOOK = 'This request needs a look or an action outside this chat. Start with the tool that fits it. Say only what the results show, never a value from your own mind.'
-const ours = (files) => `The words of this question stand together in ${files.join(' and ')} of this project, so it is most likely about that. Say only what it shows, never a value from your own mind. If it does not hold the answer, do not guess one: open the group web with more_tools and look the question up there.`
+const holds = ({ own, named }) => (named ? `The request names the file ${own[0]}` : `The words of this question stand together in ${own.join(' and ')}`)
+const ours = (at) => `${holds(at)} of this project, so it is most likely about that. Say only what it shows, never a value from your own mind. If it does not hold the answer, do not guess one: open the group web with more_tools and look the question up there.`
 // Without it the model wrote "I cannot reset your router", asked which one it is, or looked for a tool. Told that no tool reaches the device, it said that it cannot do it.
 const ELSEWHERE = 'No tool is needed, and nothing has to be asked first. Tell the person the usual steps on the device itself: which buttons to press or which settings to open, in a way that fits most makes.'
 const PC = 'This asks what this computer has or how it stands right now. You cannot know that, and any number from your own mind is wrong. Look at the computer first, with this_pc if you have it, otherwise with a command. Then give the values exactly as the result shows them, and only those that were asked for. If it does not show them, say so and give no estimate.'
@@ -393,16 +394,28 @@ const WORLD = /\b(?:latest|newest|current(?:ly)?|recent(?:ly)?|upcoming|web|inte
 const VALUE = /^(?:cheap|expensive|costl|high|low|big|small|larg|worse|better|average|spen[dt]|bought|buy|sold|sell|earn|compar|differ|ris|rose|fell|grew|grow|drop|increas|decreas)/
 const TABLE = /\.[ct]sv$/i
 // The names of the columns, and whether the table is so short that the model sees all of it at once and works nothing out over long rows.
-function peek(file) {
+function peek(file, size = 2001, rows = 17) {
   try {
-    const at = fs.openSync(file, 'r'), b = Buffer.alloc(2001)
-    try { const n = fs.readSync(at, b, 0, 2001, 0), lines = b.toString('utf8', 0, n).split(/\r?\n/).filter(Boolean); return { head: (lines[0] || '').toLowerCase(), short: n < 2001 && lines.length < 17 } } finally { fs.closeSync(at) }
+    const at = fs.openSync(file, 'r'), b = Buffer.alloc(size)
+    try { const n = fs.readSync(at, b, 0, size, 0), lines = b.toString('utf8', 0, n).split(/\r?\n/).filter(Boolean); return { head: (lines[0] || '').toLowerCase(), short: n < size && lines.length < rows } } finally { fs.closeSync(at) }
   } catch { return { head: '' } }
+}
+// "What did I spend in November, according to my expenses?" says which file it is about: expenses.csv. "November" stands in other files, and in this one the days are
+// written as 2026-11-02, so the search opened the wrong ones. "What is the best app for my notes?" is not about the file, and with two names it stays open.
+const MEANT = /\b(?:according to|based on|in|from|on|do|does|did)\s+(?=(?:my|our|the|this|that)\s)|\b(?:of|about|is|are|was|were|has|have)\s+(?=(?:my|our)\s)/gi, SAYS = /\s+(?=(?:says?|tells?|shows?|mentions?|looks?|adds? up|contains?|holds?)\b)/i
+function called(ask, folder) {
+  const { meant } = require('./file-job.cjs'), [file, other] = new Set([...ask.matchAll(MEANT)].map((m) => meant(ask.slice(m.index + m[0].length).replace(SAYS, ', '), folder)?.file).filter(Boolean))
+  if (other || !/\.(?:csv|tsv|txt|md)$/i.test(file)) return ''
+  const name = (f) => path.parse(f).name.toLowerCase(), said = new Set([...ask.matchAll(/\b(?:my|our|the|this|that)\s+([\p{L}\p{N}_-]+)/giu)].map((m) => m[1].toLowerCase()).filter((w) => w !== name(file)))
+  return require('./file-place.cjs').every(folder).some((f) => said.has(name(f))) ? '' : file
 }
 // In a folder with very many files the search takes too long. Nobody waits for that with every question.
 const slow = new Map()
 async function seek(ask, folder, signal) {
   if (!folder || slow.get(folder) > Date.now() || ask.length > 200 || /\n/.test(ask.trim()) || !ASKS.test(ask) || NAMES.test(ask) || ask.match(FILE)) return {}
+  const file = called(ask, folder)
+  // A table is read at once up to the length to which the app adds it up, see table-sums.cjs. A longer one is left to a script.
+  if (file) return { own: [file], named: true, table: peek(path.join(folder, file), 8001, TABLE.test(file) ? 42 : Infinity) }
   const words = [...new Set((ask.toLowerCase().replace(/['’]s\b|n['’]t\b/g, '').match(/\p{L}{3,}/gu) || []).filter((w) => !LITTLE.has(w)))].slice(0, 6)
   if (!words.length) return {}
   const [said, papers] = await Promise.all([rg(['-ioHn0', '-m31', ...words.flatMap((w) => ['-e', form(w)]), folder], signal, true), rg(['--files', '-g', '*.{pdf,docx,docm,xlsx,xlsm,pptx,pptm}', folder], signal, true)])
@@ -688,10 +701,10 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
         const query = turn.truth.tool && (alone || !LEANS.test(ask.replace(/\bis it\b|\bthere(?: is|['’]s| are)\b/gi, ' '))) && n.topic(ask)
         if (query) turn.truth.page = { tool: turn.truth.tool, input: { action: 'web_search', query } }
       }
-      else if ((need === 'web' || (!need && sorted?.K < 0.5)) && !WORLD.test(ask) && !lookup.covered(ask, before, missingWords) && (at = await find()).own?.length) turn.truth = { act: true, note: ours(at.own), ...begin(at) }
+      else if ((need === 'web' || (!need && sorted?.K < 0.5)) && !WORLD.test(ask) && !lookup.covered(ask, before, missingWords) && (at = await find()).own?.length && !(at.named && !/\b(?:my|our|i|we|me|us)\b/i.test(ask))) turn.truth = { act: true, note: ours(at), ...begin(at) }
       // Two generations side by side, such as "USB4 vs Thunderbolt 4 specs", are looked up also where the model sorted them as known.
       else if ((need === 'web' || (!need && lookup.specs(ask) && factual(ask))) && web && !lookup.story(ask) && !past(ask) && !lookup.covered(ask, before, missingWords)) turn.truth = await outside(lookup.chained(ask) ? lookup.CHAIN : lookup.WEB)
-      else if (need === 'look' && fresh) turn.truth = { act: true, note: LOOK + ((at = await find()).table ? ` The words of the question stand together in ${at.own[0]}.` : ''), home: !!inner(ask), ...begin(at) }
+      else if (need === 'look' && fresh) turn.truth = { act: true, note: LOOK + ((at = await find()).table ? ` ${holds(at)}.` : ''), home: !!inner(ask), ...begin(at) }
       if (!turn.truth && !need && require('./need.cjs').elsewhere(ask)) turn.truth = { note: ELSEWHERE }
       if (need === 'talk' && alone) {
         turn.truth = { note: TALK }
