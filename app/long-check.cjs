@@ -45,7 +45,7 @@ async function content(file, room, signal) {
 // What the app itself can see: a wrong kind of file, empty cells, lost formulas, typed numbers, tables that nothing ever counted.
 function facts(file, parts, { ask, folder, turn, messages, value = '' }) {
   const wrong = require('./defects.cjs'), out = []
-  const about = parts.join('\n'), bad = wrong.defects(file, { about, twin: wrong.twin(file, ask, folder, turn?.at), asked: ask })
+  const about = parts.join('\n'), bad = wrong.defects(file, { about, twin: wrong.twin(file, ask, folder, turn?.at), asked: ask, sources: turn?.tables })
   // What was known about this file at its own step, such as the request it was made for. Without it the person was told of a fault that the model never heard of.
   const given = turn?.made?.get(path.resolve(file)) || turn?.redone?.get(path.resolve(file))
   if (given) for (const s of wrong.defects(file, given)) if (!bad.includes(s)) bad.push(s)
@@ -119,7 +119,7 @@ async function* questions({ ask, folder, turn, signal, messages, only = () => tr
       value = full && full.length <= 7000 ? full : await content(file, 7000, signal)
     } catch (e) { signal?.throwIfAborted(); value = `(cannot be opened: ${String(e.message).slice(0, 160)})` }
     if (!value.trim()) continue
-    const proven = !times && require('./defects.cjs').defects(file, { about: parts.join('\n'), twin: require('./defects.cjs').twin(file, ask, folder, turn.at), asked: ask }).length > 0
+    const proven = !times && require('./defects.cjs').defects(file, { about: parts.join('\n'), twin: require('./defects.cjs').twin(file, ask, folder, turn.at), asked: ask, sources: turn.tables }).length > 0
     yield { file: f, parts, value, proven, others: others(f), facts: (inside[file] ? `\nThe app has counted: ${inside[file]}.` : rows(file, value)) + (await holds(file, parts, signal)) + strange(turn, folder, file) + facts(file, parts, { ask, folder, turn, messages, value: full }) }
   }
 }
