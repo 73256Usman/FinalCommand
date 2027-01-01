@@ -1,11 +1,10 @@
 {
-  "version": "0.9.21",
+  "version": "0.9.23",
   "notes": [
-    "On websites the AI compares prices and tables row by row, also over several pages, so the wrong product is no longer called the cheapest.",
-    "A form that a website has accepted is no longer told as refused, and late search results are waited for.",
-    "Voice: small jobs on your files by their plain name, such as \"Add milk to my notes\" or \"Copy my budget and set the gym to 35\".",
-    "Voice: after a break it no longer stays silent for many seconds, and it says that something is done only when it is.",
-    "Dangerous instructions and emergencies: the steps are looked up on pages of authorities, hospitals and makers, which are named.",
-    "The way to the phone page comes back more reliably after a break in the connection."
+    "Sums from small tables, such as your budget, are added up by the app, also for just one month or one kind of cost.",
+    "On websites the best rated item is found by its rating, and two limits such as \"at least 4 stars and under $100\" work together.",
+    "Every price on a web page keeps the name it belongs to.",
+    "Voice: a question that names your file, such as \"according to my expenses\", gets that file.",
+    "A workbook that could not be saved leaves no temporary file behind."
   ]
 }
