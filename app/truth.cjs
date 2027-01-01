@@ -402,7 +402,7 @@ function peek(file, size = 2001, rows = 17) {
 }
 // "What did I spend in November, according to my expenses?" says which file it is about: expenses.csv. "November" stands in other files, and in this one the days are
 // written as 2026-11-02, so the search opened the wrong ones. "What is the best app for my notes?" is not about the file, and with two names it stays open.
-const MEANT = /\b(?:according to|based on|in|from|on|do|does|did)\s+(?=(?:my|our|the|this|that)\s)|\b(?:of|about|is|are|was|were|has|have)\s+(?=(?:my|our)\s)/gi, SAYS = /\s+(?=(?:says?|tells?|shows?|mentions?|looks?|adds? up|contains?|holds?)\b)/i
+const MEANT = /\b(?:according to|in|from|on|do|does|did)\s+(?=(?:my|our|the|this|that)\s)|\b(?:of|about|is|are|was|were|has|have)\s+(?=(?:my|our)\s)/gi, SAYS = /\s+(?=(?:says?|tells?|shows?|mentions?|looks?|adds? up|contains?)\b)/i
 function called(ask, folder) {
   const { meant } = require('./file-job.cjs'), [file, other] = new Set([...ask.matchAll(MEANT)].map((m) => meant(ask.slice(m.index + m[0].length).replace(SAYS, ', '), folder)?.file).filter(Boolean))
   if (other || !/\.(?:csv|tsv|txt|md)$/i.test(file)) return ''
