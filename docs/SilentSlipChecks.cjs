@@ -224,6 +224,7 @@ async function sloped() {
   const sent = path.join(process.env.DSH_HOME, 'attachments', 'v1', 'files', 'ab', 'cd', 'sent.xlsx'); fs.mkdirSync(path.dirname(sent), { recursive: true }); fs.copyFileSync(path.join(work, 'line.xlsx'), sent); fs.chmodSync(sent, 0o444)
   for (const how of ['copy', 'copy2', 'copyfile']) { const r = await runPython({ code: `import shutil, openpyxl\nshutil.${how}(${JSON.stringify(sent)}, "own-${how}.xlsx")\nwb = openpyxl.load_workbook("own-${how}.xlsx"); wb.active["A9"] = 1; wb.save("own-${how}.xlsx")`, cwd: work }); assert.equal(r.exitCode, 0, how + r.stderr); assert.ok(fs.statSync(path.join(work, `own-${how}.xlsx`)).mode & 0o200, how) }
   assert.ok(!(fs.statSync(sent).mode & 0o200)); fs.chmodSync(sent, 0o644)
+  assert.match((await taken('import openpyxl\nws = openpyxl.Workbook().active\nws.cell(row=2, column="H").value = 7; ws.cell(3, "8", value=9)\nprint(ws["H2"].value, ws["H3"].value)')).stdout, /^7 9/)
   pass('value=None empties a cell, and the copy of an uploaded file can be changed')
   // Every row read and added once more to the same sheet.
   const again = (loop) => runPython({ code: `import openpyxl\nwb = openpyxl.Workbook(); ws = wb.active; other = wb.create_sheet("Copy")\nws.append(["Lab", "Rooms"]); ws.append(["North", 4]); ws.append(["South", 6])\n${loop}\nprint([list(r) for r in ws.iter_rows(values_only=True)])`, cwd: work })

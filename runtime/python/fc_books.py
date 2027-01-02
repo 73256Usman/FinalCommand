@@ -450,6 +450,15 @@ def ready(moving=True, emptied=()):
                 pass
         return bind
 
+    def lettered(real):
+        def cell(self, row, column, *value, **more):
+            # column="H" says what is meant. It was a TypeError in each second run of one job (issue 379).
+            if isinstance(column, str) and re.fullmatch(r"[A-Za-z]{1,3}|\d{1,5}", column):
+                column = int(column) if column.isdigit() else column_index_from_string(column.upper())
+            return real(self, row, column, *value, **more)
+        return cell
+
+    wrap(Worksheet, "cell", lettered)
     if emptied:
         def clearing(real):
             def cell(self, row, column, *value, **more):
