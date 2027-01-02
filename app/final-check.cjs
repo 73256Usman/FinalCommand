@@ -850,13 +850,13 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
   // In a short one the job is still in sight here, which the fresh view of the last check does not have.
   const forgotten = missing.length > 0 && turn.askedMissing !== missing.join() && !/\?\s*$/.test(String(said || '').trim())
   // The same for a file that was only named by its kind. The fresh view of the last check has no source in sight, so nothing came of it there.
-  const kinds = require('./wanted-kind.cjs'), lacks = unread.length || missing.length || /\?\s*$/.test(String(said || '').trim()) ? [] : kinds.missing(ask, folder, turn.at, body.messages.slice(-40).map(text).join('\n').slice(-60000) + '\n' + said)
+  const kinds = require('./wanted-kind.cjs'), lacks = unread.length || missing.length || /\?\s*$/.test(String(said || '').trim()) ? [] : kinds.missing(whole, folder, turn.at, body.messages.slice(-40).map(text).join('\n').slice(-60000) + '\n' + said)
   if (lacks.length && (turn.kindTold || 0) < 3) {
     const own = /```(?:python|py)\s*\r?\n[\s\S]{40,}?```/i.test(String(said || '')), gone = /\b(?:can(?:no|['’]?)t|could not|couldn['’]?t|unable|not possible|not found|does not exist)\b/i.test(String(said || ''))
     const messages = [
       ...sent.messages,
       ...(said?.trim() ? [{ role: 'assistant', content: said.trim().slice(0, own ? 6000 : 1200) }] : []),
-      { role: 'user', content: `<system-reminder>That answer was not shown to the person, because it is not true yet: ${kinds.list(lacks)} ${lacks.length > 1 ? 'do' : 'does'} not exist. ${own ? 'The code in it was only text, nothing of it ran. ' : ''}${kinds.note(lacks, ask, lacks.some((k) => k.ext[0] === '.xlsx') ? turn.truth?.books : null)} Do it now with a tool call that makes the file, and take every value from what was read above.</system-reminder>` },
+      { role: 'user', content: `<system-reminder>That answer was not shown to the person, because it is not true yet: ${kinds.list(lacks)} ${lacks.length > 1 ? 'do' : 'does'} not exist. ${own ? 'The code in it was only text, nothing of it ran. ' : ''}${kinds.note(lacks, whole, lacks.some((k) => k.ext[0] === '.xlsx') ? turn.truth?.books : null)} Do it now with a tool call that makes the file, and take every value from what was read above.</system-reminder>` },
     ]
     const free = measure ? capacity - (await measure(messages)) - 128 : room
     if (free >= 900) {

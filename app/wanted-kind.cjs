@@ -15,7 +15,7 @@ const SPAN = String.raw`${COUNTED}(?:\s*[-–]\s*|\s+(?:to|or)\s+)${COUNTED}(?:\
 const READY = String.raw`(?:easy|easier|ready|simple|quick)[ -]to[ -]\p{L}+,?\s+`
 const KINDS = [
   { name: 'an Excel file', ext: ['.xlsx', '.xlsm'], words: String.raw`(?:excel|xlsx)(?: (?:(?:comparison|summary|budget|expense|cost|price|pricing|sales|data|tracking|planning|calculation|inventory|project|financial|finance|revenue|profit|margin|valuation|cash ?flow|break-?even|forecast(?:ing)?|marketing|staffing|capacity|scenario|operating|business|loan|investment) ){0,3}(?:file|list|overview|tracker|planner|calculator|dashboard|model|template|schedule|report|register|log|ledger|budget|forecast|roster|calendar|sheet|spread ?sheet|workbook|table|document))?|spr[ea]+d[ -]?sh?[ea]+ts?|workbook|(?:budget(?:ing)?|expenses?|cash ?flow|savings) (?:sheet|template|work ?sheet)`, how: 'doc_analytics with build_spreadsheet, or run_python' },
-  { name: 'a Word file', ext: ['.docx'], words: String.raw`(?:(?:ms|microsoft) )?word(?: (?:file|document|doc))?|${PAPER}|docx(?: file)?`, how: 'doc_analytics with convert_doc from a .md file, or run_python', only: /\b(?:word (?:file|document|doc|(?:cover )?letter|report|r[eé]sum|cv|memo|summary|brief|proposal|plan|outline|note)|docx\b|(?:in|into|to|as|for) (?:(?:ms|microsoft) )?word\b)/i },
+  { name: 'a Word file', ext: ['.docx'], words: String.raw`(?:(?:ms|microsoft) )?word(?: (?:file|document|doc|format))?|${PAPER}|docx(?: file)?`, how: 'doc_analytics with convert_doc from a .md file, or run_python', only: /\b(?:word (?:file|document|doc|(?:cover )?letter|report|r[eé]sum|cv|memo|summary|brief|proposal|plan|outline|note)|docx\b|(?:in|into|to|as|for) (?:(?:ms|microsoft) )?word\b)/i },
   { name: 'a PDF file', ext: ['.pdf'], words: String.raw`pdf(?: (?!files|tools?|readers?|viewers?|editors?|converters?|mergers?)[\p{L}-]+)?`, how: 'doc_analytics with convert_doc from a .md or .html file, or run_python with fpdf (from fpdf import FPDF), never by writing the bytes of a PDF yourself' },
   { name: 'a PowerPoint file', ext: ['.pptx'], words: String.raw`(?:power ?point|pptx)(?: (?:file|presentation|slides|deck))?|presentation(?: (?:slide )?deck)?|(?:slide|pitch|investor|sales|board|executive|strategy|kick-?off) deck|slide ?(?:deck|show)|slides`, how: 'doc_analytics with build_slides, or run_python' },
   { name: 'a CSV file', ext: ['.csv'], words: String.raw`csv(?: (?:file|table|list))?`, how: 'run_python' },
@@ -110,48 +110,81 @@ function picture(all) {
     return !HELD.test(after.replace(PLACED, ' ').replace(/\b(?:not|no|without|instead of|rather than)\b[^,;.]*/gi, ' ')) && (SENT.test(all) || WHOLE.test(m[0]))
   })
 }
+// "Submit it as a Word/PDF file", "as PDF or Word": one of the two is enough, and nobody wants both.
+const NAMES = [[1, String.raw`(?:(?:ms|microsoft) )?word|\.?docx`], [2, String.raw`\.?pdf`], [0, String.raw`(?:(?:ms|microsoft) )?excel|\.?xlsx|spread ?sheet`], [4, String.raw`\.?csv`], [3, String.raw`(?:(?:ms|microsoft) )?power ?point|\.?pptx`]]
+const ONE = NAMES.map(([, w]) => `(?:${w})`).join('|'), FORM = String.raw`(?:[ -](?:file|document|doc|workbook|presentation|deck|format|version))`
+const PAIRS = new Map(), EITHER = new RegExp(String.raw`(?<![\p{L}\d.])(?<![\p{L}\d]\.)(${ONE})${FORM}?s?(?:\s*/\s*|\s+(?:and/)?or\s+(?:(?:as|in|to)\s+)?(?:an?\s+)?)(${ONE})(?:${FORM}s?)?(?![\p{L}\d])`, 'iu')
+const kindOf = (word) => KINDS[NAMES.find(([, w]) => new RegExp(`^(?:${w})$`, 'i').test(word))[0]], USUAL = ['Excel file', 'Word file', 'PDF file', 'PowerPoint file', 'CSV file']
+function either(line) {
+  const m = EITHER.exec(line), [a, b] = m ? [kindOf(m[1]), kindOf(m[2])] : []
+  if (!m || a === b) return null
+  const key = a.ext[0] + b.ext[0]
+  if (!PAIRS.has(key)) PAIRS.set(key, { name: a.name.replace(/ file$/, '') + ' or ' + b.name.replace(/^an? /, ''), ext: [...a.ext, ...b.ext], how: a.how === b.how || [a, b].some((k) => k.ext[0] !== '.docx' && k.ext[0] !== '.pdf') ? `${a.how} (or, for the other kind, ${b.how})` : a.how, either: [a.ext[0], b.ext[0]] })
+  return { a, b, both: PAIRS.get(key), line: line.slice(0, m.index) + USUAL[KINDS.indexOf(a)] + line.slice(m.index + m[0].length) }
+}
 // The kinds of file that a request wants to have made. Only the clear ones.
 function wanted(ask) {
-  // Of a very long text only the start and the end are read, and a list of what to hand in. The rest is mostly material.
-  const given = spelled(String(ask || '').slice(0, 40000)), all = given.length > 4000 ? given.slice(0, 1000) + '\n' + given.slice(-1500) : given
-  const film = SPOKEN.test(all) && !COMPUTED.test(all), out = []
+  // Of a very long text only the start and the end are read, and a list of what to hand in. The rest is mostly material. Where they name no file, the
+  // orders between them count, see long-brief.cjs: an assignment says what to submit before its lessons begin (issue 420).
+  const brief = require('./long-brief.cjs'), given = spelled(String(ask || '').slice(0, brief.MOST)), long = given.length > brief.LONG, all = long ? given.slice(0, brief.HEAD) + '\n' + given.slice(-brief.TAIL) : given
+  const out = long && brief.reading(given) ? [] : listed(given)
+  named(all, out)
+  const orders = long && !out.length ? brief.orders(given).join('\n') : ''
+  if (orders) named(orders, out)
+  if (!out.length && (picture(all) || (orders && picture(orders)))) out.push(PICTURE)
+  return out
+}
+// What stands in a list of what has to be handed in.
+function listed(given) {
+  const out = []
   let due = false
   for (const row of given.split(/\n+/)) {
     const head = DUE.exec(row)
     due = !!head || (due && /^\s*(?:[-*•–]|\(?\d+[.)]|\[.?\])\s*\S/.test(row))
     const item = due ? row.slice(head?.[0].length || 0) : ''
     if (!item.trim() || REFUSES.test(item.split(/[.(,]/)[0])) continue
+    const pair = either(item)
     for (const k of KINDS) {
       const m = k.due.exec(item)
-      if (m && !/\b(?:from|using|based on|read|open|attached|existing)\s+(?:\S+\s+){0,3}$/i.test(item.slice(0, m.index)) && !out.includes(k)) out.push(k)
+      if (pair && (k === pair.a || k === pair.b)) { if (m && !out.includes(pair.both)) out.push(pair.both) }
+      else if (m && !/\b(?:from|using|based on|read|open|attached|existing)\s+(?:\S+\s+){0,3}$/i.test(item.slice(0, m.index)) && !out.includes(k)) out.push(k)
     }
   }
-  for (const said of all.split(/(?<=[.!?;])\s+|\n+/)) {
-    // "Explain how it works and make a short Word report": the second half is a wish of its own.
-    const line = unsourced(said).replace(LEFTOUT, ' ').replace(/(?<=\s)\.(?=(?:xls[xm]|docx|pptx|pdf|csv|html)\s+\p{L})/giu, '').replace(film ? /\bscripts?\b/gi : /$^/, 'text').replace(/^\s*(?:(?:please|can you|could you|now|and|then|hi|hey|hello)[, ]+)*(?:explain|describe|tell me|show me)\b[^!?;]*?(?:,|\b(?:and|then))\s+(?:(?:also|then|please)\s+)*(?=(?:make|create|build|generate|prepare|produce|draft|write|put|turn|convert|export|save)\b)/i, '')
-    // A sheet with "a Revenue formula" is still a sheet.
-    const plain = (/\.xls[xm]\b/i.test(line) ? line.replace(/\bformula\b/gi, '') : line).replace(PLAINLY, '')
-    if (plain.length < line.length && PROGRAM.test(plain)) continue
-    const clear = !NOT.test(line) && !CODE.test(plain)
-    for (const k of KINDS) if (byName(line, k) && !out.includes(k)) out.push(k)
-    // "Excel sheet for our trip please" has no verb and is as clear.
-    if (clear && (/\b(?:please|pls|plz)\b|:/i.test(line) || (line.match(/\d+(?:[.,]\d+)*/g) || []).length >= 3) && !/\?/.test(line) && !OTHER.test(line)) for (const k of KINDS) if (k.first.test(line) && !out.includes(k)) out.push(k)
-    // "Budget spreadsheet for my coffee shop" and "excel sheet to plan a school event": the whole message is the name of what is wanted, and nothing
-    // in it says that something is so, or was.
-    if (clear && !out.length && all.trim() === said.trim() && line.length <= 200 && !/\?/.test(line) && !OTHER.test(line) && !SAYS.test(line)) for (const k of KINDS) if (k.ext[0] === '.xlsx' && k.first.test(line) && !out.includes(k)) out.push(k)
-    // "A to do list with a black and white theme": colours and buttons only exist on a page.
-    if (clear && MAKE.test(line) && !out.length && DESIGNED.test(line) && STYLED.test(line.replace(/\bof\b.*?(?=\b(?:with|in|for|that|and has)\b|$)/gi, ' ')) && !ELSEWHERE.test(line)) out.push(KINDS.at(-1))
-    // "Compare the two plans in a spreadsheet": "a" is a new one.
-    for (const k of KINDS) if (k.into.test(plain) && meant(k.into.exec(plain)[0], plain) && !out.includes(k)) out.push(k)
-    if (!MAKE.test(plain)) continue
-    for (const k of KINDS) {
-      const m = k.find.exec(plain)
-      if (!m || (k.only && !k.only.test(plain)) || !MAKE.test(plain.slice(0, m.index + 4)) || !meant(plain.slice(0, m.index), plain) || CODE.test(m[0]) || TOOL.test(plain.slice(m.index + m[0].length))) continue
-      if (!out.includes(k)) out.push(k)
-    }
-  }
-  if (!out.length && picture(all)) out.push(PICTURE)
   return out
+}
+// What the sentences name. "out" holds what is known already.
+function named(all, out) {
+  const film = SPOKEN.test(all) && !COMPUTED.test(all)
+  for (const whole of all.split(/(?<=[.!?;])\s+|\n+/)) {
+    const pair = either(whole), said = pair ? pair.line : whole, before = new Set(out)
+    sentence(said, all.trim() === whole.trim(), film, out)
+    // Only where the sentence wants the first of the two. What it names beside them stays a wish of its own.
+    if (pair && out.includes(pair.a) && !before.has(pair.a)) out.splice(0, out.length, ...new Set(out.flatMap((k) => (k === pair.a ? pair.both : k === pair.b && !before.has(k) ? [] : k))))
+  }
+}
+function sentence(said, alone, film, out) {
+  // "Explain how it works and make a short Word report": the second half is a wish of its own.
+  const line = unsourced(said).replace(LEFTOUT, ' ').replace(/(?<=\s)\.(?=(?:xls[xm]|docx|pptx|pdf|csv|html)\s+\p{L})/giu, '').replace(film ? /\bscripts?\b/gi : /$^/, 'text').replace(/^\s*(?:(?:please|can you|could you|now|and|then|hi|hey|hello)[, ]+)*(?:explain|describe|tell me|show me)\b[^!?;]*?(?:,|\b(?:and|then))\s+(?:(?:also|then|please)\s+)*(?=(?:make|create|build|generate|prepare|produce|draft|write|put|turn|convert|export|save)\b)/i, '')
+  // A sheet with "a Revenue formula" is still a sheet.
+  const plain = (/\.xls[xm]\b/i.test(line) ? line.replace(/\bformula\b/gi, '') : line).replace(PLAINLY, '')
+  if (plain.length < line.length && PROGRAM.test(plain)) return
+  const clear = !NOT.test(line) && !CODE.test(plain)
+  for (const k of KINDS) if (byName(line, k) && !out.includes(k)) out.push(k)
+  // "Excel sheet for our trip please" has no verb and is as clear.
+  if (clear && (/\b(?:please|pls|plz)\b|:/i.test(line) || (line.match(/\d+(?:[.,]\d+)*/g) || []).length >= 3) && !/\?/.test(line) && !OTHER.test(line)) for (const k of KINDS) if (k.first.test(line) && !out.includes(k)) out.push(k)
+  // "Budget spreadsheet for my coffee shop" and "excel sheet to plan a school event": the whole message is the name of what is wanted, and nothing
+  // in it says that something is so, or was.
+  if (clear && !out.length && alone && line.length <= 200 && !/\?/.test(line) && !OTHER.test(line) && !SAYS.test(line)) for (const k of KINDS) if (k.ext[0] === '.xlsx' && k.first.test(line) && !out.includes(k)) out.push(k)
+  // "A to do list with a black and white theme": colours and buttons only exist on a page.
+  if (clear && MAKE.test(line) && !out.length && DESIGNED.test(line) && STYLED.test(line.replace(/\bof\b.*?(?=\b(?:with|in|for|that|and has)\b|$)/gi, ' ')) && !ELSEWHERE.test(line)) out.push(KINDS.at(-1))
+  // "Compare the two plans in a spreadsheet": "a" is a new one.
+  for (const k of KINDS) if (k.into.test(plain) && meant(k.into.exec(plain)[0], plain) && !out.includes(k)) out.push(k)
+  if (!MAKE.test(plain)) return
+  for (const k of KINDS) {
+    const m = k.find.exec(plain)
+    if (!m || (k.only && !k.only.test(plain)) || !MAKE.test(plain.slice(0, m.index + 4)) || !meant(plain.slice(0, m.index), plain) || CODE.test(m[0]) || TOOL.test(plain.slice(m.index + m[0].length))) continue
+    if (!out.includes(k)) out.push(k)
+  }
 }
 // "Make me a spreadsheet for youtube": a table to fill in. It needs no facts, so nobody has to be asked before it is made. A fact is what the
 // request points at, what somebody has, an amount that only the person knows, a sum to work out, and a wish to be asked. "A spreadsheet of running
@@ -216,8 +249,14 @@ const note = (all, ask, books) => {
   const kinds = books ? all.filter((k) => k.ext[0] !== '.xlsx') : all
   return [books && require('./attached-book.cjs').way(books) + (kinds.length ? '' : ' At the end say its name and what you changed in one sentence, and answer what else the request asks.'), kinds.length && fresh(kinds, ask)].filter(Boolean).join('\n')
 }
+// A chart in a document is a picture that somebody has to draw first. A workbook gets its own, see sheet-charts.cjs.
+const drawn = (kinds, ask) => {
+  const paper = kinds.find((k) => /^\.(?:docx|pdf|pptx)$/.test(k.ext[0]))
+  if (!paper || kinds.some((k) => k.ext[0] === '.xlsx') || !require('./sheet-charts.cjs').paper(ask)) return ''
+  return ` It has to show a chart as well: draw it with run_python and matplotlib from the calculated numbers and save it as a .png in the project folder. ${paper.ext[0] === '.pptx' ? 'Then give its path as the image of its slide.' : 'Then write the text once into a .md file with # headings and tables, put the chart into it as ![what it shows](name.png), and turn that file into the finished one with convert_doc.'}`
+}
 const fresh = (kinds, ask) =>
-  `The person wants ${list(kinds)} (${kinds.map((k) => k.ext[0]).join(', ')}) that can be opened, not text in the chat. Look at the sources first if there are any. Then make the file in the project folder with ${kinds.map((k) => k.how).join('; ')}, under a short clear name. At the end say its name in one sentence${TELLS.test(String(ask || '')) ? ', and then in one to three more what comes out of it, with the numbers of each thing that the request asks about' : ''}.${blank(ask) ? ' What is not known yet needs no question: leave those cells empty for the person to fill in, and make the file now.' + (kinds.some((k) => k.ext[0] === '.xlsx') ? ' Its totals and everything that follows from other cells are formulas from the start: "=SUM(ABOVE)" in each amount column of a total row, and for example =B2-C2 under "Remaining".' : '') : ''}`
+  `The person wants ${list(kinds)} (${kinds.map((k) => (k.either ? k.either.join(' or ') + ', one of them is enough' : k.ext[0])).join(', ')}) that can be opened, not text in the chat. Look at the sources first if there are any. Then make the file in the project folder with ${kinds.map((k) => k.how).join('; ')}, under a short clear name. At the end say its name in one sentence${TELLS.test(String(ask || '')) ? ', and then in one to three more what comes out of it, with the numbers of each thing that the request asks about' : ''}.${drawn(kinds, ask)}${blank(ask) ? ' What is not known yet needs no question: leave those cells empty for the person to fill in, and make the file now.' + (kinds.some((k) => k.ext[0] === '.xlsx') ? ' Its totals and everything that follows from other cells are formulas from the start: "=SUM(ABOVE)" in each amount column of a total row, and for example =B2-C2 under "Remaining".' : '') : ''}`
 // "Write a python script that ...": the person wants to keep the script, not only its result.
 const SCRIPT = /\b(?:write|make|create|build|code|generate|give me|need|want)\b.{0,30}?\b(?:(python|powershell|batch|bash|shell|node(?:\.?js)?|javascript|js|autohotkey|ahk) (?:script|program|tool)|(?:script|program) in (python|powershell|batch|bash|node(?:\.?js)?|javascript))\b/i
 const script = (ask) => {

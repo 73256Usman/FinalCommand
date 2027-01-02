@@ -54,4 +54,12 @@ function take(payload, ask, had = 0) {
 const AMOUNT = /\b(?:amounts?|budget\w*|plan(?:ned)?|actuals?|spent|costs?|prices?|values?|totals?|sales|revenue|income|expenses?|hours|counts?|quantity|qty|units|weight|score|betrag|kosten|umsatz)\b/i
 const drawable = (sheets) => sheets.some(({ rows }) => { const all = [...rows.values()].flatMap((r) => [...r.values()]); return rows.size > 2 && (all.filter((o) => o.f || (o.v !== '' && !Number.isNaN(Number(o.v)))).length > 1 || all.some((o) => AMOUNT.test(o.v))) })
 const missing = (file, ask, charts, sheets) => (!charts && wish(ask) && drawable(sheets) ? `holds no chart, although the request asks for one. Add it with run_python: from fc_chart import add; add("${require('node:path').basename(file)}"${/^(?:pie|line|bar)$/.test(wish(ask)) ? `, type="${wish(ask)}"` : ''}). It finds the table by itself, and sheet="Name", labels="Category", values=["Amount"] point it at another one` : '')
-module.exports = { REAL, wish, one, take, missing }
+// "Include photos or charts to show your work", "a Word report with a bar chart": a chart that belongs into a document or a deck. "Make a bar chart and
+// a short PDF" wants two things, "the chart in sales.xlsx" is there already, "a table or a chart" can be had without one, and "a guide on how to read
+// a chart" only speaks about charts.
+const INTO = new RegExp(String.raw`(?<!\p{L})(?:includ(?:e|es|ing)|add|insert|embed|contain(?:s|ing)?|shows?|featuring|has|have|needs?|(?<!(?:work\p{L}*|deal\p{L}*|help|struggl\p{L}*|play\p{L}*) )with)\s+(?:(?!(?:of|about|from|on|how|to|that|which|your|no|in|for|as|tables?(?! (?:and|plus)|,)|the|this|these|those|my|our|attached|existing|reading)(?!\p{L}))[\p{L}\d'’-]+,?\s+){0,6}?(?:charts?|graphs?|plots?)(?!\p{L})(?! or (?:an? )?(?:\p{L}+ )?tables?\b)(?!(?: \S+){0,3}? (?:in|into|to|on|inside) (?:\S+ ){0,3}?(?:work ?book|spread ?sheets?|sheet|excel|dashboard|tab)\b)`, 'iu')
+const paper = (ask) => require('./long-brief.cjs').asked(ask).split(/(?<=[.!?;])\s+|\n+/).some((s) => {
+  const m = INTO.exec(s)
+  return !!m && REAL.test(s.slice(0, m.index + m[0].length + 15)) && !NOT.test(s) && !/\b(?:png|svg|jpe?g)\b/i.test(s) && !(ASKS.test(s) && /\?\s*$/.test(s)) && !/\bhow (?:to|do|does|can|you|i)\b[^.;:]*$/i.test(s.slice(0, m.index))
+})
+module.exports = { REAL, wish, one, take, missing, paper }
