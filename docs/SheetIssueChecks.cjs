@@ -433,7 +433,10 @@ t = w.create_sheet("Monthly Summary"); t.append(["Month","Total"]); t.append(["J
   const swapped = await change(`import openpyxl\nw = openpyxl.load_workbook("costs.xlsx"); del w["January"]\ns = w.create_sheet("March")\nfor r in ${fixed}: s.append(r)\nw.save("costs.xlsx")`)
   check(/LOST the sheet January/.test(swapped), '148: a deleted sheet is no new name, also when others look alike', swapped)
   const { defects } = app('defects.cjs'), file = path.join(dir, 'budget.xlsx'), kept = local.keptBefore(file, start), look = () => defects(file, { twin: kept, asked: 'make it look better with proper currency formatting' }).join('; ')
-  check(kept && !/lost the sheet/.test(look()) && /names the sheet "Budget Overview", which is not there/.test(look()), '148: the check names only the formula that still looks for the old name', look())
+  // Since PR 431 the new name goes into the formulas, as in Excel. A formula that is written with the old name after that is still told.
+  check(kept && !/lost the sheet|which is not there/.test(look()), '148: the formulas follow the new name, so the check has nothing against it', look())
+  await run(`import openpyxl\nw = openpyxl.load_workbook("budget.xlsx"); w.worksheets[1]["B2"] = "=SUM('Budget Overview'!C2:C3)"; w.save("budget.xlsx")`)
+  check(!/lost the sheet/.test(look()) && /names the sheet "Budget Overview", which is not there/.test(look()), '148: the check names only the formula that still looks for the old name', look())
   await run(make)
   const spoil = 'import pandas as pd\npd.read_excel("budget.xlsx").to_excel("budget.xlsx", index=False)', lost = await change(spoil), good = copyOf(lost)
   check(/LOST the sheet Budget Overview, Monthly Summary and 3 of its 3 formulas/.test(lost) && fs.existsSync(good), '148: what is really gone is still named', lost)
