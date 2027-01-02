@@ -83,6 +83,14 @@ async function names() {
   const r = await run(`import pandas as pd\nd = pd.read_excel("orders.xlsx", sheet_name="Orders", header=2)\nprint(list(d.columns), len(d), pd.to_datetime(d["Due"], format="mixed").max())`)
   check(r.stdout.startsWith("['Order Date', 'Region', 'SKU', 'Units', 'Price (each', 'Amount ', 'Due'] 25 2026-04-03"), 'And it does', r.all)
   check(T.layout(at('orders.xlsx')) === 'Sheet "Orders": the names stand in row 3: A "Order Date", B "Region", C "SKU", D "Units", E "Price (each", F "Amount ", G "Due". The rows below go from 4 to 28.', 'The same by cells', T.layout(at('orders.xlsx')))
+  // 116 stores stood over 267 rows, and the rows between them held a space in the column of the stores.
+  const gaps = await run(`import openpyxl, pandas as pd
+for name, gap in (("gaps.xlsx", [None, None]), ("spaces.xlsx", [" ", None])):
+    b = openpyxl.Workbook(); s = b.active
+    for r in [["Store ID#", "TY"], ["ID1", 5], gap, ["ID2", 6], gap, gap, ["ID3", 7]]: s.append(r)
+    b.save(name)
+for name, clean in (("gaps.xlsx", lambda d: d.dropna(how="all")), ("spaces.xlsx", lambda d: d.replace(r"^\\s*$", float("nan"), regex=True).dropna(how="all"))): print(len(pd.read_excel(name)), len(clean(pd.read_excel(name))))`), line = (n) => T.about([{ name: n, file: at(n) }], () => '').split('. Its')[0].split('gives ')[1]
+  is('Empty rows between the others are told', [gaps.stdout.trim().split('\n'), line('gaps.xlsx'), line('spaces.xlsx')], [['6 3', '6 3'], 'its 3 rows and empty ones between them, which .dropna(how="all") takes out', 'its 3 rows and empty ones between them, which .replace(r"^\\s*$", float("nan"), regex=True).dropna(how="all") takes out'])
   // An empty row closes itself in the file, and the rows after it were counted one too low.
   await run('import openpyxl\nwb = openpyxl.Workbook(); ws = wb.active; ws.row_dimensions[2].height = 30; ws["A1"] = "x"; ws["A4"] = "Name"; ws["B4"] = "Sum"; ws["A5"] = "a"; ws["B5"] = 1; wb.save("gap.xlsx")')
   is('The rows after an empty one keep their numbers', [...D.grids(at('gap.xlsx'))[0].rows.keys()], [1, 4, 5])

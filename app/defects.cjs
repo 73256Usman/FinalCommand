@@ -109,7 +109,7 @@ function grids(file) {
   const shared = [...z.read('xl/sharedStrings.xml').matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g)].map((m) => plain(m[1]))
   const goes = new Map([...z.read('xl/_rels/workbook.xml.rels').matchAll(/<Relationship\b[^>]*>/g)].map((m) => [/\bId="([^"]*)"/.exec(m[0])?.[1], /\bTarget="\/?(?:xl\/)?([^"]*)"/.exec(m[0])?.[1]]))
   return [...z.read('xl/workbook.xml').matchAll(/<sheet\b[^>]*>/g)].slice(0, 40).map((m) => {
-    let wide = 0
+    let wide = 0, spaces = false
     const rows = new Map(), xml = z.read('xl/' + goes.get(/\br:id="([^"]*)"/.exec(m[0])?.[1]))
     // An empty row closes itself, <row r="1"/>. With it the next row was taken for row 1, and every address that was told from there on was wrong.
     for (const r of [...xml.matchAll(/<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g)].filter((m) => m[2]).slice(0, 5000)) {
@@ -118,11 +118,12 @@ function grids(file) {
         const at = [...(/\br="([A-Z]+)/.exec(c[1])?.[1] || '')].reduce((n, x) => n * 26 + x.charCodeAt(0) - 64, 0), raw = /<v>([\s\S]*?)<\/v>/.exec(c[2] || '')?.[1]
         const whole = String((/\bt="s"/.test(c[1]) ? shared[raw] : /\bt="inlineStr"/.test(c[1]) ? plain(c[2] || '') : raw && plain(raw)) ?? ''), v = whole.trim(), f = /<f[\s>/]/.test(c[2] || '')
         if (at > wide) wide = at
+        if (whole && !v) spaces = true
         if (at && (v || f)) row.set(at, { v, ...(whole !== v && { whole }), f, x: f ? plain(/<f\b[^>]*>([^<]*)<\/f>/.exec(c[2])?.[1] || '') : '', ...(/<f\b[^>]*\bt="array"/.test(c[2] || '') && { a: true }), ...(!f && /\bt="(?:s|inlineStr)"/.test(c[1]) && { t: true }), s: Number(/\bs="(\d+)"/.exec(c[1])?.[1] || 0) })
       }
       if (row.size) rows.set(Number(/\br="(\d+)"/.exec(r[1])?.[1]), row)
     }
-    return { name: plain(/\bname="([^"]*)"/.exec(m[0])?.[1] || ''), rows, wide, ...(!/<(?:c|drawing)\b/.test(xml) && { bare: true }) }
+    return { name: plain(/\bname="([^"]*)"/.exec(m[0])?.[1] || ''), rows, wide, spaces, ...(!/<(?:c|drawing)\b/.test(xml) && { bare: true }) }
   })
 }
 const letter = (n) => (n > 26 ? letter(Math.floor((n - 1) / 26)) : '') + String.fromCharCode(65 + ((n - 1) % 26))
