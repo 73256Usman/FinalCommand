@@ -385,6 +385,22 @@ d.add_paragraph("Take the ITALIC item in each column."); d.save("cards.docx")`)
     'Table 2 under "Card B", each look from the left column to the right:', '- italic: File (row 1, column 2, below it 14 (upper) and 22 (lower))', '- underlined: Prefix (row 1, column 1, below it HV (upper) and KP (lower))',
     'Table 3 under "Card B", each look from the left column to the right:', '- bold: Sum (row 1, column 1)', 'Table 4 under "Card B", each look from the left column to the right:', '- bold: Value 0 (row 1, column 1), Value 1 (row 2, column 1) and more in this table'], '317: the looks of a table stand together, by column')
   for (const said of [await docs.view(at('cards.docx')), await docs.text(at('cards.docx'))]) ok(/words are listed at the end\. Borders, colors, fonts and other looks are not in this text/.test(said.split('\n')[0]), '317: nobody is sent to look up what is listed')
+  // The model had this list and wrote all values in one go, with the other row in 3 of 5 runs. So the change says what the new lines have taken, beside the rule.
+  const taken = (old, now) => edit('cards.docx', old, now).then((r) => /\nWhat (?:this line takes|these lines take) from[^]*$/.exec(r.note)?.[0] || '')
+  py(`import docx
+d=docx.Document("cards.docx")
+for t in ["Code: none","Name: none","Report: none","Plain: none","Card A, my decision. Some words before. The first part is the ITALIC item in the UPPER row. The second is the underlined item in the LOWER row. Write them with a space.","Card B, take the italic item in each column."]: d.add_paragraph(t)
+d.save("cards.docx")`)
+  is(await taken('Code: none', 'Code: QF 508/9'), `
+What this line takes from the table, with the look and the row that each item really has:
+- Code: QF 508/9
+  It has QF (italic, upper row; the lower row has LM), 508 (underlined, upper row; the lower row has 382), 9 (bold, upper row; the lower row has 6).
+  The rule: The first part is the ITALIC item in the UPPER row. The second is the underlined item in the LOWER row.
+Compare the look and the row of every item with its rule. Where one differs, take the item that the rule names and correct the line with edit now. Leave the lines that fit.`, '317: what a line has taken, beside the rule')
+  const both = await taken('Name: none\nReport: none', 'Name: Wych Society No 288\nReport: HV/22')
+  ok(/^- Name: Wych Society No 288\n {2}It has Wych \(italic, lower row\), Society \(italic, upper row\), 288 \((?:bold and italic|italic and bold), upper row\)\.\n {2}The rule: Card B, take the italic item in each column\.$/m.test(both), '317: ' + both)
+  ok(/^- Report: HV\/22\n {2}It has HV \(upper row, under the underlined heading Prefix; the lower row has KP\), 22 \(lower row, under the italic heading File; the upper row has 14\)\./m.test(both), '317: a heading with a look ' + both)
+  is([await taken('Plain: none', 'Plain: 508 of them'), await taken('Plain: 508 of them', 'Plain: QFX 15082')], ['', ''], '317: one word alone, or a part of a word, is nothing that was taken from a table')
   const many = await docs.view(at('many.docx')); ok(/\n- italic: y{300}…\n- bold: Line 0 x+\n/.test(many) && /\nand \d+ more, not shown here\. To see them use run_python with python-docx$/.test(many) && many.length < 30000, '317: a long list says what it leaves out')
   // What the note names for a workbook does give the ink.
   is(JSON.parse(py('import openpyxl,json; r=openpyxl.load_workbook("ink.xlsx")["Runs"][1]; print(json.dumps([r[1].border.top.style,r[1].border.top.color.rgb,r[2].border.right.style,r[2].border.left and r[2].border.left.style]))')), ['double', '001F3864', 'dashDot', null])

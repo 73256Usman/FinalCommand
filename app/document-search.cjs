@@ -295,4 +295,4 @@ async function page(file, number, signal) {
 }
 // The colored cells of a workbook, when the question speaks of colors. The 4B looked for a yellow that no cell has, found none and wrote nothing.
 const colors = async (file, question, signal) => (/\.xls[xm]$/i.test(file) && COLORED.test(question) ? (await asked(['--colors', path.resolve(file)], signal).catch(() => { signal?.throwIfAborted() }))?.colors?.join('\n') || '' : '')
-module.exports = { OPENS, opens, search, near, describe, text, parts, view, whole, inside, member, page, places, LETTERS, unseen, colors }
+module.exports = { OPENS, opens, search, near, describe, text, parts, view, whole, inside, member, page, places, LETTERS, unseen, marks, colors }

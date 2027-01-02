@@ -40,9 +40,10 @@ async function apply(file, job, signal) {
     const results = require('./sheet-results.cjs')
     if (!(await results.fill(path.resolve(file), signal, { limit: 20e6, time: 60000 })) && results.lacks(file)) open = '\nThe results of its formulas are missing until Excel opens it and works them out. Say so to the person.'
   }
-  const after = docs.whole((await docs.parts(file, signal)).list)
+  const now = await docs.parts(file, signal), after = docs.whole(now.list)
+  const looks = now.marked?.length && docs.marks(now.marked, after) ? require('./by-looks.cjs').taken(now.marked, done.before, after) : ''
   const kept = done.kept?.length ? `\nKept as formulas, because their numbers come from other cells: ${few(done.kept, 6)}. To replace one, give a new formula that begins with =.` : ''
-  return { before: done.before + '\n', after, note: `\nDone in the real file, everything else in it stayed as it was: ${few(done.said, 12)}.${kept}${open}${after.length < 3000 ? `\nIt holds now:\n${after.trim()}${bare(path.resolve(file))}` : ''}` }
+  return { before: done.before + '\n', after, note: `\nDone in the real file, everything else in it stayed as it was: ${few(done.said, 12)}.${kept}${open}${after.length < 3000 ? `\nIt holds now:\n${after.trim()}${bare(path.resolve(file))}` : ''}${looks}` }
 }
 // How to go on from the copy that was kept before a script spoiled the file.
 const again = (kept, file) => `Put the kept original back with run_python: import shutil; shutil.copyfile(r"${kept}", r"${path.resolve(file)}"). Then make every change of the request with edit on ${path.basename(file)}, line by line as read shows it${/\.xls/i.test(file) ? '. Formulas and totals move along by themselves' : ''}`
