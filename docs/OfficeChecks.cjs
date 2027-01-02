@@ -32,6 +32,19 @@ async function main() {
   assert.deepEqual(lost.missingPictures, ['nowhere.png'], JSON.stringify(lost)); assert.match(lost.note, /not in the file/)
   assert.match((await pro.docAnalytics({ action: 'convert_doc', file: 'out/pics/chart.png', outputPath: 'out/x.pdf' }, home)).error, /Cannot convert/)
   pass('Word becomes PDF with its picture, and a lost picture is named')
+  // 420: the "!" before the chart was forgotten, so the report held a link to a file of this PC, and no chart.
+  fs.writeFileSync(path.join(home, 'out/link.md'), '# A\n\n[Chart 1: both sizes](pics/chart.png)\n\n**[Chart 2](pics/chart.png)**\n\nSee [the chart](pics/chart.png) here.\n\n[Not there](nowhere.png)\n\n[Site](https://example.com/a.png)\n')
+  for (const k of ['docx', 'pdf', 'html']) {
+    const r = await pro.docAnalytics({ action: 'convert_doc', file: 'out/link.md', outputPath: 'out/link.' + k }, home)
+    if (k === 'html') assert.ok(!/<img/.test(fs.readFileSync(path.join(home, 'out/link.html'), 'utf8')), 'on a page a link stays one')
+    else assert.deepEqual([r.pictures, r.missingPictures], [2, undefined], k + ' ' + JSON.stringify(r))
+  }
+  assert.match(await docs.text(path.join(home, 'out/link.pdf')), /Chart 1: both sizes[^]*See the chart here/)
+  // A width without its unit: the picture is there for every count, and nobody sees it.
+  py('from docx import Document\nfrom docx.shared import Inches\nfor n,w in (("dot",3.0),("good",Inches(3))):\n d=Document(); d.add_heading("Sizes",1); d.add_paragraph("The chart shows both of them side by side."); d.add_picture("out/pics/chart.png",width=w); d.save("out/"+n+".docx")')
+  { const { defects } = require('../app/defects.cjs'), of = (n) => defects(path.join(home, 'out', n), { fresh: true }).join('\n')
+  assert.match(of('dot.docx'), /a picture that is far too small to be seen[^]*Inches\(6\)/); assert.doesNotMatch(of('good.docx'), /too small/) }
+  pass('A chart that was only linked stands in the file, and one that nobody can see is found')
 
   // The sender of a reported mail would learn from a fetched picture that somebody looks at it.
   fs.mkdirSync(path.join(home, 'mail'))

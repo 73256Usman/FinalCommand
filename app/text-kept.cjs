@@ -63,6 +63,15 @@ function fromWord(xml) {
   }).join('\n\n').replace(/^( *(?:- |\d+\. ).*)\n\n(?= *(?:- |\d+\. ))/gm, '$1\n') + '\n'
 }
 // A text without one # in it: its title, the short lines that stand alone over a part, and the lines of a name or an address, which would run into one.
+// "Introduction", and its text on the very next line. In a paragraph with fixed line ends all lines are about as long, and the next one seldom begins large.
+const tall = (l) => l.trim().split(/\s+/).every((w) => w.length < 4 || /^[^\p{L}]*[\p{Lu}\d]/u.test(w))
+function above(lines, kind) {
+  const title = (l) => TITLE(l.trim()) && l.trim().length <= 80 && !kind(l)
+  let n = 0
+  while (n < 2 && n + 1 < lines.length && title(lines[n])) n++
+  const next = lines[n]?.trim() || ''
+  return n && !kind(next) && !title(next) && /^[^\p{L}]*\p{Lu}/u.test(next) && (next.length >= 60 || /[.:]$/.test(next)) && lines.slice(0, n).every((l) => tall(l) || l.trim().length <= next.length / 2) ? n : 0
+}
 function fromText(text) {
   const s = text.replace(/\r\n?/g, '\n').trim() + '\n'
   // "**Introduction**" alone over its part, four times: a heading that Word would not know as one.
@@ -72,11 +81,13 @@ function fromText(text) {
   if (heads_ || /^```|^\S.*\n(?:={3,}|-{3,})\s*$/m.test(s)) return s
   const letter = /^(?:dear|hi|hello|to whom)\b.{0,60},?$|^(?:sincerely|(?:best|kind|warm) regards|yours (?:truly|sincerely|faithfully)|respectfully)\b/im.test(s)
   const blocks = s.trim().split(/\n[ \t]*\n+/), kind = (l) => /^\s*(?:[-*•+] |\d+[.)] |\||>|!\[)/.test(l)
-  const first = blocks[0].split('\n'), title = !letter && TITLE(first[0].trim()) && first.length <= 8 && first.every((l) => l.length < 100) ? first[0].trim() : ''
+  const first = blocks[0].split('\n'), title = !letter && TITLE(first[0].trim()) && first.length <= 8 && first.every((l) => l.length < 100) && (first.length < 2 || first[0].trim().length <= 50 || tall(first[0])) ? first[0].trim() : ''
   const alone = blocks.map((b, i) => i > 0 && !b.includes('\n') && !kind(b) && TITLE(b.trim()) && b.trim().toLowerCase() !== title.toLowerCase()), heads = !letter && alone.filter(Boolean).length <= blocks.length / 2
   return blocks.map((b, i) => {
     if (heads && alone[i]) return '## ' + b.trim()
     let lines = b.split('\n'), top = ''
+    const over = i && !letter ? above(lines, kind) : 0
+    if (over) (top = lines.slice(0, over).map((l, n) => '#'.repeat(n + 2) + ' ' + l.trim()).join('\n\n')), (lines = lines.slice(over))
     if (!i && title) (top = `# ${title}`), (lines = lines.slice(1))
     const words = lines.filter((l) => !kind(l)), short = words.length > 1 && words.reduce((n, l) => n + l.length, 0) / words.length < 60
     const rest = lines.map((l, n) => (short && n < lines.length - 1 && !kind(l) && !kind(lines[n + 1]) ? l.trimEnd() + '  ' : l)).join('\n')
@@ -101,21 +112,27 @@ function place(file, ext, since) {
   for (const more of ['', '_text', '_text_2', '_text_3']) { const at = stem + more + ext, old = there(at); if (!old || (since > 0 && old.isFile() && old.birthtimeMs >= since)) return at }
   return ''
 }
-function before(call, folder, turn, ask = '', since = 0) {
+function before(call, folder, turn, ask = '', since = 0, known = () => false) {
   if (call.function?.name !== 'write' || !folder || !turn) return
   try {
     const args = JSON.parse(call.function.arguments), given = String(args.file_path || ''), ext = path.extname(given).toLowerCase(), file = path.resolve(folder, given)
-    const own = ext === '.md' && String(args.content ?? '').length >= LEAST * 2 && require('./wanted-kind.cjs').wanted(ask).some((k) => /^\.(?:docx|pdf)$/.test(k.ext[0]))
-    if (args.host || !(own || /^\.(?:docx?|pdf)$/.test(ext)) || there(file) || require('./file-place.cjs').copyOf(ask, folder, file)) return
-    const got = own ? { ext, text: args.content } : kept(args.content, ext), to = own ? file : got && place(file, got.ext, since)
+    if (args.host || there(file)) return
+    // A text that the model wrote as .md itself, where a Word or PDF file is wanted. A .md file that the request names is wanted as it is.
+    const long = ext === '.md' && String(args.content ?? '').length >= LEAST * 2 && !ask.toLowerCase().includes(path.basename(given).toLowerCase())
+    const own = long && require('./wanted-kind.cjs').wanted(ask).find((k) => /^\.(?:docx|pdf)$/.test(k.ext[0]))
+    if (!own && (!/^\.(?:docx?|pdf)$/.test(ext) || require('./file-place.cjs').copyOf(ask, folder, file))) return
+    const marks = (t) => t.match(/^ {0,3}#{1,6} \S/gm)?.length || 0, better = own && fromText(args.content), more = own && marks(better) > marks(args.content)
+    const got = own ? { ext, text: more ? better : args.content } : kept(args.content, ext), to = own ? file : got && place(file, got.ext, since)
     if (!to) return
-    const missing = (p) => !there(path.resolve(path.dirname(to), p)) && !there(path.resolve(folder, p)), { text, gone } = places(got.text, missing)
-    // A text that the model wrote as .md itself: only the photos and charts that it names and that are not there are worth a word.
-    const open = own && [...new Set(shown(text).map((p) => p.file))].filter(missing)
-    if (own) { if (gone.length) call.function.arguments = JSON.stringify({ ...args, content: text }); if (gone.length || open.length) (turn.textOf ??= new Map()).set(to.toLowerCase(), { text: given, photos: gone, pictures: open }); return }
-    const name = given.slice(0, given.length - path.basename(given).length) + path.basename(to)
-    call.function.arguments = JSON.stringify({ ...args, file_path: name, content: text })
-    ;(turn.textOf ??= new Map()).set(to.toLowerCase(), { text: name, file: given.slice(0, -ext.length) + (ext === '.pdf' ? ext : '.docx'), chart: require('./sheet-charts.cjs').paper(ask), gap: GAP.exec(text)?.[0] || '', photos: gone, pictures: [...new Set(shown(text).map((p) => p.file).filter(missing))] })
+    const missing = (p) => !there(path.resolve(path.dirname(to), p)) && !there(path.resolve(folder, p)), { text, gone } = places(got.text, missing, known)
+    const stem = given.slice(0, -ext.length), name = own ? given : given.slice(0, given.length - path.basename(given).length) + path.basename(to)
+    const named = own ? require('./harness-intel.cjs').requestedFiles(ask).filter((f) => own.ext.includes(path.extname(f).toLowerCase())) : []
+    const out = own ? (named.length === 1 ? named[0] : stem + own.ext[0]) : stem + (ext === '.pdf' ? ext : '.docx')
+    if (!own || text !== args.content) call.function.arguments = JSON.stringify({ ...args, file_path: name, content: text })
+    ;(turn.textOf ??= new Map()).set(to.toLowerCase(), {
+      text: name, file: own && there(path.resolve(folder, out)) ? '' : out, own: !!own, more, chart: require('./sheet-charts.cjs').paper(ask), gap: GAP.exec(text)?.[0] || '', photos: gone,
+      pictures: [...new Set(shown(text).map((p) => p.file))].filter(missing), stray: STRAY.exec(text)?.[0].trim().replace(/\.$/, '') || '', taken: TAKEN.test(ask),
+    })
   } catch {}
 }
 // A report with Word tags has three times the length of its text: one of them ran into the limit of a reply after 70 seconds, and nothing was left of it. So it is
@@ -158,16 +175,30 @@ function cut(call, folder, turn) {
   } catch { return null }
 }
 const SHOWN = /!\[([^\]\n]*)\]\(\s*(?:<([^>\n]+)>|([^)\s]+))[^)\n]*\)|<img\b[^>]*?\bsrc="([^"]+)"[^>]*>/gi
-const shown = (text) => [...text.matchAll(SHOWN)].map((m) => ({ all: m[0], alt: (m[1] ?? /\balt="([^"]*)"/i.exec(m[0])?.[1] ?? '').trim(), file: m[2] || m[3] || m[4] })).filter((p) => !/^(?:https?|data):/i.test(p.file))
+const WEB = /^(?:https?:)?\/\//i
+const named = (text) => [...text.matchAll(SHOWN)].map((m) => ({ all: m[0], alt: (m[1] ?? /\balt="([^"]*)"/i.exec(m[0])?.[1] ?? '').trim(), file: m[2] || m[3] || m[4] }))
+const shown = (text) => named(text).filter((p) => !WEB.test(p.file) && !/^data:/i.test(p.file))
+// "D = 555.2 km... wait, this calculation needs correction." stood in a report that was handed over.
+const STRAY = /[^\n]{0,80}(?:\.\.\.|\u2026|[-\u2013\u2014,(.])\s*(?:wait,|hmm\b|no, that['\u2019]s (?:wrong|not right)|let me (?:re-?(?:check|calculate|compute|do)|correct|fix) (?:this|that|it)\b)[^\n]{0,80}/i
+// Only the person can have taken these values. A model makes them up.
+const TAKEN = /\b(?:your|the|an|my) experiments?\b|\b(?:make|take|do|making|taking) (?:a |the |your |some )?measurements?\b|\byour measurements?\b/i
 // Numbers make a chart, and no script makes a photo of an experiment: a run spent 77 seconds on scripts that were to draw one.
 const CHART = /chart|graph|plot|histogram|curve|trend|timeline|(?:^|[\W_])(?:bar|pie|line)s?(?=$|[\W_])|comparison|\bvs\b/i, PHOTO = /photo|picture|snapshot|selfie|screenshot|camera|set[ _-]?up|\bimage\b|(?:^|[\W_])(?:image|view|scene)(?=$|[\W_])/i
 const photo = (p) => !CHART.test(p.file + ' ' + p.alt) && (/\.(?:jpe?g|heic|webp|gif|bmp)$/i.test(p.file) || PHOTO.test(p.file + ' ' + p.alt))
 // "[Insert bar chart comparing calculated and actual values]"
-const GAP = /\[(?:insert|add|place|put|include)\b[^\]\n]{0,160}\b(?:chart|graph|plot)s?\b[^\]\n]{0,160}\](?!\()/i
-// The place of a photo that is not there says what belongs into it. Only the person has that photo.
-function places(text, missing) {
-  const gone = []
-  const now = text.replace(SHOWN, (all) => { const [p] = shown(all); if (!p || !missing(p.file) || !photo(p)) return all; const what = p.alt || path.basename(p.file, path.extname(p.file)).replace(/[_-]+/g, ' '); gone.push(what); return /^<img/i.test(all) ? `<em>Photo to add here: ${what}</em>` : `*Photo to add here: ${what.replace(/\*/g, '')}*` })
+const GAP = /\[(?:(?:insert|add|place|put|include)\b[^\]\n]{0,160}\b(?:chart|graph|plot)s?\b|(?:\w+ )?(?:chart|graph|plot)s?\s*\d*\s*[:\u2013-])[^\]\n]{0,160}\](?!\()/i
+// "[Photo 1: The pinhole camera]" and "[Insert photo of the camera here]", alone on a line.
+const ROOM = /^([ \t]*)\[(?:(?:insert|add|place|put|include)\s+(?:(?:a|an|the|your)\s+)*)?((?:photos?|pictures?|images?|photographs?|screenshots?)\b[^\]\n]{0,160})\](?![([:])/gim
+// The place of a photo that is not there says what belongs into it. Only the person has that photo. An address in the web that stands in no message and no result
+// is made up as well, and no picture of it would come into the file.
+function places(text, missing, known) {
+  const gone = [], mark = (what, html) => { gone.push(what); return html ? `<em>Photo to add here: ${what}</em>` : `*Photo to add here: ${what.replace(/\*/g, '')}*` }
+  const now = text.replace(SHOWN, (all) => {
+    const [p] = named(all), web = p && WEB.test(p.file)
+    if (!p || /^data:/i.test(p.file) || (web ? known(p.file) : !missing(p.file) || !photo(p))) return all
+    const what = p.alt || (web ? 'picture' : path.basename(p.file, path.extname(p.file)).replace(/[_-]+/g, ' '))
+    return web && CHART.test(p.alt) ? `[Insert chart: ${p.alt}]` : mark(what, /^<img/i.test(all))
+  }).replace(ROOM, (all, left, what) => (CHART.test(what) ? all : left + mark(what.replace(/^\p{L}+\s*(?:#?\d+\b)?\s*(?:[:\u2013-]|of\b)?\s*/iu, '').replace(/ here$/i, '') || what)))
   return { text: now, gone }
 }
 // What the model hears after that step.
@@ -179,10 +210,13 @@ function note(turn, file) {
   const html = /\.html$/i.test(o.text), many = o.pictures.length > 1
   const how = 'in one short script with run_python and matplotlib, as a plain bar or line chart of the calculated numbers and nothing else (numbers of very different size each get a panel of their own)'
   const photos = o.photos.length ? `No photo can be made here, so the text marks the ${o.photos.length > 1 ? 'places' : 'place'} where the person adds ${o.photos.length > 1 ? 'them' : 'it'} (${o.photos.slice(0, 4).join('; ')}). Do not draw ${o.photos.length > 1 ? 'these' : 'it'}, and say in the answer that ${o.photos.length > 1 ? 'they are' : 'it is'} still to be added. ` : ''
-  const first = photos + (o.pictures.length ? `The text shows ${many ? 'pictures that are' : 'a picture that is'} not there yet: ${o.pictures.slice(0, 6).join(', ')}. First draw ${many ? 'them' : 'it'} ${how}, and save ${many ? 'each' : 'it'} under exactly this name.${o.file ? ' Then' : ''}`
-    : (o.gap || o.chart) && !shown(textOf(key)).length ? `${o.gap ? 'The text leaves room for a chart' : 'The request wants a chart in it'}: first draw one ${how}, save it as a .png and put it into ${o.text} with one edit${o.gap ? `, in the place of "${o.gap}",` : ''} as ${html ? '<img src="name.png">' : '![what it shows](name.png)'}. Then` : 'Now')
-  if (!o.file) return '\n' + [rest, (o.pictures.length ? first : photos).trim()].filter(Boolean).join(' ')
-  return `\n${path.basename(o.file)} is not there yet. write saves only plain text, so the app put your ${short ? '' : 'whole '}text into ${o.text}. ${rest || 'Nothing of it is lost: do not write it again, and make no other kind of file.'} ${first} call doc_analytics with action "convert_doc", file "${o.text.replaceAll('\\', '/')}" and outputPath "${o.file.replaceAll('\\', '/')}".`
+  const stray = o.stray ? `The text still holds a thought of yours: "${o.stray}". Put the right words in its place with one edit. ` : ''
+  const taken = o.taken ? ' Measured values that only the person can take are examples here, so say that in the answer.' : ''
+  const first = stray + photos + (o.pictures.length ? `The text shows ${many ? 'pictures that are' : 'a picture that is'} not there yet: ${o.pictures.slice(0, 6).join(', ')}. First draw ${many ? 'them' : 'it'} ${how}, and save ${many ? 'each' : 'it'} under exactly this name. Then`
+    : (o.gap || o.chart) && !shown(textOf(key)).length ? `${o.gap ? 'The text leaves room for a chart' : 'The request wants a chart in it'}: first draw one ${how}, save it as a .png and put it into ${o.text} with one edit${o.gap ? `, in the place of "${o.gap}",` : ''} as ${html ? '<img src="name.png">' : '![what it shows](name.png)'}. Then` : rest || stray ? 'Then' : 'Now')
+  const go = o.file ? ` call doc_analytics with action "convert_doc", file "${o.text.replaceAll('\\', '/')}" and outputPath "${o.file.replaceAll('\\', '/')}".` : ' convert the text again with doc_analytics convert_doc.'
+  const lead = o.own ? `${o.more ? 'The app put # before the headings of this text, or Word would not know them as such. ' : ''}${rest}` : `${path.basename(o.file)} is not there yet. write saves only plain text, so the app put your ${short ? '' : 'whole '}text into ${o.text}. ${rest || 'Nothing of it is lost: do not write it again, and make no other kind of file.'}`
+  return '\n' + [lead.trim(), first + go + (o.own ? ' Do not type the text again in a script.' : '') + taken].filter(Boolean).join(' ')
 }
 const textOf = (file) => { try { return fs.readFileSync(file, 'utf8') } catch { return '' } }
 module.exports = { before, note, kept, tagged, cut, stops, fromWord, fromText }

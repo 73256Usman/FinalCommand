@@ -1571,7 +1571,7 @@ class Bridge {
             if (args !== given) call.function.arguments = JSON.stringify(args)
             require('./typed-names.cjs').correct(call, stepQuestion, JSON.stringify(body.messages.filter((m) => m.role !== 'assistant')), activeFolder)
             feedback.locate(call, activeFolder)
-            if (mode === 'work') require('./text-kept.cjs').before(call, activeFolder, liveTurn, stepQuestion, session ? require('./wish.cjs').since(session, this.home) : 0)
+            if (mode === 'work') require('./text-kept.cjs').before(call, activeFolder, liveTurn, stepQuestion, session ? require('./wish.cjs').since(session, this.home) : 0, (address) => body.messages.some((m) => JSON.stringify(m.content ?? '').includes(address)))
             if (mode === 'work') require('./page-script.cjs').before(call, activeFolder, liveTurn)
             if (mode === 'work') require('./file-job.cjs').wholeLines(call, activeFolder, stepQuestion)
           },

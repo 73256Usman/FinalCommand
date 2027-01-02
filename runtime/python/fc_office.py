@@ -111,6 +111,30 @@ def _inline(node, folders, lost, titled=False):
                 _inline(v, folders, lost, titled or kind == "Figure")
 
 
+def _shown(blocks, folders):
+    """A line of its own that is only a link to a picture of the project: "[Both diameters](chart.png)". The "!" was forgotten, and on paper
+    nobody can follow it, so the picture itself stands there."""
+    if isinstance(blocks, dict):
+        c = blocks.get("c")
+        if blocks.get("t") in ("Para", "Plain") and isinstance(c, list):
+            only = [x for x in c if x.get("t") not in ("Space", "SoftBreak")]
+            while len(only) == 1 and only[0]["t"] in ("Strong", "Emph"):
+                only = only[0]["c"]
+            if len(only) == 1 and only[0]["t"] == "Link" and _picture(only[0]["c"][2][0], folders):
+                image = {"t": "Image", "c": only[0]["c"]}
+                words = {"t": "Plain", "c": only[0]["c"][1]}
+                if blocks["t"] == "Para" and words["c"]:
+                    blocks["t"], blocks["c"] = "Figure", [["", [], []], [None, [words]], [{"t": "Plain", "c": [image]}]]
+                else:
+                    blocks["c"] = [image]
+                return
+        for v in blocks.values():
+            _shown(v, folders)
+    elif isinstance(blocks, list):
+        for x in blocks:
+            _shown(x, folders)
+
+
 def _pandoc(exe, source, args, files, out):
     """pandoc opens the given files and nothing else. A document can name any address and any other file of this PC,
     and a conversion is no reason to fetch either. Pictures beside a source, beside the result or in the project are
@@ -126,7 +150,10 @@ def _pandoc(exe, source, args, files, out):
     if p.returncode:
         return p, [], []
     doc, lost = json.loads(p.stdout), []
-    _inline(doc, list(dict.fromkeys([*(f.resolve().parent for f in files), out.resolve().parent, Path.cwd().resolve()])), lost)
+    folders = list(dict.fromkeys([*(f.resolve().parent for f in files), out.resolve().parent, Path.cwd().resolve()]))
+    if out.suffix.lower() in (".docx", ".pdf", ".odt", ".rtf"):
+        _shown(doc["blocks"], folders)
+    _inline(doc, folders, lost)
     return run(["-f", "json", *args], json.dumps(doc)), list(dict.fromkeys(lost)), left(p)
 
 

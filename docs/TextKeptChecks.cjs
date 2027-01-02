@@ -97,7 +97,7 @@ function limits() {
   // What the model hears, for a text and for a Word file, and that a file with that line is not done.
   const hear = (file, content) => { const turn = {}, c = call(file, content); before(c, dir, turn, ASK); const a = args(c), to = path.resolve(dir, a.file_path); fs.writeFileSync(to, a.content); return [note(turn, to), to] }
   const [own, file] = hear('moon.md', text), [doc, other] = hear('sun.docx', text)
-  check(/too long for one reply[^]*one edit of moon\.md: old_string is exactly "\*\(The text stops here[^]*still missing/.test(own) && !/convert_doc/.test(own), 'the model hears where to go on', own)
+  check(/too long for one reply[^]*one edit of moon\.md: old_string is exactly "\*\(The text stops here[^]*still missing[^]*Then call doc_analytics[^]*outputPath "moon\.docx"/.test(own), 'the model hears where to go on', own)
   check(/sun\.docx is not there yet[^]*put your text into sun\.md\. The text was too long[^]*convert_doc/.test(doc) && !/Nothing of it is lost/.test(doc), 'also for a Word file', doc)
   const faults = (f) => app('defects.cjs').defects(f, { about: ASK }).join('\n')
   check(/breaks off at the line/.test(faults(file)) && (fs.writeFileSync(file, text.replace(/\n\*\(The text stops.*\n/, '\n| Sun | 864,000 |\n')), !/breaks off/.test(faults(file))), 'the app finds a text that breaks off, and is content once the rest is there', faults(file))
@@ -105,10 +105,28 @@ function limits() {
   const shot = LONG.replace('## Results', '![The pinhole camera](setup.jpg)\n\n![Bar chart of both](sizes.png)\n\n## Results') + '00 |\n'
   for (const f of [file, other]) fs.rmSync(f)
   const [mine, at1] = hear('moon.md', shot)
-  check(/No photo can be made here[^]*The pinhole camera[^]*not there yet: sizes\.png/.test(mine) && !/is not there yet\. write saves/.test(mine) && /\*Photo to add here: The pinhole camera\*/.test(fs.readFileSync(at1, 'utf8')), 'photos that nobody can take are marked there too', mine)
+  check(/No photo can be made here[^]*The pinhole camera[^]*not there yet: sizes\.png/.test(mine) && !/\.docx is not there yet/.test(mine) && /Do not type the text again in a script\./.test(mine) && /\*Photo to add here: The pinhole camera\*/.test(fs.readFileSync(at1, 'utf8')), 'photos that nobody can take are marked there too', mine)
   fs.rmSync(at1)
   const free = call('moon.md', shot); before(free, dir, {}, 'write a readme for my project'); check(args(free).content === shot, 'and nothing is changed where no Word or PDF file is wanted')
   fs.rmSync(at('there.docx'), { force: true })
+  // Three reports of the real model. The first had no sign of a heading, a thought of its own in the middle, and pictures from addresses that it made up.
+  const ONE = `Estimating the Diameters\nStudent Name: [Your Name]\nCourse: [Course Name]\n\nAbstract\n${MORE}\n\nIntroduction\nThe Celestial Sphere and Angular Measurements\n${MORE}\n\nMoon Diameter Calculation\nTo calculate the actual diameter of the Moon, we use the following equation:\n\nD_moon = (0.52 × 384,400) / 360\nD_moon = 555.2 km... wait, this calculation needs correction.\n\nExperimental Setup\nA pinhole camera was constructed using:\n1. Two sheets of paper\n\nFigure 2: Projected Solar Image\n![Projected Sun Image](https://via.placeholder.com/400x300?text=Sun)\n\n![Comparison Chart](https://example.com/c.png)\n`
+  const EXP = 'Measure the Moon. Make a measurement of the image. Include photos or charts to show your experiment. Submit it as a Word/PDF file.'
+  const write = (content, ask = EXP, known) => { const turn = {}, c = call('moon.md', content); before(c, dir, turn, ask, 0, known); const a = args(c); fs.writeFileSync(at('moon.md'), a.content); const said = note(turn, at('moon.md')); fs.rmSync(at('moon.md')); return [a.content, said] }
+  const [first, said1] = write(ONE)
+  check(['# Estimating the Diameters\n\nStudent Name: [Your Name]  \n', '\n## Abstract\n\nWhen', '\n## Introduction\n\n### The Celestial Sphere and Angular Measurements\n\nWhen', '\n## Moon Diameter Calculation\n\nTo calc', '\n## Experimental Setup\n\nA pinhole camera was constructed using:\n1. Two'].every((s) => first.includes(s)) && first.match(/^#/gm).length === 6, 'a heading right over its text is one', first)
+  check(first.includes('*Photo to add here: Projected Sun Image*') && first.includes('[Insert chart: Comparison Chart]') && !/https?:/.test(first), 'made up addresses become places for a photo or a chart', first)
+  check(/put # before the headings[^]*a thought of yours: "D_moon = 555\.2 km\.\.\. wait, this calculation needs correction"[^]*in the place of "\[Insert chart: Comparison Chart\]"[^]*are examples here, so say that in the answer/.test(said1), 'the model hears all of it', said1)
+  const [second, said2] = write(`# R\n\n${MORE}\n\n${MORE}\n\n[Photo 1: The Celestial Sphere Diagram]\nA sphere.\n\n[Photo 3: Comparison chart of both]\n\n[Chart 1: Calculated vs. Actual]\n\n[1] NASA, 2027.\n\n[image]: a.png\n`)
+  check(second.includes('*Photo to add here: The Celestial Sphere Diagram*\nA sphere.') && second.includes('[Photo 3: Comparison chart of both]') && second.includes('\n[1] NASA') && second.includes('\n[image]: a.png') && /in the place of "\[Chart 1: Calculated vs\. Actual\]"/.test(said2), 'places in brackets are seen, too', [second, said2])
+  const real = `# R\n\n${MORE}\n\n${MORE}\n\n![Pinhole camera](https://upload.example.org/camera.png)\n`
+  check(write(real, EXP, (a) => a.includes('upload.example.org'))[0] === real && !write(real)[0].includes('http'), 'an address that was found stays as it is')
+  // What is no heading, and what stays as it was sent.
+  const WRAPPED = ('The Moon and the Sun look the same size in the sky, although one of\nThem is much farther away than the other one, as we have seen now.\n\n').repeat(8)
+  for (const s of [`# R\n\n${WRAPPED}`, WRAPPED, `# R\n\n${MORE}\n\n${MORE}\n\nDear Ms. Smith,\nThank You\nWe look forward to seeing you at the meeting in the next week.\n`]) check((write(s)[0].match(/^#/gm) || []).length === (s.startsWith('#') ? 1 : 0), 'no heading is made up', write(s)[0].slice(0, 300))
+  check(write(ONE, EXP + ' Save the notes as moon.md as well.')[0] === ONE && write(ONE, 'write a readme for my project')[0] === ONE, 'a .md file that is wanted stays as it is')
+  check(/outputPath "sky\.pdf"/.test(write(real, 'Write a report about the Moon and save it as sky.pdf')[1]), 'the name of the request counts', write(real, 'Write a report about the Moon and save it as sky.pdf')[1])
+  check(!/examples here/.test(write(real, 'Write a report about the Moon as a PDF')[1]), 'measured values are named only where the request is about them')
 }
 // The gate itself: what it asks for, and what it lets through.
 async function gates() {
