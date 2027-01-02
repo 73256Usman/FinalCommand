@@ -464,6 +464,13 @@ d.add_paragraph("Look at the headings: a bold heading stands for the bottom valu
 d.add_comment(p.runs, "The day and the year are the ones in italics, the month is the one in bold. Day, month and year with a space between them.", author="A"); d.save("hall.docx")`)
   const hall = async (old, now) => (await edit('hall.docx', old, now)).note.split('\nThe edit is saved.')[1] || '', bad = (t) => [...t.matchAll(/^ {2}(\S+) DOES NOT FIT[^]*?That is (\S+)/gm)].map((m) => m[1] + '>' + m[2]).join(' ')
   ok(/\nThe comment "The day and the year are the ones in italics, [^"]*…" stands under "Card 1 - Next inspection"/.test(await docs.view(at('hall.docx'))), '317: where a comment belongs')
+  // With the list of looks alone the 4B had 9 of 32 lines right, also where the app could read every note. Now the text itself says what they take. What is not plain stays for the model.
+  ok((await docs.view(at('hall.docx'))).endsWith(`
+[Read by the app: what the notes take from these tables, from the left column to the right. The tables are the source and stay as they are]
+- "Card 1 - Next inspection", for the line "Next inspection: soon": 4 (italic, upper row), October (bold, lower row), 2027 (italic, lower row). How it is written, says the note: Day, month and year with a space between them.
+- "Card 2 - Workshop", for the line "Workshop: open": Raku (underlined, upper row), Firing (bold, lower row), 3 (italic, lower row). How it is written, says the note: Write the two words, then a comma, the word session and the number.
+- "Card 3 - Room key", for the line "Room key: none": W (lower row, under the bold heading House), 2 (upper row, under the underlined heading Floor), 68 (lower row, under the bold heading Hook). How it is written, says the note: House and floor are written together, then a slash and the hook.`), '317: what the notes take ' + (await docs.view(at('hall.docx'))).slice(-1500))
+  is((await docs.view(at('cards.docx'))).split('[Read by the app')[1] || '', '', '317: only what is plain')
   const one = await hall('Workshop: open\nRoom key: none\nNext inspection: soon', 'Workshop: Raku, Glazing session, 3\nRoom key: E/2/41\nNext inspection: 4 June 2029'); is(bad(one), 'Glazing>Firing E>W 41>68 June>October 2029>2027', '317: ' + one)
   const next = await hall('Workshop: Raku, Glazing session, 3\nRoom key: E/2/41\nNext inspection: 4 June 2029', 'Workshop: Raku Firing, session 3\nRoom key: W5/68\nNext inspection: October 4, 2027'); is(bad(next), '5>2', '317: ' + next)
   ok(/with a space between them\. The line has October, then " ", then 4, then ", ", then 2027\.\n/.test(next) && /they are, unless one is not written the way its note says\.$/.test(next), '317: right items in a wrong form ' + next)

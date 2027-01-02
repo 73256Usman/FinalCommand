@@ -34,7 +34,7 @@ function rule(name, lines, names = [], marked = []) {
   const under = own.length ? own : [...near, ...noted].filter((l) => LOOK.test(l) && !l.includes(' | ') && !others.some((n) => naming(brief(n)).test(l)))
   const all = under.flatMap((l) => l.split(/(?<=[.!?])\s+/)), says = all.filter((s) => LOOK.test(s))
   // "House and floor are written together, then a slash and the hook": right items in a wrong form were three of six wrong lines.
-  return { all, says, form: all.filter((s) => !LOOK.test(s) && /\b(?:writ(?:e|ten)|space|slash|comma|hyphen|dash|colon)\b/i.test(s)).join(' ').slice(0, 300) }
+  return { all, says, form: all.filter((s) => !LOOK.test(s) && /\b(?:spaces?|slash(?:es)?|commas?|hyphens?|dash(?:es)?|colons?)\b|\bwrit(?:e|ten)\b.*\b(?:then|together|order|first)\b/i.test(s)).join(' ').slice(0, 300) }
 }
 const LOOKS = [['bold', /\bbold/i], ['italic', /\bitalic/i], ['underlined', /\bunderlin/i], ['highlighted', /\bhighlight/i], ['struck out', /\bstruck\b/i]], looksOf = (s) => LOOKS.filter(([, r]) => r.test(s)).map(([l]) => l)
 const UPPER = /\b(?:upper|top|(?:first|1st) (?:row|line)|row (?:1|one))\b/i, LOWER = /\b(?:lower|bottom|(?:second|2nd|last) (?:row|line)|row (?:2|two))\b/i, NTH = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth']
@@ -84,6 +84,16 @@ function fits(x, all, parts) {
   const some = all.filter((y) => y.col === x.col && takes(y, parts)), good = some.length > 1 ? whole(all, parts).filter((y) => y.col === x.col) : some
   return good.length !== 1 ? undefined : good[0] === x || { text: good[0].text, row: good[0].row, says: takes(good[0], parts).says }
 }
+const placed = (x) => (x.by ? `${x.row}, under the ${x.looks.join(' and ')} heading ${x.by}` : `${x.looks.join(' and ')}, ${x.row}`)
+// The line that a card is for: "Workshop: open" for "Card 2 - Workshop".
+const target = (lines, name) => lines.find((l) => { const label = /^(?:#+ |[-*•] )?([^:|]{2,60}):/.exec(l)?.[1]; return label && name.toLowerCase().includes(label.toLowerCase()) })
+// What the notes take from their tables, told with the text itself: the same reading that judges the lines behind an edit. With the list of looks alone, the 4B had
+// 9 of 32 lines right in two documents, also where the app knew every item. Only where a note is plain.
+function due(marked, text) {
+  const all = tables(marked), names = [...new Set(all.map((t) => t.name).filter(Boolean))], lines = text.split('\n')
+  const out = all.flatMap((t) => { const note = t.name && names.length && all.filter((x) => x.name === t.name).length === 1 ? rule(t.name, lines, names, marked) : null, items = note ? whole(t.items, read(note)) : []; const line = items.length && target(lines, t.name); return items.length ? [`- "${t.name}"${line ? `, for the line ${JSON.stringify(line.slice(0, 120))}` : ''}: ${items.map((x) => `${x.text} (${placed(x)})`).join(', ')}.${note.form ? ` How it is written, says the note: ${note.form}` : ''}`] : [] })
+  return out.length ? `[Read by the app: what the notes take from these tables, from the left column to the right. The tables are the source and stay as they are]\n${out.join('\n')}\n` : ''
+}
 // The items of a table in a line. In its own line "W2/68" holds W and 2 too, as far as no longer item covers them.
 function held(value, all, own) {
   const plain = all.filter((x) => has(value, x.text))
@@ -121,7 +131,7 @@ function taken(marked, before, after, file = '', by = '') {
     const { note, parts } = best, lacks = best.due.filter((x) => !best.items.includes(x))
     // Where another item of this column has the same look, only the row tells them apart.
     const other = (x) => { const o = best.t.items.filter((y) => y.col === x.col && y !== x && y.looks.some((l) => x.looks.includes(l))); return o.length === 1 && !best.items.includes(o[0]) ? `; the ${o[0].row} has ${o[0].text}` : '' }
-    const where = (x) => (x.by ? `${x.row}, under the ${x.looks.join(' and ')} heading ${x.by}` : `${x.looks.join(' and ')}, ${x.row}`), fit = (x) => fits(x, best.t.items, parts)
+    const where = placed, fit = (x) => fits(x, best.t.items, parts)
     // "3" can stand in the table twice and in the line once. Then it is the one that fits.
     const once = [...new Set(best.items.map((x) => x.text))].flatMap((text) => { const same = best.items.filter((x) => x.text === text); return same.length < 2 ? same : same.sort((a, b) => (fit(b) === true) - (fit(a) === true)).slice(0, Math.max(1, value.split(text).length - 1)) })
     const items = once.sort((a, b) => a.col - b.col), found = items.map(fit)
@@ -158,7 +168,7 @@ function cards(marked, before, after, file = '', name = '', copy = '') {
     const key = file + '\n' + card, first = kept.get(key)
     if (first === now.join('\n')) { kept.delete(key); continue }
     if (!first) kept.set(key, was.join('\n'))
-    const line = b.find((l) => { const label = /^(?:#+ |[-*•] )?([^:|]{2,60}):/.exec(l)?.[1]; return label && card.toLowerCase().includes(label.toLowerCase()) })
+    const line = target(b, card)
     out.push(`- "${card}": ${was.flatMap((r, i) => (r === now[i] ? [] : [`row ${i + 1} was ${JSON.stringify(r)} and is ${now[i] === undefined ? 'gone' : JSON.stringify(now[i])}`])).concat(now.length > was.length ? [`${now.length - was.length} more rows`] : []).slice(0, 6).join('; ')}${line ? `. The result belongs in the line ${JSON.stringify(line.slice(0, 120))}` : ''}`)
   }
   return out.length ? `\n${CARDS}${name ? ' in ' + name : ''}. Their notes say what to take from them, so they are the source and no place to fill in:\n${out.join('\n')}\nUnless the request asks to change these tables, ${copy ? `take the file back as it was before this script: import shutil; shutil.copyfile(r"${copy}", r"${file}"). Then write each result into its own line with edit` : 'put them back as they were with edit now, and then write each result into its own line'}.` : ''
@@ -207,4 +217,4 @@ async function scripted(file, copy, signal) {
     return was.marked.length && docs.marks(was.marked, before) ? cards(was.marked, before, after, path.resolve(file), name, copy) + taken(was.marked, before, after, path.resolve(file), name) : ''
   } catch { return '' }
 }
-module.exports = { taken, tables, read, fits, unfit, cards, spoiled, scripted }
+module.exports = { due, taken, tables, read, fits, unfit, cards, spoiled, scripted }
