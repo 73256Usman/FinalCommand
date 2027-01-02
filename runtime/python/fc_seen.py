@@ -1812,6 +1812,9 @@ def help_for(error, line, scope):
     import fc_marks
 
     out += fc_marks.groups(error, line, scope)
+    import fc_heads
+
+    out += fc_heads.hint(error, line, scope)
     out += filter(None, [_summed(error, line, scope)])
     below = ""
     if isinstance(error, (KeyError, IndexError)):

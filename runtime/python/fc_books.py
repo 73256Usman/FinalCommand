@@ -459,6 +459,11 @@ def ready(moving=True, emptied=()):
         return cell
 
     wrap(Worksheet, "cell", lettered)
+    # get_column_letter("A") is asked with the letter that cell.column_letter gave.
+    from openpyxl import utils
+
+    plainly = utils.get_column_letter
+    utils.get_column_letter = utils.cell.get_column_letter = lambda col_idx: col_idx.upper() if isinstance(col_idx, str) and re.fullmatch(r"[A-Za-z]{1,3}", col_idx) else plainly(col_idx)
     if emptied:
         def clearing(real):
             def cell(self, row, column, *value, **more):

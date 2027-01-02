@@ -133,6 +133,10 @@ def _show_values():
 
             said = fc_marks.report() + seen.missed() + seen.swallowed() + seen.same_place() + seen.uneven() + seen.skipped() + _COUNTED[:1] + fc_joins.report() + fc_branches.report(*told) + fc_sums.report(*told, fc_branches._seen)
             said += fc_charts.report() + fc_counts.report() + fc_books.report() + (fc_books.beside(*told) if "openpyxl.worksheet.worksheet" in sys.modules and "#" in told[0] else [])
+            if "pandas" in sys.modules and ("read_excel" in told[0] or "read_csv" in told[0]):
+                import fc_heads
+
+                said += fc_heads.report(told[1], told[0])
             if told[0]:
                 import fc_loops
 
