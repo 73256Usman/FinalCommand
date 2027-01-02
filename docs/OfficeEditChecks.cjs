@@ -414,20 +414,31 @@ d.add_paragraph("Take the ITALIC item in each column."); d.save("cards.docx")`)
     'Table 3 under "Card B", each look from the left column to the right:', '- bold: Sum (row 1, column 1)', 'Table 4 under "Card B", each look from the left column to the right:', '- bold: Value 0 (row 1, column 1), Value 1 (row 2, column 1) and more in this table'], '317: the looks of a table stand together, by column')
   for (const said of [await docs.view(at('cards.docx')), await docs.text(at('cards.docx'))]) ok(/words are listed at the end\. Borders, colors, fonts and other looks are not in this text/.test(said.split('\n')[0]), '317: nobody is sent to look up what is listed')
   // The model had this list and wrote all values in one go, with the other row in 3 of 5 runs. So the change says what the new lines have taken, beside the rule.
-  const taken = (old, now) => edit('cards.docx', old, now).then((r) => /\nWhat (?:this line takes|these lines take) from[^]*$/.exec(r.note)?.[0] || '')
+  const taken = (old, now) => edit('cards.docx', old, now).then((r) => /\nThe edit is saved\. What (?:this line takes|these lines take) from[^]*$/.exec(r.note)?.[0] || '')
   py(`import docx
 d=docx.Document("cards.docx")
 for t in ["Code: none","Name: none","Report: none","Plain: none","Card A, my decision. Some words before. The first part is the ITALIC item in the UPPER row. The second is the underlined item in the LOWER row. Write them with a space.","Card B, take the italic item in each column."]: d.add_paragraph(t)
 d.save("cards.docx")`)
   is(await taken('Code: none', 'Code: QF 508/9'), `
-What this line takes from the table, with the look and the row that each item really has:
+The edit is saved. What this line takes from the table, with the look and the row that each item really has:
 - Code: QF 508/9
-  It has QF (italic, upper row; the lower row has LM), 508 (underlined, upper row; the lower row has 382), 9 (bold, upper row; the lower row has 6).
-  The rule: The first part is the ITALIC item in the UPPER row. The second is the underlined item in the LOWER row.
-Compare the look and the row of every item with its rule. Where one differs, take the item that the rule names and correct the line with edit now. Leave the lines that fit.`, '317: what a line has taken, beside the rule')
+  508 DOES NOT FIT: it is underlined in the upper row. The rule says: The second is the underlined item in the LOWER row. That is 382 (lower row), so 382 belongs where 508 stands.
+Correct the line that does not fit with edit now, before anything else.`, '317: what a line has taken, beside the rule')
+  // One right line of five was taken for a refused edit, and the other four were never written.
+  ok(/\nThe edit is saved\. What [^]*\n- Code: QF 382\/6\n {2}It has QF [^]*\n {2}The rule: The first part is the ITALIC item in the UPPER row\. [^]*\nCompare the look/.test((await edit('cards.docx', 'Code: QF 508/9', 'Code: QF 382/6')).note), '317: an item without a rule stays for the model')
   const both = await taken('Name: none\nReport: none', 'Name: Wych Society No 288\nReport: HV/22')
-  ok(/^- Name: Wych Society No 288\n {2}It has Wych \(italic, lower row\), Society \(italic, upper row\), 288 \((?:bold and italic|italic and bold), upper row\)\.\n {2}The rule: Card B, take the italic item in each column\.$/m.test(both), '317: ' + both)
+  ok(/^- Name: Wych Society No 288\n {2}It fits its rule: Wych \(italic, lower row\), Society \(italic, upper row\), 288 \((?:bold and italic|italic and bold), upper row\)\.$/m.test(both), '317: ' + both)
   ok(/^- Report: HV\/22\n {2}It has HV \(upper row, under the underlined heading Prefix; the lower row has KP\), 22 \(lower row, under the italic heading File; the upper row has 14\)\./m.test(both), '317: a heading with a look ' + both)
+  const all = await taken('Name: Wych Society No 288', 'Name: Wych Society No. 288'); ok(/\nNothing is to be corrected here\. Go on with what is still to do\.$/.test(all), '317: a right line is no refusal ' + all)
+  // The app judges only what is plain. An exception, or a rule that leaves two items, is for the model.
+  const { read, fits } = require('../app/by-looks.cjs'), cell = (text, row, col, look, by = '') => ({ text, row, col, by, looks: [look] }), two = (rows) => rows.flatMap(([a, b, c, d], i) => [cell(a, 'upper row', i + 1, b), cell(c, 'lower row', i + 1, d)])
+  const marked = two([['QF', 'italic', 'LM', 'italic'], ['508', 'underlined', '382', 'underlined'], ['9', 'bold', '6', 'bold']]), dates = two([['17', 'italic', '9', 'bold'], ['March', 'italic', 'May', 'underlined'], ['2054', 'italic', '2063', 'underlined']])
+  const headed = [['HV', 'KP', 'underlined'], ['2031', '2027', 'bold'], ['14', '22', 'italic']].flatMap(([a, b, l], i) => [cell(a, 'upper row', i + 1, l, 'h' + i), cell(b, 'lower row', i + 1, l, 'h' + i)])
+  const picks = (items, note) => { const s = note.split(/(?<=[.!?])\s+/), parts = read({ all: s, says: s.filter((x) => /bold|italic|underlined/i.test(x)) }); return items.filter((x) => fits(x, items, parts) === true).map((x) => x.text).join(' ') }
+  for (const [items, want, note] of [[marked, 'QF 382 6', 'Take the italic one from the top row, the underlined one from the bottom row, and the bold one from the bottom row.'], [dates, '9 March 2063', 'Neither row is the date. The day is the BOLD item in the FIRST column, the month is the ITALIC item in the SECOND column, and the year is the UNDERLINED item in the THIRD column.'],
+    [dates, '17 March 2054', 'For Card B, take the one ITALIC item in each column, working from the left column to the right.'], [headed, 'HV 2031 22', 'The printing of each column heading chooses a row. An UNDERLINED or BOLD heading means take the UPPER cell in that column. An ITALIC heading means take the LOWER cell.'],
+    [headed, 'HV 2031 22', 'Where the header is italic use the second row, and where the header is bold or underlined use the first row.'], [dates, '', 'Take the italic item in each column, except in the third column.'], [dates, '', 'Take the italic item in each column. In the third column take the lower cell.'],
+    [dates, '', 'Do not take the italic item. Take the other one.'], [headed, '', 'Take the italic item.'], [headed, '', 'A bold and underlined heading means the upper cell.'], [dates, '', 'The day is bold, the month is italic and the year is underlined.']]) is(picks(items, note), want, '317: ' + note)
   is([await taken('Plain: none', 'Plain: 508 of them'), await taken('Plain: 508 of them', 'Plain: QFX 15082')], ['', ''], '317: one word alone, or a part of a word, is nothing that was taken from a table')
   const many = await docs.view(at('many.docx')); ok(/\n- italic: y{300}…\n- bold: Line 0 x+\n/.test(many) && /\nand \d+ more, not shown here\. To see them use run_python with python-docx$/.test(many) && many.length < 30000, '317: a long list says what it leaves out')
   // What the note names for a workbook does give the ink.
