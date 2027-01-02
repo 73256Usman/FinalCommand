@@ -589,6 +589,8 @@ async function made() {
   check(Math.max(...stubborn.spent) === 1, '410: a step asks the model once more at most', stubborn.spent)
   const wakes = await job((detail, warm) => warm && /all of the content/.test(detail) && { finish_reason: 'tool_calls', message: { tool_calls: [doc(deck(5))] } })
   check(wakes.steps.join() === '2,5' && wakes.spent.join() === '0,1', '410: the whole deck is built at once in the very next step', wakes)
+  const wired = fs.readFileSync(path.join(__dirname, '../app/provider.cjs'), 'utf8')
+  check(/feedback\.once\(liveTurn, call, body\.messages\)/.test(wired) && /standing: [^\n]*feedback\.standing\(liveTurn, body\.messages, call\)/.test(wired), '410: a chat really uses both')
   // No reason of the gate asks twice.
   const open = { 'duplicate file change': { replay: () => true }, 'undoes a correction': { undoes: () => true }, 'unchanged failed command': { stalled: () => 'again', once: () => false }, 'forbidden address': { forbids: () => 'evil.example' }, 'paused tool': { paused: () => 'This tool is paused.' } }
   for (const [reason, options] of Object.entries(open)) {
