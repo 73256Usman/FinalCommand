@@ -195,6 +195,18 @@ async function sloped() {
   const shown = await plain('for i, v in enumerate(vals):\n    ws.cell(row=2, column=17 + i, value=v)', /Q2/)
   assert.match(String(shown.fileChanges), /H1: Number \/ Q2: 11 \| R2: 22 \| S2: 33 \| T2: 44\)/, 'the cells where the work happens are shown, and not the empty ones in front of them')
   pass('values that would run down a slope stop the script too, and the filled cells of a sheet are shown with their places')
+  // 379: the heading came along with the numbers of its column. str() on all of them let the sorting go on, so the numbers stood there as text, one of them over a heading.
+  const taken = (code) => runPython({ code, cwd: work }), list = 'import openpyxl\nwb = openpyxl.Workbook(); ws = wb.active\nfor row in [["Number", "x", "List"], [33, 1, None], [11, 2, None], [22, 3, None]]:\n    ws.append(row)\n'
+  assert.match((await taken(list + 'vals = [c.value for c in ws["A"]]\nprint(sorted(set(vals)))')).stderr, /vals has 3 numbers and the text 'Number'\. It comes first, so it is the heading of the column: begin one row lower\. Don't make text of the numbers: \[x for x in vals if not isinstance\(x, str\)\]/)
+  assert.match((await taken('seen = {5, 7, "Number", 9}\nprint(max(seen))')).stderr, /seen has 3 numbers and the text 'Number'\. That is most likely the heading/)
+  assert.match((await taken('seen = [5, 7, 9, "1,200"]\nprint(sum(seen))')).stderr, /3 numbers and 1 written as text, such as '1,200'\. Make numbers of those first/)
+  assert.doesNotMatch((await taken('print(sorted(["a", "b", "c", 1, 2]))\n')).stderr, /heading of the column/)
+  await taken(list + 'wb.save("slip.xlsx")')
+  const slip = async (code) => String((await taken(`import openpyxl\nwb = openpyxl.load_workbook("slip.xlsx"); ws = wb.active\n${code}\nwb.save("slip.xlsx")`)).fileChanges)
+  assert.match(await slip('for c, v in enumerate(["11", "22", "33"], 3):\n    ws.cell(row=1, column=c, value=v)'), /LOOK AGAIN: on "Sheet" C1 is the text "11", D1 is the text "22", E1 is the text "33", and in the rest of the file these are numbers\. Write the numbers and not str\(\.\.\.\) of them; on "Sheet" the heading C1 was "List" and is 11 now\. If nobody asked for that, put it back/)
+  assert.doesNotMatch(await slip('ws["C1"] = "List"\nfor c, v in enumerate([11, 22, 33], 3):\n    ws.cell(row=2, column=c, value=v)'), /LOOK AGAIN/)
+  assert.doesNotMatch(await slip('ws["C1"] = "Codes"\nfor r, v in enumerate(["0110", "77", "80"], 2):\n    ws.cell(row=r, column=6, value=v)'), /LOOK AGAIN/)
+  pass('a heading among the numbers of its column is named, and numbers that became text are told')
   // openpyxl takes value=None for "no value given", so the cell that a script wanted to empty stayed full.
   await plain('ws["R3"], ws["S4"], ws["T5"] = 22, 33, 44\nws.cell(row=3, column=18, value=None)\nws.cell(4, 19, None)\nnothing = None\nws.cell(row=5, column=20, value=nothing)', /^\[\('T5', 44\)\]/)
   // An uploaded file is write-protected. Its copy took that along and could not be saved.

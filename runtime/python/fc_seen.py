@@ -400,6 +400,29 @@ def _cells(path):
         return {s.title: {str(v) for row in s.iter_rows(values_only=True) for v in row if v is not None} for s in openpyxl.load_workbook(f).worksheets}
 
 
+_NUMBER = re.compile(r"-?(?:0|[1-9]\d*)(?:\.\d+)?")
+
+
+def _slipped(was, now):
+    """The heading was taken along with the numbers of its column, and str() on all of them let the sorting go on: then numbers stand there as text, and
+    often one of them where a heading was."""
+    told = []
+    known = {float(c.value) for s in was.worksheets for c in getattr(s, "_cells", {}).values() if isinstance(c.value, (int, float)) and not isinstance(c.value, bool)}
+    for s in now.worksheets:
+        if s.title not in was.sheetnames or not hasattr(was[s.title], "_cells"):
+            continue
+        before = {at: c.value for at, c in was[s.title]._cells.items() if c.value is not None}
+        fresh = [c for at, c in sorted(s._cells.items()) if isinstance(c.value, str) and _NUMBER.fullmatch(c.value) and before.get(at) != c.value]
+        if len(fresh) > 2 and all(float(c.value) in known for c in fresh):
+            told.append(f'on "{s.title}" ' + ", ".join(f'{c.coordinate} is the text "{c.value}"' for c in fresh[:4]) + (f" and {len(fresh) - 4} more" if len(fresh) > 4 else "") + ", and in the rest of the file these are numbers. Write the numbers and not str(...) of them")
+        top = min((r for r, _ in before), default=0)
+        heads = {at: v for at, v in before.items() if at[0] == top and isinstance(v, str) and not v.startswith("=") and not _NUMBER.fullmatch(v)}
+        gone = [(at, s._cells[at]) for at in heads if at in s._cells and (isinstance(s._cells[at].value, (int, float)) or _NUMBER.fullmatch(str(s._cells[at].value)))]
+        if len(heads) > 1 and 0 < len(gone) <= 2 and len(gone) < len(heads):
+            told.append(f'on "{s.title}" ' + " and ".join(f'the heading {c.coordinate} was "{heads[at]}" and is {c.value} now' for at, c in gone) + ". If nobody asked for that, put it back")
+    return f" (LOOK AGAIN: {'; '.join(told[:3])})" if told else ""
+
+
 def covered(old, new):
     """Typed amounts that the script wrote over with formulas that read their own cell. Such a formula was meant for another sheet, and the
     amounts are gone: told with their numbers, so that they can go back."""
@@ -427,7 +450,7 @@ def covered(old, new):
                 own = own or a <= c <= x and (b or 1) <= r <= (y or r)
         if own:
             out.append(f'on "{s.title}" {", ".join(gone[:8])}' + (f" and {len(gone) - 8} more" if len(gone) > 8 else ""))
-    return f" (OVERWRITTEN amounts: formulas stand now where typed numbers were, and they count themselves: {'; '.join(out)}. Put these numbers back into their cells first, and write the formulas to the sheet or row where the total belongs: wb[\"name of that sheet\"][\"B3\"])" if out else ""
+    return _slipped(was, now) + f" (OVERWRITTEN amounts: formulas stand now where typed numbers were, and they count themselves: {'; '.join(out)}. Put these numbers back into their cells first, and write the formulas to the sheet or row where the total belongs: wb[\"name of that sheet\"][\"B3\"])" if out else _slipped(was, now)
 
 
 def newer(was, back):
@@ -1543,6 +1566,28 @@ def _list_as_text(error, line, scope):
     return []
 
 
+def _one_word(error, line, scope):
+    """sorted() and sum() over a column that still has its heading in it. str() on all of them lets the script go on, and then the numbers are texts."""
+    if not isinstance(error, TypeError) or not re.match(r"'[<>]=?' not supported between instances of '(?:str' and '(?:int|float)|(?:int|float)' and 'str)'|unsupported operand type\(s\) for \+=?: '(?:int|float)' and 'str'", str(error)):
+        return []
+    for name in dict.fromkeys(re.findall(r"(?<![.\w])[A-Za-z_]\w*", line)):
+        value = scope.get(name)
+        if type(value).__name__ == "Series":
+            value = value.tolist()
+        if not isinstance(value, (list, tuple, set, frozenset)) or len(value) > 200000:
+            continue
+        texts, count = list(dict.fromkeys(x for x in value if isinstance(x, str))), sum(isinstance(x, (int, float)) and not isinstance(x, bool) for x in value)
+        if not texts or count < 2:
+            continue
+        if all(re.fullmatch(r"\s*[^\w\s.-]?\s*-?[\d.,]*\d\s*[^\w\s]?\s*", x) for x in texts):
+            return [f"  {name} has {count} numbers and {len(texts)} written as text, such as {texts[0]!r}. Make numbers of those first, and keep the others as they are."]
+        if len(texts) > 2 or len(texts) >= count:
+            return []
+        first = isinstance(value, (list, tuple)) and value[0] == texts[0]
+        return [f"  {name} has {count} numbers and the text {' and '.join(repr(x[:60]) for x in texts)}. " + ("It comes first, so it is the heading of the column: begin one row lower." if first else "That is most likely the heading of the column: begin one row lower.") + f" Don't make text of the numbers: [x for x in {name} if not isinstance(x, str)] leaves it out."]
+    return []
+
+
 def _reads_only(error, line):
     """json.dump(x, open("new.json")) opens for reading. "No such file" sends the model looking for a file that it should make."""
     if not (isinstance(error, FileNotFoundError) or "not writable" in str(error)):
@@ -1727,7 +1772,7 @@ def help_for(error, line, scope):
             out.append(f"  The comma is the decimal point here: {euro[0]} means {euro[0].replace('.', '').replace(',', '.')}. Write float(re.sub(r'[^0-9,-]', '', text).replace(',', '.'))")
         elif found and re.search(r"\d", found[1]):
             out.append("  The text holds a number with separators or words around it. Clean it first, for example: float(re.search(r'-?\\d[\\d,]*\\.?\\d*', text)[0].replace(',', ''))   (for 1.234,50 remove the points and turn the comma into a point)")
-    out += _rows_wanted(error, line, scope) or _list_as_text(error, line, scope)
+    out += _rows_wanted(error, line, scope) or _list_as_text(error, line, scope) or _one_word(error, line, scope)
     out += _unpacked(error, line, scope)
     out += _database(error, line, scope)
     out += _names(error, line, scope)
