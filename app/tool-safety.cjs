@@ -227,10 +227,10 @@ function failing(state, call, result, bad, fresh) {
   const name = call.function?.name, said = typeof result.content === 'string' ? result.content : (result.content || []).map((p) => p.text || '').join('')
   const row = (state.failed ??= { n: 0, known: 0, errors: new Set(), files: new Set() })
   // A script that goes well between two that fail ends the row, but the same errors came back after it, 15 times in one job. This count goes on until something is saved.
-  const all = (row.all ??= { n: 0, back: 0, well: 0, part: 0, errors: new Map() })
+  const all = (row.all ??= { n: 0, back: 0, well: 0, part: 0, sum: 0, errors: new Map() })
   row.last = false
   const over = () => { row.n = row.known = 0; row.look = row.looked = false; row.errors.clear() }, back = require('./file-feedback.cjs'), like = () => back.alike(back.code(call.function.arguments), back.code(row.script))
-  const settled = (gone) => { all.n = all.back = all.well = 0; if (gone) all.errors.clear() }
+  const settled = (gone) => { all.n = all.back = all.well = 0; if (gone) all.sum = 0, all.errors.clear() }
   let ran = {}
   try { ran = JSON.parse(said) || {} } catch {}
   if (name !== 'run_python' || !bad) {
@@ -260,6 +260,7 @@ function failing(state, call, result, bad, fresh) {
   const had = all.errors.get(plain(error)) || { times: 0, part: all.part }, returned = had.part < all.part
   all.errors.set(plain(error), { times: had.times + 1, part: had.part })
   all.n++
+  all.sum++
   if (returned) all.back++
   all.error = error
   // After a look another script with another error is the next piece of the work, and not the one that failed before.
@@ -281,7 +282,7 @@ function failedHint(state) {
   const times = all.errors.get(plain(all.error)).times, stuck = all.back >= BACK - 2 && all.n > row.n
   if (row.n < HINT && times < HINT && !stuck) return ''
   const begin = row.n < HINT || (stuck && row.n < LEAVE)
-    ? `${all.n} scripts of this job failed${all.n > times ? `, and ${times} of them` : ''} with the same error, also after one that went well: ${all.error.slice(0, 160)}. `
+    ? times >= HINT ? `This error has stopped ${times} scripts of this job by now, also after one that went well: ${all.error.slice(0, 160)}. ` : `${all.sum} scripts of this job failed, and the errors come back after each one that goes well. The last one: ${all.error.slice(0, 160)}. `
     : `${row.n} scripts ${row.looked ? 'for the same step' : 'in a row'} failed: ${[...row.errors].slice(-3).map((s) => s.slice(0, 120)).join(' | ')}. `
   if (row.n < HINT && !stuck)
     return begin + 'Take the last script that went well as it is, and add only the next small step to it. Use exactly the names that stand below the error or that you have printed.'

@@ -557,7 +557,8 @@ def hidden(path, most=100):
 
 
 def marked(path, most=4000):
-    """The bold, italic, underlined, struck and highlighted words of a Word file, each with the place where it stands."""
+    """The bold, italic, underlined, struck and highlighted words of a Word file, each with the place where it stands. Those of a table stand together by
+    their look and go from the left column to the right. One line for each cell held the same, and a small model took the other row in 4 of 5 cards (#317)."""
     if not path.lower().endswith((".docx", ".docm")):
         return []
     from xml.etree import ElementTree
@@ -588,25 +589,63 @@ def marked(path, most=4000):
                     found.append([look, text])
         return found
 
-    def places(node):
-        for e in node:
-            row = e.tag == w + "tr" and e.find(f".//{w}tr") is None
-            if not row and e.tag != w + "p":
-                yield from places(e)
-                continue
-            cells = [runs(c) for c in (e.iter(w + "tc") if row else [e])]
-            line = " | ".join(tidy("".join(t for _, t in c)) for c in cells)
-            for i, c in enumerate(cells, 1):
+    def short(t, n):
+        return t[:n] + ("…" if len(t) > n else "")
+
+    def table(rows):
+        """{"italic": ["Wychmere (row 2, column 1)", "Society (row 1, column 2)"]}"""
+        found = {}
+        for n, r in enumerate(rows, 1):
+            for i, c in enumerate(r, 1):
+                whole = tidy("".join(t for _, t in c))
                 for look, t in c:
                     t = tidy(t)
-                    if look and t:
-                        yield f"- {look}: {t[:300]}{'…' if len(t) > 300 else ''}" + ("" if t == line else f' ({f"column {i} of" if row else "in"} "{line[:100]}")')
+                    for one in look.split(", ") if look and t else []:
+                        found.setdefault(one, []).append((i, n, f"{short(t, 100)} ({'' if t == whole else f'in {chr(34)}{short(whole, 60)}{chr(34)}, '}row {n}, column {i})"))
+        for look in names.values():
+            items = [x for _, _, x in sorted(found.get(look, []))]
+            shown = items[: max(3, next((k for k in range(len(items)) if sum(map(len, items[: k + 1])) > 1200), len(items)))]
+            if items:
+                yield f"- {look}: {', '.join(shown)}" + (f" and {len(items) - len(shown)} more in this table" if len(items) > len(shown) else "")
+
+    def places(node, above):
+        for e in node:
+            if e.tag == w + "tbl":
+                # A row that holds a table of its own is a frame. What stands in it comes by itself.
+                deeper = {r for t in e.iter(w + "tbl") if t is not e for r in t.iter(w + "tr")}
+                rows = [r for r in e.iter(w + "tr") if r not in deeper]
+                cells = [[runs(c) for c in r.iter(w + "tc")] if r.find(f".//{w}tr") is None else [] for r in rows]
+                if sum(map(len, cells)) > 1:
+                    above["tables"] += 1
+                    lines, name = list(table(cells)), above["head"] or above["text"]
+                    if lines:
+                        under = f' under "{short(name, 80)}"' if name else ""
+                        yield f"Table {above['tables'] if above['tables'] > 1 else ''}".rstrip() + f"{under}, each look from the left column to the right:"
+                        yield from lines
+                    for r, c in zip(rows, cells):
+                        if not c:
+                            yield from places(r, above)
+                    continue
+            if e.tag != w + "p":
+                yield from places(e, above)
+                continue
+            line = tidy("".join(t for _, t in runs(e)))
+            style = e.find(f"{w}pPr/{w}pStyle")
+            if line:
+                head = e.find(f"{w}pPr/{w}outlineLvl") is not None or style is not None and (style.get(w + "val") in levels or re.fullmatch(r"(?:Heading|berschrift|Titre)\d", style.get(w + "val", "")))
+                above.update({"head": line, "tables": 0} if head else {"text": line})
+            for look, t in runs(e):
+                t = tidy(t)
+                if look and t:
+                    yield f"- {look}: {short(t, 300)}" + ("" if t == line else f' (in "{line[:100]}")')
 
     with zipfile.ZipFile(path) as z:
-        styles = {}
+        styles, levels = {}, set()
         if "word/styles.xml" in z.namelist():
-            styles = {s.get(w + "styleId"): own(s) for s in ElementTree.fromstring(z.read("word/styles.xml")).iter(w + "style") if s.get(w + "type") == "character"}
-        out = [x for n in z.namelist() if re.fullmatch(r"word/(?:document|footnotes|endnotes|comments)\.xml", n) for x in places(ElementTree.fromstring(z.read(n)))]
+            known = list(ElementTree.fromstring(z.read("word/styles.xml")).iter(w + "style"))
+            styles = {s.get(w + "styleId"): own(s) for s in known if s.get(w + "type") == "character"}
+            levels = {s.get(w + "styleId") for s in known if s.get(w + "type") == "paragraph" and s.find(f"{w}pPr/{w}outlineLvl") is not None}
+        out = [x for n in z.namelist() if re.fullmatch(r"word/(?:document|footnotes|endnotes|comments)\.xml", n) for x in places(ElementTree.fromstring(z.read(n)), {"head": "", "text": "", "tables": 0})]
     for i, x in enumerate(out):
         most -= len(x)
         if most < 0:

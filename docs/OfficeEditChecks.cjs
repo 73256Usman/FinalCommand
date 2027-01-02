@@ -358,12 +358,27 @@ d=docx.Document(); d.add_paragraph("Take the item in bold."); [d.add_paragraph()
 d.add_paragraph().add_run("y"*9000).italic=True
 for i in range(200): d.add_paragraph().add_run("Line %d "%i+"x"*90).bold=True
 d.save("many.docx")`)
-  const drawn = ['- underlined: Mushroom pie (column 2 of "Stew | Mushroom pie big | Cod")', '- bold: Rice (column 1 of "Rice | Peas")', '- bold: late (in "Then late not gone new")', '- italic, struck out: gone (in "Then late not gone new")', '- highlighted: new (in "Then late not gone new")']
+  const LONG = ('Take the item in bold. ' + 'Some more words. '.repeat(6)).slice(0, 80) + '…', drawn = ['Table under "Take the underlined item.", each look from the left column to the right:', '- underlined: Mushroom pie (in "Mushroom pie big", row 1, column 2)', 'Table 2 under "Take the underlined item.", each look from the left column to the right:', '- bold: Rice (row 1, column 1)', '- bold: late (in "Then late not gone new")', '- italic, struck out: gone (in "Then late not gone new")', '- highlighted: new (in "Then late not gone new")']
   for (const [f, word] of [['rule.docx', 'underlined'], ['rule-long.docx', 'in bold']]) for (const how of [null, {}, { find: 'menu' }, { pages: '1' }]) {
     const said = (await (how ? docs.view(at(f), how) : docs.text(at(f)))).trimEnd(), [, tail] = said.split(`[This text speaks of "${word}". `)
-    is(tail?.split('\n').slice(1), drawn, `317: ${f} ${JSON.stringify(how)}`)
+    is(tail?.split('\n').slice(1), drawn.map((l) => (f === 'rule.docx' ? l : l.replace(/under "[^"]*"/, 'under "' + LONG + '"'))), `317: ${f} ${JSON.stringify(how)}`)
   }
   for (const f of ['plan.docx', 'none.docx', 'ink.docx']) for (const said of [await docs.text(at(f)), await docs.view(at(f))]) ok(!/This text speaks/.test(said), '317: not where no look is meant or none is there: ' + f)
+  // Five cards with a table each, and a rule that names a look and a row: one line for each cell held the same, and the 4B took the other row in 4 of 5 cards.
+  py(`import docx
+d=docx.Document()
+for k,(title,rows) in enumerate([("Card A",[["QF/i","508/u","9/b"],["LM/i","382/u","6/b"]]),("Card B",[["Ash/u","Society/i","288/bi"],["Wych/i","Fellow/u","731/u"]])]):
+    d.add_heading(title,2); d.add_paragraph("Parts of the name."); g=d.add_table(rows=2,cols=3)
+    for r,row in enumerate(rows):
+        for c,v in enumerate(row):
+            t,look=v.split("/"); run=g.cell(r,c).paragraphs[0].add_run(t); run.bold="b" in look or None; run.italic="i" in look or None; run.underline="u" in look or None
+g=d.add_table(rows=1,cols=2); g.cell(0,0).paragraphs[0].add_run("Sum").bold=True
+g=d.add_table(rows=300,cols=1)
+for i in range(300): g.cell(i,0).paragraphs[0].add_run("Value %d"%i).bold=True
+d.add_paragraph("Take the ITALIC item in each column."); d.save("cards.docx")`)
+  is((await docs.view(at('cards.docx'))).split('The words with such a look are:]\n')[1]?.trimEnd().split('\n').map((l) => l.replace(/(Value 1 .*?), Value 2 .* and (\d+) more/, '$1 and more')), ['Table under "Card A", each look from the left column to the right:', '- bold: 9 (row 1, column 3), 6 (row 2, column 3)', '- italic: QF (row 1, column 1), LM (row 2, column 1)', '- underlined: 508 (row 1, column 2), 382 (row 2, column 2)',
+    'Table under "Card B", each look from the left column to the right:', '- bold: 288 (row 1, column 3)', '- italic: Wych (row 2, column 1), Society (row 1, column 2), 288 (row 1, column 3)', '- underlined: Ash (row 1, column 1), Fellow (row 2, column 2), 731 (row 2, column 3)',
+    'Table 2 under "Card B", each look from the left column to the right:', '- bold: Sum (row 1, column 1)', 'Table 3 under "Card B", each look from the left column to the right:', '- bold: Value 0 (row 1, column 1), Value 1 (row 2, column 1) and more in this table'], '317: the looks of a table stand together, by column')
   const many = await docs.view(at('many.docx')); ok(/\n- italic: y{300}…\n- bold: Line 0 x+\n/.test(many) && /\nand \d+ more, not shown here\. To see them use run_python with python-docx$/.test(many) && many.length < 30000, '317: a long list says what it leaves out')
   // What the note names for a workbook does give the ink.
   is(JSON.parse(py('import openpyxl,json; r=openpyxl.load_workbook("ink.xlsx")["Runs"][1]; print(json.dumps([r[1].border.top.style,r[1].border.top.color.rgb,r[2].border.right.style,r[2].border.left and r[2].border.left.style]))')), ['double', '001F3864', 'dashDot', null])

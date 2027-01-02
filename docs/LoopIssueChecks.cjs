@@ -370,7 +370,7 @@ function failing() {
     for (let i = 0; i < count; i++) {
       for (const m of make(i)) list.push(m)
       const body = { messages: structuredClone(list), tools: structuredClone(tools) }, end = route(body, 'work', '', turn), said = body.messages.at(-1).content
-      told.push(/scripts (?:in a row|for the same step|of this job) failed/.test(said) ? said : '')
+      told.push(/scripts (?:in a row|for the same step|of this job) (?:failed|by now)/.test(said) ? said : '')
       if (end === 'limited') return { ran: i + 1, told, turn }
     }
     return { ran: Infinity, told, turn }
@@ -409,14 +409,14 @@ function failing() {
   // Seen on 0.9.29 (W44-BM-10): 18 of 25 scripts failed, and nothing was ever saved. After each one that went well the count began anew, also when it was the same script without the step that fails.
   const back = job(1600, 60, (i) => (i % 3 === 2 ? solved(i) : fails(i, errors[0])))
   check(back.ran === 14 && back.turn.failed.over && back.turn.failed.n === 10, '225: an error that comes back after each script that went well ends the job too', [back.ran, back.turn.failed.n])
-  check(!back.told[1] && /^(?:<system-reminder>)?3 scripts of this job failed with the same error, also after one that went well: KeyError: 'WTD ST%'\. Take the last script that went well as it is/.test(back.told[3]?.trim()) && /This way does not work/.test(back.told[7]), '225: the model is told that the error is back, and later to do it another way', back.told.slice(0, 8))
+  check(!back.told[1] && /^(?:<system-reminder>)?This error has stopped 3 scripts of this job by now, also after one that went well: KeyError: 'WTD ST%'\. Take the last script that went well as it is/.test(back.told[3]?.trim()) && /This way does not work/.test(back.told[7]), '225: the model is told that the error is back, and later to do it another way', back.told.slice(0, 8))
   const w44 = ["KeyError: 'Product SKU'", 'SyntaxError: unterminated string literal (detected at line 18)', "KeyError: 'Product SKU'", 0, 'SyntaxError: invalid syntax. Perhaps you forgot a comma?', 'SyntaxError: unterminated string literal (detected at line 23)', "KeyError: '2025-07-04 00:00:00'", "AttributeError: 'dict' object has no attribute 'to_string'", 0, "KeyError: '2025-07-04 00:00:00'", "KeyError: '2025-07-04 00:00:00'", 0, 'IndexError: list index out of range', "KeyError: 'In Stock (cases)'", 0, 'ValueError: cannot convert float NaN to integer', "KeyError: 'SKU'", "KeyError: 'Product SKU'", "ValueError: You are trying to merge on int64 and str columns for key 'Product SKU'", 0, "KeyError: 'Product SKU'", "KeyError: 'Days On Hand'", "KeyError: 'Days On Hand'", 0]
   for (const [what, between] of [['looks', works], ['the same script without the step that fails', solved]]) {
     const seen = job(1600, w44.length, (i) => (w44[i] ? fails(i, w44[i]) : between(i)))
-    check(seen.ran <= 21 && /scripts (?:of this job|for the same step) failed/.test(seen.told[12]), `225: the job of W44-BM-10 with ${what} in between ends before its time is up, and the model hears of it before`, [seen.ran, seen.told[12]])
+    check(seen.ran <= 21 && /scripts (?:of this job|for the same step) (?:failed|by now)/.test(seen.told[12]), `225: the job of W44-BM-10 with ${what} in between ends before its time is up, and the model hears of it before`, [seen.ran, seen.told[12]])
   }
   const kept = job(1600, 60, (i) => (i % 3 === 2 ? saves(i) : fails(i, errors[0])))
-  check(kept.ran === Infinity && /scripts? of this job failed/.test(kept.told[7]), '225: a job that saves something in between goes on, and hears that the error is back', [kept.ran, kept.told[7]])
+  check(kept.ran === Infinity && /This error has stopped 6 scripts of this job/.test(kept.told[7]), '225: a job that saves something in between goes on, and hears that the error is back', [kept.ran, kept.told[7]])
   const many = job(1600, 120, (i) => (i % 5 === 4 ? fails(i, "NameError: name 'df' is not defined") : solved(i)))
   check(many.ran === Infinity, '225: a slip now and then in many scripts that go well ends nothing', many.ran)
   const wait = job(1600, 4, (i) => step(...script(i), crash('This script changes a.csv, and the user has to allow that. Send exactly the same script once more, then the user is asked.', 'x')))
