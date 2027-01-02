@@ -15,7 +15,7 @@ const SPAN = String.raw`${COUNTED}(?:\s*[-–]\s*|\s+(?:to|or)\s+)${COUNTED}(?:\
 const READY = String.raw`(?:easy|easier|ready|simple|quick)[ -]to[ -]\p{L}+,?\s+`
 const KINDS = [
   { name: 'an Excel file', ext: ['.xlsx', '.xlsm'], words: String.raw`(?:excel|xlsx)(?: (?:(?:comparison|summary|budget|expense|cost|price|pricing|sales|data|tracking|planning|calculation|inventory|project|financial|finance|revenue|profit|margin|valuation|cash ?flow|break-?even|forecast(?:ing)?|marketing|staffing|capacity|scenario|operating|business|loan|investment) ){0,3}(?:file|list|overview|tracker|planner|calculator|dashboard|model|template|schedule|report|register|log|ledger|budget|forecast|roster|calendar|sheet|spread ?sheet|workbook|table|document))?|spr[ea]+d[ -]?sh?[ea]+ts?|workbook|(?:budget(?:ing)?|expenses?|cash ?flow|savings) (?:sheet|template|work ?sheet)`, how: 'doc_analytics with build_spreadsheet, or run_python' },
-  { name: 'a Word file', ext: ['.docx'], words: String.raw`(?:(?:ms|microsoft) )?word(?: (?:file|document|doc))?|${PAPER}|docx(?: file)?`, how: 'doc_analytics with convert_doc from a .md file, or run_python', only: /\b(?:word (?:file|document|doc|(?:cover )?letter|report|r[eé]sum|cv|memo|summary|brief|proposal|plan|outline|note)|docx\b|(?:in|into|to|as|for) (?:(?:ms|microsoft) )?word\b)/i },
+  { name: 'a Word file', ext: ['.docx'], words: String.raw`(?:(?:ms|microsoft) )?word(?: (?:file|document|doc|format))?|${PAPER}|docx(?: file)?`, how: 'doc_analytics with convert_doc from a .md file, or run_python', only: /\b(?:word (?:file|document|doc|(?:cover )?letter|report|r[eé]sum|cv|memo|summary|brief|proposal|plan|outline|note)|docx\b|(?:in|into|to|as|for) (?:(?:ms|microsoft) )?word\b)/i },
   { name: 'a PDF file', ext: ['.pdf'], words: String.raw`pdf(?: (?!files|tools?|readers?|viewers?|editors?|converters?|mergers?)[\p{L}-]+)?`, how: 'doc_analytics with convert_doc from a .md or .html file, or run_python with fpdf (from fpdf import FPDF), never by writing the bytes of a PDF yourself' },
   { name: 'a PowerPoint file', ext: ['.pptx'], words: String.raw`(?:power ?point|pptx)(?: (?:file|presentation|slides|deck))?|presentation(?: (?:slide )?deck)?|(?:slide|pitch|investor|sales|board|executive|strategy|kick-?off) deck|slide ?(?:deck|show)|slides`, how: 'doc_analytics with build_slides, or run_python' },
   { name: 'a CSV file', ext: ['.csv'], words: String.raw`csv(?: (?:file|table|list))?`, how: 'run_python' },
@@ -143,9 +143,11 @@ function listed(given) {
     due = !!head || (due && /^\s*(?:[-*•–]|\(?\d+[.)]|\[.?\])\s*\S/.test(row))
     const item = due ? row.slice(head?.[0].length || 0) : ''
     if (!item.trim() || REFUSES.test(item.split(/[.(,]/)[0])) continue
+    const pair = either(item)
     for (const k of KINDS) {
       const m = k.due.exec(item)
-      if (m && !/\b(?:from|using|based on|read|open|attached|existing)\s+(?:\S+\s+){0,3}$/i.test(item.slice(0, m.index)) && !out.includes(k)) out.push(k)
+      if (pair && (k === pair.a || k === pair.b)) { if (m && !out.includes(pair.both)) out.push(pair.both) }
+      else if (m && !/\b(?:from|using|based on|read|open|attached|existing)\s+(?:\S+\s+){0,3}$/i.test(item.slice(0, m.index)) && !out.includes(k)) out.push(k)
     }
   }
   return out
