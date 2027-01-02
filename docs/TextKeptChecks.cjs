@@ -25,10 +25,18 @@ function texts() {
   // Every word that stood there is there afterwards.
   const words = (s) => s.replace(/<[^>]*>/g, ' ').replace(/&amp;/g, '&').match(/[\p{L}\d]+/gu).join(' ')
   check(words(plain.text) === words(TEXT) && words(word.text) === words(WORD), 'no word is lost or changes its place')
+  // Three reports of the real model: bold lines for headings, powers in small digits, and a line that leaves room for the chart.
+  const BOLD = kept(`# Estimating\n\n***\n\n**Abstract**\n\n${MORE}\n\n**Introduction**\n\n${MORE}\n\n**Note:** this is one line.\n\n**Works Cited**\n\nNASA, 2027.`).text
+  check(BOLD.match(/^## (?:Abstract|Introduction|Works Cited)$/gm)?.length === 3 && BOLD.includes('\n**Note:** this is one line.\n'), 'bold lines over their parts are headings', BOLD)
+  const sums = kept(`<html><body><h1>Sizes</h1><p>${MORE}</p><p style="font-size: 30pt">D<sub>moon</sub> = θ × 10<sup>6</sup> km<sup>2</sup>, H<sub>2</sub>O, 10<sup>-3</sup></p></body></html>`).text
+  check(sums.includes('\nD_moon = θ × 10⁶ km², H₂O, 10⁻³\n'), 'a power stays one, and a formula in large letters is no heading', sums)
   const own = `# Report\n\n## One\n${MORE}\n\nA line\nand the next one\n`, letter = `Jane Miller\n12 Lake Road\nSpringfield\n\nDear Ms. Smith,\n\n${MORE}\n\nThe second visit\n\n${MORE}\n\nSincerely,\nJane`
   check(kept(own).text === own, 'what is Markdown already is not touched', kept(own).text)
   check(!/^#/m.test(kept(letter).text) && /Jane Miller  \n12 Lake Road  \nSpringfield\n/.test(kept(letter).text) && /Sincerely,  \nJane/.test(kept(letter).text), 'a letter gets no headings and keeps its lines', kept(letter).text)
-  check(kept(`<html><body><h1>Plan</h1><p>${MORE}</p></body></html>`).ext === '.html', 'a real web page stays one')
+  // A web page for a Word file becomes a text as well: its title stood there twice, and the app checked the source like a page for the browser.
+  const page = `<!DOCTYPE html>\n<html><head><title>Plan</title><style>h1{color:red}</style></head><body><h1>Plan</h1><p>${MORE} <em>Really</em>, see <b>below</b>.</p>\n<ol><li>First</li><li>Second<ul><li>deeper</li></ul></li></ol><ul><li>One &lt;b&gt;</li></ul><table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td></td></tr></table><img alt="Both sizes" src="both sizes.png"><pre>a = 1\nb = 2</pre></body></html>`, got = kept(page)
+  check(got.ext === '.md' && got.text === `# Plan\n\n${MORE} Really, see **below**.\n\n1. First\n2. Second\n   - deeper\n- One <b>\n\n| A | B |\n| --- | --- |\n| 1 |  |\n\n![Both sizes](<both sizes.png>)\n\na = 1  \nb = 2\n`, 'a web page becomes a text with everything in it', got.text)
+  check(kept(page, '.pdf').ext === '.html' && kept(page, '.pdf').text === page && kept(page.replace('<pre>', '<svg></svg><pre>')).ext === '.html', 'for a PDF it stays a page, and so does one with a drawing in it')
   for (const s of ['a', '%PDF-1.4 ' + MORE + MORE, '{\\rtf1 ' + MORE + MORE, `from docx import Document\nd = Document()\nd.add_paragraph("${MORE} ${MORE}")\nd.save("a.docx")`, 'UEsDBBQABgAIAAAAIQ'.repeat(40), `<?xml version="1.0"?><data>${MORE}${MORE}</data>`, '[content of the report]']) check(kept(s) === null, 'no text to keep', s.slice(0, 40))
   for (const s of ['<w:p>'.repeat(20000), '<w:t>a '.repeat(8000), 'Ab\n\n'.repeat(20000), '<'.repeat(60000), '&amp;'.repeat(20000), 'a b '.repeat(20000)]) { const from = performance.now(); kept(s); check(performance.now() - from < 1500, 'speed', [s.slice(0, 8), performance.now() - from]) }
 }
@@ -39,10 +47,17 @@ function steps() {
   const pic = put('Moon Report.docx', TEXT)
   check(pic.to === 'Moon Report.md' && /^# Estim/.test(pic.content) && /Moon Report\.docx is not there yet[^]*do not write it again[^]*moon_chart\.png[^]*exactly this name[^]*convert_doc", file "Moon Report\.md" and outputPath "Moon Report\.docx"\.$/.test(pic.said), 'the text is kept, and the missing picture and the next step are named', pic)
   const bare = TEXT.replace(/!\[.*\n/, ''), chart = put('moon.docx', bare, DRAWN), none = put('moon.docx', bare)
-  check(/wants a chart in it: first draw it[^]*one edit as !\[/.test(chart.said) && /again, and make no other kind of file\. Now call doc_analytics/.test(none.said), 'a chart is named only where the request wants one', [chart.said, none.said])
+  check(/wants a chart in it: first draw one[^]*one edit as !\[/.test(chart.said) && /again, and make no other kind of file\. Now call doc_analytics/.test(none.said), 'a chart is named only where the request wants one', [chart.said, none.said])
   check(put('out/moon.pdf', TEXT).said.endsWith('file "out/moon.md" and outputPath "out/moon.pdf".') && put('moon.doc', TEXT).said.endsWith('outputPath "moon.docx".'), 'also for a PDF in a folder, and .doc becomes .docx')
+  const room = put('moon.docx', bare.replace('Works Cited', '[Insert bar chart comparing calculated vs. actual values]\n\n[Insert photo of the camera here]\n\nWorks Cited'))
+  check(/leaves room for a chart: [^]*in the place of "\[Insert bar chart comparing calculated vs\. actual values\]", as !\[/.test(room.said), 'the place that the text leaves for a chart is named', room.said)
+  // A photo of an experiment cannot be drawn from numbers. Its place is marked, and a chart of the numbers is still drawn.
+  const PHOTOS = bare.replace('Works Cited', '![The pinhole camera setup](pinhole_camera_setup.jpg)\n\n![Projected image of the Sun](projected_sun_image.png)\n\nWorks Cited'), shots = put('moon.docx', PHOTOS, DRAWN), both = put('moon.docx', PHOTOS.replace('Works Cited', '![Comparison photo chart](size_comparison.png)\n\nWorks Cited'), DRAWN)
+  check(shots.content.includes('*Photo to add here: The pinhole camera setup*\n\n*Photo to add here: Projected image of the Sun*') && !/!\[/.test(shots.content) && /No photo can be made here[^]*setup; Projected image of the Sun\)[^]*Do not draw these[^]*wants a chart in it: first draw one in one short script/.test(shots.said), 'a photo is not drawn, and its place is marked', shots)
+  check(/size_comparison\.png\. First draw it/.test(both.said) && both.content.includes('](size_comparison.png)') && !/wants a chart/.test(both.said), 'a chart beside it is', both.said)
+  fs.writeFileSync(at('pinhole_camera_setup.jpg'), 'x'); check(put('moon.docx', PHOTOS).content.includes('](pinhole_camera_setup.jpg)'), 'a photo that is there stays'); fs.rmSync(at('pinhole_camera_setup.jpg'))
   check(!/pptx|slides/i.test(pic.said + chart.said + none.said), 'no word of slides')
-  const page = put('moon.docx', `<html><body><h1>Plan</h1><p>${MORE}</p></body></html>`, DRAWN)
+  const page = put('moon.pdf', `<html><body><h1>Plan</h1><p>${MORE}</p></body></html>`, DRAWN)
   check(page.to === 'moon.html' && /<img src="name\.png">/.test(page.said), 'a web page is kept as one', page.said)
   // What is there already, and what is none of it.
   fs.writeFileSync(at('moon.md'), 'mine'); fs.writeFileSync(at('there.docx'), 'PK')

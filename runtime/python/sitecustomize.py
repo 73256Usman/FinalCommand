@@ -46,7 +46,23 @@ _REPLACE = {
 }
 
 
+def _part(name):
+    """matplotlib.patheases: matplotlib is here, and only its part is spelled wrong. It was called not installed (issue 420)."""
+    import difflib
+    import pkgutil
+
+    top, _, part = name.rpartition(".")
+    path = getattr(sys.modules.get(top), "__path__", None)
+    if not path:
+        return ""
+    near = difflib.get_close_matches(part, [m.name for m in pkgutil.iter_modules(path)], 3, 0.6)
+    return f"  {top} is installed, but it has no part called {part}." + (f" Names like it are there: {', '.join(near)}. Correct that line." if near else " Correct that line or leave it out.")
+
+
 def _instead(name):
+    part = _part(name)
+    if part:
+        return part
     name = name.split(".")[0]
     for names, use in _REPLACE.items():
         if name in names.split():

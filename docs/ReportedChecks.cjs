@@ -322,6 +322,10 @@ function questions() {
   ok(q('open the csv in the browser panel', 'Preview the csv in the browser panel?', 'Preview CSV (Recommended)'), 'one choice')
   ok(q('read lab.csv and tell me the purity of batch C', 'What do you want next?', 'Summarize the file', 'Filter by batch', 'Something else'), 'a menu')
   for (const [ask, question, ...o] of [['delete the old file', 'Which old file should I delete?', 'a.txt', 'b.txt'], ['make a logo for my shop', 'What colours do you like?'], ['plan my trip', 'Where do you want to go?', 'Rome', 'Oslo'], ['book a table', 'For how many people?', 'Other']]) ok(!q(ask, question, ...o), question)
+  // 420: the request ordered a Word file and named no file of its own, and the work stopped at this question.
+  const scratch = (ask, kinds = ['.docx']) => needless([{ question: 'Do you have any existing project files, photos from your experiment, or data measurements that I should include in the report? If not, I can create a complete project from scratch.', options: [{ label: 'Create new project from scratch' }, { label: 'Include existing files' }] }], { ask, kinds })
+  ok(/begin from scratch[^]*marked place/.test(scratch('I have to do a project. Write a report and submit it as a Word file. Include photos or charts.')) && !scratch('write a report with my photos as a Word file') && !scratch('write a report from the attached notes') && !scratch('what do you think of this?', []), 'nobody has to say that there are no files')
+  ok(!needless([{ question: 'Do you have a template that I should use?', options: [{ label: 'Yes' }, { label: 'No' }] }], { ask: 'write a letter as a Word file', kinds: ['.docx'] }), 'another question stays one')
   put('ask/invoices.csv', 'a,b\n1,2\n')
   const m = [{ role: 'user', content: 'profile invoices.csv' }], look = { role: 'assistant', content: '', tool_calls: [{ id: '1', function: { name: 'read', arguments: '{"file_path":"invoices.csv"}' } }] }
   ok(unseen(m, 'profile invoices.csv in this folder', at('ask')) && !unseen([...m, look], 'profile invoices.csv in this folder', at('ask')) && !unseen(m, 'profile my invoices', at('ask')), 'first look, then ask')

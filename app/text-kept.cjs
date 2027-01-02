@@ -8,10 +8,13 @@ const CODE = /^\s*(?:#!|from\s+[\w.]+\s+import\s|import\s+[\w.]+\s*(?:$|as\s|,)|
 const ENTITY = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ndash: '–', mdash: '—', times: '×', deg: '°', theta: 'θ', pi: 'π', approx: '≈', rsquo: '’', lsquo: '‘', rdquo: '”', ldquo: '“', hellip: '…', bull: '•' }
 const plain = (s) => s.replace(/&(?:#(\d{1,6})|#x([\da-f]{1,5})|(\w{2,8}));/gi, (all, n, x, name) => (n || x ? String.fromCodePoint(Math.min(0x10ffff, parseInt(n || x, n ? 10 : 16)) || 32) : ENTITY[name.toLowerCase()] ?? all))
 const TITLE = (s) => s.length <= 100 && /^[\p{Lu}\d"“]/u.test(s) && /\p{L}{2}/u.test(s) && !/[.!?,;:]$/.test(s) && !/: |[=<>×÷√|]|!\[/.test(s)
+// 10 to the power of 6 must not become 106.
+const HIGH = '⁰¹²³⁴⁵⁶⁷⁸⁹⁻', LOW = '₀₁₂₃₄₅₆₇₈₉₋', small = (s, how) => (/^\s*[-−]?\d+\s*$/.test(s) ? s.trim().replace(/[-−]/, '-').replace(/[-\d]/g, (d) => (how === 'sup' ? HIGH : LOW)[d === '-' ? 10 : +d]) : s.trim() ? (how === 'sup' ? '^' : '_') + (/^\s*[\p{L}\d]+\s*$/u.test(s) ? s.trim() : `(${s.trim()})`) : s)
 // "<w:p><w:r><w:t>...": its paragraphs, tables and lists. A title is what is bold or larger than the rest and short.
 function fromWord(xml) {
-  const body = xml.replace(/<!--[^]*?-->|<\?[^]*?\?>|<!doctype[^>]*>|<(head|style|script|w:sectPr|w:styles)\b(?![^>]*\/>)[^]*?<\/\1\s*>/gi, ''), out = [], sizes = new Map()
-  let p = null, row = null, table = null, bold = false
+  const body = xml.replace(/<(pre|svg|canvas|noscript|template)\b[^>]*>[^]*?<\/\1\s*>/gi, (s, t) => (t.toLowerCase() === 'pre' ? '<p>' + s.replace(/<[^>]*>/g, '').trim().replace(/\n/g, '<br>') + '</p>' : '')).replace(/<!--[^]*?-->|<\?[^]*?\?>|<!doctype[^>]*>|<(head|style|script|w:sectPr|w:styles)\b(?![^>]*\/>)[^]*?<\/\1\s*>/gi, ''), out = [], sizes = new Map()
+  let p = null, row = null, table = null, bold = false, lists = [], low = ''
+  const headed = /<h[1-6]\b|pstyle w:val="(?:title|heading)/i.test(body)
   const open = () => (p ||= { runs: [], size: 0, head: 0, list: false })
   const line = (q) => q.runs.map((r) => r.text).join('').replace(/[ \t\r\n]+/g, ' ').replace(/ ?\u0001 ?/g, '  \n').trim()
   const close = () => {
@@ -23,21 +26,25 @@ function fromWord(xml) {
     out.push(q)
   }
   for (const [, end, tag, more, text] of body.matchAll(/<(\/?)([\w:]+)([^>]*)>|([^<]+|<)/g)) {
-    if (text !== undefined) { if (text.trim() || (p && p.runs.length)) open().runs.push({ text: plain(text), bold }); continue }
+    if (text !== undefined) { if (text.trim() || (p && p.runs.length)) open().runs.push({ text: low ? small(plain(text), low) : plain(text), bold }); continue }
     const t = tag.toLowerCase().replace(/^w:/, ''), word = /^w:/i.test(tag)
     const size = Number(/font-size:\s*([\d.]+)/i.exec(more)?.[1] || (word && t === 'sz' && /val="(\d+)"/i.exec(more)?.[1] / 2) || 0), heavy = /font-weight:\s*(?:bold|[6-9]00)/i.test(more)
     if (/^(?:p|div|li|h[1-6]|tbl|table|tr|tc|td|th|body|ul|ol)$/.test(t)) {
       close(); bold = false
       if (/^h[1-6]$/.test(t) && !end) open().head = Number(t[1])
-      if (t === 'li' && !end) open().list = true
+      if (/^[uo]l$/.test(t)) end ? lists.pop() : lists.push(t === 'ol' ? 0 : null)
+      if (t === 'li' && !end) { const n = lists.at(-1); open().list = typeof n === 'number' ? `${(lists[lists.length - 1] = n + 1)}. ` : '- '; open().deep = Math.max(0, lists.length - 1) }
       if (/^(?:tbl|table)$/.test(t)) { if (!end) table = []; else if (table) { out.push({ table }); table = row = null } }
       if (t === 'tr' && table) { if (!end) row = []; else { if (row?.length) table.push(row.map((c) => c.join(' '))); row = null } }
       if (/^(?:tc|td|th)$/.test(t) && row && !end) row.push([])
     } else if (/^(?:b|strong)$/.test(t)) { const on = !/val="(?:0|false|none)"/i.test(more); if (word) bold = on && !end; else bold = !end }
-    else if (t === 'r') { if (word) bold = false }
+    else if (/^su[bp]$/.test(t)) low = end ? '' : t
+    else if (t === 'vertalign') low = /super/i.test(more) ? 'sup' : /sub/i.test(more) ? 'sub' : ''
+    else if (t === 'r') { low = '';  if (word) bold = false }
+    else if (t === 'img') { const src = /\bsrc=["']([^"']+)/i.exec(more)?.[1]; if (src) open().runs.push({ text: `![${plain(/\balt=["']([^"']*)/i.exec(more)?.[1] || '').replace(/[[\]\n]/g, ' ')}](${/\s/.test(src) ? `<${src}>` : src})`, bold: false }) }
     else if (t === 'br') open().runs.push({ text: '\u0001', bold })
     else if (t === 'tab') open().runs.push({ text: ' ', bold })
-    else if (t === 'pstyle' || t === 'numpr') { const name = /val="([^"]*)"/i.exec(more)?.[1] || ''; if (/^(?:title|heading ?1)$/i.test(name)) open().head = 1; else if (/^(?:sub ?title|heading)/i.test(name)) open().head = Number(/\d/.exec(name)?.[0]) || 2; if ((t === 'numpr' && !end) || /^list/i.test(name)) open().list = true }
+    else if (t === 'pstyle' || t === 'numpr') { const name = /val="([^"]*)"/i.exec(more)?.[1] || ''; if (/^(?:title|heading ?1)$/i.test(name)) open().head = 1; else if (/^(?:sub ?title|heading)/i.test(name)) open().head = Number(/\d/.exec(name)?.[0]) || 2; if ((t === 'numpr' && !end) || /^list/i.test(name)) open().list = '- ' }
     if (!end && size) open().size = Math.max(open().size, size)
     if (!end && heavy) bold = true
   }
@@ -47,17 +54,21 @@ function fromWord(xml) {
   return out.map((q) => {
     if (q.table) { const wide = Math.max(...q.table.map((r) => r.length)), cells = (r) => `| ${Array.from({ length: wide }, (_, i) => r[i] ?? '').join(' | ')} |`; return [cells(q.table[0]), `|${' --- |'.repeat(wide)}`, ...q.table.slice(1).map(cells)].join('\n') }
     const s = line(q), all = q.runs.filter((r) => r.text.trim()).every((r) => r.bold)
-    const head = q.head || (!q.list && s.length <= 120 && !/\n|!\[|[.,;]$/.test(s) && !/^[^:]{1,30}: \S/.test(s) ? (q.size > usual ? (q.size === big && !titled ? 1 : 2) : all && TITLE(s) ? 2 : 0) : 0)
+    const head = q.head || (!q.list && s.length <= 120 && !/\n|!\[|[.,;]$/.test(s) && !/^[^:]{1,30}: \S/.test(s) ? (q.size > usual && !headed && !/[=<>×÷√]/.test(s) ? (q.size === big && !titled ? 1 : 2) : all && TITLE(s) ? 2 : 0) : 0)
     if (head === 1) titled = true
     if (head) return `${'#'.repeat(head)} ${s}`
     const said = all ? s : q.runs.map((r) => (r.bold && r.text.trim() ? r.text.replace(/^(\s*)([^]*?)(\s*)$/, '$1**$2**$3') : r.text)).join('').replace(/\*\*(\s*)\*\*/g, '$1').replace(/[ \t\r\n]+/g, ' ').replace(/ ?\u0001 ?/g, '  \n').trim()
-    return (q.list && !/^[-*•]\s/.test(said) ? '- ' : '') + said
-  }).join('\n\n').replace(/^(- .*)\n\n(?=- )/gm, '$1\n') + '\n'
+    return (q.list ? '   '.repeat(q.deep || 0) + (/^[-*•]\s/.test(said) ? '' : q.list) : '') + said
+  }).join('\n\n').replace(/^( *(?:- |\d+\. ).*)\n\n(?= *(?:- |\d+\. ))/gm, '$1\n') + '\n'
 }
 // A text without one # in it: its title, the short lines that stand alone over a part, and the lines of a name or an address, which would run into one.
 function fromText(text) {
   const s = text.replace(/\r\n?/g, '\n').trim() + '\n'
-  if (/^ {0,3}#{1,6} \S|^```|^\S.*\n(?:={3,}|-{3,})\s*$/m.test(s)) return s
+  // "**Introduction**" alone over its part, four times: a heading that Word would not know as one.
+  const bold = /(^|\n\n)[ \t]*\*\*([^*\n]{2,100})\*\*[ \t]*(?=\n\n|\n?$)/g, over = [...s.matchAll(bold)].filter((m) => TITLE(m[2].trim()))
+  const heads_ = s.match(/^ {0,3}#{1,6} \S/gm)?.length || 0
+  if (over.length > 2 && heads_ < 2 && !/^```/m.test(s)) return s.replace(bold, (all, before, t) => (TITLE(t.trim()) ? `${before}## ${t.trim()}` : all))
+  if (heads_ || /^```|^\S.*\n(?:={3,}|-{3,})\s*$/m.test(s)) return s
   const letter = /^(?:dear|hi|hello|to whom)\b.{0,60},?$|^(?:sincerely|(?:best|kind|warm) regards|yours (?:truly|sincerely|faithfully)|respectfully)\b/im.test(s)
   const blocks = s.trim().split(/\n[ \t]*\n+/), kind = (l) => /^\s*(?:[-*•+] |\d+[.)] |\||>|!\[)/.test(l)
   const first = blocks[0].split('\n'), title = !letter && TITLE(first[0].trim()) && first.length <= 8 && first.every((l) => l.length < 100) ? first[0].trim() : ''
@@ -72,12 +83,14 @@ function fromText(text) {
   }).join('\n\n') + '\n'
 }
 // What the text is kept as: the ending of its file and its content. Nothing where it is no text to read.
-function kept(content) {
+function kept(content, ext = '.docx') {
   const s = String(content ?? '').replace(/^\uFEFF/, '')
   if (s.trim().length < LEAST || /^\s*(?:%PDF|PK\u0003|\{\\rtf)|\u0000/.test(s) || !/\s/.test(s.trim().slice(0, 300)) || (CODE.test(s) && !/<w:|<html/i.test(s))) return null
   const word = /<w:(?:p|t|r|body|document)\b/i.test(s), page = !word && /^\s*(?:<!doctype\b|<\?xml\b|<(?:html|head|body|div|h[1-6]|p|table|section|article)\b)/i.test(s)
-  if (page) return /<\?xml\b(?![^]*<html)/i.test(s) ? null : { ext: '.html', text: s }
-  const text = word ? fromWord(s) : fromText(s)
+  if (page && /<\?xml\b(?![^]*<html)/i.test(s)) return null
+  // A PDF shows the page as it is. A Word file keeps nothing of its style, and the source would be checked like a page for the browser.
+  if (page && (ext === '.pdf' || /<(?:svg|canvas)\b/i.test(s))) return { ext: '.html', text: s }
+  const text = word || page ? fromWord(s) : fromText(s)
   return text.replace(/\s+/g, '').length >= LEAST / 2 ? { ext: '.md', text } : null
 }
 const there = (file) => { try { return fs.statSync(file) } catch { return null } }
@@ -92,22 +105,37 @@ function before(call, folder, turn, ask = '', since = 0) {
   try {
     const args = JSON.parse(call.function.arguments), given = String(args.file_path || ''), ext = path.extname(given).toLowerCase(), file = path.resolve(folder, given)
     if (args.host || !/^\.(?:docx?|pdf)$/.test(ext) || there(file) || require('./file-place.cjs').copyOf(ask, folder, file)) return
-    const got = kept(args.content), to = got && place(file, got.ext, since)
+    const got = kept(args.content, ext), to = got && place(file, got.ext, since)
     if (!to) return
+    const missing = (p) => !there(path.resolve(path.dirname(to), p)) && !there(path.resolve(folder, p)), { text, gone } = places(got.text, missing)
     const name = given.slice(0, given.length - path.basename(given).length) + path.basename(to)
-    call.function.arguments = JSON.stringify({ ...args, file_path: name, content: got.text })
-    ;(turn.textOf ??= new Map()).set(to.toLowerCase(), { text: name, file: given.slice(0, -ext.length) + (ext === '.pdf' ? ext : '.docx'), chart: require('./sheet-charts.cjs').paper(ask), pictures: pictures(got.text).filter((p) => !there(path.resolve(path.dirname(to), p)) && !there(path.resolve(folder, p))) })
+    call.function.arguments = JSON.stringify({ ...args, file_path: name, content: text })
+    ;(turn.textOf ??= new Map()).set(to.toLowerCase(), { text: name, file: given.slice(0, -ext.length) + (ext === '.pdf' ? ext : '.docx'), chart: require('./sheet-charts.cjs').paper(ask), gap: GAP.exec(text)?.[0] || '', photos: gone, pictures: [...new Set(shown(text).map((p) => p.file).filter(missing))] })
   } catch {}
 }
-const pictures = (text) => [...new Set([...text.matchAll(/!\[[^\]\n]*\]\(\s*<?([^)\s>]+)[^)\n]*\)|<img\b[^>]*\bsrc="([^"]+)"/gi)].map((m) => m[1] || m[2]))].filter((p) => !/^(?:https?|data):/i.test(p))
+const SHOWN = /!\[([^\]\n]*)\]\(\s*(?:<([^>\n]+)>|([^)\s]+))[^)\n]*\)|<img\b[^>]*?\bsrc="([^"]+)"[^>]*>/gi
+const shown = (text) => [...text.matchAll(SHOWN)].map((m) => ({ all: m[0], alt: (m[1] ?? /\balt="([^"]*)"/i.exec(m[0])?.[1] ?? '').trim(), file: m[2] || m[3] || m[4] })).filter((p) => !/^(?:https?|data):/i.test(p.file))
+// Numbers make a chart, and no script makes a photo of an experiment: a run spent 77 seconds on scripts that were to draw one.
+const CHART = /chart|graph|plot|histogram|curve|trend|timeline|(?:^|[\W_])(?:bar|pie|line)s?(?=$|[\W_])|comparison|\bvs\b/i, PHOTO = /photo|picture|snapshot|selfie|screenshot|camera|set[ _-]?up|\bimage\b|(?:^|[\W_])(?:image|view|scene)(?=$|[\W_])/i
+const photo = (p) => !CHART.test(p.file + ' ' + p.alt) && (/\.(?:jpe?g|heic|webp|gif|bmp)$/i.test(p.file) || PHOTO.test(p.file + ' ' + p.alt))
+// "[Insert bar chart comparing calculated and actual values]"
+const GAP = /\[(?:insert|add|place|put|include)\b[^\]\n]{0,160}\b(?:chart|graph|plot)s?\b[^\]\n]{0,160}\](?!\()/i
+// The place of a photo that is not there says what belongs into it. Only the person has that photo.
+function places(text, missing) {
+  const gone = []
+  const now = text.replace(SHOWN, (all) => { const [p] = shown(all); if (!p || !missing(p.file) || !photo(p)) return all; const what = p.alt || path.basename(p.file, path.extname(p.file)).replace(/[_-]+/g, ' '); gone.push(what); return /^<img/i.test(all) ? `<em>Photo to add here: ${what}</em>` : `*Photo to add here: ${what.replace(/\*/g, '')}*` })
+  return { text: now, gone }
+}
 // What the model hears after that step.
 function note(turn, file) {
   const key = path.resolve(file).toLowerCase(), o = turn?.textOf?.get(key)
   if (!o) return ''
   turn.textOf.delete(key)
-  const html = /\.html$/i.test(o.text), draw = 'with run_python and matplotlib from the calculated numbers'
-  const first = o.pictures.length ? `Its text shows ${o.pictures.length > 1 ? 'pictures that are' : 'a picture that is'} not there yet: ${o.pictures.slice(0, 6).join(', ')}. First draw ${o.pictures.length > 1 ? 'them in one script' : 'it'} ${draw}, and save ${o.pictures.length > 1 ? 'each' : 'it'} under exactly this name. What cannot be drawn, such as a photo, comes out of the text with edit. Then`
-    : o.chart && !pictures(textOf(key)).length ? `The request wants a chart in it: first draw it ${draw}, save it as a .png and put it into ${o.text} with one edit as ${html ? '<img src="name.png">' : '![what it shows](name.png)'}. Then` : 'Now'
+  const html = /\.html$/i.test(o.text), many = o.pictures.length > 1
+  const how = 'in one short script with run_python and matplotlib, as a plain bar or line chart of the calculated numbers and nothing else (numbers of very different size each get a panel of their own)'
+  const photos = o.photos.length ? `No photo can be made here, so the text marks the ${o.photos.length > 1 ? 'places' : 'place'} where the person adds ${o.photos.length > 1 ? 'them' : 'it'} (${o.photos.slice(0, 4).join('; ')}). Do not draw ${o.photos.length > 1 ? 'these' : 'it'}, and say in the answer that ${o.photos.length > 1 ? 'they are' : 'it is'} still to be added. ` : ''
+  const first = photos + (o.pictures.length ? `The text shows ${many ? 'pictures that are' : 'a picture that is'} not there yet: ${o.pictures.slice(0, 6).join(', ')}. First draw ${many ? 'them' : 'it'} ${how}, and save ${many ? 'each' : 'it'} under exactly this name. Then`
+    : (o.gap || o.chart) && !shown(textOf(key)).length ? `${o.gap ? 'The text leaves room for a chart' : 'The request wants a chart in it'}: first draw one ${how}, save it as a .png and put it into ${o.text} with one edit${o.gap ? `, in the place of "${o.gap}",` : ''} as ${html ? '<img src="name.png">' : '![what it shows](name.png)'}. Then` : 'Now')
   return `\n${path.basename(o.file)} is not there yet. write saves only plain text, so the app put your whole text into ${o.text}. Nothing of it is lost: do not write it again, and make no other kind of file. ${first} call doc_analytics with action "convert_doc", file "${o.text.replaceAll('\\', '/')}" and outputPath "${o.file.replaceAll('\\', '/')}".`
 }
 const textOf = (file) => { try { return fs.readFileSync(file, 'utf8') } catch { return '' } }
