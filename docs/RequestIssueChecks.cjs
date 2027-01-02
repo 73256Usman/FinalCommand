@@ -53,7 +53,8 @@ async function open() {
 }
 let chats = 0
 async function whole(ask, files = [], { steps = [], said = 'Done.', session = 'chat' + ++chats, step: at = 1, before = [] } = {}) {
-  const headers = { authorization: 'Bearer ' + bridge.token, 'x-fc-session': session }, url = `http://127.0.0.1:${bridge.port}`
+  // A new connection each time: a part that works for more than five seconds without a pause comes back to one that the server has closed ("fetch failed").
+  const headers = { authorization: 'Bearer ' + bridge.token, 'x-fc-session': session, connection: 'close' }, url = `http://127.0.0.1:${bridge.port}`
   if (at === 1) await fetch(url + '/event/start', { method: 'POST', headers })
   says = said; sent = []; asked = []
   const messages = [{ role: 'system', content: 'Rules.' }, ...before, user(ask), clock(), ...steps, ...(steps.length ? [clock()] : [])]
