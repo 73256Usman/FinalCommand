@@ -1538,7 +1538,8 @@ class Bridge {
           seen: liveTurn?.ids,
           replay: (call) => require('./tool-safety.cjs').replay(liveTurn, call),
           stalled: (call) => require('./turn-journal.cjs').stalled(liveTurn, call) || (mode === 'work' && feedback.stuck(body.messages, call) ? 'again' : false),
-          once: (call) => feedback.once(liveTurn, call),
+          once: (call) => feedback.once(liveTurn, call, body.messages),
+          standing: (call) => (mode === 'work' ? feedback.standing(liveTurn, body.messages, call) : ''),
           fine: (call) => feedback.fine(body.messages, call),
           // What the person told in this chat and what stands in their files does not go to a search engine. The tool sees only its own call, so the finding is noted for it.
           before: mode === 'work' && session ? async (calls) => {
