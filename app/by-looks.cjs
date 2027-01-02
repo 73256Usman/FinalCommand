@@ -39,15 +39,19 @@ function rule(name, lines, names = [], marked = []) {
 const LOOKS = [['bold', /\bbold/i], ['italic', /\bitalic/i], ['underlined', /\bunderlin/i], ['highlighted', /\bhighlight/i], ['struck out', /\bstruck\b/i]], looksOf = (s) => LOOKS.filter(([, r]) => r.test(s)).map(([l]) => l)
 const UPPER = /\b(?:upper|top|(?:first|1st) (?:row|line)|row (?:1|one))\b/i, LOWER = /\b(?:lower|bottom|(?:second|2nd|last) (?:row|line)|row (?:2|two))\b/i, NTH = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth']
 // A rule with an exception is read by the model alone.
-const TURNS = /\b(?:not|never|no|none|except|unless|ignore|skip|avoid|without|instead|rather|otherwise|but|however|opposite|other way|reverse[ds]?|swap|both|neither|nor|only if|third row|row [3-9])\b|n['’]t\b/i
-const OTHER = /\b(?:except(?:ion)?|unless|instead|rather than|otherwise|opposite|other way|reverse[ds]?|swap(?:ped)?)\b/i
+const TURNS = /\b(?:not|never|no|none|except|unless|ignore|skip|avoid|without|instead|rather|otherwise|but|however|opposite|other way|reverse[ds]?|swap|both|neither|nor|only if|third row|row [3-9]|the others?|wrong|mistak\w*|errors?|invalid|void|cancel\w*|crossed|deleted|removed|replaced|outdated|obsolete|old|former(?:ly)?|expired|doubtful|unsure|leave out|left out|drop(?:ped)?|maybe|perhaps|sometimes|usually)\b|n['’]t\b/i
+// "The italic items were typed by Ann" names a look and takes nothing.
+const TAKES = /\b(?:take|takes|taken|use|used|pick|choose|go(?:es)? with|counts?|means?|stands? for|is the|are the|is whatever|want(?:ed)?|belongs?|comes? from|read|decides?)\b/i
+const OTHER = /\b(?:the others?|except(?:ion)?|unless|instead|rather than|otherwise|opposite|other way|reverse[ds]?|swap(?:ped)?)\b/i
 // What a note says, as far as it is plain: { looks, heading, row, col, says } for each part that names a look. Null where a part of it could mean something else.
 function read({ all, says }) {
-  const more = (s) => (LOOK.test(s) ? TURNS.test(s) : OTHER.test(s) ? /\b(?:rows?|columns?|cells?|items?|heading|table)\b/i.test(s) : UPPER.test(s) !== LOWER.test(s) && /\b(?:take|use|pick|choose|columns?|cells?)\b/i.test(s))
+  const more = (s) => (LOOK.test(s) ? TURNS.test(s) : OTHER.test(s) ? /\b(?:rows?|columns?|cells?|items?|ones?|heading|table)\b/i.test(s) : UPPER.test(s) !== LOWER.test(s) && /\b(?:take|use|pick|choose|columns?|cells?)\b/i.test(s))
   if (!says.length || all.some(more)) return null
   const out = []
   let heads = false
   for (const s of says) {
+    // "Whatever is struck out was wrong, so take the other one": the app said to take just those.
+    if (!TAKES.test(s) || (/\bstruck\b/i.test(s) && !/\b(?:take|use|pick|choose|go with)\b[^.]{0,30}\bstruck\b/i.test(s))) return null
     const parts = [], at = (t) => t.replace(/\bfrom (?:the )?left\b.*?\bright(?:[ -]hand)?(?: column| side)?\b/gi, ' ')
     for (const t of at(s).split(/[,;:]\s+(?:and\s+)?|\s+(?:and|while|whereas)\s+(?=(?:the|an?|in|under|for|take|if|when|where)\b)/i)) {
       if (looksOf(t).length) parts.push({ own: t, t: parts.length || !parts.lead ? t : parts.lead + ', ' + t })
@@ -56,7 +60,7 @@ function read({ all, says }) {
       else parts.lead = [parts.lead, t].filter(Boolean).join(', ')
     }
     for (const { own, t } of parts) {
-      const looks = looksOf(own), up = UPPER.test(t), low = LOWER.test(t), col = new RegExp(`\\b(${NTH.join('|')}|left|[1-6](?:st|nd|rd|th)?)(?:[ -]hand)? column\\b|\\bcolumn ([1-6])\\b`, 'i').exec(own)
+      const looks = looksOf(own), up = UPPER.test(t) || /\bthe (?:first|upper|top)(?=[,.;]|$)/i.test(t), low = LOWER.test(t) || /\bthe (?:second|lower|bottom)(?=[,.;]|$)/i.test(t), col = new RegExp(`\\b(${NTH.join('|')}|left|[1-6](?:st|nd|rd|th)?)(?:[ -]hand)? column\\b|\\bcolumn ([1-6])\\b`, 'i').exec(own)
       // "Bold and underlined" can be one look or two, "the upper or the lower" decides nothing, and "the right column" is the last one of an unknown number.
       if ((looks.length > 1 && !/\bor\b|\//i.test(own)) || (up && low) || /\b(?:right|middle|last)(?:[ -]hand)? column\b/i.test(own)) return null
       const n = (col?.[1] || col?.[2] || '').toLowerCase()
@@ -93,11 +97,11 @@ const wrongs = new Map()
 function taken(marked, before, after, file = '') {
   const all = tables(marked), was = new Set(before.split('\n')), lines = after.split('\n'), out = []
   const names = [...new Set(all.map((t) => t.name).filter(Boolean))]
-  let wrong = 0, open = 0, forms = 0
+  let wrong = 0, open = 0, forms = 0, short = 0
   if (!all.length) return ''
   const still = wrongs.get(file) || new Set(), left = new Set()
   for (const line of lines) {
-    if ((was.has(line) && !still.has(line)) || !line.trim() || line.length > 300 || out.length > 11) continue
+    if ((was.has(line) && !still.has(line)) || !line.trim() || line.length > 300 || out.length > 11 || line.split(' | ').length > 2) continue
     const [, label, value] = /^(?:#+ |[-*•] )?([^:|]{2,60}): (.+)$/.exec(line) || ['', '', line]
     const best = all.map((t) => {
       const own = !!label && t.name.toLowerCase().includes(label.toLowerCase()), items = held(value, t.items, own), cols = new Set(items.map((x) => x.col)), note = rule(t.name, lines, names, marked), parts = read(note)
@@ -107,13 +111,20 @@ function taken(marked, before, after, file = '') {
     const { note, parts } = best, lacks = best.due.filter((x) => !best.items.includes(x))
     // Where another item of this column has the same look, only the row tells them apart.
     const other = (x) => { const o = best.t.items.filter((y) => y.col === x.col && y !== x && y.looks.some((l) => x.looks.includes(l))); return o.length === 1 && !best.items.includes(o[0]) ? `; the ${o[0].row} has ${o[0].text}` : '' }
-    const where = (x) => (x.by ? `${x.row}, under the ${x.looks.join(' and ')} heading ${x.by}` : `${x.looks.join(' and ')}, ${x.row}`), items = best.items.sort((a, b) => a.col - b.col), found = items.map((x) => fits(x, best.t.items, parts))
-    const off = items.flatMap((x, i) => (found[i]?.text ? `\n  ${x.text} DOES NOT FIT: it ${x.by ? `stands in the ${x.row} under the ${x.looks.join(' and ')} heading ${x.by}` : `is ${x.looks.join(' and ')} in the ${x.row}`}. The rule says: ${found[i].says.slice(0, 300)} That is ${found[i].text} (${found[i].row}), ${items.some((y) => y.text === found[i].text && y.row === found[i].row) ? `which the line has too, so ${x.text} is one too many: take it out` : `so ${found[i].text} belongs where ${x.text} stands`}.` : []))
+    const where = (x) => (x.by ? `${x.row}, under the ${x.looks.join(' and ')} heading ${x.by}` : `${x.looks.join(' and ')}, ${x.row}`), fit = (x) => fits(x, best.t.items, parts)
+    // "3" can stand in the table twice and in the line once. Then it is the one that fits.
+    const once = [...new Set(best.items.map((x) => x.text))].flatMap((text) => { const same = best.items.filter((x) => x.text === text); return same.length < 2 ? same : same.sort((a, b) => (fit(b) === true) - (fit(a) === true)).slice(0, Math.max(1, value.split(text).length - 1)) })
+    const items = once.sort((a, b) => a.col - b.col), found = items.map(fit)
+    // Only what stands beside a full line is one too many. "Raku, Coil session, 3" would have lost Coil and never got Firing.
+    const spare = (x) => new Set(items.filter((y) => y !== x).map((y) => y.col)).size === new Set(best.t.items.map((y) => y.col)).size
+    const off = items.flatMap((x, i) => (found[i]?.text ? `\n  ${x.text} DOES NOT FIT: it ${x.by ? `stands in the ${x.row} under the ${x.looks.join(' and ')} heading ${x.by}` : `is ${x.looks.join(' and ')} in the ${x.row}`}. The rule says: ${found[i].says.slice(0, 300)} That is ${found[i].text} (${found[i].row}), ${items.some((y) => y.text === found[i].text && y.row === found[i].row) ? `which the line has too${spare(x) ? `, so ${x.text} is one too many: take it out` : ''}` : `so ${found[i].text} belongs where ${x.text} stands`}.` : []))
     const order = [...items].sort((a, b) => value.indexOf(a.text) - value.indexOf(b.text)), moved = order.some((x, i) => x !== items[i]) && new Set(items.map((x) => x.col)).size === items.length
     const form = note.form ? `\n  How it is written, says the note: ${note.form}${moved ? ` The line has them in the order ${order.map((x) => x.text).join(', ')}.` : ''}` : ''
     if (form) forms++
+    const gone = lacks.filter((x) => !found.some((f) => f?.text === x.text && f.row === x.row))
+    if (off.length && gone.length) off.push(`\n  Not in this line yet: ${gone.map((x) => `${x.text} (${where(x)})`).join(', ')}. The rule takes ${gone.length > 1 ? 'them' : 'it'} too.`)
     if (off.length) wrong++, left.add(line)
-    else if (lacks.length) { open++; out.push(`- ${line.trim()}\n  Its rule takes ${best.due.map((x) => `${x.text} (${where(x)})`).join(', ')}. Not in this line: ${lacks.map((x) => x.text).join(', ')}.${form}`); continue }
+    else if (lacks.length) { short++; left.add(line); out.push(`- ${line.trim()}\n  Its rule takes ${best.due.map((x) => `${x.text} (${where(x)})`).join(', ')}. Not in this line: ${lacks.map((x) => x.text).join(', ')}.${form}`); continue }
     else if (found.every((f) => f === true) && !(best.own && !best.due.length && best.cols.size < new Set(best.t.items.map((x) => x.col)).size)) { out.push(`- ${line.trim()}\n  It fits its rule: ${items.map((x) => `${x.text} (${where(x)})`).join(', ')}.${form}`); continue } else open++
     const goes = note.says.join(' ').slice(0, 600)
     out.push(`- ${line.trim()}` + (off.join('') || `\n  It has ${items.map((x) => `${x.text} (${where(x)}${other(x)})`).join(', ')}.${goes ? `\n  The rule: ${goes}` : ''}`) + form)
@@ -123,6 +134,18 @@ function taken(marked, before, after, file = '') {
   const many = out.length > 1
   return `\nThe edit is saved. What ${many ? 'these lines take' : 'this line takes'} from the table${many ? 's' : ''}, with the look and the row that each item really has:\n${out.join('\n')}\n` +
     (wrong ? `Correct ${wrong > 1 ? 'the lines that do' : 'the line that does'} not fit with edit now, before anything else.` : '') +
-    (open ? (wrong ? ' ' : '') + 'Compare the look and the row of every item with its rule. Where one differs, take the item that the rule names and correct the line with edit now. Leave the lines that fit.' : wrong ? (many ? ` Leave the others as they are${forms ? ', unless one is not written the way its note says' : ''}.` : '') : (forms ? 'These are the right items. Only where a line is not written the way its note says, correct that. ' : 'Nothing is to be corrected here. ') + 'Go on with what is still to do.')
+    (short ? (wrong ? ' ' : '') + 'Put in what is not in a line yet with edit now, unless the line says the same in another form.' : '') +
+    (open ? (wrong || short ? ' ' : '') + 'Compare the look and the row of every item with its rule. Where one differs, take the item that the rule names and correct the line with edit now. Leave the lines that fit.' : wrong || short ? (many ? ` Leave the others as they are${forms ? ', unless one is not written the way its note says' : ''}.` : '') : (forms ? 'These are the right items. Only where a line is not written the way its note says, correct that. ' : 'Nothing is to be corrected here. ') + 'Go on with what is still to do.')
 }
-module.exports = { taken, tables, read, fits }
+// The lines that the newest edit of a job left wrong, as its note says: { file, lines: [{ line, said }] }. "All four are right" was the answer over three of them.
+function unfit(messages) {
+  const from = messages.slice(messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(words(m))) + 1), note = from.findLast((m) => m.role === 'tool' && /Done in the real file, everything else in it stayed/.test(words(m)))
+  const call = note && from.flatMap((m) => m.tool_calls || []).find((c) => c.id === note.tool_call_id)
+  let file = ''
+  try { file = JSON.parse(call.function.arguments).file_path || '' } catch {}
+  if (!file) return null
+  const lines = (words(note).split('\nThe edit is saved. What ')[1] || '').split(/\n(?=- )/).slice(1).filter((x) => / DOES NOT FIT: /.test(x)).map((x) => ({ line: x.slice(2).split('\n')[0], said: x.split('\n').slice(1).filter((l) => /^ {2}\S/.test(l)).join('\n') }))
+  return lines.length ? { file, lines } : null
+}
+const words = (m) => (typeof m.content === 'string' ? m.content : Array.isArray(m.content) ? m.content.map((p) => p?.text || '').join('\n') : '')
+module.exports = { taken, tables, read, fits, unfit }
