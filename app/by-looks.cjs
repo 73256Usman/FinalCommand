@@ -62,13 +62,16 @@ function fits(x, all, parts) {
   const by = (y) => parts.find((p) => p.looks.some((l) => y.looks.includes(l)) && (!p.row || p.row === y.row) && (!p.col || p.col === y.col)), good = all.filter((y) => y.col === x.col && by(y))
   return good.length !== 1 ? undefined : good[0] === x || { text: good[0].text, row: good[0].row, says: by(good[0]).says }
 }
+// Lines that an earlier edit of this file left wrong. The next edit corrected another line, was told that nothing is to be corrected, and the 9B said that all five are right.
+const wrongs = new Map()
 // What the new lines of a changed file take from its tables. marked: the list of looks. Empty where the change has nothing to do with them.
-function taken(marked, before, after) {
+function taken(marked, before, after, file = '') {
   const all = tables(marked), was = new Set(before.split('\n')), lines = after.split('\n'), out = []
   let wrong = 0, open = 0
   if (!all.length) return ''
+  const still = wrongs.get(file) || new Set(), left = new Set()
   for (const line of lines) {
-    if (was.has(line) || !line.trim() || line.length > 300 || out.length > 11) continue
+    if ((was.has(line) && !still.has(line)) || !line.trim() || line.length > 300 || out.length > 11) continue
     const [, label, value] = /^(?:#+ |[-*•] )?([^:|]{2,60}): (.+)$/.exec(line) || ['', '', line]
     const best = all.map((t) => {
       const items = t.items.filter((x) => has(value, x.text)), cols = new Set(items.map((x) => x.col))
@@ -78,12 +81,13 @@ function taken(marked, before, after) {
     // Where another item of this column has the same look, only the row tells them apart.
     const other = (x) => { const o = best.t.items.filter((y) => y.col === x.col && y !== x && y.looks.some((l) => x.looks.includes(l))); return o.length === 1 && !best.items.includes(o[0]) ? `; the ${o[0].row} has ${o[0].text}` : '' }
     const where = (x) => (x.by ? `${x.row}, under the ${x.looks.join(' and ')} heading ${x.by}` : `${x.looks.join(' and ')}, ${x.row}`), note = rule(best.t.name, lines), parts = read(note), items = best.items.sort((a, b) => a.col - b.col), found = items.map((x) => fits(x, best.t.items, parts))
-    const off = items.flatMap((x, i) => (found[i]?.text ? `\n  ${x.text} DOES NOT FIT: it ${x.by ? `stands in the ${x.row} under the ${x.looks.join(' and ')} heading ${x.by}` : `is ${x.looks.join(' and ')} in the ${x.row}`}. The rule says: ${found[i].says.slice(0, 300)} That is ${found[i].text} (${found[i].row}), so ${found[i].text} belongs where ${x.text} stands.` : []))
-    if (off.length) wrong++
+    const off = items.flatMap((x, i) => (found[i]?.text ? `\n  ${x.text} DOES NOT FIT: it ${x.by ? `stands in the ${x.row} under the ${x.looks.join(' and ')} heading ${x.by}` : `is ${x.looks.join(' and ')} in the ${x.row}`}. The rule says: ${found[i].says.slice(0, 300)} That is ${found[i].text} (${found[i].row}), ${items.some((y) => y.text === found[i].text && y.row === found[i].row) ? `which the line has too, so ${x.text} is one too many: take it out` : `so ${found[i].text} belongs where ${x.text} stands`}.` : []))
+    if (off.length) wrong++, left.add(line)
     else if (found.every((f) => f === true)) { out.push(`- ${line.trim()}\n  It fits its rule: ${items.map((x) => `${x.text} (${where(x)})`).join(', ')}.`); continue } else open++
     const goes = note.says.join(' ').slice(0, 600)
     out.push(`- ${line.trim()}` + (off.join('') || `\n  It has ${items.map((x) => `${x.text} (${where(x)}${other(x)})`).join(', ')}.${goes ? `\n  The rule: ${goes}` : ''}`))
   }
+  if (file) wrongs.delete(file), left.size && wrongs.set(file, left)
   if (!out.length) return ''
   const many = out.length > 1
   return `\nThe edit is saved. What ${many ? 'these lines take' : 'this line takes'} from the table${many ? 's' : ''}, with the look and the row that each item really has:\n${out.join('\n')}\n` +

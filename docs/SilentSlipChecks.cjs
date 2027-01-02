@@ -207,6 +207,17 @@ async function sloped() {
   assert.doesNotMatch(await slip('ws["C1"] = "List"\nfor c, v in enumerate([11, 22, 33], 3):\n    ws.cell(row=2, column=c, value=v)'), /LOOK AGAIN/)
   assert.doesNotMatch(await slip('ws["C1"] = "Codes"\nfor r, v in enumerate(["0110", "77", "80"], 2):\n    ws.cell(row=r, column=6, value=v)'), /LOOK AGAIN/)
   pass('a heading among the numbers of its column is named, and numbers that became text are told')
+  // 379: the 9B wrote the values down column Q, read them back from there and said that they stand in Q2:V2. Three of three runs, and no step showed an error.
+  const { missed, range } = require('../app/asked-range.cjs'), given = path.join(work, 'given.xlsx'), ask = 'take the yellow values in column H and put them next to each other in Q2 to V2, each one only once'
+  await taken('import openpyxl\nwb = openpyxl.Workbook(); ws = wb.active\nfor r, v in enumerate([33, 11, 22], 2): ws.cell(row=r, column=8, value=v)\nws["Q1"] = "List"; ws["Q2"] = 11; ws["R2"] = 22\nwb.save("given.xlsx")')
+  const where = async (code, said = ask) => { const r = await taken(`import openpyxl\nwb = openpyxl.load_workbook("given.xlsx"); ws = wb.active; vals = [11, 22, 33]\n${code}\nwb.save("out.xlsx")`); return missed(said, [{ role: 'user', content: JSON.stringify({ name: 'given.xlsx', readOnlyCopy: given }) + '\n' + said }], JSON.stringify(r), work) }
+  assert.match(await where('for i, v in enumerate(vals, 2): ws.cell(row=i, column=17).value = v'), /^\nNOT WHERE IT WAS ASKED FOR: the request wants the result in Q2:V2\. In out\.xlsx nothing in Q2:V2 is different from the original, and 4 of its 6 cells are empty\. The script wrote into Q3, Q4\. Q2:V2 is one ROW, from left to right: for i, v in enumerate\(values\): ws\.cell\(row=2, column=17 \+ i\)\.value = v\./)
+  assert.match(await where('for i, v in enumerate([5, 6, 7], 2): ws.cell(row=i, column=17).value = v'), /only Q2 of these cells is new[^]*The script wrote into Q3, Q4\./)
+  assert.match(await where('ws["E2"], ws["E3"] = 11, 22'), /The script wrote into E2, E3\./)
+  assert.match(await where('for i, v in enumerate(vals): ws.cell(row=2, column=4 + i).value = v', 'Put the three values into D2 to D4.'), /only D2 of these cells is new[^]*wrote into E2, F2\. D2:D4 is one COLUMN, from top to bottom: for i, v in enumerate\(values\): ws\.cell\(row=2 \+ i, column=4\)\.value = v/)
+  assert.deepEqual([await where('for i, v in enumerate(vals): ws.cell(row=2, column=17 + i).value = v'), await where('ws["E2"] = 1', 'Add up column H and put the sum in E2.'), await where('ws["E2"] = 1', 'Compare the sales in Q1 to Q4.')], ['', '', ''])
+  assert.deepEqual([range('Fill B2 to B9 with the totals, then put the sums in C2 to C5'), range('what is the total of B2:B9'), range('Fill in F2:F20 please')], [null, null, { left: 6, top: 2, right: 6, bottom: 20 }])
+  pass('values that stand beside the cells of the request are named')
   // openpyxl takes value=None for "no value given", so the cell that a script wanted to empty stayed full.
   await plain('ws["R3"], ws["S4"], ws["T5"] = 22, 33, 44\nws.cell(row=3, column=18, value=None)\nws.cell(4, 19, None)\nnothing = None\nws.cell(row=5, column=20, value=nothing)', /^\[\('T5', 44\)\]/)
   // An uploaded file is write-protected. Its copy took that along and could not be saved.

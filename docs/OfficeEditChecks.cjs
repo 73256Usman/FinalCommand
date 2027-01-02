@@ -429,6 +429,11 @@ Correct the line that does not fit with edit now, before anything else.`, '317: 
   const both = await taken('Name: none\nReport: none', 'Name: Wych Society No 288\nReport: HV/22')
   ok(/^- Name: Wych Society No 288\n {2}It fits its rule: Wych \(italic, lower row\), Society \(italic, upper row\), 288 \((?:bold and italic|italic and bold), upper row\)\.$/m.test(both), '317: ' + both)
   ok(/^- Report: HV\/22\n {2}It has HV \(upper row, under the underlined heading Prefix; the lower row has KP\), 22 \(lower row, under the italic heading File; the upper row has 14\)\./m.test(both), '317: a heading with a look ' + both)
+  // "QF 508/382": both numbers of one column. And a line that stays wrong is told again behind the next edit, whatever that one changes.
+  const two_ = await taken('Code: QF 382/6', 'Code: QF 508/382 6'), later = await taken('Plain: none', 'Plain: nothing'), mended = await taken('Code: QF 508/382 6', 'Code: QF 382/6'), after = await taken('Plain: nothing', 'Plain: none')
+  ok(/That is 382 \(lower row\), which the line has too, so 508 is one too many: take it out\.\nCorrect the line/.test(two_), '317: an item too many ' + two_)
+  ok(/\n- Code: QF 508\/382 6\n {2}508 DOES NOT FIT[^]*\nCorrect the line that does not fit/.test(later), '317: a wrong line stays open ' + later)
+  ok(!/DOES NOT FIT/.test(mended) && after === '', '317: until it is right ' + mended + after)
   const all = await taken('Name: Wych Society No 288', 'Name: Wych Society No. 288'); ok(/\nNothing is to be corrected here\. Go on with what is still to do\.$/.test(all), '317: a right line is no refusal ' + all)
   // The app judges only what is plain. An exception, or a rule that leaves two items, is for the model.
   const { read, fits } = require('../app/by-looks.cjs'), cell = (text, row, col, look, by = '') => ({ text, row, col, by, looks: [look] }), two = (rows) => rows.flatMap(([a, b, c, d], i) => [cell(a, 'upper row', i + 1, b), cell(c, 'lower row', i + 1, d)])
