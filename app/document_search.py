@@ -612,9 +612,14 @@ def marked(path, most=4000):
             if items:
                 yield f"- {look}: {', '.join(shown)}" + (f" and {len(items) - len(shown)} more in this table" if len(items) > len(shown) else "")
 
+    def note(e, above):
+        for x in e.iter(w + "commentReference"):
+            at.setdefault(x.get(w + "id"), above["head"] or above["text"])
+
     def places(node, above):
         for e in node:
             if e.tag == w + "tbl":
+                note(e, above)
                 # A row that holds a table of its own is a frame. What stands in it comes by itself.
                 deeper = {r for t in e.iter(w + "tbl") if t is not e for r in t.iter(w + "tr")}
                 rows = [r for r in e.iter(w + "tr") if r not in deeper]
@@ -638,11 +643,21 @@ def marked(path, most=4000):
             if line:
                 head = e.find(f"{w}pPr/{w}outlineLvl") is not None or style is not None and (style.get(w + "val") in levels or re.fullmatch(r"(?:Heading|berschrift|Titre)\d", style.get(w + "val", "")))
                 above.update({"head": line, "tables": 0} if head else {"text": line})
+            note(e, above)
             for look, t in runs(e):
                 t = tidy(t)
                 if look and t:
                     yield f"- {look}: {short(t, 300)}" + ("" if t == line else f' (in "{line[:100]}")')
 
+    def remarks(root):
+        # The comments stand behind the whole text. "The day is the one in italics" does not say of which table it speaks, only its place does.
+        for c in root.iter(w + "comment"):
+            for p in c.iter(w + "p"):
+                line = tidy("".join(t for _, t in runs(p)))
+                if at.get(c.get(w + "id")) and re.search(r"\b(?:bold|itali|underlin|highlight|struck)", line, re.I):
+                    yield f'The comment "{short(line, 80)}" stands under "{short(at[c.get(w + "id")], 80)}"'
+
+    at = {}
     with zipfile.ZipFile(path) as z:
         styles, levels = {}, set()
         if "word/styles.xml" in z.namelist():
@@ -650,6 +665,8 @@ def marked(path, most=4000):
             styles = {s.get(w + "styleId"): own(s) for s in known if s.get(w + "type") == "character"}
             levels = {s.get(w + "styleId") for s in known if s.get(w + "type") == "paragraph" and s.find(f"{w}pPr/{w}outlineLvl") is not None}
         out = [x for n in z.namelist() if re.fullmatch(r"word/(?:document|footnotes|endnotes|comments)\.xml", n) for x in places(ElementTree.fromstring(z.read(n)), {"head": "", "text": "", "tables": 0})]
+        if at and "word/comments.xml" in z.namelist():
+            out += remarks(ElementTree.fromstring(z.read("word/comments.xml")))
     for i, x in enumerate(out):
         most -= len(x)
         if most < 0:

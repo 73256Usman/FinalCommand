@@ -1643,7 +1643,13 @@ def _spelled(error, names):
     names = [n for n in names if isinstance(n, str)]
     plain = lambda s: re.sub(r"[\W_]+", "", s).lower()
     same = [n for n in names if plain(n) == plain(wanted)] or difflib.get_close_matches(wanted, names, 1, 0.75)
-    return f" {wanted!r} is written {same[0]!r} there." if same and same[0] != wanted else ""
+    if not same or same[0] == wanted:
+        return ""
+    # A name without its closing bracket stood in four lines. One was corrected at a time, and five scripts ended at the next one.
+    import linecache
+
+    at = [str(i) for i, x in enumerate(linecache.getlines(sys.argv[0]) if sys.argv else [], 1) if any(q + wanted + q in x for q in "'\"")]
+    return f" {wanted!r} is written {same[0]!r} there, exactly so." + (f" The script has it wrong in the lines {', '.join(at[:20])}: correct all of them at once." if len(at) > 1 else "")
 
 
 def quoted(error):

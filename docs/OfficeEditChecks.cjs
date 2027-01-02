@@ -423,6 +423,7 @@ d.save("cards.docx")`)
 The edit is saved. What this line takes from the table, with the look and the row that each item really has:
 - Code: QF 508/9
   508 DOES NOT FIT: it is underlined in the upper row. The rule says: The second is the underlined item in the LOWER row. That is 382 (lower row), so 382 belongs where 508 stands.
+  How it is written, says the note: Write them with a space.
 Correct the line that does not fit with edit now, before anything else.`, '317: what a line has taken, beside the rule')
   // One right line of five was taken for a refused edit, and the other four were never written.
   ok(/\nThe edit is saved\. What [^]*\n- Code: QF 382\/6\n {2}It has QF [^]*\n {2}The rule: The first part is the ITALIC item in the UPPER row\. [^]*\nCompare the look/.test((await edit('cards.docx', 'Code: QF 508/9', 'Code: QF 382/6')).note), '317: an item without a rule stays for the model')
@@ -431,7 +432,7 @@ Correct the line that does not fit with edit now, before anything else.`, '317: 
   ok(/^- Report: HV\/22\n {2}It has HV \(upper row, under the underlined heading Prefix; the lower row has KP\), 22 \(lower row, under the italic heading File; the upper row has 14\)\./m.test(both), '317: a heading with a look ' + both)
   // "QF 508/382": both numbers of one column. And a line that stays wrong is told again behind the next edit, whatever that one changes.
   const two_ = await taken('Code: QF 382/6', 'Code: QF 508/382 6'), later = await taken('Plain: none', 'Plain: nothing'), mended = await taken('Code: QF 508/382 6', 'Code: QF 382/6'), after = await taken('Plain: nothing', 'Plain: none')
-  ok(/That is 382 \(lower row\), which the line has too, so 508 is one too many: take it out\.\nCorrect the line/.test(two_), '317: an item too many ' + two_)
+  ok(/That is 382 \(lower row\), which the line has too, so 508 is one too many: take it out\.\n {2}How it is written, says the note: Write them with a space\.\nCorrect the line/.test(two_), '317: an item too many ' + two_)
   ok(/\n- Code: QF 508\/382 6\n {2}508 DOES NOT FIT[^]*\nCorrect the line that does not fit/.test(later), '317: a wrong line stays open ' + later)
   ok(!/DOES NOT FIT/.test(mended) && after === '', '317: until it is right ' + mended + after)
   const all = await taken('Name: Wych Society No 288', 'Name: Wych Society No. 288'); ok(/\nNothing is to be corrected here\. Go on with what is still to do\.$/.test(all), '317: a right line is no refusal ' + all)
@@ -444,6 +445,27 @@ Correct the line that does not fit with edit now, before anything else.`, '317: 
     [dates, '17 March 2054', 'For Card B, take the one ITALIC item in each column, working from the left column to the right.'], [headed, 'HV 2031 22', 'The printing of each column heading chooses a row. An UNDERLINED or BOLD heading means take the UPPER cell in that column. An ITALIC heading means take the LOWER cell.'],
     [headed, 'HV 2031 22', 'Where the header is italic use the second row, and where the header is bold or underlined use the first row.'], [dates, '', 'Take the italic item in each column, except in the third column.'], [dates, '', 'Take the italic item in each column. In the third column take the lower cell.'],
     [dates, '', 'Do not take the italic item. Take the other one.'], [headed, '', 'Take the italic item.'], [headed, '', 'A bold and underlined heading means the upper cell.'], [dates, '', 'The day is bold, the month is italic and the year is underlined.']]) is(picks(items, note), want, '317: ' + note)
+  // Another sheet of cards: 1 of 4 lines was right in both runs. One comment names no card, "an underlined one" is a heading too, W2 are two items, and right items stood in a wrong form.
+  py(`import docx
+d = docx.Document(); d.add_heading("Member sheet", 1)
+for l in ["Workshop: open", "Room key: none", "Next inspection: soon"]: d.add_paragraph(l)
+def table(rows):
+    t = d.add_table(rows=len(rows), cols=3)
+    for r, row in enumerate(rows):
+        for c, (x, k) in enumerate(row):
+            run = t.cell(r, c).paragraphs[0].add_run(x); run.bold = "b" in k or None; run.italic = "i" in k or None; run.underline = "u" in k or None
+d.add_heading("Card 1 - Next inspection", 2); p = d.add_paragraph("When the inspector is due."); table([[("4", "i"), ("June", "u"), ("2029", "b")], [("21", "u"), ("October", "b"), ("2027", "i")]])
+d.add_heading("Card 2 - Workshop", 2); table([[("Raku", "u"), ("Glazing", "b"), ("5", "b")], [("Coil", "b"), ("Firing", "b"), ("3", "i")]])
+d.add_paragraph("The first word is the underlined one, the second word is the bold one in the bottom row, and the number is the one in italics. Write the two words, then a comma, the word session and the number.")
+d.add_heading("Card 3 - Room key", 2); table([[("House", "b"), ("Floor", "u"), ("Hook", "b")], [("E", ""), ("2", ""), ("41", "")], [("W", ""), ("5", ""), ("68", "")]])
+d.add_paragraph("Look at the headings: a bold heading stands for the bottom value, an underlined one for the top value. House and floor are written together, then a slash and the hook.")
+d.add_comment(p.runs, "The day and the year are the ones in italics, the month is the one in bold. Day, month and year with a space between them.", author="A"); d.save("hall.docx")`)
+  const hall = async (old, now) => (await edit('hall.docx', old, now)).note.split('\nThe edit is saved.')[1] || '', bad = (t) => [...t.matchAll(/^ {2}(\S+) DOES NOT FIT[^]*?That is (\S+)/gm)].map((m) => m[1] + '>' + m[2]).join(' ')
+  ok(/\nThe comment "The day and the year are the ones in italics, [^"]*…" stands under "Card 1 - Next inspection"/.test(await docs.view(at('hall.docx'))), '317: where a comment belongs')
+  const one = await hall('Workshop: open\nRoom key: none\nNext inspection: soon', 'Workshop: Raku, Glazing session, 3\nRoom key: E/2/41\nNext inspection: 4 June 2029'); is(bad(one), 'Glazing>Firing E>W 41>68 June>October 2029>2027', '317: ' + one)
+  const next = await hall('Workshop: Raku, Glazing session, 3\nRoom key: E/2/41\nNext inspection: 4 June 2029', 'Workshop: Raku Firing, session 3\nRoom key: W5/68\nNext inspection: October 4, 2027'); is(bad(next), '5>2', '317: ' + next)
+  ok(/with a space between them\. The line has them in the order October, 4, 2027\.\n/.test(next) && /they are, unless one is not written the way its note says\.$/.test(next), '317: right items in a wrong form ' + next)
+  const last = await hall('Room key: W5/68\nNext inspection: October 4, 2027', 'Room key: W2/68\nNext inspection: 4 October'); ok(!bad(last) && /\n- Room key: W2\/68\n {2}It fits its rule: W \(/.test(last) && /\n {2}Its rule takes 4 \(italic, upper row\), October \(bold, lower row\), 2027 \(italic, lower row\)\. Not in this line: 2027\./.test(last), '317: ' + last)
   is([await taken('Plain: none', 'Plain: 508 of them'), await taken('Plain: 508 of them', 'Plain: QFX 15082')], ['', ''], '317: one word alone, or a part of a word, is nothing that was taken from a table')
   const many = await docs.view(at('many.docx')); ok(/\n- italic: y{300}…\n- bold: Line 0 x+\n/.test(many) && /\nand \d+ more, not shown here\. To see them use run_python with python-docx$/.test(many) && many.length < 30000, '317: a long list says what it leaves out')
   // What the note names for a workbook does give the ink.
