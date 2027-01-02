@@ -7,7 +7,7 @@ import re
 REF = re.compile(r"(?<![\w.!$'\"\]#])((?:'(?:[^']|'')+'|[^\W\d][\w.]*)!)?(\$?)([A-Z]{1,3})(\$?)(\d+)(?::(\$?)([A-Z]{1,3})(\$?)(\d+))?(?![\w(.!])")
 ROWS = re.compile(r"(?<![\w.!$'\"\]:])((?:'(?:[^']|'')+'|[^\W\d][\w.]*)!)?(\$?)(\d+):(\$?)(\d+)(?![\w(.!:])")
 COLS = re.compile(r"(?<![\w.!$'\"\]:#])((?:'(?:[^']|'')+'|[^\W\d][\w.]*)!)?(\$?)([A-Z]{1,3}):(\$?)([A-Z]{1,3})(?![\w(.!:])")
-_moved, _open, _saved, _lifted, _put, _over = [], [], [], {}, set(), []
+_moved, _open, _saved, _lifted, _put, _over, _own, _gone = [], [], [], {}, set(), [], [], []
 
 
 def number(letters):
@@ -314,7 +314,21 @@ def _free(ws, own):
     return last
 
 
-def ready(moving=True):
+def _emptied(source):
+    """The lines that write value=None into a cell. openpyxl takes None there for "no value given" and leaves the cell as it is, without a word."""
+    import ast
+
+    try:
+        calls = [x for x in ast.walk(ast.parse(source)) if isinstance(x, ast.Call) and isinstance(x.func, ast.Attribute) and x.func.attr == "cell"]
+    except (SyntaxError, ValueError, RecursionError):
+        return set()
+    none = lambda v: isinstance(v, ast.Constant) and v.value is None
+    return {n for x in calls if (len(x.args) > 2 and none(x.args[2])) or any(k.arg == "value" and none(k.value) for k in x.keywords) for n in range(x.lineno, (x.end_lineno or x.lineno) + 1)}
+
+
+def ready(moving=True, emptied=()):
+    import sys
+
     from openpyxl.cell.cell import Cell
     from openpyxl.chart._chart import ChartBase
     from openpyxl.chart.bar_chart import BarChart
@@ -389,12 +403,26 @@ def ready(moving=True):
                                 a.delete = False
             except Exception:
                 pass
+            filename = _own_copy(filename)
             out = real(self, filename)
             _saved.append(self)
             return out
         return save
 
     wrap(Workbook, "save", saving)
+
+    def removing(real):
+        def remove(self, worksheet):
+            if len(_gone) < 20 and getattr(worksheet, "_cells", None):
+                rows = {}
+                for (r, _), c in worksheet._cells.items():
+                    if c.value is not None:
+                        rows.setdefault(r, set()).add(c.value)
+                _gone.append((self, worksheet.title, rows, _line()))
+            return real(self, worksheet)
+        return remove
+
+    wrap(Workbook, "remove", removing)
 
     # append() writes below the lowest cell that was ever touched, also when that one only got a border. Rows that were
     # made pretty first pushed the numbers down, and the next lines of the script then wrote over them.
@@ -435,6 +463,40 @@ def ready(moving=True):
                 pass
         return bind
 
+    def lettered(real):
+        def cell(self, row, column, *value, **more):
+            # column="H" says what is meant. It was a TypeError in each second run of one job (issue 379).
+            if isinstance(column, str) and re.fullmatch(r"[A-Za-z]{1,3}|\d{1,5}", column):
+                column = int(column) if column.isdigit() else column_index_from_string(column.upper())
+            return real(self, row, column, *value, **more)
+        return cell
+
+    wrap(Worksheet, "cell", lettered)
+    # get_column_letter("A") is asked with the letter that cell.column_letter gave.
+    from openpyxl import utils
+
+    plainly = utils.get_column_letter
+    utils.get_column_letter = utils.cell.get_column_letter = lambda col_idx: col_idx.upper() if isinstance(col_idx, str) and re.fullmatch(r"[A-Za-z]{1,3}", col_idx) else plainly(col_idx)
+    if emptied:
+        def clearing(real):
+            def cell(self, row, column, *value, **more):
+                out = real(self, row, column, *value, **more)
+                if (value or more) and (value[0] if value else more.get("value")) is None and isinstance(out, Cell) and out.value is not None and _line() in emptied:
+                    out.value = None
+                return out
+            return cell
+
+        wrap(Worksheet, "cell", clearing)
+    def beginning(real):
+        def init(self, *rest, **more):
+            real(self, *rest, **more)
+            # A workbook that the script itself begins. load_workbook and pandas make theirs the same way.
+            at = sys._getframe(1)
+            if len(_own) < 20 and sys.argv and os.path.abspath(at.f_code.co_filename) == os.path.abspath(sys.argv[0]):
+                _own.append((self, at.f_lineno))
+        return init
+
+    wrap(Workbook, "__init__", beginning)
     wrap(Cell, "_bind_value", binding)
     wrap(Worksheet, "append", adding_rows)
     wrap(StyleDescriptor, "__set__", lambda real: lambda self, instance, value: real(self, instance, styled(self.collection, value)))
@@ -504,7 +566,7 @@ def watch(source=""):
                 def exec_module(module):
                     run(module)
                     try:
-                        ready(not re.search(r"\bTranslator\b|translate_formula|\binsert_rows\b[\s\S]*\bre\.sub\(|\binsert_cols\b[\s\S]*\bre\.sub\(", source))
+                        ready(not re.search(r"\bTranslator\b|translate_formula|\binsert_rows\b[\s\S]*\bre\.sub\(|\binsert_cols\b[\s\S]*\bre\.sub\(", source), _emptied(source) if ".cell(" in source and "None" in source else ())
                     except Exception:
                         pass
 
@@ -522,6 +584,93 @@ def _line():
     while f and os.path.abspath(f.f_code.co_filename) != own:
         f = f.f_back
     return f.f_lineno if f else 0
+
+
+def beside(source, scope):
+    """ws.cell(row=r, column=7).value  # Week to Date Sales Quantity: the script says itself which column it means, and that heading stands in column 6. Nine columns were
+    read one too far that way, without any error (issue 225)."""
+    from openpyxl.worksheet.worksheet import Worksheet
+
+    # Where columns move, the heading stands elsewhere at the end than when it was read.
+    if re.search(r"\b(?:insert_cols|delete_cols|move_range)\b", source):
+        return []
+    flat = lambda v: re.sub(r"[\W_]+", " ", str(v)).strip().lower()
+    asked = {}
+    for n, line in enumerate(source.split("\n"), 1):
+        m = re.search(r"\b(\w+)\.cell\([^()#]*(?:column\s*=\s*|,\s*)(\d+)\s*\)\.value\b(?!\s*=[^=])[^#\"']*#\s*(\S.*)$", line)
+        if m and isinstance(scope.get(m[1]), Worksheet):
+            asked.setdefault(m[1], []).append((n, int(m[2]), flat(re.sub(r"\(.*?\)", " ", m[3]))))
+    out = []
+    for name, rows in asked.items():
+        ws, best = scope[name], []
+        for row in ws.iter_rows(min_row=1, max_row=min(ws.max_row, 12)):
+            heads = {}
+            for c in row:
+                if isinstance(c.value, str) and len(flat(c.value)) > 2:
+                    heads.setdefault(flat(c.value), []).append(c)
+            hits = [(n, col, heads[t][0]) for n, col, said in rows for t in [re.sub(r" col(?:umn)?$", "", said)] if len(heads.get(t, ())) == 1]
+            best = max(best, hits, key=len)
+        wrong = [x for x in best if x[1] != x[2].column]
+        if len(wrong) > 1:
+            out.append(f'Look again at the columns of "{ws.title}": ' + ", ".join(f'line {n} reads column {col}, but "{str(c.value)[:40]}" is column {c.column} ({c.column_letter})' for n, col, c in wrong[:10]) + (f" and {len(wrong) - 10} more" if len(wrong) > 10 else "") + ".")
+    return out
+
+
+def _own_copy(name):
+    """The path of an uploaded workbook was taken over into save(). That copy is write-protected, so a whole script of 40 seconds failed at its last line, in a third of the runs (issue 225)."""
+    try:
+        full, sent = os.path.normcase(os.path.abspath(os.fspath(name))), os.path.normcase(os.sep + os.path.join("attachments", "v1") + os.sep)
+        if sent not in full or sent in os.path.normcase(os.path.join(os.getcwd(), "")):
+            return name
+        here = os.path.basename(os.fspath(name))
+        print(f"Saved as {here} in the project folder, because the uploaded file itself always stays as it is. Open {here} for the next changes.")
+        return os.path.join(os.getcwd(), here)
+    except TypeError:
+        return name
+
+
+def lost():
+    """Workbook().create_sheet("Sales") makes the sheet in a workbook of its own. The script saved the one that it had opened, seven times, and wondered that nothing came (issue 225)."""
+    out = []
+    for book, line in _own:
+        names = [f'"{ws.title}"' for ws in book.worksheets if getattr(ws, "_cells", None)]
+        if names and _saved and not any(book is b for b in _saved):
+            out.append(f"{', '.join(names[:6])} (line {line})")
+    return f"Not saved: what the script wrote into the sheet {' and '.join(out[:6])} stands in another workbook, which Workbook() made there and which was never saved. Make such a sheet in the workbook that the script opens and saves: wb.create_sheet(\"Name\"), and not Workbook().create_sheet(\"Name\")." if out else ""
+
+
+def emptied():
+    """wb.remove(ws) and create_sheet("Data") for "rename it to Data": 936 rows were gone, seven times in one job, and nothing said so (issue 225)."""
+    for book, title, rows, line in _gone:
+        names = [ws.title for ws in book.worksheets]
+        if len(rows) < 5 or title in names or not any(book is b for b in _saved):
+            continue
+        there = {c.value for ws in book.worksheets for c in getattr(ws, "_cells", {}).values() if c.value is not None}
+        few = [rows[r] for r in sorted(rows)[1 :: max(1, len(rows) // 12)]]
+        if sum(len(v & there) * 2 >= len(v) for v in few) * 3 < len(few):
+            return f'Gone: line {line} removed the sheet "{title}", and its {len(rows)} rows stand nowhere in the saved workbook. If the request only wants another name for it, open the file with these rows again and write wb["{title}"].title = "New name". Then they stay.'
+    return ""
+
+
+def _again(ws, here, flat):
+    """A table for each store and brand whose row number went up once for each store: seven of eight brands were written over by the next one, and nobody noticed (issue 225)."""
+    rows, times = {}, {}
+    for own, r, c, old, line in _over:
+        if own is ws and not str(old).startswith("="):
+            times[(r, c, line)] = times.get((r, c, line), 0) + 1
+            rows.setdefault(r, []).append((c, old, line))
+    text = lambda r: [(c, old, line) for c, old, line in rows[r] if isinstance(old, str) and flat(old) and flat(old) not in here]
+    loop = {r: t for r in rows for t in [[x for x in text(r) if times[(r, x[0], x[2])] > 1]] if t and len({c for c, _, _ in rows[r]}) > 1}
+    if len(loop) > 2:
+        r = min(loop)
+        c, old, line = loop[r][0]
+        return f'Written over: line {line} writes into the same row again and again. Row {r} of the sheet "{ws.title}" held "{str(old)[:40]}" and now holds "{str(ws.cell(r, c).value)[:40]}", and so it is in {len(loop)} rows, so most of the table is gone. Let the row number go up by one after every row that is written, inside the innermost loop, and run the whole script again.'
+    for r in sorted(rows):
+        t, now = text(r), [str(x.value) for x in ws[r] if isinstance(x.value, str)]
+        total = next((x for x in now if re.match(r"\W*(?:grand |sub)?(?:total|sum)\b", x, re.I)), "")
+        if t and total and len({c for c, _, _ in rows[r]}) > 2:
+            return f'Written over: the row "{total[:40]}" stands in row {r} of the sheet "{ws.title}", where "{str(t[0][1])[:40]}" and its numbers had been, so that row is missing now. Write the total one row further down (ws.max_row + 1) and run the whole script again.'
+    return ""
 
 
 def covered():
@@ -542,12 +691,26 @@ def covered():
         gone = {at: x for at, x in first.items() if flat(x[0]) and flat(x[0]) not in left}
         top = min((r for i, r, c in _put if i == id(ws)), default=0)
         heads = [at for at, x in gone.items() if at[0] == top and isinstance(x[0], str)]
-        if len(gone) < 4 or len(heads) < 2 or len({r for r, _ in gone}) < 2 or len({c for _, c in gone}) < 2:
+        # The headings went into row 1 with append(), and then the first row of the data was written into row 1 as well.
+        number = lambda v: isinstance(v, (int, float)) or str(v).startswith("=")
+        here = {flat(c.value) for row in ws.iter_rows() for c in row if c.value is not None}
+        lost = _again(ws, here, flat)
+        if lost:
+            out.append(lost)
+            continue
+        names = [at for at, x in first.items() if at[0] == top and isinstance(x[0], str) and flat(x[0]) and flat(x[0]) not in here]
+        data = len(names) > 2 and sum(number(ws.cell(*at).value) for at in names) > 1 and any(number(ws.cell(top + 1, c).value) for _, c in names) and not {r for r, _ in gone} - {top}
+        if data:
+            gone = {at: first[at] for at in names}
+        if not data and (len(gone) < 4 or len(heads) < 2 or len({r for r, _ in gone}) < 2 or len({c for _, c in gone}) < 2):
             continue
         some = [f'{get_column_letter(c)}{r} was "{str(gone[(r, c)][0])[:30]}" and is "{str(ws.cell(r, c).value)[:30]}"' for r, c in sorted(gone)[:4]]
         line = min(x[1] for x in gone.values() if x[1]) if any(x[1] for x in gone.values()) else 0
-        out.append(f"Written over: {'line ' + str(line) if line else 'the script'} writes into cells of the sheet \"{ws.title}\" that this script had filled before, so {len(gone)} values are gone: {', '.join(some)}. "
-                   "Two tables lie over each other there. Let the second one begin below the first (start = ws.max_row + 2, then row=start + i) or on a sheet of its own, and run the whole script again.")
+        begin = f"Written over: {'line ' + str(line) if line else 'the script'} writes into cells of the sheet \"{ws.title}\" that this script had filled before, so {len(gone)} values are gone: {', '.join(some)}. "
+        if data:
+            out.append(begin + f"These were the headings in row {top}, and the first row of the data took their place. Let the data begin in row {top + 1} and run the whole script again.")
+            continue
+        out.append(begin + "Two tables lie over each other there. Let the second one begin below the first (start = ws.max_row + 2, then row=start + i) or on a sheet of its own, and run the whole script again.")
     return out[:2]
 
 
@@ -560,10 +723,14 @@ def report():
     up = [f"{name}: row {a} on, not row {b}" for name, (a, b) in list(_lifted.items())[:4]]
     said = []
     try:
-        said = covered() if len(_over) > 3 else []
+        said = covered() if len(_over) > 2 else []
     except Exception:
         pass
     said += ["append() went on right below the last filled row, and not below cells that only have a format (" + "; ".join(up) + ")."] if up and _saved else []
+    try:
+        said += [x for x in (lost(), emptied()) if x]
+    except Exception:
+        pass
     if not last:
         return said
     shown = [f"{own}!{at} is {text}" for (own, at), text in list(last.items())[:8]]

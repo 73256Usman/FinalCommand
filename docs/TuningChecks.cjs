@@ -226,14 +226,26 @@ async function run() {
       await v.load({ ...see, needs: had * 0.65 })
       check(v.state.ctx > had && v.state.eyes === 'cpu', `The processor goes on reading the pictures: ${v.state.ctx}, ${v.state.eyes}`)
       v.stop()
-      const n = other('First picture')
+      const low = (e, freeRam) => { const scan = e.scan; e.scan = async () => ({ ...(await scan()), freeRam }); return e }, n = low(other('First picture'), 7000)
       n.free = 7200
       await n.load(auto)
       const without = n.state.ctx
+      check(!n.state.vision, 'With little normal memory the part for pictures does not wait there')
       n.spare = 6000
       await n.load({ ...see, needs: without * 0.6 })
       check(n.state.vision && n.state.ctx === without, `The first picture does not come with a larger size: ${n.state.ctx} after ${without}`)
       n.stop()
+      // With enough of it the part waits there from the start (issue 289). The picture then needs no start at all, and a chat that grows has its size from a start with the part.
+      const w = other('Waiting part')
+      w.free = 7200
+      await w.load(auto)
+      const at = w.state.ctx, began = boots
+      w.spare = 6000
+      await w.load({ ...see, needs: at * 0.3 })
+      check(w.state.vision && w.state.eyes === 'cpu' && w.state.ctx === at && boots === began, `A picture needs no new start where the part waits: ${w.state.ctx} after ${at}, ${boots - began} starts`)
+      await w.load({ ...see, needs: at * 0.6 })
+      check(w.state.ctx > at && w.state.eyes === 'cpu', `The chat grows, and the processor goes on reading the pictures: ${w.state.ctx}, ${w.state.eyes}`)
+      w.stop()
     } finally { vision.exists = exists; os.freemem = freemem }
   }
   // Another chat begins its answer while the free memory is being looked up.

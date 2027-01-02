@@ -19,6 +19,13 @@ def _ends(rows):
     return rows if len(rows) <= 8 else rows[:4] + ["…"] + rows[-3:]
 
 
+def _spread(rows, first=1):
+    """Rows of a sheet with empty columns between the filled ones, as "H2: 22 | Q2: 11". Values that stood in Q to V were cut off behind seven empty columns."""
+    from openpyxl.utils import get_column_letter
+
+    return [" | ".join(f"{get_column_letter(c)}{n}: {_cut(v)}" for c, v in [(c, v) for c, v in enumerate(r, 1) if v is not None][:10]) + (" | …" if sum(v is not None for v in r) > 10 else "") for n, r in enumerate(rows, first)]
+
+
 def _sheet(path):
     # Loading a large workbook takes longer than writing it, and the time of the script is still running.
     if os.path.getsize(path) > 1 << 20:
@@ -28,9 +35,14 @@ def _sheet(path):
     book = openpyxl.load_workbook(path)
     out = []
     for sheet in book.worksheets[:5]:
-        rows = [_row(list(r)) for r in sheet.iter_rows(max_row=min(sheet.max_row, 4 if sheet.max_row > 8 else 8), values_only=True)]
-        if sheet.max_row > 8:
-            rows += ["…"] + [_row(list(r)) for r in sheet.iter_rows(min_row=sheet.max_row - 2, values_only=True)]
+        top = [list(r) for r in sheet.iter_rows(max_row=min(sheet.max_row, 4 if sheet.max_row > 8 else 8), values_only=True)]
+        end = [list(r) for r in sheet.iter_rows(min_row=sheet.max_row - 2, values_only=True)] if sheet.max_row > 8 else []
+        used = [any(r[c] is not None for r in top + end) for c in range(sheet.max_column)]
+        # An empty column on the left or between the filled ones, and more columns than are shown.
+        wide = len(used) > 8 and any(used) and not all(used[: len(used) - used[::-1].index(True)])
+        rows = _spread(top) if wide else [_row(r) for r in top]
+        if end:
+            rows += ["…"] + (_spread(end, sheet.max_row - 2) if wide else [_row(r) for r in end])
         extra = f", {len(sheet._charts)} chart" if getattr(sheet, "_charts", None) else ""
         out.append(f'sheet "{sheet.title}", {sheet.max_row} rows{extra}: ' + " / ".join(rows))
     return "; ".join(out)
@@ -388,6 +400,29 @@ def _cells(path):
         return {s.title: {str(v) for row in s.iter_rows(values_only=True) for v in row if v is not None} for s in openpyxl.load_workbook(f).worksheets}
 
 
+_NUMBER = re.compile(r"-?(?:0|[1-9]\d*)(?:\.\d+)?")
+
+
+def _slipped(was, now):
+    """The heading was taken along with the numbers of its column, and str() on all of them let the sorting go on: then numbers stand there as text, and
+    often one of them where a heading was."""
+    told = []
+    known = {float(c.value) for s in was.worksheets for c in getattr(s, "_cells", {}).values() if isinstance(c.value, (int, float)) and not isinstance(c.value, bool)}
+    for s in now.worksheets:
+        if s.title not in was.sheetnames or not hasattr(was[s.title], "_cells"):
+            continue
+        before = {at: c.value for at, c in was[s.title]._cells.items() if c.value is not None}
+        fresh = [c for at, c in sorted(s._cells.items()) if isinstance(c.value, str) and _NUMBER.fullmatch(c.value) and before.get(at) != c.value]
+        if len(fresh) > 2 and all(float(c.value) in known for c in fresh):
+            told.append(f'on "{s.title}" ' + ", ".join(f'{c.coordinate} is the text "{c.value}"' for c in fresh[:4]) + (f" and {len(fresh) - 4} more" if len(fresh) > 4 else "") + ", and in the rest of the file these are numbers. Write the numbers and not str(...) of them")
+        top = min((r for r, _ in before), default=0)
+        heads = {at: v for at, v in before.items() if at[0] == top and isinstance(v, str) and not v.startswith("=") and not _NUMBER.fullmatch(v)}
+        gone = [(at, s._cells[at]) for at in heads if at in s._cells and (isinstance(s._cells[at].value, (int, float)) or _NUMBER.fullmatch(str(s._cells[at].value)))]
+        if len(heads) > 1 and 0 < len(gone) <= 2 and len(gone) < len(heads):
+            told.append(f'on "{s.title}" ' + " and ".join(f'the heading {c.coordinate} was "{heads[at]}" and is {c.value} now' for at, c in gone) + ". If nobody asked for that, put it back")
+    return f" (LOOK AGAIN: {'; '.join(told[:3])})" if told else ""
+
+
 def covered(old, new):
     """Typed amounts that the script wrote over with formulas that read their own cell. Such a formula was meant for another sheet, and the
     amounts are gone: told with their numbers, so that they can go back."""
@@ -415,7 +450,7 @@ def covered(old, new):
                 own = own or a <= c <= x and (b or 1) <= r <= (y or r)
         if own:
             out.append(f'on "{s.title}" {", ".join(gone[:8])}' + (f" and {len(gone) - 8} more" if len(gone) > 8 else ""))
-    return f" (OVERWRITTEN amounts: formulas stand now where typed numbers were, and they count themselves: {'; '.join(out)}. Put these numbers back into their cells first, and write the formulas to the sheet or row where the total belongs: wb[\"name of that sheet\"][\"B3\"])" if out else ""
+    return _slipped(was, now) + f" (OVERWRITTEN amounts: formulas stand now where typed numbers were, and they count themselves: {'; '.join(out)}. Put these numbers back into their cells first, and write the formulas to the sheet or row where the total belongs: wb[\"name of that sheet\"][\"B3\"])" if out else _slipped(was, now)
 
 
 def newer(was, back):
@@ -787,7 +822,8 @@ def _each(path):
 
 
 # "Write the results as values" is about the results, "turn the formulas into values" and "values only" about all there is.
-_VALUES = r"(?i)\bas (?:plain |fixed |static )?values\b(?! (?:of|for|between)\b)"
+# So is "i just need the results in there": the draft had formulas, and the warning sent the model back from the right values to them (issue 408).
+_VALUES = r"(?i)\bas (?:plain |fixed |static )?values\b(?! (?:of|for|between)\b)|\b(?:just|only) (?:really )?(?:need|want) (?:the )?(?:results?|values|numbers)\b(?! (?:of|from|for)\b)|\b(?:need|want) (?:just|only) (?:the )?(?:results?|values|numbers)\b(?! (?:of|from|for)\b)|\b(?:results|numbers) only\b"
 _ALL_VALUES = r"(?i)\bvalues only\b|\bformulas?(?: (?:in|on|of|from) [^.,;\n]{1,40}?)? (?:to|into|with) (?:their |plain |fixed |static )?values\b(?! (?:of|for|from|between)\b)|\b(?:everything|workbook|sheet|file) as (?:plain |fixed |static )?values\b"
 # "Write formulas, not as values."
 _NOT_SO = r"(?i)(?:\b(?:not|never|rather than|instead of)|n[\u2019']t)\s(?:(?!formula)[^.,;\n]){0,30}$"
@@ -1531,6 +1567,28 @@ def _list_as_text(error, line, scope):
     return []
 
 
+def _one_word(error, line, scope):
+    """sorted() and sum() over a column that still has its heading in it. str() on all of them lets the script go on, and then the numbers are texts."""
+    if not isinstance(error, TypeError) or not re.match(r"'[<>]=?' not supported between instances of '(?:str' and '(?:int|float)|(?:int|float)' and 'str)'|unsupported operand type\(s\) for \+=?: '(?:int|float)' and 'str'", str(error)):
+        return []
+    for name in dict.fromkeys(re.findall(r"(?<![.\w])[A-Za-z_]\w*", line)):
+        value = scope.get(name)
+        if type(value).__name__ == "Series":
+            value = value.tolist()
+        if not isinstance(value, (list, tuple, set, frozenset)) or len(value) > 200000:
+            continue
+        texts, count = list(dict.fromkeys(x for x in value if isinstance(x, str))), sum(isinstance(x, (int, float)) and not isinstance(x, bool) for x in value)
+        if not texts or count < 2:
+            continue
+        if all(re.fullmatch(r"\s*[^\w\s.-]?\s*-?[\d.,]*\d\s*[^\w\s]?\s*", x) for x in texts):
+            return [f"  {name} has {count} numbers and {len(texts)} written as text, such as {texts[0]!r}. Make numbers of those first, and keep the others as they are."]
+        if len(texts) > 2 or len(texts) >= count:
+            return []
+        first = isinstance(value, (list, tuple)) and value[0] == texts[0]
+        return [f"  {name} has {count} numbers and the text {' and '.join(repr(x[:60]) for x in texts)}. " + ("It comes first, so it is the heading of the column: begin one row lower." if first else "That is most likely the heading of the column: begin one row lower.") + f" Don't make text of the numbers: [x for x in {name} if not isinstance(x, str)] leaves it out."]
+    return []
+
+
 def _reads_only(error, line):
     """json.dump(x, open("new.json")) opens for reading. "No such file" sends the model looking for a file that it should make."""
     if not (isinstance(error, FileNotFoundError) or "not writable" in str(error)):
@@ -1586,7 +1644,72 @@ def _spelled(error, names):
     names = [n for n in names if isinstance(n, str)]
     plain = lambda s: re.sub(r"[\W_]+", "", s).lower()
     same = [n for n in names if plain(n) == plain(wanted)] or difflib.get_close_matches(wanted, names, 1, 0.75)
-    return f" {wanted!r} is written {same[0]!r} there." if same and same[0] != wanted else ""
+    if not same or same[0] == wanted:
+        return ""
+    # A name without its closing bracket stood in four lines. One was corrected at a time, and five scripts ended at the next one.
+    import linecache
+
+    at = [str(i) for i, x in enumerate(linecache.getlines(sys.argv[0]) if sys.argv else [], 1) if any(q + wanted + q in x for q in "'\"")]
+    return f" {wanted!r} is written {same[0]!r} there, exactly so." + (f" The script has it wrong in the lines {', '.join(at[:20])}: correct all of them at once." if len(at) > 1 else "")
+
+
+def quoted(error):
+    """row['Today's Date']: the apostrophe of a name ends the text. "unterminated string literal" did not say so, and the same line came back in the next script."""
+    m = re.search(r"""(?:^|[\[(,={:\s])'([^'\n]*[^\W\d_])'((?:s|t|re|ve|ll|d|m)\b[^'\n]*)'""", error.text or "")
+    if not m:
+        return ""
+    name = f"{m[1]}'{m[2]}"
+    inside = re.search(r"""\bf(?:"|\"\"\")""", error.text[: m.start()])
+    return f'  The apostrophe in {name} ends the text there. Write it between double quotes: "{name}".' + (f' Inside of f"..." take the value out first, such as value = row["{name}"], and then write {{value}}.' if inside else "")
+
+
+def _summed(error, line, scope):
+    """A row of totals below a table. A list with one value too few or a text in a column of numbers failed 20 times in one job, each time in another way."""
+    m = re.match(r"\s*(\w+)\.(?:i?loc)\[(?:[^\[\]]|\[[^\[\]]*\])*\](?:\.\w+(?:\(\))?)?\s*=(?!=)", line)
+    table = scope.get(m[1]) if m else None
+    said = str(error)
+    if type(table).__name__ != "DataFrame" or not re.search(r"mismatched columns|equal len keys|Invalid value .* for dtype|did not contain a loop|has no setter|could not broadcast|setting an array element", said):
+        return ""
+    names, numbers = list(table.columns), [c for c in table.columns if table[c].dtype.kind in "iuf"]
+    words = [c for c in names if c not in numbers]
+    if not numbers:
+        return ""
+    shares = [c for c in numbers if re.search(r"%|rate|ratio|share|margin|avg|average|mean|percent", str(c), re.I)]
+    label = f", {words[0]!r}: 'Grand Total'" if words else ""
+    return (f"  A row of {m[1]} needs one value for each of its {len(names)} columns: {names[:40]}. A row of totals below it is one line: {m[1]}.loc['Grand Total'] = {{**{m[1]}.sum(numeric_only=True){label}}}."
+            + (f" {shares[0]!r} is no sum: work it out from the totals afterwards, such as {m[1]}.loc['Grand Total', {shares[0]!r}] = ..." if shares else ""))
+
+
+def _headings(error, scope, name):
+    """A sheet often begins with a title or a date, and the names of its columns stand below that. pandas takes the first row for them, so each script failed
+    at the next name, up to 15 times in one job. Gives the row where the names really stand."""
+    import linecache
+
+    value = scope.get(name)
+    table = value
+    if type(value).__name__ == "Series":
+        # One row of a table. The table itself mostly stands beside it.
+        table = next((v for v in reversed(scope.values()) if type(v).__name__ == "DataFrame" and len(v.columns) == len(value.index) and list(map(str, v.columns)) == list(map(str, value.index))), None)
+        if table is None:
+            return ""
+    asked = str(error.args[0]) if error.args else ""
+    wanted = {" ".join(w.split()).lower() for w in ([asked] + re.findall(r"'([^'\n]+)'", asked)) if w.strip()}
+    rows = [["" if c is None or c != c else " ".join(str(c).split()) for c in table.iloc[at].tolist()] for at in range(min(len(table), 30))]
+    names = [[c for c in row if c and not re.fullmatch(r"-?[\d.,:\s-]+", c)] for row in rows]
+    spots = [at for at, row in enumerate(rows) if len(names[at]) >= min(2, len(row)) and wanted & {c.lower() for c in row}]
+    if not spots and sum(str(c).startswith("Unnamed:") for c in table.columns) * 2 >= len(table.columns) > 1:
+        # The script did not know the names, and the first row has none: the first row of different words that fills as many columns as the rows below it.
+        full = max((sum(map(bool, row)) for row in rows), default=0)
+        spots = [at for at, row in enumerate(rows) if len(set(names[at])) == sum(map(bool, row)) >= max(2, full * 0.6)]
+    for at in spots[:1]:
+        row = rows[at]
+        # The number counts from the first row that was read. Where the script gave one already, or took rows away, it is not known.
+        bare = list(table.columns) == list(range(len(table.columns)))
+        script = "".join(linecache.getlines(sys.argv[0])) if sys.argv else ""
+        plain = type(table.index).__name__ == "RangeIndex" and table.index[0] == 0 and not re.search(r"header\s*=\s*(?:[1-9]|\[)|\bnames\s*=|\.reset_index\(", script)
+        fix = f"Read this sheet with header={at if bare else at + 1} in pd.read_excel or pd.read_csv" if plain else "Read this sheet with the header= of that row"
+        return f"  The names of the columns do not stand in the first row of the sheet behind {name}, but below it: {[c for c in row if c][:30]}. {fix}, and do so in every script that reads it. The other sheets have rows of their own, so look at each of them first."
+    return ""
 
 
 def _boxes(error, scope):
@@ -1656,7 +1779,7 @@ def help_for(error, line, scope):
             out.append(f"  The comma is the decimal point here: {euro[0]} means {euro[0].replace('.', '').replace(',', '.')}. Write float(re.sub(r'[^0-9,-]', '', text).replace(',', '.'))")
         elif found and re.search(r"\d", found[1]):
             out.append("  The text holds a number with separators or words around it. Clean it first, for example: float(re.search(r'-?\\d[\\d,]*\\.?\\d*', text)[0].replace(',', ''))   (for 1.234,50 remove the points and turn the comma into a point)")
-    out += _rows_wanted(error, line, scope) or _list_as_text(error, line, scope)
+    out += _rows_wanted(error, line, scope) or _list_as_text(error, line, scope) or _one_word(error, line, scope)
     out += _unpacked(error, line, scope)
     out += _database(error, line, scope)
     out += _names(error, line, scope)
@@ -1696,16 +1819,29 @@ def help_for(error, line, scope):
     import fc_marks
 
     out += fc_marks.groups(error, line, scope)
+    import fc_heads
+
+    out += fc_heads.hint(error, line, scope)
+    out += filter(None, [_summed(error, line, scope)])
+    below = ""
     if isinstance(error, (KeyError, IndexError)):
         for name in dict.fromkeys(re.findall(r"(?<![.\w])[A-Za-z_]\w*", line)):
             value = scope.get(name)
             if type(value).__name__ == "DataFrame":
                 out.append(f"  The columns of {name} are: {list(value.columns)[:40]}, {len(value)} rows.{_spelled(error, list(value.columns)) if isinstance(error, KeyError) else ''}")
+                below = below or (_headings(error, scope, name) if isinstance(error, KeyError) else "")
+            elif type(value).__name__ == "Series" and isinstance(error, KeyError) and len(value) and not any(isinstance(k, int) for k in value.index):
+                found = _headings(error, scope, name)
+                below = below or found
+                if not found:
+                    out.append(f"  The names in {name} are: {list(value.index)[:40]}.{_spelled(error, list(value.index))}")
             elif isinstance(value, dict) and len([k for k in value if k is not None]) == 1 and isinstance(next(iter(value)), str) and re.search(r"\w[;\t|]\w", next(iter(value))):
                 mark = re.search(r"\w([;\t|])\w", next(iter(value)))[1]
                 out.append(f"  The columns of this file are parted by {mark!r} and not by a comma: csv.DictReader(f, delimiter={mark!r}) or pd.read_csv(path, sep={mark!r}).")
             elif isinstance(value, dict) and isinstance(error, KeyError):
                 out.append(f"  The keys of {name} are: {[k for k in list(value)[:30]]}" + (f" and {len(value) - 30} more" if len(value) > 30 else "") + ("." + _spelled(error, list(value)) if _spelled(error, list(value)) else ""))
+    if below:
+        out.append(below)
     return out
 
 

@@ -111,10 +111,11 @@ const LOOKS = {
   p: ['python-pptx', 'shape.fill, shape.line or run.font (bold, italic, underline, color)'],
 }
 const UNSEEN = 'Bold, italic, underline, borders, colors, fonts and other looks are not in this text'
-function looks(file) {
+// listed: marks() puts the words with such a look behind the text, so nobody has to look them up once more.
+function looks(file, listed) {
   if (!require('./office-edit.cjs').KIND.test(file)) return ''
   const [by, at] = LOOKS[path.extname(file)[1].toLowerCase()]
-  return `. ${UNSEEN}, and read_any does not give them either. If the job depends on them, open the file in run_python with ${by} and look at ${at}`
+  return `. ${listed ? 'The bold, italic, underlined, struck out and highlighted words are listed at the end. Borders, colors, fonts and other looks are not in this text' : UNSEEN}, and read_any does not give them either. If the job depends on them, open the file in run_python with ${by} and look at ${at}`
 }
 // Where a Word file itself says "take the underlined item", no note was enough: the 9B made the item up or wrote a script that missed the tables.
 // So the app looks the words up itself. Shown inside the text, their marks ended up in the edits. "A bold new plan" is no such look.
@@ -128,6 +129,15 @@ function marks(marked, all) {
   const word = marked.length && NAMED.exec(all)?.[0]
   return word ? `\n[This text speaks of "${word}". The words with such a look are:]\n${marked.join('\n')}\n` : ''
 }
+// The copy of an attached file is never changed. A model that was sent to edit there lost two steps and then put the shown lines into a new file (issue 408).
+const given = (file) => { const home = process.env.DSH_HOME || path.join(root, 'data', 'harness'), at = path.relative(path.join(home, 'attachments').toLowerCase(), path.resolve(file).toLowerCase()); return !!at && !at.startsWith('..') && !path.isAbsolute(at) }
+// How a model changes this file.
+function changed(file) {
+  if (!require('./office-edit.cjs').KIND.test(file)) return ''
+  const kind = path.extname(file)[1].toLowerCase()
+  if (given(file)) return `. This is the app's own copy of an attached file and stays as it is. To give the person a changed one, open it in run_python with ${{ x: 'openpyxl', d: 'python-docx', p: 'python-pptx' }[kind]}, change only what the request is about, and save it in the project folder by its name alone`
+  return `. To change it, use edit on this file with these lines: change, add or take out a line, and the ${kind === 'x' ? 'row, with formulas and totals,' : 'text, or the table row where a line has |,'} changes in the real file`
+}
 // The text of one document for the read tool, or undefined for any other kind of file.
 function text(file, signal) {
   if (!opens(file)) return
@@ -135,10 +145,10 @@ function text(file, signal) {
     const all = whole(r.list), pages = r.list.length
     if (all.length < 60000) {
       const mark = pages > 1 && all.includes(`[${r.list[0].place}]`) ? ` The marks like [${r.list[0].place}] stand only here, not in the file.` : ''
-      return `[This is the text taken out of ${path.basename(file)}.${mark} A script gets the same with: from read_any import ${mark ? 'parts; parts(path)' : 'text; text(path)'}${/\.(?:xlsx|xlsm)$/i.test(file) ? `. To work with the rows, use from read_any import table; table(path, ${JSON.stringify((r.list[0]?.place || '').replace(/^sheet /, '') || 'Sheet1')}) gives one dict per row by column name. Without a sheet name it gives the rows of all sheets` : ''}${require('./office-edit.cjs').KIND.test(file) ? `. To change it, use edit on this file with these lines: change, add or take out a line, and the ${/\.x/i.test(file) ? 'row, with formulas and totals,' : 'text, or the table row where a line has |,'} changes in the real file` : ''}${looks(file)}]\n` + orders(r.list) + all + columns(r.list) + targets(r.links) + marks(r.marked, all) + unread(r.left)
+      return `[This is the text taken out of ${path.basename(file)}.${mark} A script gets the same with: from read_any import ${mark ? 'parts; parts(path)' : 'text; text(path)'}${/\.(?:xlsx|xlsm)$/i.test(file) ? `. To work with the rows, use from read_any import table; table(path, ${JSON.stringify((r.list[0]?.place || '').replace(/^sheet /, '') || 'Sheet1')}) gives one dict per row by column name. Without a sheet name it gives the rows of all sheets` : ''}${changed(file)}${/\nformulas: /.test(all) ? `. In the line "formulas:" the cell stands before its formula and is no part of it: a script writes only what begins with =` : ''}${looks(file, !!marks(r.marked, all))}]\n` + orders(r.list) + all + columns(r.list) + targets(r.links) + marks(r.marked, all) + unread(r.left)
     }
     // Reading a long document line by line fills the context before the job has begun.
-    return `[${pages > 1 ? pages + ' parts, ' : ''}${(all.match(/\S+/g) || []).length} words. To find something in it use grep on this file, or doc_analytics extract_doc with find or pages${looks(file)}. For the same facts from all of it use run_python on this plain text: ${keep(file, all)}]\n` + all + columns(r.list) + targets(r.links) + marks(r.marked, all) + unread(r.left)
+    return `[${pages > 1 ? pages + ' parts, ' : ''}${(all.match(/\S+/g) || []).length} words. To find something in it use grep on this file, or doc_analytics extract_doc with find or pages${looks(file, !!marks(r.marked, all))}. For the same facts from all of it use run_python on this plain text: ${keep(file, all)}]\n` + all + columns(r.list) + targets(r.links) + marks(r.marked, all) + unread(r.left)
   })
 }
 // The plain text of a document in a file, so that a script can work on all of it.
@@ -203,7 +213,7 @@ async function view(file, { pages, find } = {}, signal) {
   const { list, left, links, marked } = await parts(file, signal)
   const kind = (/^(page|slide|sheet)/.exec(list[0].place) || [, 'part'])[1], all = whole(list)
   const count = list.length === 1 && kind === 'part' ? '' : `${list.length} ${kind}${list.length > 1 ? 's' : ''}, `
-  const top = `${path.basename(file)}: ${count}${(all.match(/\S+/g) || []).length.toLocaleString('en-US')} words${looks(file)}.` + unread(left).trimEnd()
+  const top = `${path.basename(file)}: ${count}${(all.match(/\S+/g) || []).length.toLocaleString('en-US')} words${looks(file, !!marks(marked, all))}.` + unread(left).trimEnd()
   const say = (rows) => rows.map((p) => (p.place === 'text' ? '' : `[${p.place}]\n`) + p.text).join('\n\n')
   const keys = new Set()
   const terms = (Array.isArray(find) ? find : String(find ?? '').split(/[,;\n|]+/)).map((t) => String(t).trim().replace(/^["'“]|["'”]$/g, '')).filter(Boolean).slice(0, 40).map((t) => (KEY.test(t) ? (keys.add(t.replaceAll('_', ' ')), t.replaceAll('_', ' ')) : t))
@@ -294,4 +304,4 @@ async function page(file, number, signal) {
 }
 // The colored cells of a workbook, when the question speaks of colors. The 4B looked for a yellow that no cell has, found none and wrote nothing.
 const colors = async (file, question, signal) => (/\.xls[xm]$/i.test(file) && COLORED.test(question) ? (await asked(['--colors', path.resolve(file)], signal).catch(() => { signal?.throwIfAborted() }))?.colors?.join('\n') || '' : '')
-module.exports = { OPENS, opens, search, near, describe, text, parts, view, whole, inside, member, page, places, LETTERS, unseen, colors }
+module.exports = { OPENS, opens, search, near, describe, text, parts, view, whole, inside, member, page, places, LETTERS, unseen, marks, colors }

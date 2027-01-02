@@ -64,7 +64,9 @@ function inspect(messages) {
       }),
     }
   })
-  return { count, prompt }
+  // Those behind the last answer were not looked at yet.
+  const after = messages.findLastIndex((m) => m.role === 'assistant')
+  return { count, prompt, fresh: count && messages.slice(after + 1).reduce((n, m) => n + (Array.isArray(m.content) ? m.content.filter((p) => p.type === 'image_url').length : 0), 0) }
 }
 const PICTURE = /^data:image\/(png|jpe?g|webp|gif|bmp);base64,/i
 // Why the pictures in this request cannot be looked at now, or an empty string.
@@ -101,12 +103,14 @@ function label(messages) {
 }
 // Pictures from earlier steps have been looked at. Each one costs about a thousand tokens and seconds to read again,
 // so in a long job their text takes their place. "done" keeps that the same at every later step.
-async function settle(messages, { done, more = false, most = 8, signal }) {
+// more: all of them, those behind the message "from", or with "before" only those from before the current request.
+async function settle(messages, { done, more = false, from = -1, before = false, most = 8, signal }) {
   const seen = messages.findLastIndex((m) => m.role === 'assistant')
   const all = messages.flatMap((m, i) => (Array.isArray(m.content) ? m.content.flatMap((p, k) => (isPicture(p) ? [{ i, k, id: idOf(p.image_url.url), url: p.image_url.url, own: !/^\s*<system-reminder>/.test(said(m)) }] : [])) : []))
   const old = all.filter((x) => x.i < seen)
   let left = all.length - old.filter((x) => done.has(x.id)).length
-  if (more || left > most) for (const x of old) if (!x.own && !done.has(x.id)) done.add(x.id), left--
+  const many = left > most, to = before ? messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(said(m))) : Infinity
+  if (more || many) for (const x of old) if (!x.own && !done.has(x.id) && (many || (x.i > from && x.i < to))) done.add(x.id), left--
   // Then those of the person, the oldest first. The newest ones have not been looked at yet and stay.
   for (const x of old) if (left > most && !done.has(x.id)) done.add(x.id), left--
   const go = old.filter((x) => done.has(x.id))

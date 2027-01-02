@@ -854,8 +854,8 @@ class Bridge {
       if (blind) await vision.inWords(body.messages, blind, signal)
       let images = vision.inspect(body.messages)
       // Pictures that were looked at before are given as text once there are many of them.
-      const settlePictures = async (more) => {
-        await vision.settle(body.messages, { done: (this.worded ||= new Set()), more, signal })
+      const settlePictures = async (more, only) => {
+        await vision.settle(body.messages, { done: (this.worded ||= new Set()), more, ...only, signal })
         images = vision.inspect(body.messages)
       }
       if (images.count) {
@@ -863,6 +863,7 @@ class Bridge {
         await vision.beside(body.messages, signal)
       }
       o.vision = images.count > 0
+      o.pictures = images.fresh
       o.allowResize = !compress && this.active === 1 && frame?.step === 1 && this.turns.size <= 1
       // A long chat may outgrow the context that fitted when the model started.
       o.allowGrow = !compress && this.active === 1
@@ -885,6 +886,9 @@ class Bridge {
         if ((this.startOf.has(session) && this.startOf.get(session) !== eng.readyAt) || eng.keep?.lost(session)) await settlePictures(true)
       }
       if (session) (this.startOf ||= new Map()).set(session, eng.readyAt)
+      // The same when older results are cut down now, as everything behind them is read again. On the card that is quicker, so the pictures of this request stay there.
+      const from = images.count && session && savedChars && !compress ? this.read.shorter(session, body.messages) : -1
+      if (from >= 0) await settlePictures(true, { from, before: eng.state.eyes === 'card' })
       if (eng.state.model) {
         const caps = eng.state.capabilities || require('./model-library.cjs').capabilities(eng.state.model)
         if (!caps?.hasThink && !require('./model-library.cjs').profile(eng.state.model)) o.level = 0
@@ -969,7 +973,7 @@ class Bridge {
         // A helper check that breaks must never cost the person the answer.
         await settle('truth', () => require('./truth.cjs').prepare({
           engine: eng, body, turn: liveTurn, ask: require('./places.cjs').typed(stepQuestion), folder: activeFolder, mode, signal, used: o.needs, level: o.level, selected,
-          attached: selected ? (frame.files || []).map((f) => f?.name) : [], partial: evidence?.rows.some((r) => r.full === false), tables: evidence?.tables,
+          attached: selected ? (frame.files || []).map((f) => f?.name) : [], partial: evidence?.rows.some((r) => r.full === false), tables: evidence?.tables, copies: evidence?.rows.filter((r) => r.readOnlyCopy).map((r) => ({ name: r.name, file: r.readOnlyCopy })),
         }))
       // Whoever listens hears that something is done when the step for it has worked, and not before that.
       if (follow) {
@@ -1538,7 +1542,8 @@ class Bridge {
           seen: liveTurn?.ids,
           replay: (call) => require('./tool-safety.cjs').replay(liveTurn, call),
           stalled: (call) => require('./turn-journal.cjs').stalled(liveTurn, call) || (mode === 'work' && feedback.stuck(body.messages, call) ? 'again' : false),
-          once: (call) => feedback.once(liveTurn, call),
+          once: (call) => feedback.once(liveTurn, call, body.messages),
+          standing: (call) => (mode === 'work' ? feedback.standing(liveTurn, body.messages, call) : ''),
           fine: (call) => feedback.fine(body.messages, call),
           // What the person told in this chat and what stands in their files does not go to a search engine. The tool sees only its own call, so the finding is noted for it.
           before: mode === 'work' && session ? async (calls) => {

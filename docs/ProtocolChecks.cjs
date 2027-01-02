@@ -179,7 +179,7 @@ async function benchmark() {
     pass(looks('read', '1: Fee: 10') && looks('research_web', 'Found 3 pages') && !looks('read') && !looks('read', 'Error: cannot read "a.txt": not found') && looks('read', '1: {"exitCode": 1}') && looks('run_python', '{"exitCode":1,"stdout":"a,b","stderr":"KeyError"}') && !looks('run_python', '{"exitCode":1,"stdout":"","stderr":"KeyError"}') && !looks('glob', 'a.txt') && !looks('more_tools', 'web is open now'), 'Only a result that shows something counts as a look')
     const asked = []
     const other = await run(proposal(changedId), { replay, retry: async (name, why, detail, go) => (asked.push([name, go]), { choices: [{ finish_reason: 'tool_calls', message: { tool_calls: [go ? good : changedId] } }] }) })
-    pass(other.calls.length === 1 && other.calls[0].function.name === 'read' && asked.join('|') === ',0|,1', 'After a repeated change any tool may follow, and it is asked for twice')
+    pass(other.calls.length === 1 && other.calls[0].function.name === 'read' && asked.join('|') === ',1', 'After a repeated change any tool may follow, and it is asked for once, at a higher temperature')
     const retryDup = await run(proposal(piece('badjson', 'write', '{"file"')), {
       replay,
       retry: async () => ({

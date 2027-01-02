@@ -246,13 +246,14 @@ function notice(messages, folder, said = '', turn = null) {
   if (!done) return ''
   const blind = actions.unread(said, messages), never = actions.unseen(said, messages, folder), cited = require('./cited.cjs').check(String(said || ''), 'answer.md', folder)
   const credit = require('./credits.cjs').wrong(done.ask, String(said || ''), folder)
-  const open = (credit ? `\n\n> **Look again:** this answer ${credit.split(/\. (?=A credit)/)[0]}.` : '') + (cited.length ? `\n\n> **Look again:** ${cited.slice(0, 4).map((s) => s.split('\n').map((x) => x.trim()).join(' ').replaceAll('`', "'")).join(' ')}` : '') + (actions.unfinished(said, done.failed) || actions.refused(said, done.tries)) +
+  const against = unfit(messages, folder), bad = (x) => [...x.said.matchAll(/^ {2}(.+?) DOES NOT FIT: /gm)].map((m) => m[1]).join(' and ')
+  const open = (against ? `\n\n> **Checked by the app, still open:** in ${path.basename(against.file)} ${against.lines.map((x) => `"${x.line}" holds ${bad(x)}`).join(', and ')}, which the rules of the file do not take there.` : '') + (credit ? `\n\n> **Look again:** this answer ${credit.split(/\. (?=A credit)/)[0]}.` : '') + (cited.length ? `\n\n> **Look again:** ${cited.slice(0, 4).map((s) => s.split('\n').map((x) => x.trim()).join(' ').replaceAll('`', "'")).join(' ')}` : '') + (actions.unfinished(said, done.failed) || actions.refused(said, done.tries)) +
     (require('./verdict.cjs').absent(done.ask, String(said || '')) ? '\n\n> **Checked by the app:** this is open, not refuted. The answer names no record that shows the opposite, only that nothing was found, and a missing entry proves nothing.' : '') +
     (blind.length ? `\n\n> **Not confirmed:** ${blind.join(', ')} could not be read, so nothing in this answer about ${blind.length > 1 ? 'them' : 'it'} is proven.` : '') +
     (never.length ? `\n\n> **Not confirmed:** ${never.slice(0, 4).join(', ')} ${never.length > 1 ? 'were' : 'was'} never opened, so nothing in this answer about ${never.length > 1 ? 'them' : 'it'} is proven.` : '') +
     (onlyTried(done, messages, folder) && String(said || '').replace(/```[\s\S]*?```/g, ' ').split(/(?<=[.!?])\s+|\n+/).some((s) => REPAIRED.test(s) && !/\b(?:not|never|no|nothing|without)\b|n['’]t\b|\?\s*$/i.test(s)) ? '\n\n> **Left unchanged:** no file was changed. The repair only stands in this answer.' : '')
   // Where the answer claims it, the app has put its own sentence in that place already, see app/claims.cjs.
-  const idle = left(said, done.ask, messages, folder, turn), waits = idle ? [] : bare(done, folder, turn, said), same = idle && !idle.claimed ? `\n\n> **Left unchanged:** nothing in ${idle.file} was changed.` : waits.length ? `\n\n> **Left unchanged:** nothing in ${waits.join(' or ')} was changed.${done.facts.some((f) => /^created /.test(f)) ? '' : ' The result only stands in this answer.'}` : ''
+  const idle = left(said, done.ask, messages, folder, turn), waits = idle ? [] : bare(done, folder, turn, said), same = idle && !idle.claimed ? `\n\n> **Left unchanged:** nothing in ${idle.file} was changed.` : waits.length ? `\n\n> **Left unchanged:** nothing in ${waits.join(' or ')} was changed.${done.facts.some((f) => /^created /.test(f)) ? '' : ' The result only stands in this answer.'}` : turn?.bookTold && bookless(messages, folder, turn, said) ? '\n\n> **Left unchanged:** no changed workbook was saved. The result only stands in this answer.' : ''
   const seen = new Set()
   for (const [file, pairs] of done.changed) {
     const now = pairs.length ? load(file) : undefined
@@ -392,6 +393,12 @@ const peek = (messages, folder, turn) => question(messages, folder, turn && { ..
 // The question for the model, or an empty string when there is nothing to check.
 // The workbooks of this turn without the day that an earlier request gave for one of their rows.
 const forgotten = (files, before, ask) => [...new Set(files)].filter((f) => before.length && /\.xlsx$/i.test(f) && fs.existsSync(f) && fs.statSync(f).size < 3e6).map((f) => [f, require('./given.cjs').forgotten(require('./defects.cjs').grids(f), before, ask, path.basename(f))]).filter((x) => x[1])
+// Lines of a Word file that the last edit left against the rule of their card, as far as they still stand there.
+function unfit(messages, folder) {
+  const found = require('./by-looks.cjs').unfit(messages), now = found && report(path.resolve(folder, found.file))
+  const lines = now ? found.lines.filter((x) => now.split('\n').some((l) => l.trim() === x.line)) : []
+  return lines.length ? { file: found.file, lines } : null
+}
 function question(messages, folder, turn, said = '') {
   messages = standing(messages, turn)
   if (!folder || !turn || turn.userDenied || turn.skippedQuestion) return ''
@@ -445,6 +452,11 @@ function question(messages, folder, turn, said = '') {
       turn.mergeAsked = true
       return `${SURE}${MERGE}The merge in ${merges[0] === '.' ? 'this project' : merges[0]} is still open, although the answer says that it is done. Finish it now with git_ops, action "commit"${merges[0] === '.' ? '' : `, folder "${merges[0]}"`} and a message that follows the rules of the repository.`
     }
+  }
+  const against = turn.looksAsked ? null : unfit(messages, folder)
+  if (against) {
+    turn.looksAsked = true
+    return `${SURE}${against.file} still holds ${against.lines.length > 1 ? 'lines' : 'a line'} with items that its own rules do not take:\n${against.lines.map((x) => `- ${x.line}\n${x.said}`).join('\n')}\nCorrect this now with one call of edit: file_path ${JSON.stringify(against.file)}, old_string ${against.lines.length > 1 ? 'these lines' : 'this line'} without the dash, new_string the same with the right items.`
   }
   const idle = untouched(done, folder, turn, said)
   if (idle) return idle + again
@@ -654,6 +666,13 @@ async function unsaved(body, folder, turn, said, signal) {
   turn.into.rounds++
   return { must: open.every((g) => g.sure), text: `${file} does not hold all of the result yet. These lines are not as in the answer that you gave before:\n${open.slice(0, 40).map((g) => `in the file: ${g.line}\nin your answer: ${g.row}`).join('\n')}\nWrite what is missing into ${file} now with a tool call, all of these lines.${open.every((g) => g.sure) ? '' : ' Only if the file is right as it is, reply only: OK'}` }
 }
+// The attached workbook was to be changed, and the answer only shows the values (issue 408). Gives the words for the model. One that says in a few words
+// why nothing was done, or asks something back, is left in peace. "F4: No" is a value.
+function bookless(messages, folder, turn, said) {
+  const told = String(said || '').trim()
+  if (!folder || !turn?.truth?.books || turn.userDenied || /\?["'*_)\u201d]*$/.test(told) || (told.length < 600 && WHY.test(told) && !/\|.*\|/.test(told) && !/^\W*[A-Z]{1,3}\d+\W{0,4}[:=\u2013-]/m.test(told))) return ''
+  return require('./wanted-kind.cjs').workbook(folder, turn.at, messages.slice(-40).map(text).join('\n').slice(-60000) + '\n' + told) ? '' : `no changed workbook was saved. ${require('./attached-book.cjs').way(turn.truth.books)}`
+}
 async function resume(engine, body, sent, { folder, turn, signal, said, measure, capacity, room }) {
   const facts = require('./live-facts.cjs')
   const from = body.messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(text(m)))
@@ -850,13 +869,15 @@ async function resume(engine, body, sent, { folder, turn, signal, said, measure,
   // In a short one the job is still in sight here, which the fresh view of the last check does not have.
   const forgotten = missing.length > 0 && turn.askedMissing !== missing.join() && !/\?\s*$/.test(String(said || '').trim())
   // The same for a file that was only named by its kind. The fresh view of the last check has no source in sight, so nothing came of it there.
-  const kinds = require('./wanted-kind.cjs'), lacks = unread.length || missing.length || /\?\s*$/.test(String(said || '').trim()) ? [] : kinds.missing(ask, folder, turn.at, body.messages.slice(-40).map(text).join('\n').slice(-60000) + '\n' + said)
+  const kinds = require('./wanted-kind.cjs'), lacks = unread.length || missing.length || /\?\s*$/.test(String(said || '').trim()) ? [] : kinds.missing(whole, folder, turn.at, body.messages.slice(-40).map(text).join('\n').slice(-60000) + '\n' + said)
+  const book = unread.length || missing.length || lacks.length || turn.bookTold ? '' : bookless(body.messages, folder, turn, said)
+  if (book) (turn.bookTold = true), lacks.push(kinds.EXCEL)
   if (lacks.length && (turn.kindTold || 0) < 3) {
     const own = /```(?:python|py)\s*\r?\n[\s\S]{40,}?```/i.test(String(said || '')), gone = /\b(?:can(?:no|['’]?)t|could not|couldn['’]?t|unable|not possible|not found|does not exist)\b/i.test(String(said || ''))
     const messages = [
       ...sent.messages,
       ...(said?.trim() ? [{ role: 'assistant', content: said.trim().slice(0, own ? 6000 : 1200) }] : []),
-      { role: 'user', content: `<system-reminder>That answer was not shown to the person, because it is not true yet: ${kinds.list(lacks)} ${lacks.length > 1 ? 'do' : 'does'} not exist. ${own ? 'The code in it was only text, nothing of it ran. ' : ''}${kinds.note(lacks, ask, lacks.some((k) => k.ext[0] === '.xlsx') ? turn.truth?.books : null)} Do it now with a tool call that makes the file, and take every value from what was read above.</system-reminder>` },
+      { role: 'user', content: `<system-reminder>That answer was not shown to the person, because ${book ? `the request is not done yet: ${book}` : `it is not true yet: ${kinds.list(lacks)} ${lacks.length > 1 ? 'do' : 'does'} not exist.`} ${own ? 'The code in it was only text, nothing of it ran. ' : ''}${book ? '' : kinds.note(lacks, whole, lacks.some((k) => k.ext[0] === '.xlsx') ? turn.truth?.books : null)} Do it now with a tool call that makes the file, and take every value from what was read above.</system-reminder>` },
     ]
     const free = measure ? capacity - (await measure(messages)) - 128 : room
     if (free >= 900) {

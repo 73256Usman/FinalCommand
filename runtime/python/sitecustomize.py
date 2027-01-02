@@ -132,11 +132,17 @@ def _show_values():
             import fc_joins
 
             said = fc_marks.report() + seen.missed() + seen.swallowed() + seen.same_place() + seen.uneven() + seen.skipped() + _COUNTED[:1] + fc_joins.report() + fc_branches.report(*told) + fc_sums.report(*told, fc_branches._seen)
-            said += fc_charts.report() + fc_counts.report() + fc_books.report()
+            said += fc_charts.report() + fc_counts.report() + fc_books.report() + (fc_books.beside(*told) if "openpyxl.worksheet.worksheet" in sys.modules and "#" in told[0] else [])
+            if "pandas" in sys.modules and ("read_excel" in told[0] or "read_csv" in told[0]):
+                import fc_heads
+
+                said += fc_heads.report(told[1], told[0])
             if told[0]:
                 import fc_loops
 
                 said += fc_loops.report(*told, fc_branches._seen)
+                if any("is the same place in every round" in x for x in said):
+                    said = [x for x in said if "into the same row again and again" not in x]
             if told[0].count("\n") > 2:
                 import fc_typed
 
@@ -175,7 +181,7 @@ def _show_values():
                 import fc_loops
 
                 never = fc_loops.endless(told[0]) if "append" in told[0] or "insert" in told[0] else ""
-                never = never or (fc_loops.diagonal(told[0]) if "enumerate" in told[0] and ".cell(" in told[0] else "")
+                never = never or (fc_loops.diagonal(told[0]) if any(k in told[0] for k in (".cell(", '[f"', "[f'")) else "")
                 never = never or (fc_loops.twice(told[0]) if ".append(" in told[0] and any(k in told[0] for k in (".iter_rows", ".rows", ".values")) else "")
                 if never:
                     print(never, file=sys.stderr, flush=True)
@@ -213,6 +219,11 @@ def _show_values():
                 if os.path.realpath(trace.tb_frame.f_code.co_filename) == entry:
                     frame = (trace.tb_frame, trace.tb_lineno)
                 trace = trace.tb_next
+            if isinstance(error, SyntaxError) and os.path.realpath(error.filename or "") == entry:
+                import fc_seen
+
+                if fc_seen.quoted(error):
+                    print("About the line that failed:", fc_seen.quoted(error), sep="\n", file=sys.stderr)
             if not frame:
                 return
             if isinstance(error, AssertionError) and not error.args and last:
@@ -587,7 +598,7 @@ def _keep_files():
                     import fc_seen
 
                     if fc_seen.unchanged(copies[path][0], path):
-                        rows.append([path, f"saved {short(path)}, but NOTHING in it is different from before this script. If something was to change, it did not happen: no condition held or no text was found. Look at the real content and change it there" + (f", single lines with the tool edit on {short(path)}" if paper else "") + fc_seen.looks(path) + (fc_seen.inside(path) if looked < 8 and os.path.getsize(path) else "")])
+                        rows.append([path, f"saved {short(path)}, but NOTHING in it is different from before this script. If something was to change, it did not happen: " + ("it went into another workbook, as the output of the script says" if "fc_books" in sys.modules and sys.modules["fc_books"].lost() else "the picture was drawn again just as it was" if path.lower().endswith((".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp")) else "no condition held or no text was found. Look at the real content and change it there") + (f", single lines with the tool edit on {short(path)}" if paper else "") + fc_seen.looks(path) + (fc_seen.inside(path) if looked < 8 and os.path.getsize(path) else "")])
                         looked += 1
                         continue
                 except Exception:
@@ -735,13 +746,32 @@ def _keep_files():
         os.environ["FC_CHILD"] = "1"
         atexit.register(report)
     sys.addaudithook(hook)
+    sent = os.path.normcase(os.sep + os.path.join("attachments", "v1") + os.sep)
+
+    def writable(source, target):
+        """The app keeps an uploaded file write-protected. Its copy in the project is there to be changed, and saving it failed with "Permission denied"."""
+        try:
+            if sent in os.path.normcase(os.path.abspath(os.fsdecode(source))) and os.path.isfile(target):
+                os.chmod(target, os.stat(target).st_mode | stat.S_IWRITE)
+        except Exception:
+            pass
+
+    for name in ("copymode", "copystat"):
+        def looks_kept(source, target, *rest, _real=getattr(shutil, name), **more):
+            out = _real(source, target, *rest, **more)
+            writable(source, target)
+            return out
+
+        setattr(shutil, name, looks_kept)
     if sys.platform == "win32":
         # Python copies with a Windows call that reports nothing by itself.
         copy = shutil._winapi.CopyFile2
 
         def told(source, target, *rest, **more):
             hook("_winapi.CopyFile2", (source, target))
-            return copy(source, target, *rest, **more)
+            out = copy(source, target, *rest, **more)
+            writable(source, target)
+            return out
 
         shutil._winapi = type("Copies", (), {**vars(shutil._winapi), "CopyFile2": staticmethod(told)})
 

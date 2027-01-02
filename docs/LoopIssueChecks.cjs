@@ -288,11 +288,11 @@ async function pausing() {
   const big = go([user('Compare these. ' + 'A long request with many parts. '.repeat(20)), ...Array.from({ length: 8 }, (_, i) => page('https://s' + i + '.gg/1', 200)).flat()])
   check(!big.turn.paused.size, '161: a long request may read more', [...big.turn.paused.keys()])
   check(!go([ask, ...empty('a'), ...page('https://b.gg/1', 200)]).turn.paused.size, '184: nothing is paused while the work goes on')
-  // At the gate: the call does not run, the model is asked twice, then the answer comes from what is known.
+  // At the gate: the call does not run, the model is asked once more, then the answer comes from what is known.
   let asked = 0
   const options = { paused: (c) => third.turn.paused.get(c.function.name) || '', stalled: () => false, retry: async (n, reason, detail) => { asked++; check(/paused/.test(detail), '184: the model is told why', detail); return { choices: [{ finish_reason: 'tool_calls', message: { tool_calls: [call('research_web', { action: 'web_search', query: 'd' })] } }] } } }
   const stopped = await through(asks(call('research_web', { action: 'web_search', query: 'd' })), { ...options, rescue: async () => ({ text: 'Nothing was found about it.' }) })
-  check(!stopped.calls.length && asked === 2 && stopped.words === 'Nothing was found about it.', '184: the answer comes from what is known', [asked, stopped])
+  check(!stopped.calls.length && asked === 1 && stopped.words === 'Nothing was found about it.', '184: the answer comes from what is known', [asked, stopped])
   const other = await through(asks(call('read', { file_path: 'a.txt' })), options)
   check(other.calls.length === 1, '184: other tools run as before')
 }
@@ -370,11 +370,22 @@ function failing() {
     for (let i = 0; i < count; i++) {
       for (const m of make(i)) list.push(m)
       const body = { messages: structuredClone(list), tools: structuredClone(tools) }, end = route(body, 'work', '', turn), said = body.messages.at(-1).content
-      told.push(/scripts (?:in a row|for the same step) failed/.test(said) ? said : '')
+      told.push(/scripts (?:in a row|for the same step|of this job) (?:failed|by now)/.test(said) ? said : '')
       if (end === 'limited') return { ran: i + 1, told, turn }
     }
     return { ran: Infinity, told, turn }
   }
+  // Two scripts that only look take turns, and the workbook that the person wants back has nothing new in it yet.
+  const look = (turn, before = []) => { const list = [user('Put the values of each race next to each other.'), ...before], out = []; for (let i = 0; i < 14; i++) { list.push(...step('run_python', { code: `print(${i % 2})` }, good('rows ' + (i % 2)))); const body = { messages: structuredClone(list), tools: structuredClone(tools) }; if (route(body, 'work', '', turn) === 'limited') break; out.push(JSON.stringify(body.messages.at(-1)).includes('going round in circles') ? JSON.stringify(body.messages.at(-1)) : '') } return out.join('') }
+  const books = () => Object.assign(safety.turn(), { truth: { books: [{ name: '56427.xlsx' }] } })
+  check(/Nothing is saved yet: no step of this job has written a file, and the person wants 56427\.xlsx back with the changes\.[^]*Write one script now/.test(look(books())), '225: looking without an end is told to write the file', look(books()).slice(0, 600))
+  check(/Do one of these now/.test(look(safety.turn())) && !/Nothing is saved yet/.test(look(safety.turn()) + look(books(), step('run_python', { code: 'save()' }, good('ok', ['changed 56427.xlsx (4 rows)'])))), '225: not where nothing is to be saved, or where it is')
+  // Seven versions of one script saved the workbook, and it was the same after each of them.
+  const same = (i) => works(i, ['saved sales.xlsx, but NOTHING in it is different from before this script.'])
+  const void_ = (size, make, n = 20) => { const list = [user('Add a sheet to the workbook. '.padEnd(size, 'Include the totals. '))], turn = books(), told = []; for (let i = 0; i < n; i++) { list.push(...make(i)); const body = { messages: structuredClone(list), tools: structuredClone(tools) }; if (route(body, 'work', '', turn) === 'limited') return { ran: i + 1, told }; const m = /(\d+) scripts of this job saved a file, and nothing in the file was different/.exec(JSON.stringify(body.messages.at(-1))); if (m) told.push(`${i + 1}:${m[1]}`) } return { ran: 0, told } }
+  const often = [void_(100, same), void_(1600, same)], once = [void_(100, (i) => (i % 3 === 2 ? saves(i) : same(i))), void_(100, (i) => (i < 2 ? same(i) : works(i)), 5)]
+  check(JSON.stringify(often) === JSON.stringify([{ ran: 6, told: ['3:3'] }, { ran: 9, told: ['3:3', '6:6'] }]), '225: scripts that save a file as it was', often)
+  check(once.every((r) => !r.ran && !r.told.length), '225: not when one of them changed the file, or looks at it', once)
   for (const size of [100, 1600]) {
     const r = job(size, 60, (i) => fails(i))
     check(r.ran === 10, `225: two errors in turn end the job, request of ${size} characters`, r.ran)
@@ -390,7 +401,7 @@ function failing() {
   const on = (what, make, count = 120) => { const r = job(1600, count, make); check(r.ran === Infinity, '225: goes on: ' + what, r.ran); return r }
   on('five failures and then a script that saves the file', (i) => (i % 6 === 5 ? saves(i) : fails(i)))
   on('nine failures and then a script that saves the file', (i) => (i % 10 === 9 ? saves(i) : fails(i)))
-  on('five failures and then the same script without the fault, which only prints', (i) => (i % 6 === 5 ? solved(i) : fails(i)))
+  on('five failures and then the same script without the fault, which only prints', (i) => (i % 6 === 5 ? solved(i) : fails(i, `KeyError: 'part ${Math.floor(i / 6)} ${i % 2}'`)))
   on('each script saves a new file before it fails', (i) => fails(i, errors[i % 2], [`created part${i}.csv (4 rows)`]))
   on('the code is corrected between the runs', (i) => (i % 2 ? fails(i) : step('edit', { file_path: 'a.py', old_string: 'x' + i, new_string: 'y' }, 'The file a.py has been updated successfully.')))
   on('fifteen different errors, each solved', (i) => (i % 16 === 15 ? saves(i) : fails(i, `ValueError: row ${i} has no date`)))
@@ -406,6 +417,19 @@ function failing() {
   }
   const other = job(1600, 7, (i) => (i % 4 === 3 ? works(i) : i < 4 ? fails(i) : step('run_python', { code: `chart(${i})` }, crash(`TypeError: chart ${i}`, `chart(${i})`))))
   check(other.turn.failed.n === 3 && !other.told[4] && !other.told[5] && /3 scripts in a row failed/.test(other.told[6]), '225: after a look another script with another error is a new piece of the work', [other.turn.failed.n, other.told])
+  // Seen on 0.9.29 (W44-BM-10): 18 of 25 scripts failed, and nothing was ever saved. After each one that went well the count began anew, also when it was the same script without the step that fails.
+  const back = job(1600, 60, (i) => (i % 3 === 2 ? solved(i) : fails(i, errors[0])))
+  check(back.ran === 14 && back.turn.failed.over && back.turn.failed.n === 10, '225: an error that comes back after each script that went well ends the job too', [back.ran, back.turn.failed.n])
+  check(!back.told[1] && /^(?:<system-reminder>)?This error has stopped 3 scripts of this job by now, also after one that went well: KeyError: 'WTD ST%'\. Take the last script that went well as it is/.test(back.told[3]?.trim()) && /This way does not work/.test(back.told[7]), '225: the model is told that the error is back, and later to do it another way', back.told.slice(0, 8))
+  const w44 = ["KeyError: 'Product SKU'", 'SyntaxError: unterminated string literal (detected at line 18)', "KeyError: 'Product SKU'", 0, 'SyntaxError: invalid syntax. Perhaps you forgot a comma?', 'SyntaxError: unterminated string literal (detected at line 23)', "KeyError: '2025-07-04 00:00:00'", "AttributeError: 'dict' object has no attribute 'to_string'", 0, "KeyError: '2025-07-04 00:00:00'", "KeyError: '2025-07-04 00:00:00'", 0, 'IndexError: list index out of range', "KeyError: 'In Stock (cases)'", 0, 'ValueError: cannot convert float NaN to integer', "KeyError: 'SKU'", "KeyError: 'Product SKU'", "ValueError: You are trying to merge on int64 and str columns for key 'Product SKU'", 0, "KeyError: 'Product SKU'", "KeyError: 'Days On Hand'", "KeyError: 'Days On Hand'", 0]
+  for (const [what, between] of [['looks', works], ['the same script without the step that fails', solved]]) {
+    const seen = job(1600, w44.length, (i) => (w44[i] ? fails(i, w44[i]) : between(i)))
+    check(seen.ran <= 21 && /scripts (?:of this job|for the same step) (?:failed|by now)/.test(seen.told[12]), `225: the job of W44-BM-10 with ${what} in between ends before its time is up, and the model hears of it before`, [seen.ran, seen.told[12]])
+  }
+  const kept = job(1600, 60, (i) => (i % 3 === 2 ? saves(i) : fails(i, errors[0])))
+  check(kept.ran === Infinity && /This error has stopped 6 scripts of this job/.test(kept.told[7]), '225: a job that saves something in between goes on, and hears that the error is back', [kept.ran, kept.told[7]])
+  const many = job(1600, 120, (i) => (i % 5 === 4 ? fails(i, "NameError: name 'df' is not defined") : solved(i)))
+  check(many.ran === Infinity, '225: a slip now and then in many scripts that go well ends nothing', many.ran)
   const wait = job(1600, 4, (i) => step(...script(i), crash('This script changes a.csv, and the user has to allow that. Send exactly the same script once more, then the user is asked.', 'x')))
   check(!wait.told.some(Boolean) && !wait.turn.failed?.n, '225: a script that waits for a yes has not failed')
 }
@@ -505,6 +529,104 @@ async function identical() {
   check(yes.exitCode === 0 && /The tests passed/.test(yes.stderr) && no.exitCode === 1 && /FAILED/.test(no.stderr), '225: the same with the real Python', [yes, no])
 }
 
+// 225, seen on 0.9.29: the names of the columns stood in the second and the third row, and each script failed at the next one of them.
+async function headings() {
+  const dir = path.join(temp, 'sheets')
+  fs.mkdirSync(dir, { recursive: true })
+  const run = async (code) => { const r = await app('local-tools.cjs').runPython({ cwd: dir, root: dir, code }); return [r.stdout, r.stderr].join('\n') }
+  const made = await run(`import openpyxl, datetime as d
+wb = openpyxl.Workbook(); ws = wb.active; ws.title = 'Stock'
+ws.append(["Today's Date", d.date(2025, 7, 4), 'Month End', d.date(2025, 7, 31)]); ws.append(['Product SKU', 'In Stock (cases)', 'Rate of Sale'])
+for n in range(5): ws.append([1000 + n, 40 + n, 2.5])
+b = wb.create_sheet('Plan'); b.append(['Plan for July', None, None]); b.append([None, None, None]); b.append(['Product SKU', 'Cases', 'Week'])
+for n in range(5): b.append([1000 + n, n, 27 + n])
+c = wb.create_sheet('Plain'); c.append(['Item', 'Cases', 'Week'])
+for n in range(5): c.append([1000 + n, n, 27 + n])
+wb.save('stock.xlsx')`)
+  check(!/Error/.test(made), '225: the workbook is there', made)
+  const read = (sheet, more = '') => `import pandas as pd\nt = pd.read_excel('stock.xlsx', sheet_name='${sheet}'${more})\n`
+  for (const [sheet, line, at, name] of [['Stock', "print(t['In Stock (cases)'].sum())", 1, 'In Stock (cases)'], ['Stock', "for _, row in t.iterrows():\n    print(row['Product SKU'])", 1, 'Product SKU'], ['Plan', "print(t['Product SKU'])", 2, 'Product SKU'], ['Plan', "print(t['SKU'])", 2, 'Product SKU']]) {
+    const said = await run(read(sheet) + line)
+    check(said.includes('do not stand in the first row') && said.includes(`header=${at} in pd.read_excel`) && said.includes(`'${name}'`) && said.match(/do not stand in the first row/g).length === 1, `225: the row with the names is told: ${sheet}, ${line}`, said.slice(-900))
+    check(!/KeyError/.test(await run(read(sheet, `, header=${at}`) + line.replace("t['SKU']", "t['Product SKU']"))), '225: and the script goes well with it', sheet)
+  }
+  const raw = await run(read('Plan', ', header=None') + "print(t['Product SKU'])")
+  check(/with header=2 in pd\.read_excel/.test(raw), '225: the same when the sheet was read without any names', raw.slice(-900))
+  for (const [what, line, more] of [['a name that is nowhere', "print(t['Price'])"], ['a row of it', "for _, row in t.iterrows():\n    print(row['item'])"]]) {
+    const said = await run(read('Plain', more) + line)
+    check(!/do not stand in the first row/.test(said) && /'Item', 'Cases', 'Week'/.test(said), '225: a sheet with its names on top is told as it is: ' + what, said.slice(-900))
+  }
+  const cut = await run(read('Plan', ', skiprows=1') + "print(t['SKU'])")
+  check(!/header=2/.test(cut), '225: no wrong number when rows were left out', cut.slice(-900))
+  // A row of totals below a table failed 20 times in one job (I225B, 2027-01-02), and a name with an apostrophe in each second script.
+  const table = "import pandas as pd\nt = pd.DataFrame({'Brand': ['A', 'B'], 'WTD': [1, 2], 'ST%': [0.5, 0.25]})\ns = t[['WTD', 'ST%']].sum()\n"
+  for (const line of ["t.loc['Grand Total'] = ['Grand Total'] + [s]", "t.iloc[-1] = ['Grand Total'] + list(s) + [0]", "t.iloc[-1] = [7.5, 3, 2]", "t.iloc[-1] = ['Grand Total'] + s.values"]) {
+    const said = await run(table + line)
+    check(said.includes("one value for each of its 3 columns: ['Brand', 'WTD', 'ST%']") && said.includes("t.loc['Grand Total'] = {**t.sum(numeric_only=True), 'Brand': 'Grand Total'}.") && /'ST%' is no sum/.test(said), '225: how a row of totals is written: ' + line, said.slice(-700))
+  }
+  const total = await run(table + "t.loc['Grand Total'] = {**t.sum(numeric_only=True), 'Brand': 'Grand Total'}\nprint(*t.iloc[-1])")
+  check(/Grand Total 3(?:\.0)? 0\.75/.test(total), '225: and it works so', total)
+  check(!/A row of/.test(await run("import pandas as pd\nt = pd.DataFrame({'a': ['x']})\nt.loc[0] = ['x', 'y']")), '225: nothing about totals where nothing is a number')
+  const row = "row = {\"Today's Date\": 1}\n", plainly = await run(row + "if row['Today's Date']:\n    print(1)"), inside = await run(row + `print(f"Date={row['Today's Date']}, x")`)
+  check(/apostrophe in Today's Date ends the text[^]*"Today's Date"\./.test(plainly) && !/take the value out/.test(plainly) && /take the value out first, such as value = row\["Today's Date"\]/.test(inside), '225: a name with an apostrophe', [plainly.slice(-400), inside.slice(-400)])
+  check(!/apostrophe/.test(await run("x = 'abc\nprint(x)") + await run("print('a' 'b' c)")), '225: another slip is told as it was')
+  // The script made its sheets in a second workbook, read each column one too far and wrote the first row over the headings. None of it is an error (I225B, 2027-01-02).
+  const report = "import openpyxl\nfrom openpyxl import Workbook, load_workbook\nwb = Workbook(); ws = wb.active; ws.title = 'Report'\nws.append(['Store', 'Brand', 'Sales Quantity', 'Sales $', 'Stock on Hand'])\nfor i in range(1, 4): ws.append([i, 'X', i, i * 2.5, i * 3])\nwb.save('week.xlsx')\nwb = load_workbook('week.xlsx'); ws = wb['Report']\n"
+  const astray = await run(report + "new = Workbook().create_sheet('By Brand'); new.append(['Brand', 'Sum'])\nwb.save('week.xlsx')"), inPlace = await run(report + "new = wb.create_sheet('By Brand'); new.append(['Brand', 'Sum'])\nwb.save('week.xlsx')\nb = Workbook(); b.active['A1'] = 1; b.save('other.xlsx'); Workbook()")
+  check(/Not saved: what the script wrote into the sheet "By Brand" \(line 8\) stands in another workbook[^]*wb\.create_sheet\("Name"\)/.test(astray) && !/Not saved/.test(inPlace), '225: a sheet in a workbook that nobody saved', [astray, inPlace])
+  const columns = (a, b) => `for r in range(2, 5):\n    q = ws.cell(row=r, column=${a}).value  # Sales Quantity\n    s = ws.cell(r, ${b}).value  # Sales $ (column ${b})\n    ws.cell(row=r, column=7).value = 1  # Stock on Hand\nwb.save('week.xlsx')`
+  const far = await run(report + columns(4, 5)), fits = await run(report + columns(3, 4))
+  check(/Look again at the columns of "Report": line 9 reads column 4, but "Sales Quantity" is column 3 \(C\), line 10 reads column 5, but "Sales \$" is column 4 \(D\)\./.test(far) && !/Look again/.test(fits), '225: a column that the script names and does not read', [far, fits])
+  const sheet = (from) => `new = wb.create_sheet('Sums'); new.append(['Brand', 'Quantity', 'Sales'])\nfor i in range(3):\n    for c, v in enumerate(['B' + str(i), i, i * 2.5], 1): new.cell(row=i + ${from}, column=c).value = v\nwb.save('week.xlsx')`
+  const over1 = await run(report + sheet(1)), below = await run(report + sheet(2))
+  check(/A1 was "Brand" and is "B0"[^]*These were the headings in row 1[^]*Let the data begin in row 2/.test(over1) && !/Written over/.test(below), '225: data over its own headings', [over1, below])
+  // Seven of eight brands of each store were written over by the next one, and the total took the row of the last brand (I225B, run 2 and 3).
+  const stores = (own) => `new = wb.create_sheet('By Store'); new.append(['Store', 'Brand', 'Sum']); r = 2\ndef put(c, v): new.cell(row=r, column=c).value = v\nfor s in range(1, 5):\n    for b in ['Lancome', 'Dior', 'Shiseido']:\n        put(1, f'Store {s}'); put(2, b); put(3, s * len(b))\n${own}r += 1\nwb.save('week.xlsx')`
+  const lost = await run(report + stores('    ')), kept = await run(report + stores('        '))
+  check(/Row 2 of the sheet "By Store" held "Lancome" and now holds "Shiseido", and so it is in 4 rows/.test(lost) && !/Written over/.test(kept), '225: rows that the next one takes', [lost, kept])
+  const totals = (row) => `new = wb.create_sheet('Sums')\nfor i, b in enumerate(['Lancome', 'Dior'], 1):\n    for c, v in enumerate([b, i * 3, i * 5.5], 1): new.cell(row=i, column=c).value = v\nfor c, v in enumerate(['Grand Total', 9, 16.5], 1): new.cell(row=${row}, column=c).value = v\nwb.save('week.xlsx')`
+  const on = await run(report + totals(2)), under = await run(report + totals(3))
+  check(/the row "Grand Total" stands in row 2 of the sheet "Sums", where "Dior" and its numbers had been/.test(on) && !/Written over/.test(under), '225: a total in the row of the last item', [on, under])
+  const running = await run(report + "new = wb.create_sheet('Sums'); t = {}\nfor s in range(1, 5):\n    for i, b in enumerate(['Lancome', 'Dior', 'Shiseido'], 1):\n        t[b] = t.get(b, 0) + s\n        for c, v in enumerate([b, t[b], t[b] / 2], 1): new.cell(row=i, column=c).value = v\nwb.save('week.xlsx')")
+  check(!/Written over/.test(running), '225: a sum that grows in its cell is none of this', running)
+  // The sheet with a date above its names, and the one header= for all sheets: 11 of 19 scripts of one job. Said as soon as the sheet was read.
+  const look = await run(read('Stock') + 'p = pd.read_excel("stock.xlsx", sheet_name="Plain")\nprint(list(t.columns)[:1])'), all = await run("import pandas as pd\nd = pd.read_excel('stock.xlsx', sheet_name=None, header=2)\nprint(d['Plain']['Item'])")
+  check(/The names of the columns of t stand in row 2 of the sheet and not in the first one: \['Product SKU', 'In Stock \(cases\)', 'Rate of Sale'\]\. Read THIS sheet with header=1\./.test(look) && !/columns of p stand/.test(look), '225: told at the first look', look)
+  check(/header=2 does not fit to d\['Plain'\]: its names would be/.test(all), '225: one header= for all sheets', all)
+  // header=1 stood only in a comment, and the note said that header=1 does not fit. The rows of a cut sheet are counted anew, so they tell no number.
+  const planned = await run("import pandas as pd\nd = pd.read_excel('stock.xlsx', sheet_name=None)\n# Read Stock with header=1, drop the rest\nc = d['Stock'].iloc[0:].reset_index(drop=True)\nprint(len(c), '# header=3')")
+  check(/The names of the columns of d\['Stock'\] stand in row 2 [^]*Read THIS sheet with header=1\./.test(planned) && !/does not fit|columns of c stand/.test(planned), '225: a plan in a comment is no step', planned)
+  // Another name for a sheet: rename_sheet() is none of openpyxl's, and then the sheet was removed with its 936 rows, in seven scripts of one job.
+  const rows = "import openpyxl\nwb = openpyxl.Workbook(); a = wb.active; a.title = 'Report'\nfor i in range(20): a.append([f'Item {i}', i * 7.5, i + 1000])\nwb.save('name.xlsx')\nwb = openpyxl.load_workbook('name.xlsx'); a = wb['Report']\n"
+  check(/A sheet gets another name with ws\.title = "New name"[^]*Its rows stay\./.test(await run(rows + "wb.rename_sheet('Report', 'Data')")), '225: another name for a sheet')
+  const dropped = await run(rows + "wb.remove(a); wb.create_sheet('Data')\nwb.save('name.xlsx')"); check(/Gone: line 6 removed the sheet "Report", and its 20 rows stand nowhere in the saved workbook\.[^]*wb\["Report"\]\.title = "New name"/.test(dropped), '225: a sheet that was removed to rename it', dropped)
+  for (const [what, code] of [['made anew', "wb.remove(a); b = wb.create_sheet('Report'); b.append(['x'])\nwb.save('name.xlsx')"], ['copied first', "b = wb.create_sheet('Data')\nfor r in a.iter_rows(values_only=True): b.append(r)\nwb.remove(a)\nwb.save('name.xlsx')"], ['renamed', "a.title = 'Data'\nwb.save('name.xlsx')"]]) { const said = await run(rows + code); check(!/Gone:/.test(said), '225: a sheet that was ' + what, said) }
+  // 'Rate of Sale (cases/day' has no closing bracket in the file. The script gave it one in four places and got them back one at a time.
+  const four = await run("import pandas as pd\nd = pd.DataFrame({'Rate (cases/day': [1, 2]})\nprint(d['Rate (cases/day)'].sum())\nprint(d['Rate (cases/day)'].max())\nx = d[\"Rate (cases/day)\"]")
+  check(/'Rate \(cases\/day\)' is written 'Rate \(cases\/day' there, exactly so\. The script has it wrong in the lines 3, 4, 5: correct all of them at once\./.test(four), '225: every line with the wrong name', four)
+  for (const [what, code, want] of [['a cell behind the last one', "for row in ws.iter_rows(min_row=2, values_only=True): print(row[5])", /row has 5 values: row\[0\] to row\[4\], so there is no row\[5\]\. They are: \[0\] Store, \[1\] Brand, \[2\] Sales Quantity, \[3\] Sales \$, \[4\] Stock on Hand\./], ['the column of a row', 'for row in ws.iter_rows(): print(row.max_column)', /This is a whole row of cells and not one cell\./], ['a letter as a number', 'print(int(ws["B2"].column_letter))', /The number of the column is cell\.column\./], ['too short a sheet', "import pandas as pd\npd.read_excel('stock.xlsx', sheet_name='Plain', header=90)", /The sheet 'Plain' has only \d+ rows, so its names stand further up/]]) { const told = await run(report + code); check(want.test(told), '225: ' + what, told.slice(-900)) }
+  check((await run('import openpyxl\nfrom openpyxl.utils import get_column_letter\nprint(get_column_letter("b"), get_column_letter(28))')).trim() === 'B AB', '225: a letter stays one')
+  for (const code of ["t = pd.DataFrame({'a': [1]}); t.to_csv('a.csv'); print(pd.read_csv('a.csv'))", "pd.DataFrame([['x', 2024, 2025], ['y', 3, 4], ['Sum', 5, 6]], columns=['Name', 2023, 2024]).to_excel('y.xlsx', index=False); y = pd.read_excel('y.xlsx')"]) check(!/names of the columns/.test(await run('import pandas as pd\n' + code)), '225: a table with its names on top is left alone', code)
+  // The path of the upload was taken over into save(), and a script of 40 seconds failed at its last line.
+  const sent = path.join(temp, 'attachments', 'v1', 'files', 'ab'), up = path.join(sent, 'sent.xlsx')
+  fs.mkdirSync(sent, { recursive: true }); fs.copyFileSync(path.join(dir, 'week.xlsx'), up); const first = fs.readFileSync(up)
+  const apart = await run(`import openpyxl\np = ${JSON.stringify(up)}\nwb = openpyxl.load_workbook(p); wb.active['H1'] = 'new'; wb.save(p)`)
+  check(/Saved as sent\.xlsx in the project folder/.test(apart) && !/Error/.test(apart) && first.equals(fs.readFileSync(up)) && /new/.test(await run("import openpyxl\nprint(openpyxl.load_workbook('sent.xlsx').active['H1'].value)")), '225: an uploaded workbook is saved in the project', apart)
+  check(/opened the uploaded original again\. What the steps before made stands in sent\.xlsx in the project folder: load_workbook\('sent\.xlsx'\)/.test(await run(`import openpyxl\np = ${JSON.stringify(up)}\nprint(openpyxl.load_workbook(p)['By Brand 2'])`)), '225: the original was opened again')
+  // The share was added at the end, and a list of new names then put its name over the quantities of the month. No error, and every number below it was wrong.
+  const wide = "import pandas as pd\nt = pd.DataFrame({'Brand': ['A'], 'WTD': [1], 'MTD': [7]})\nt['WTD ST%'] = t['WTD'] / 4\n"
+  const over = await run(wide + "t.columns = ['Brand', 'WTD', 'WTD ST%', 'MTD']\nprint(t)")
+  check(/only renames from left to right and moves nothing: "WTD ST%" was column 4 and is now the name of column 3, which was "MTD"; "MTD" was column 3 and is now the name of column 4[^]*df = df\[\['first', 'second'\]\]/.test(over), '225: names that went over other values are told', over)
+  for (const line of ["t.columns = ['Brand', 'Week', 'Month', 'Share']", 't.columns = [c.lower() for c in t.columns]', "t = t[['Brand', 'WTD ST%', 'WTD']]; t.columns = ['Brand', 'Share', 'Week']", "t = t.rename(columns={'WTD': 'MTD', 'MTD': 'WTD'}); t.index = ['x']", "t = t.groupby('Brand')[['MTD', 'WTD']].sum().reset_index()"])
+    check(!/went over other values|Error/.test(await run(wide + line + '\nprint(t)')), '225: and nothing is told about ' + line)
+  // "Modify this spreadsheet, create a new tab": the scripts only printed the tab, and the answer said that the file was updated.
+  const books = (ask) => app('attached-book.cjs').wanted(ask, false, ['Sales.xlsx'], [], dir)
+  for (const ask of ['Using the attached weekly sales data sheet, modify this spreadsheet to insert a pivot table and rename it the "Data" tab. Create a new tab "Sales by Brand".', 'Update the attached workbook and add two sheets, one for each store.', 'Please clean this sheet and add a second sheet with the totals.']) check(books(ask)?.[0].name === 'Sales.xlsx', '225: this can only be done in the workbook: ' + ask)
+  for (const ask of ['Look at the attached spreadsheet and create a sheet of paper plan for me.', 'Which tab of the attached workbook has the totals?', 'How many tabs are in this spreadsheet?', 'Open a new tab and look up the price.']) check(!books(ask), '225: and this changes nothing in it: ' + ask)
+  const own = await run("from read_any import table\nprint(table('stock.xlsx', 'Stock')[0])\nprint(table('stock.xlsx', 'Plan')[0])")
+  check(/'Product SKU': '?1000/.test(own) && !/Month End/.test(own), "225: the app's own reader finds the names below the date", own.slice(-900))
+}
+
 // 211: the app's own text helpers were taken for tools whose result may change, so the same count ran until the turn was ended.
 async function helpers() {
   const lab = app('lab.cjs'), safety = app('tool-safety.cjs'), ask = user('Wrap your whole response with double quotation marks.'), text = 'I wear a mask to hide my face,\nWhat am I?\n\nAnswer: façade', name = 'mcp__lab__frequencies'
@@ -531,8 +653,79 @@ async function helpers() {
   check(ran === 2 && !ended && last.words.includes('The riddle.'), '211: after two equal results the model answers', { ran, ended, words: last.words })
 }
 
+// 410: the same two slides were built four times, and each refusal sent the whole chat to the model twice more.
+async function made() {
+  const safety = app('tool-safety.cjs'), ask = user('can you fix everything, and make 5 slides for the team meeting on thursday? let me know when it is done'), json = JSON.stringify
+  const slide = (n, more) => ({ title: 'Slide ' + n, bullets: ['Point ' + n], ...more }), deck = (n, more) => ({ action: 'build_slides', outputPath: 'survey_slides.pptx', slides: Array.from({ length: n }, (_, i) => slide(i + 1)), ...more })
+  const few = (n, tail) => (n < 5 ? { missing: `The request asks for 5 slides, and this deck has ${n}. ${tail}` } : {}), doc = (a) => call('doc_analytics', a)
+  // What the tool really says: the first time the file is new, and after that it was there before.
+  const first = (n) => json({ created: 'survey_slides.pptx', slideCount: n, bytes: 30504, ...few(n, 'Build it again with all 5.') }), next = (n) => json({ created: 'survey_slides.pptx', slideCount: n, bytes: 30504, ...few(n, 'Say so in the answer.'), replaced: 'survey_slides.pptx was there before and is replaced. The old one is kept, workspace_undo with undo_file brings it back.' })
+  const one = [ask, ...step('doc_analytics', deck(2), first(2))], again = (between, a = deck(2)) => back.stuck([...one, ...between], doc(a))
+  check(again([]), '410: the same slides are not built a second time')
+  const why = back.why(one, doc(deck(2)))
+  check(/already made survey_slides\.pptx/.test(why) && /this deck has 2/.test(why) && /all of the content/.test(why), '410: the model hears what is still missing', why)
+  check(/file is saved/.test(back.why([ask, ...step('doc_analytics', deck(5), first(5))], doc(deck(5)))), '410: a deck with all slides is done')
+  check(!again([], deck(5)) && !again([], deck(2, { outputPath: 'other.pptx' })), '410: five slides, or another file, is a new step')
+  check(back.stuck([ask, ...step('doc_analytics', { slides: deck(2).slides, outputPath: 'survey_slides.pptx', action: 'build_slides' }, first(2))], doc(deck(2, { timeoutMs: 90000 }))), '410: another order of the fields or another time limit is the same step')
+  check(!back.stuck([...one, user('The picture is gone, build it again')], doc(deck(2))), '410: the person asked again')
+  // What lies in between and changes neither the deck nor what goes into it.
+  for (const [what, ...s] of [['the deck was read', 'read', { file_path: 'survey_slides.pptx' }, '[This is the text taken out of survey_slides.pptx.]'], ['its text was taken out', 'doc_analytics', { action: 'extract_doc', file: 'survey_slides.pptx' }, 'Slide 1'], ['a script only counted', 'run_python', { code: 'print(len(Presentation("survey_slides.pptx").slides))' }, good('2')], ['the folder was listed', 'pwsh', { command: 'Get-ChildItem' }, 'survey_slides.pptx'],
+    ['a larger deck was turned down', 'doc_analytics', deck(5), json({ error: 'slides has to be a list' })], ['a report was written', 'write', { file_path: 'report.md', content: 'x' }, 'Created file report.md'], ['a workbook was made', 'doc_analytics', { action: 'build_spreadsheet', outputPath: 'results.xlsx', sheets: [] }, json({ created: 'results.xlsx' })], ['a script saved a table', 'run_python', { code: 'df.to_csv("clean.csv")' }, good('', ['created clean.csv (1026 rows)'])]]) check(again(step(...s)), '410: still the same when ' + what)
+  // What makes the same call a new step.
+  for (const [what, ...s] of [['the deck was changed', 'edit', { file_path: 'survey_slides.pptx', old_string: 'a', new_string: 'b' }, 'The file survey_slides.pptx has been updated.'], ['a script wrote to the deck', 'run_python', { code: 'p.save(name)' }, good('', ['changed survey_slides.pptx'])], ['a command ran', 'pwsh', { command: 'Remove-Item *.pptx' }, ''], ['it was taken back', 'workspace_undo', { action: 'undo_file', file: 'survey_slides.pptx' }, 'ok'], ['another deck took its place', 'doc_analytics', deck(3), next(3)], ['a script changed more than it says', 'run_python', { code: 'tidy()' }, good('', ['deleted a.txt', 'and 12 more'])]]) check(!again(step(...s)), '410: a new step after ' + what)
+  const shown = deck(2, { slides: [slide(1, { image: 'charts/mean by region.png' }), slide(2)] }), pictured = [ask, ...step('doc_analytics', shown, first(2))]
+  check(back.stuck([...pictured, ...step('run_python', { code: 'a' }, good('', ['changed other.png']))], doc(shown)) && !back.stuck([...pictured, ...step('run_python', { code: 'a' }, good('', ['changed charts/mean by region.png']))], doc(shown)), '410: a picture on a slide that was drawn anew')
+  const paper = { action: 'convert_doc', file: 'report.md', outputPath: 'report.docx' }, turned = step('doc_analytics', paper, json({ converted: 'report.docx', engine: 'pandoc' }))
+  check(back.stuck([ask, ...turned], doc(paper)) && !back.stuck([ask, ...turned, ...step('run_python', { code: 'a' }, good('', ['changed chart.png']))], doc(paper)) && !back.stuck([ask, ...turned, ...step('edit', { file_path: 'report.md', old_string: 'a', new_string: 'b' }, 'The file report.md has been updated.')], doc(paper)), '410: a document is made anew after any change, because its text may show other files')
+  const pdf = (change, more) => ({ action: 'change_pdf', file: 'scan.pdf', change, ...more }), did = (a, out) => [ask, ...step('doc_analytics', a, json({ created: out, pages: 3 }))]
+  check(back.stuck(did(pdf('rotate', { degrees: 90, outputPath: 'turned.pdf' }), 'turned.pdf'), doc(pdf('rotate', { degrees: 90, outputPath: 'turned.pdf' }))) && !back.stuck(did(pdf('rotate', { degrees: 90, outputPath: 'scan.pdf' }), 'scan.pdf'), doc(pdf('rotate', { degrees: 90, outputPath: 'scan.pdf' }))), '410: a PDF that is turned in its own place may be turned once more')
+  check(back.stuck(did(pdf('split', { outputPath: 'parts' }), ['parts/1.pdf', 'parts/2.pdf']), doc(pdf('split', { outputPath: 'parts' }))), '410: several files from one call')
+  // A call that was turned down has made nothing. It may be meant to be sent again.
+  for (const no of ['Error: survey_slides.pptx was there before this chat. Only if the request wants a new file, send this call again.', json({ error: 'slides has to be a list' })]) check(!back.stuck([ask, ...step('doc_analytics', deck(2), no)], doc(deck(2))), '410: a call that made nothing may come again', no)
+  // The chance of a blocked step to run once more is not for a file that stands there.
+  const turn = { ids: new Set() }, locked = [user('Make a deck'), ...[1, 2].flatMap(() => step('doc_analytics', deck(2), json({ error: 'The file is open in PowerPoint.' })))]
+  check(!back.once(turn, doc(deck(2)), one) && !back.once(turn, doc(deck(2))), '410: insisting does not build it again')
+  check(back.stuck(locked, doc(deck(2))) && back.once(turn, doc(deck(2)), locked), '410: a call that only failed keeps its chance')
+  // How long a look took is no news.
+  const sql = { action: 'sql_query', sql: 'select 1' }, took = (ms) => step('doc_analytics', sql, json({ rows: [[1]], durationMs: ms }))
+  check(back.stuck([user('How many?'), ...took(12), ...took(19)], doc(sql)) && !back.stuck([user('How many?'), ...took(12)], doc(sql)), '410: the same answer in another time')
+
+  // Through the gate as in a chat, with a model that wants its two slides whatever it is told. Each try reads 59,000 tokens.
+  const offered = [...tools, { type: 'function', function: { name: 'doc_analytics', parameters: { type: 'object', properties: {} } } }], usage = { prompt_tokens: 59000, completion_tokens: 300, total_tokens: 59300 }
+  const job = async (answer) => {
+    const messages = [ask], turn = safety.turn(), steps = [], spent = []
+    for (let i = 0; i < 12; i++) {
+      let tries = 0, used
+      const c = doc(deck(2)), r = await through(asks(c), { tools: offered, seen: turn.ids, stalled: (x) => (back.stuck(messages, x) ? 'again' : false), why: (x) => back.why(messages, x), once: (x) => back.once(turn, x, messages), standing: (x) => back.standing(turn, messages, x), onUsage: (u) => { used = u }, rescue: async () => ({ text: 'The deck has 2 of 5 slides.' }), retry: async (name, reason, detail, warm) => (tries++, { usage, choices: [answer(detail, warm) || { finish_reason: 'tool_calls', message: { tool_calls: [doc(deck(2))] } }] }) })
+      spent.push(tries)
+      if (!r.calls.length) return { steps, spent, words: r.words }
+      const f = r.calls[0].function, a = JSON.parse(f.arguments), n = a.slides?.length
+      steps.push(f.name === 'doc_analytics' ? n : f.name + ' ' + a.file_path)
+      messages.push(...step(f.name, a, n ? (steps.length > 1 ? next(n) : first(n)) : '[This is the text taken out of survey_slides.pptx.]\nSlide 1'))
+      if (n === 5) return { steps, spent }
+    }
+    return { steps, spent, words: 'no end' }
+  }
+  const stubborn = await job(() => null)
+  check(stubborn.steps.join() === '2,read survey_slides.pptx' && /2 of 5 slides/.test(stubborn.words), '410: built once, shown once, then the person gets an answer', stubborn)
+  check(Math.max(...stubborn.spent) === 1, '410: a step asks the model once more at most', stubborn.spent)
+  const wakes = await job((detail, warm) => warm && /all of the content/.test(detail) && { finish_reason: 'tool_calls', message: { tool_calls: [doc(deck(5))] } })
+  check(wakes.steps.join() === '2,5' && wakes.spent.join() === '0,1', '410: the whole deck is built at once in the very next step', wakes)
+  const wired = fs.readFileSync(path.join(__dirname, '../app/provider.cjs'), 'utf8')
+  check(/feedback\.once\(liveTurn, call, body\.messages\)/.test(wired) && /standing: [^\n]*feedback\.standing\(liveTurn, body\.messages, call\)/.test(wired), '410: a chat really uses both')
+  // No reason of the gate asks twice.
+  const open = { 'duplicate file change': { replay: () => true }, 'undoes a correction': { undoes: () => true }, 'unchanged failed command': { stalled: () => 'again', once: () => false }, 'forbidden address': { forbids: () => 'evil.example' }, 'paused tool': { paused: () => 'This tool is paused.' } }
+  for (const [reason, options] of Object.entries(open)) {
+    const c = call('edit', { file_path: 'a.md', old_string: 'a', new_string: 'b' }), heard = []
+    let used
+    const r = await through(asks(c), { ...options, rescue: async () => ({ text: 'Done so far.' }), onUsage: (u) => { used = u }, retry: async (name, why2, detail, warm) => (heard.push([why2, warm]), { usage, choices: [{ finish_reason: 'tool_calls', message: { tool_calls: [{ ...c, id: 'again' }] } }] }) })
+    check(heard.length === 1 && heard[0][0] === reason && heard[0][1] === 1 && used?.prompt_tokens === 59000, '410: asked once: ' + reason, { heard, used, kinds: r.kinds })
+    if (reason === 'undoes a correction') check(r.calls[0]?.function.name === 'read' && /"a\.md"/.test(r.calls[0].function.arguments), '410: a correction that the model wants to take back is shown to it', r)
+  }
+}
+
 async function main() {
-  for (const part of [helpers, once, eight, allowed, code, finished, repair, crashing, failing, identical, written, shown, circles, looking, pausing, pages, sizes]) await part()
+  for (const part of [made, helpers, once, eight, allowed, code, finished, repair, crashing, failing, identical, headings, written, shown, circles, looking, pausing, pages, sizes]) await part()
   fs.rmSync(temp, { recursive: true, force: true })
   if (failed.length) { console.error(failed.join('\n')); process.exit(1) }
   console.log(`LoopIssueChecks: ${count} checks passed`)

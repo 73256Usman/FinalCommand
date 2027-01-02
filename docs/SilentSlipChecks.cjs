@@ -176,6 +176,70 @@ async function sloped() {
   assert.match((await make('ws.cell(row=i, column=1, value=h)')).stdout, /\['North', 4, 9\]/)
   assert.match((await make('ws.cell(row=i, column=i, value=h)', '\n# names on the diagonal of the table')).stdout, /North/)
   pass('headings that would run down a slope stop the script before it writes them')
+  // 379, seen on 0.9.29: "Put the sorted values into Q2:V2" wrote them into Q2, R3, S4 and so on in 3 of 5 runs. Each look showed it, and the next script cleared the slope and wrote it again.
+  const numbers = 'import openpyxl\nfrom openpyxl.utils import get_column_letter\nwb = openpyxl.Workbook(); ws = wb.active\nws["H1"] = "Number"\nvals = [11, 22, 33, 44]\ncols = [17, 18, 19, 20]\nstart = 17\n'
+  const write = (loop, end = 'print([(c.coordinate, c.value) for r in ws.iter_rows(min_row=2) for c in r if c.value is not None])') => runPython({ code: numbers + loop + '\nwb.save("line.xlsx")\n' + end, cwd: work })
+  for (const [loop, right, below] of [
+    ['for i, v in enumerate(vals):\n    ws.cell(row=2+i, column=17+i, value=v)', 'row=2, column=17 + i', 'row=2 + i, column=17'],
+    ['for i, v in enumerate(vals):\n    c = cols[i]\n    ws.cell(row=i + 2, column=c, value=v)', 'row=2, column=c', 'row=i + 2, column=cols[0]'],
+    ['for i in range(len(vals)):\n    cell = ws.cell(2 + i, start + i)\n    cell.value = vals[i]', 'row=2, column=start + i', 'row=2 + i, column=start'],
+    ['for i, v in enumerate(vals):\n    ws[f"{get_column_letter(17 + i)}{2 + i}"] = v', 'keep the row the same', 'keep the column the same'],
+  ]) { const r = await write(loop); assert.notEqual(r.exitCode, 0, loop); assert.match(r.stderr, /The script was not started: line \d+[^]*on a slope[^]*Nothing was changed\./); assert.ok(r.stderr.includes(right) && r.stderr.includes(below), r.stderr) }
+  assert.ok(!fs.existsSync(path.join(work, 'line.xlsx')))
+  const plain = async (loop, want) => { const r = await write(loop); assert.equal(r.exitCode, 0, r.stderr); assert.match(r.stdout, want); return r }
+  await plain('for i, v in enumerate(vals):\n    ws.cell(row=2, column=17 + i, value=v)', /\('Q2', 11\), \('R2', 22\), \('S2', 33\), \('T2', 44\)/)
+  await plain('for i, v in enumerate(vals):\n    ws.cell(row=2 + i, column=17, value=v)', /\('Q2', 11\), \('Q3', 22\)/)
+  await plain('for i, v in enumerate(vals):\n    ws.cell(row=2 + i // 2, column=1 + i % 2, value=v)', /\('A2', 11\), \('B2', 22\), \('A3', 33\)/)
+  await plain('for i, v in enumerate(vals):\n    ws.cell(row=2, column=2 + i, value=v)\n    ws.cell(row=2 + i, column=2 + i, value="-")', /\('C3', '-'\)/)
+  await plain('for i in range(4):\n    for k in range(4):\n        ws.cell(row=2 + i, column=2 + k, value=vals[i] * vals[k])', /\('B2', 121\)/)
+  const shown = await plain('for i, v in enumerate(vals):\n    ws.cell(row=2, column=17 + i, value=v)', /Q2/)
+  assert.match(String(shown.fileChanges), /H1: Number \/ Q2: 11 \| R2: 22 \| S2: 33 \| T2: 44\)/, 'the cells where the work happens are shown, and not the empty ones in front of them')
+  pass('values that would run down a slope stop the script too, and the filled cells of a sheet are shown with their places')
+  // 379: the heading came along with the numbers of its column. str() on all of them let the sorting go on, so the numbers stood there as text, one of them over a heading.
+  const taken = (code) => runPython({ code, cwd: work }), list = 'import openpyxl\nwb = openpyxl.Workbook(); ws = wb.active\nfor row in [["Number", "x", "List"], [33, 1, None], [11, 2, None], [22, 3, None]]:\n    ws.append(row)\n'
+  assert.match((await taken(list + 'vals = [c.value for c in ws["A"]]\nprint(sorted(set(vals)))')).stderr, /vals has 3 numbers and the text 'Number'\. It comes first, so it is the heading of the column: begin one row lower\. Don't make text of the numbers: \[x for x in vals if not isinstance\(x, str\)\]/)
+  assert.match((await taken('seen = {5, 7, "Number", 9}\nprint(max(seen))')).stderr, /seen has 3 numbers and the text 'Number'\. That is most likely the heading/)
+  assert.match((await taken('seen = [5, 7, 9, "1,200"]\nprint(sum(seen))')).stderr, /3 numbers and 1 written as text, such as '1,200'\. Make numbers of those first/)
+  assert.doesNotMatch((await taken('print(sorted(["a", "b", "c", 1, 2]))\n')).stderr, /heading of the column/)
+  await taken(list + 'wb.save("slip.xlsx")')
+  const slip = async (code) => String((await taken(`import openpyxl\nwb = openpyxl.load_workbook("slip.xlsx"); ws = wb.active\n${code}\nwb.save("slip.xlsx")`)).fileChanges)
+  assert.match(await slip('for c, v in enumerate(["11", "22", "33"], 3):\n    ws.cell(row=1, column=c, value=v)'), /LOOK AGAIN: on "Sheet" C1 is the text "11", D1 is the text "22", E1 is the text "33", and in the rest of the file these are numbers\. Write the numbers and not str\(\.\.\.\) of them; on "Sheet" the heading C1 was "List" and is 11 now\. If nobody asked for that, put it back/)
+  assert.doesNotMatch(await slip('ws["C1"] = "List"\nfor c, v in enumerate([11, 22, 33], 3):\n    ws.cell(row=2, column=c, value=v)'), /LOOK AGAIN/)
+  assert.doesNotMatch(await slip('ws["C1"] = "Codes"\nfor r, v in enumerate(["0110", "77", "80"], 2):\n    ws.cell(row=r, column=6, value=v)'), /LOOK AGAIN/)
+  pass('a heading among the numbers of its column is named, and numbers that became text are told')
+  // 379: the 9B wrote the values down column Q, read them back from there and said that they stand in Q2:V2. Three of three runs, and no step showed an error.
+  const { missed, range } = require('../app/asked-range.cjs'), given = path.join(work, 'given.xlsx'), ask = 'take the yellow values in column H and put them next to each other in Q2 to V2, each one only once'
+  await taken('import openpyxl\nwb = openpyxl.Workbook(); ws = wb.active\nfor r, v in enumerate([33, 11, 22], 2): ws.cell(row=r, column=8, value=v)\nws["Q1"] = "List"; ws["Q2"] = 11; ws["R2"] = 22\nwb.save("given.xlsx")')
+  const where = async (code, said = ask) => { const r = await taken(`import openpyxl\nwb = openpyxl.load_workbook("given.xlsx"); ws = wb.active; vals = [11, 22, 33]\n${code}\nwb.save("out.xlsx")`); return missed(said, [{ role: 'user', content: JSON.stringify({ name: 'given.xlsx', readOnlyCopy: given }) + '\n' + said }], JSON.stringify(r), work) }
+  assert.match(await where('for i, v in enumerate(vals, 2): ws.cell(row=i, column=17).value = v'), /^\nNOT WHERE IT WAS ASKED FOR: the request wants the result in Q2:V2\. In out\.xlsx nothing in Q2:V2 is different from the original, and 4 of its 6 cells are empty\. The script wrote into Q3, Q4\. Q2:V2 is one ROW, from left to right: for i, v in enumerate\(values\): ws\.cell\(row=2, column=17 \+ i\)\.value = v\./)
+  assert.match(await where('for i, v in enumerate([5, 6, 7], 2): ws.cell(row=i, column=17).value = v'), /only Q2 of these cells is new[^]*The script wrote into Q3, Q4\./)
+  assert.match(await where('ws["E2"], ws["E3"] = 11, 22'), /The script wrote into E2, E3\./)
+  assert.match(await where('for i, v in enumerate(vals): ws.cell(row=2, column=4 + i).value = v', 'Put the three values into D2 to D4.'), /only D2 of these cells is new[^]*wrote into E2, F2\. D2:D4 is one COLUMN, from top to bottom: for i, v in enumerate\(values\): ws\.cell\(row=2 \+ i, column=4\)\.value = v/)
+  assert.deepEqual([await where('for i, v in enumerate(vals): ws.cell(row=2, column=17 + i).value = v'), await where('ws["E2"] = 1', 'Add up column H and put the sum in E2.'), await where('ws["E2"] = 1', 'Compare the sales in Q1 to Q4.')], ['', '', ''])
+  assert.deepEqual([range('Fill B2 to B9 with the totals, then put the sums in C2 to C5'), range('what is the total of B2:B9'), range('Fill in F2:F20 please')], [null, null, { left: 6, top: 2, right: 6, bottom: 20 }])
+  // 424: no word says that the result goes there, and the zeros stood in D1 and D2. The cells are empty, so they are the place. A later script changed nothing more.
+  const report = 'i need the category values from the data table in my report below, I7 to I12. can u look them up and fill them in as numbers'
+  const aside = /wants the result in I7:I12\. In out\.xlsx nothing in I7:I12 is different from the original, and 6 of its 6 cells are empty\. The script wrote into I1, I2\. I7:I12 is one COLUMN/
+  assert.match(await where('ws["I1"] = ws["I2"] = 0', report), aside)
+  assert.match(missed(report, [{ role: 'user', content: JSON.stringify({ readOnlyCopy: given }) }], JSON.stringify({ fileChanges: ['saved out.xlsx, but NOTHING in it is different from before this script.'] }), work), aside)
+  for (const [code, said] of [['for i, v in enumerate(vals): ws.cell(row=7 + i, column=9).value = v', report], ['ws["E2"] = 1', 'The column H has numbers, H2 to H4. Put their sum in E2.'], ['ws["E2"] = 1', 'Leave I7 to I12 empty and put the sum in E2.'], ['ws["E2"] = 1', 'Put the sum of I7 to I12 in E2.'], ['ws["E2"] = 1', 'The requests R1 to R4 and FY2018 to FY2020 count. Put the sum in E2.']]) assert.equal(await where(code, said), '', said)
+  // 424: Excel stores 4.9 as 4.9000000000000004. openpyxl saves it as 4.9, and the note said that the script wrote into that cell.
+  await taken('import openpyxl, zipfile\nwb = openpyxl.Workbook(); ws = wb.active; ws["A1"] = "Share"; ws["A2"] = 4.9; ws["B2"] = 4.9; wb.save("plain.xlsx")\nwith zipfile.ZipFile("plain.xlsx") as a, zipfile.ZipFile("stored.xlsx", "w") as b:\n    for n in a.namelist(): b.writestr(n, a.read(n).replace(b"<v>4.9</v>", b"<v>4.9000000000000004</v>"))')
+  const stored = path.join(work, 'stored.xlsx'), kept = async (code, said) => { const r = await taken(`import openpyxl\nwb = openpyxl.load_workbook("stored.xlsx"); ws = wb.active\n${code}\nwb.save("out2.xlsx")`); return missed(said, [{ role: 'user', content: JSON.stringify({ readOnlyCopy: stored }) }], JSON.stringify(r), work) }
+  assert.match(await kept('ws["D1"] = 1', 'Put the shares in C2 to C4'), /The script wrote into D1\. /)
+  assert.match(await kept('ws["D1"] = 1', 'Put the shares in B2 to B4'), /nothing in B2:B4 is different from the original/)
+  assert.equal(await kept('pass', 'Put the shares in C2 to C4'), '')
+  const drawn = 'from PIL import Image\nImage.new("RGB", (40, 30), "red").save("same.png")'
+  await taken(drawn); const twice = String((await taken(drawn)).fileChanges); assert.match(twice, /drawn again just as it was/); assert.doesNotMatch(twice, /no condition held/)
+  pass('values that stand beside the cells of the request are named')
+  // openpyxl takes value=None for "no value given", so the cell that a script wanted to empty stayed full.
+  await plain('ws["R3"], ws["S4"], ws["T5"] = 22, 33, 44\nws.cell(row=3, column=18, value=None)\nws.cell(4, 19, None)\nnothing = None\nws.cell(row=5, column=20, value=nothing)', /^\[\('T5', 44\)\]/)
+  // An uploaded file is write-protected. Its copy took that along and could not be saved.
+  const sent = path.join(process.env.DSH_HOME, 'attachments', 'v1', 'files', 'ab', 'cd', 'sent.xlsx'); fs.mkdirSync(path.dirname(sent), { recursive: true }); fs.copyFileSync(path.join(work, 'line.xlsx'), sent); fs.chmodSync(sent, 0o444)
+  for (const how of ['copy', 'copy2', 'copyfile']) { const r = await runPython({ code: `import shutil, openpyxl\nshutil.${how}(${JSON.stringify(sent)}, "own-${how}.xlsx")\nwb = openpyxl.load_workbook("own-${how}.xlsx"); wb.active["A9"] = 1; wb.save("own-${how}.xlsx")`, cwd: work }); assert.equal(r.exitCode, 0, how + r.stderr); assert.ok(fs.statSync(path.join(work, `own-${how}.xlsx`)).mode & 0o200, how) }
+  assert.ok(!(fs.statSync(sent).mode & 0o200)); fs.chmodSync(sent, 0o644)
+  assert.match((await taken('import openpyxl\nws = openpyxl.Workbook().active\nws.cell(row=2, column="H").value = 7; ws.cell(3, "8", value=9)\nprint(ws["H2"].value, ws["H3"].value)')).stdout, /^7 9/)
+  pass('value=None empties a cell, and the copy of an uploaded file can be changed')
   // Every row read and added once more to the same sheet.
   const again = (loop) => runPython({ code: `import openpyxl\nwb = openpyxl.Workbook(); ws = wb.active; other = wb.create_sheet("Copy")\nws.append(["Lab", "Rooms"]); ws.append(["North", 4]); ws.append(["South", 6])\n${loop}\nprint([list(r) for r in ws.iter_rows(values_only=True)])`, cwd: work })
   for (const loop of ['for row in ws.iter_rows(min_row=2, values_only=True):\n    r = list(row)\n    r[1] = f"{r[1]} rooms"\n    ws.append(r)', 'for row in ws.values:\n    ws.append(row)', 'for i, row in enumerate(list(ws.iter_rows(values_only=True))):\n    ws.append(list(row))']) {

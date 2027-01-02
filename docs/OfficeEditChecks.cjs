@@ -168,6 +168,34 @@ w.save("shown.xlsx")`); await results.fill(at('shown.xlsx'))
   await edit('shown.xlsx', 'Plan', '2027'); await edit('shown.xlsx', 'row 2: Rent | 900 | 950\nrow 3: Food | 300 | 280', 'row 2: 1 | 900 | 950\nrow 3: 2 | 300 | 280')
   is(rows().slice(0, 3).map((x) => x.map(String)), [['Category', '2027', 'Real'], ['1', '900', '950'], ['2', '300', '280']], 'a heading may be a year, and rows may get numbers for names')
 }
+// "A19: 1 | F19: 0" became "A19: 1 | D19: 0", and the 0 stood in both cells afterwards (issue 424).
+async function moved() {
+  const make = () => py(`import openpyxl
+w=openpyxl.Workbook(); s=w.active; s.title="Report"
+for r in (["Data"],[],[],["Criteria","Category","Material","Value","Note"],[1,"Category 1","Steel",10.5,"a"],[2,"Category 2","Wood",25.43,"b"],[],[],[],[],["Report"],["Item","Region","Price"],[1,"North",12],[2,"South",None,99.5],[3,"West",5]): s.append(r)
+s["A19"]=1; s["B19"]="Category 3"; s["C19"]="Steel"; s["F19"]=0; s["G19"]="=A19*2"
+w.save("moved.xlsx")`)
+  const row = (n) => cells('moved.xlsx', 'Report')[n - 1], old = 'A19: 1 | B19: Category 3 | C19: Steel | F19: 0'
+  make(); let r = await edit('moved.xlsx', old, 'A19: 1 | B19: Category 3 | C19: Steel | D19: 0')
+  is(row(19), [1, 'Category 3', 'Steel', 0, null, null, '=A19*2'], 'the cell it came from is empty'); ok(/: D19 \(empty\) is now 0; F19 0 is now empty\./.test(r.note), 'and only what is new is told: ' + r.note)
+  make(); await edit('moved.xlsx', old, 'A19: 1 | B19: Category 3 | C19: Steel'); is(row(19), [1, 'Category 3', 'Steel', null, null, null, '=A19*2'], 'a cell that is only left out is emptied')
+  make(); await edit('moved.xlsx', 'A19: 1 | B19: Category 3\nA13: 1 | B13: North | C13: 12', 'A19: 1 | B19: Category 4\nA13: 1 | B13: North | D13: 12')
+  is([row(19), row(13)], [[1, 'Category 4', 'Steel', null, null, 0, '=A19*2'], [1, 'North', null, 12, null, null, null]], 'each row for itself')
+  // Only the cell that changes is given: the rest of the row stays. So does a formula that a shorter row does not repeat.
+  make(); await edit('moved.xlsx', old, 'C19: Wood'); is(row(19), [1, 'Category 3', 'Wood', null, null, 0, '=A19*2'])
+  make(); await edit('moved.xlsx', old + ' | G19: =A19*2', 'A19: 1 | B19: Category 3 | C19: Steel | F19: 3'); is(row(19), [1, 'Category 3', 'Steel', null, null, 3, '=A19*2'])
+  // A value beside the lower table stands in the row as if it were in place, so the answer names both cells.
+  make(); r = await edit('moved.xlsx', 'Report!B13: North', 'Report!B13: Nord'); ok(/\nC14 under "Price" on the sheet "Report" is empty, and 99\.5 stands in D14, where no heading is\. /.test(r.note), r.note)
+  ok(!/under "Region"|C15|D5/.test(r.note), 'rows in place are not named: ' + r.note)
+  await edit('moved.xlsx', 'D14: 99.5', 'C14: 99.5\nD14: '); r = await edit('moved.xlsx', 'Report!B13: Nord', 'Report!B13: North'); ok(!/C14/.test(r.note), r.note)
+  // The ways to say so: every one of them moves the value, and none writes "A14: 2" into a cell.
+  for (const [from, to] of [
+    ['D14: 99.5', 'C14: 99.5'], ['Report!D14: 99.5', 'Report!C14: 99.5\nReport!D14:'], ['D14: 99.5', 'C14: 99.5\nD14: (empty)'], ['row 14: 2 | South | 99.5', 'A14: 2 | B14: South | C14: 99.5'], ['2 | South | 99.5', 'A14: 2 | B14: South | C14: 99.5'],
+  ]) { make(); await edit('moved.xlsx', from, to); is(row(14), [2, 'South', 99.5, null, null, null, null], from + ' to ' + to) }
+  make(); r = await edit('moved.xlsx', 'D14: 99.5', 'C14: 99.5\nD14: 99.5'); ok(/\n99\.5 stands in C14 under "Price" on the sheet "Report" and again in D14/.test(r.note), r.note)
+  // The same value in another row is a copy, and a formula that goes to another cell stays where it was too.
+  make(); await edit('moved.xlsx', 'C13: 12', 'C14: 12'); is([row(13)[2], row(14)[2]], [12, 12]); await edit('moved.xlsx', 'G19: =A19*2', 'E19: =A19*2'); is([row(19)[4], row(19)[6]], ['=A19*2', '=A19*2'])
+}
 // Words beside a photo in a cell leave the photo where it is.
 async function photo() {
   py(`import docx
@@ -358,12 +386,101 @@ d=docx.Document(); d.add_paragraph("Take the item in bold."); [d.add_paragraph()
 d.add_paragraph().add_run("y"*9000).italic=True
 for i in range(200): d.add_paragraph().add_run("Line %d "%i+"x"*90).bold=True
 d.save("many.docx")`)
-  const drawn = ['- underlined: Mushroom pie (column 2 of "Stew | Mushroom pie big | Cod")', '- bold: Rice (column 1 of "Rice | Peas")', '- bold: late (in "Then late not gone new")', '- italic, struck out: gone (in "Then late not gone new")', '- highlighted: new (in "Then late not gone new")']
+  const LONG = ('Take the item in bold. ' + 'Some more words. '.repeat(6)).slice(0, 80) + '…', drawn = ['Table under "Take the underlined item.", each look from the left column to the right:', '- underlined: Mushroom pie (in "Mushroom pie big", upper row, column 2)', 'Table 2 under "Take the underlined item.", each look from the left column to the right:', '- bold: Rice (row 1, column 1)', '- bold: late (in "Then late not gone new")', '- italic, struck out: gone (in "Then late not gone new")', '- highlighted: new (in "Then late not gone new")']
   for (const [f, word] of [['rule.docx', 'underlined'], ['rule-long.docx', 'in bold']]) for (const how of [null, {}, { find: 'menu' }, { pages: '1' }]) {
     const said = (await (how ? docs.view(at(f), how) : docs.text(at(f)))).trimEnd(), [, tail] = said.split(`[This text speaks of "${word}". `)
-    is(tail?.split('\n').slice(1), drawn, `317: ${f} ${JSON.stringify(how)}`)
+    is(tail?.split('\n').slice(1), drawn.map((l) => (f === 'rule.docx' ? l : l.replace(/under "[^"]*"/, 'under "' + LONG + '"'))), `317: ${f} ${JSON.stringify(how)}`)
   }
   for (const f of ['plan.docx', 'none.docx', 'ink.docx']) for (const said of [await docs.text(at(f)), await docs.view(at(f))]) ok(!/This text speaks/.test(said), '317: not where no look is meant or none is there: ' + f)
+  // Five cards with a table each, and a rule that names a look and a row: one line for each cell held the same, and the 4B took the other row in 4 of 5 cards.
+  py(`import docx
+d=docx.Document()
+for k,(title,rows) in enumerate([("Card A",[["QF/i","508/u","9/b"],["LM/i","382/u","6/b"]]),("Card B",[["Ash/u","Society/i","288/bi"],["Wych/i","Fellow/u","731/u"]])]):
+    d.add_heading(title,2); d.add_paragraph("Parts of the name."); g=d.add_table(rows=2,cols=3)
+    for r,row in enumerate(rows):
+        for c,v in enumerate(row):
+            t,look=v.split("/"); run=g.cell(r,c).paragraphs[0].add_run(t); run.bold="b" in look or None; run.italic="i" in look or None; run.underline="u" in look or None
+g=d.add_table(rows=3,cols=2)
+for c,col in enumerate([["Prefix","HV","KP"],["File","14","22"]]):
+    for r,v in enumerate(col): g.cell(r,c).paragraphs[0].add_run(v)
+g.cell(0,0).paragraphs[0].runs[0].underline=True; g.cell(0,1).paragraphs[0].runs[0].italic=True
+g=d.add_table(rows=1,cols=2); g.cell(0,0).paragraphs[0].add_run("Sum").bold=True
+g=d.add_table(rows=300,cols=1)
+for i in range(300): g.cell(i,0).paragraphs[0].add_run("Value %d"%i).bold=True
+d.add_paragraph("Take the ITALIC item in each column."); d.save("cards.docx")`)
+  is((await docs.view(at('cards.docx'))).split('The words with such a look are:]\n')[1]?.trimEnd().split('\n').map((l) => l.replace(/(Value 1 .*?), Value 2 .* and (\d+) more/, '$1 and more')), ['Table under "Card A", each look from the left column to the right:', '- bold: 9 (upper row, column 3), 6 (lower row, column 3)', '- italic: QF (upper row, column 1), LM (lower row, column 1)', '- underlined: 508 (upper row, column 2), 382 (lower row, column 2)',
+    'Table under "Card B", each look from the left column to the right:', '- bold: 288 (upper row, column 3)', '- italic: Wych (lower row, column 1), Society (upper row, column 2), 288 (upper row, column 3)', '- underlined: Ash (upper row, column 1), Fellow (lower row, column 2), 731 (lower row, column 3)',
+    'Table 2 under "Card B", each look from the left column to the right:', '- italic: File (row 1, column 2, below it 14 (upper) and 22 (lower))', '- underlined: Prefix (row 1, column 1, below it HV (upper) and KP (lower))',
+    'Table 3 under "Card B", each look from the left column to the right:', '- bold: Sum (row 1, column 1)', 'Table 4 under "Card B", each look from the left column to the right:', '- bold: Value 0 (row 1, column 1), Value 1 (row 2, column 1) and more in this table'], '317: the looks of a table stand together, by column')
+  for (const said of [await docs.view(at('cards.docx')), await docs.text(at('cards.docx'))]) ok(/words are listed at the end\. Borders, colors, fonts and other looks are not in this text/.test(said.split('\n')[0]), '317: nobody is sent to look up what is listed')
+  // The model had this list and wrote all values in one go, with the other row in 3 of 5 runs. So the change says what the new lines have taken, beside the rule.
+  const taken = (old, now) => edit('cards.docx', old, now).then((r) => /\nThe edit is saved\. What (?:this line takes|these lines take) from[^]*$/.exec(r.note)?.[0] || '')
+  py(`import docx
+d=docx.Document("cards.docx")
+for t in ["Code: none","Name: none","Report: none","Plain: none","Card A, my decision. Some words before. The first part is the ITALIC item in the UPPER row. The second is the underlined item in the LOWER row. Write them with a space.","Card B, take the italic item in each column."]: d.add_paragraph(t)
+d.save("cards.docx")`)
+  is(await taken('Code: none', 'Code: QF 508/9'), `
+The edit is saved. What this line takes from the table, with the look and the row that each item really has:
+- Code: QF 508/9
+  508 DOES NOT FIT: it is underlined in the upper row. The rule says: The second is the underlined item in the LOWER row. That is 382 (lower row), so 382 belongs where 508 stands.
+  How it is written, says the note: Write them with a space.
+Correct the line that does not fit with edit now, before anything else.`, '317: what a line has taken, beside the rule')
+  // One right line of five was taken for a refused edit, and the other four were never written.
+  ok(/\nThe edit is saved\. What [^]*\n- Code: QF 382\/6\n {2}It has QF [^]*\n {2}The rule: The first part is the ITALIC item in the UPPER row\. [^]*\nCompare the look/.test((await edit('cards.docx', 'Code: QF 508/9', 'Code: QF 382/6')).note), '317: an item without a rule stays for the model')
+  const both = await taken('Name: none\nReport: none', 'Name: Wych Society No 288\nReport: HV/22')
+  ok(/^- Name: Wych Society No 288\n {2}It fits its rule: Wych \(italic, lower row\), Society \(italic, upper row\), 288 \((?:bold and italic|italic and bold), upper row\)\.$/m.test(both), '317: ' + both)
+  ok(/^- Report: HV\/22\n {2}It has HV \(upper row, under the underlined heading Prefix; the lower row has KP\), 22 \(lower row, under the italic heading File; the upper row has 14\)\./m.test(both), '317: a heading with a look ' + both)
+  // "QF 508/382": both numbers of one column. And a line that stays wrong is told again behind the next edit, whatever that one changes.
+  const two_ = await taken('Code: QF 382/6', 'Code: QF 508/382 6'), later = await taken('Plain: none', 'Plain: nothing'), mended = await taken('Code: QF 508/382 6', 'Code: QF 382/6'), after = await taken('Plain: nothing', 'Plain: none')
+  ok(/That is 382 \(lower row\), which the line has too, so 508 is one too many: take it out\.\n {2}How it is written, says the note: Write them with a space\.\nCorrect the line/.test(two_), '317: an item too many ' + two_)
+  ok(/\n- Code: QF 508\/382 6\n {2}508 DOES NOT FIT[^]*\nCorrect the line that does not fit/.test(later), '317: a wrong line stays open ' + later)
+  ok(!/DOES NOT FIT/.test(mended) && after === '', '317: until it is right ' + mended + after)
+  const all = await taken('Name: Wych Society No 288', 'Name: Wych Society No. 288'); ok(/\nNothing is to be corrected here\. Go on with what is still to do\.$/.test(all), '317: a right line is no refusal ' + all)
+  // The app judges only what is plain. An exception, or a rule that leaves two items, is for the model.
+  const { read, fits } = require('../app/by-looks.cjs'), cell = (text, row, col, look, by = '') => ({ text, row, col, by, looks: [look] }), two = (rows) => rows.flatMap(([a, b, c, d], i) => [cell(a, 'upper row', i + 1, b), cell(c, 'lower row', i + 1, d)])
+  const marked = two([['QF', 'italic', 'LM', 'italic'], ['508', 'underlined', '382', 'underlined'], ['9', 'bold', '6', 'bold']]), dates = two([['17', 'italic', '9', 'bold'], ['March', 'italic', 'May', 'underlined'], ['2054', 'italic', '2063', 'underlined']])
+  const headed = [['HV', 'KP', 'underlined'], ['2031', '2027', 'bold'], ['14', '22', 'italic']].flatMap(([a, b, l], i) => [cell(a, 'upper row', i + 1, l, 'h' + i), cell(b, 'lower row', i + 1, l, 'h' + i)])
+  const struck = [...two([['31', 'struck out', '30', 'bold'], ['March', 'struck out', 'June', 'bold']]), cell('2031', 'upper row', 3, 'bold'), cell('2028', 'lower row', 3, 'struck out')]
+  const picks = (items, note) => { const s = note.split(/(?<=[.!?])\s+/), parts = read({ all: s, says: s.filter((x) => /bold|italic|underlined|struck/i.test(x)) }); return items.filter((x) => fits(x, items, parts) === true).map((x) => x.text).join(' ') }
+  for (const [items, want, note] of [[marked, 'QF 382 6', 'Take the italic one from the top row, the underlined one from the bottom row, and the bold one from the bottom row.'], [dates, '9 March 2063', 'Neither row is the date. The day is the BOLD item in the FIRST column, the month is the ITALIC item in the SECOND column, and the year is the UNDERLINED item in the THIRD column.'],
+    [dates, '17 March 2054', 'For Card B, take the one ITALIC item in each column, working from the left column to the right.'], [headed, 'HV 2031 22', 'The printing of each column heading chooses a row. An UNDERLINED or BOLD heading means take the UPPER cell in that column. An ITALIC heading means take the LOWER cell.'],
+    [headed, 'HV 2031 22', 'Where the header is italic use the second row, and where the header is bold or underlined use the first row.'], [dates, '', 'Take the italic item in each column, except in the third column.'], [dates, '', 'Take the italic item in each column. In the third column take the lower cell.'],
+    [dates, '', 'Do not take the italic item. Take the other one.'], [headed, '', 'Take the italic item.'], [headed, '', 'A bold and underlined heading means the upper cell.'], [headed, 'HV 2031 22', 'If the heading is italic we go with the second line below it, if it is bold or underlined with the first.'], [marked, '', 'Whatever is underlined was wrong, so take the other one in that column.'],
+    [struck, '', 'Slip 4: whatever is struck out was wrong, so take the other one in that column.'], [struck, '', 'The struck out ones are the ones in the first row.'], [struck, '31 March 2028', 'Take the item that is struck out in each column.'], [dates, '', 'The day is bold, the month is italic and the year is underlined.']]) is(picks(items, note), want, '317: ' + note)
+  // Another sheet of cards: 1 of 4 lines was right in both runs. One comment names no card, "an underlined one" is a heading too, W2 are two items, and right items stood in a wrong form.
+  py(`import docx
+d = docx.Document(); d.add_heading("Member sheet", 1)
+for l in ["Workshop: open", "Room key: none", "Next inspection: soon"]: d.add_paragraph(l)
+def table(rows):
+    t = d.add_table(rows=len(rows), cols=3)
+    for r, row in enumerate(rows):
+        for c, (x, k) in enumerate(row):
+            run = t.cell(r, c).paragraphs[0].add_run(x); run.bold = "b" in k or None; run.italic = "i" in k or None; run.underline = "u" in k or None
+d.add_heading("Card 1 - Next inspection", 2); p = d.add_paragraph("When the inspector is due."); table([[("4", "i"), ("June", "u"), ("2029", "b")], [("21", "u"), ("October", "b"), ("2027", "i")]])
+d.add_heading("Card 2 - Workshop", 2); table([[("Raku", "u"), ("Glazing", "b"), ("5", "b")], [("Coil", "b"), ("Firing", "b"), ("3", "i")]])
+d.add_paragraph("The first word is the underlined one, the second word is the bold one in the bottom row, and the number is the one in italics. Write the two words, then a comma, the word session and the number.")
+d.add_heading("Card 3 - Room key", 2); table([[("House", "b"), ("Floor", "u"), ("Hook", "b")], [("E", ""), ("2", ""), ("41", "")], [("W", ""), ("5", ""), ("68", "")]])
+d.add_paragraph("Look at the headings: a bold heading stands for the bottom value, an underlined one for the top value. House and floor are written together, then a slash and the hook.")
+d.add_comment(p.runs, "The day and the year are the ones in italics, the month is the one in bold. Day, month and year with a space between them.", author="A"); d.save("hall.docx")`)
+  const hall = async (old, now) => (await edit('hall.docx', old, now)).note.split('\nThe edit is saved.')[1] || '', bad = (t) => [...t.matchAll(/^ {2}(\S+) DOES NOT FIT[^]*?That is (\S+)/gm)].map((m) => m[1] + '>' + m[2]).join(' ')
+  ok(/\nThe comment "The day and the year are the ones in italics, [^"]*…" stands under "Card 1 - Next inspection"/.test(await docs.view(at('hall.docx'))), '317: where a comment belongs')
+  const one = await hall('Workshop: open\nRoom key: none\nNext inspection: soon', 'Workshop: Raku, Glazing session, 3\nRoom key: E/2/41\nNext inspection: 4 June 2029'); is(bad(one), 'Glazing>Firing E>W 41>68 June>October 2029>2027', '317: ' + one)
+  const next = await hall('Workshop: Raku, Glazing session, 3\nRoom key: E/2/41\nNext inspection: 4 June 2029', 'Workshop: Raku Firing, session 3\nRoom key: W5/68\nNext inspection: October 4, 2027'); is(bad(next), '5>2', '317: ' + next)
+  ok(/with a space between them\. The line has them in the order October, 4, 2027\.\n/.test(next) && /they are, unless one is not written the way its note says\.$/.test(next), '317: right items in a wrong form ' + next)
+  const last = await hall('Room key: W5/68\nNext inspection: October 4, 2027', 'Room key: W2/68\nNext inspection: 4 October'); ok(!bad(last) && /\n- Room key: W2\/68\n {2}It fits its rule: W \(/.test(last) && /\n {2}Its rule takes 4 \(italic, upper row\), October \(bold, lower row\), 2027 \(italic, lower row\)\. Not in this line: 2027\./.test(last), '317: ' + last)
+  // "One too many: take it out" stood at the only item of its column. What is missing is named, and told again behind the next edit.
+  const odd = await hall('Workshop: Raku Firing, session 3', 'Workshop: Raku, Coil session, 3'); ok(/\n {2}Coil DOES NOT FIT: [^\n]*That is Raku \(upper row\), which the line has too\.\n {2}Not in this line yet: Firing \(bold, lower row\)\. The rule takes it too\./.test(odd), '317: ' + odd)
+  const again = await hall('Next inspection: 4 October', 'Next inspection: 4 October.'); ok(/Workshop: Raku, Coil session, 3\n {2}Coil DOES NOT FIT/.test(again) && /\nCorrect the line that does not fit with edit now, before anything else\. Put in what is not in a line yet with edit now, unless /.test(again), '317: ' + again)
+  // "All four lines are now correct" over such a line: the app asks once for the correction, and the answer does not stand alone.
+  const check_ = require('../app/final-check.cjs'), step = (note) => [{ role: 'user', content: 'Fill in the four lines of the member sheet in hall.docx from the cards.' }, { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'edit', arguments: JSON.stringify({ file_path: 'hall.docx' }) } }] }, { role: 'tool', tool_call_id: 'c1', content: note }]
+  const over = (await edit('hall.docx', 'Next inspection: 4 October.', 'Next inspection: 4 June 2029')).note, turn = { at: 0 }, asked = check_.question(step(over), dir, turn, 'All four lines are now correct.')
+  ok(/^Not done yet\. hall\.docx still holds lines with items [^]*\n- Workshop: Raku, Coil session, 3\n {2}Coil DOES NOT FIT[^]*\n- Next inspection: 4 June 2029\n[^]*Correct this now with one call of edit/.test(asked) && turn.looksAsked, '317: ' + asked)
+  ok(/still open:\*\* in hall\.docx "Workshop: Raku, Coil session, 3" holds Coil, and "Next inspection: 4 June 2029" holds June and 2029, which the rules/.test(check_.notice(step(over), dir, 'All four lines are now correct.', turn)), '317: the answer does not stand alone')
+  const fine = (await edit('hall.docx', 'Workshop: Raku, Coil session, 3\nRoom key: W2/68\nNext inspection: 4 June 2029', 'Workshop: Raku Firing, session 3\nRoom key: W2/68\nNext inspection: 4 October 2027')).note
+  ok(!/DOES NOT FIT/.test(fine) && !/do not take/.test(check_.question(step(fine), dir, { at: 0 }, 'Done.') + check_.notice(step(over), dir, 'Done.', { at: 0 })), '317: right lines are left in peace ' + fine)
+  // A row of a card is no line of the sheet. With "3" in both rows of a column, the one that fits is meant.
+  is([await hall('Raku | Glazing | 5', 'Raku | Firing | 3'), bad(await hall('Workshop: Raku Firing, session 3', 'Workshop: Raku, Firing, session 3'))], ['', ''], '317: a number that stands twice')
+  is([await taken('Plain: none', 'Plain: 508 of them'), await taken('Plain: 508 of them', 'Plain: QFX 15082')], ['', ''], '317: one word alone, or a part of a word, is nothing that was taken from a table')
   const many = await docs.view(at('many.docx')); ok(/\n- italic: y{300}…\n- bold: Line 0 x+\n/.test(many) && /\nand \d+ more, not shown here\. To see them use run_python with python-docx$/.test(many) && many.length < 30000, '317: a long list says what it leaves out')
   // What the note names for a workbook does give the ink.
   is(JSON.parse(py('import openpyxl,json; r=openpyxl.load_workbook("ink.xlsx")["Runs"][1]; print(json.dumps([r[1].border.top.style,r[1].border.top.color.rgb,r[2].border.right.style,r[2].border.left and r[2].border.left.style]))')), ['double', '001F3864', 'dashDot', null])
@@ -402,7 +519,7 @@ function rules() {
   } finally { if (key === undefined) delete process.env.FINALCOMMAND_KEY; else process.env.FINALCOMMAND_KEY = key }
 }
 ;(async () => {
-  try { rules(); totals(); const all = await Promise.allSettled([sheets(), typed(), behind(), asShown(), photo(), words(), slides(), columns(), between(), looks()]); for (const r of all) if (r.status === 'rejected') { console.error(r.reason); process.exitCode = 1 } } finally { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) } catch {} }
+  try { rules(); totals(); const all = await Promise.allSettled([sheets(), typed(), behind(), asShown(), moved(), photo(), words(), slides(), columns(), between(), looks()]); for (const r of all) if (r.status === 'rejected') { console.error(r.reason); process.exitCode = 1 } } finally { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) } catch {} }
   console.log(`Office edits: ${checks} checks ${process.exitCode ? 'done, with faults' : 'passed'}.`)
   process.exit(process.exitCode || 0)
 })().catch((e) => { console.error(e); process.exit(1) })

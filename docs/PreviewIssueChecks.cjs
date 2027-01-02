@@ -198,6 +198,14 @@ async function slides() {
   assert.match(full.note, /slide 2 has 13 bullets and 195 words, slide 3 has 1 bullet and \d+ words[^]*at most 6 short bullets/); assert.equal(full.slideCount, 3)
   assert.equal(right.note, undefined)
   pass('a slide with too much text to read is said, notes and tables do not count')
+  // 423: a slide for the board had a table with its headings alone, and the answer spoke of all four regions in it.
+  const { defects } = app('defects.cjs'), HEAD = ['Department', 'Headcount', 'Change'], look = (name, asked = 'make slides about the headcount') => defects(at(name), { asked, part: asked, about: '', twin: '', fresh: true, folder: home }).join('; ')
+  const tables = { bare: [HEAD], blank: [HEAD, ['', '', ''], ['', '', '']], years: [['Revenue', '2024', '2025']], parts: { headers: HEAD, rows: [] }, full: [HEAD, ['Sales', '14', '+2'], ['IT', '6', '0'], ['HR', '3', '-1'], ['Legal', '2', '0']], box: [['Sales grew in every region']], figures: [['42%', '7 regions', '$1.2M']] }
+  const built = Object.fromEntries(await Promise.all(Object.entries(tables).map(async ([n, table]) => [n, await make(n + '.pptx', [{ title: 'Staff' }, { title: 'Headcount', table }])])))
+  for (const n of ['bare', 'blank', 'years', 'parts']) { assert.match(built[n].empty || '', /^The table on slide 2 has only its headings \((?:Department, Headcount, Change|Revenue, 2024, 2025)\) and no rows below them\..*build the deck again/, n); assert.match(look(n + '.pptx'), /has a table with only its headings \([^)]+\) and no data below them\. Put every row/, n) }
+  for (const n of ['full', 'box', 'figures']) { assert.equal(built[n].empty, undefined, n); assert.doesNotMatch(look(n + '.pptx'), /only its headings/, n) }
+  assert.doesNotMatch(look('bare.pptx', 'make a template deck with an empty table to fill in'), /only its headings/)
+  pass('a table on a slide that has only its headings is said, a box and a band of figures are not')
 }
 
 function kinds() {

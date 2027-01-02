@@ -149,10 +149,11 @@ async function pictures() {
   try {
     const { Engine } = require(file), { folder } = app('chat-keep.cjs'), o = { autoContext: true, backend: 'auto', quant: 'Q4_K_M', ctx: 32768 }
     const long = 'A sentence about the work. '.repeat(1500), tools = list(['read', 'read_image'])
-    // A Work chat of about 10,000 tokens, and then the same chat after the engine was asked for something else.
-    const run = async (name, { first = {}, then, between }) => {
+    // A Work chat of about 10,000 tokens, and then the same chat after the engine was asked for something else. With 7 GB of free memory the part for pictures does not
+    // come along at the start.
+    const run = async (name, { first = {}, then, between, ram = 7000 }) => {
       const e = new Engine(() => {}, () => false)
-      e.scan = async () => ({ cpu: name, battery: false, totalRam: 32000, freeRam: 20000, logical: 16, gpu: { type: 'cuda', id: 'CUDA0', name: 'Card', total: 10240, free: e.free || 8600 } })
+      e.scan = async () => ({ cpu: name, battery: false, totalRam: 32000, freeRam: ram, logical: 16, gpu: { type: 'cuda', id: 'CUDA0', name: 'Card', total: 10240, free: e.free || 8600 } })
       e.sampleMemory = async () => 6000
       seen.moved = []
       const messages = [{ role: 'system', content: 'Rules.' }, user('Make a plan.'), ...step('read', { file_path: 'a' }, long)]
@@ -171,6 +172,8 @@ async function pictures() {
     check(r.starts === 1 && r.vision && / --mmproj eyes/.test(r.args), '289: the first picture starts the engine once more', r.args)
     check(r.known > 0.5 && String(seen.moved) === 'save,restore', '289: and the chat is still known', [r.known, seen.moved])
     check(!r.left.length, '289: nothing of it stays on the drive', r.left)
+    r = await run('Part that waits in normal memory', { then: see, ram: 20000 })
+    check(r.starts === 0 && r.vision && / --no-mmproj-offload/.test(r.args) && r.known > 0.5 && !seen.moved.length, '289: with more free memory the first picture needs no new start', r)
     r = await run('More room', { then: (e) => e.load({ ...o, allowGrow: true, needs: e.state.ctx * 0.6 }), between: (e) => { e.state.ctx = 32768; e.grewAt = 0 } })
     check(r.starts === 1 && r.known > 0.5, '289: so it is after a start for more room', r)
     r = await run('Other model', { then: (e) => e.load({ ...o, quant: 'Q6_K', vision: true }), between: (e) => { e.free = 11000 } })

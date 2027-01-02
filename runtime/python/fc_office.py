@@ -680,6 +680,15 @@ def _list(v):
     return [x for x in v or [] if x not in (None, "")] if isinstance(v, (list, tuple)) else [v] if v else []
 
 
+def _hollow(table):
+    """The headings of a table that has no data below them (issue 423). One row alone can also be a band of figures, such as "42% | 7 regions", or longer texts."""
+    heads = [str(c).strip() for c in table[0]] if table else []
+    if len([h for h in heads if h]) < 2 or any(str(c).strip() for row in table[1:] for c in row):
+        return []
+    figure = lambda h: re.fullmatch(r"[~<>\u2248+\u00b1\u2212-]?\s*[$\u20ac\u00a3\u00a5]?\s*\d[\d.,]*\s*(?:%|[^\W\d_]{1,12})?\+?", h) and not re.fullmatch(r"(?:19|20)\d\d", h)
+    return [] if len(table) == 1 and any(len(h) > 40 or figure(h) for h in heads) else [h for h in heads if h]
+
+
 def _table(v):
     """The rows of a table on a slide, the headings first, in whatever form a call gives it: rows of cells, {"headers", "rows"}, the same inside of a list,
     one record for each row, or lines with | between the cells."""
@@ -859,12 +868,14 @@ def slides(req, base):
             if dots:
                 p._p.get_or_add_pPr().append(parse_xml(f'<a:buClr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:srgbClr val="{dots}"/></a:buClr>'))
 
-    made, full = 0, []
+    made, full, hollow = 0, [], []
     for i, (spec, files) in enumerate(zip(specs, pictures)):
         points, sub, table = _list(spec.get("bullets") or spec.get("points") or spec.get("content") or spec.get("text") or spec.get("body")), str(spec.get("subtitle") or ""), _table(spec.get("table") or spec.get("tables"))
         words = sum(len(re.findall(r"[^\W_][\w'’-]*", str(p))) for p in [sub, *(p.get("text") or next(iter(p.values()), "") if isinstance(p, dict) else p for p in points)])
         if len(points) > 8 or words > 80:
             full.append(f"slide {i + 1} has {len(points)} bullet{'' if len(points) == 1 else 's'} and {words} words")
+        if _hollow(table):
+            hollow.append((i + 1, _hollow(table)))
         cover = i == 0 and not (points or files or table)
         s = prs.slides.add_slide(prs.slide_layouts[0 if cover else 1 if points else 5])
         made += 1
@@ -941,9 +952,11 @@ def slides(req, base):
     want = int(req.get("count") or 0)
     # Only the first try is sent back. A model that cannot do it would build the same deck again and again.
     missing = {"missing": f"The request asks for {want} slides, and this deck has {made}. " + ("Say so in the answer." if tried else f"Build it again with all {want}.")} if made < want else {}
+    # "All 4 regions are in the table", said the answer about a table that had only its headings.
+    empty = {"empty": f"The table on slide {hollow[0][0]} has only its headings ({', '.join(hollow[0][1][:6])}) and no rows below them" + (f", and so {'has' if len(hollow) == 2 else 'have'} {len(hollow) - 1} more" if len(hollow) > 1 else "") + ". " + ("Say so in the answer." if tried else "Unless the request wants an empty table, build the deck again with every row of the data in it, each row as a list of its cells.")} if hollow else {}
     colors = {"colors": f"The deck is {look} now" + (f" with #{tint} as the second color" if tint else "") + (f", it was {before} before." if before not in ("", look) else ".")} if said else {}
     # The same list on two slides is a slide that nobody wrote.
     lists = [json.dumps(_list(x.get("bullets") or x.get("points") or x.get("content") or x.get("text") or x.get("body")), sort_keys=True) for x in specs]
     twice = next(((lists.index(v) + 1, i + 1) for i, v in enumerate(lists) if len(v) > 12 and lists.index(v) < i), None)
     same = {"same": f"Slides {twice[0]} and {twice[1]} have the same points. " + ("Say so in the answer." if tried else f"Give slide {twice[1]} its own.")} if twice else {}
-    return {"created": str(out), "slideCount": made, "bytes": out.stat().st_size, **got, **colors, **same, **missing, **lost, **note}
+    return {"created": str(out), "slideCount": made, "bytes": out.stat().st_size, **got, **colors, **empty, **same, **missing, **lost, **note}

@@ -87,9 +87,10 @@ class Ahead {
   // engine, and behind the question the person would wait for it.
   async wake() {
     const b = this.bridge, e = b.engine, o = b.opts(), eyes = this.photo && !require('./vision.cjs').cannot(e)
-    if (e.state.loaded && (!eyes || e.state.vision)) return false
+    const photo = { vision: true, early: true, needs: e.keep?.main?.tokens }
+    if (e.state.loaded && (!eyes || (e.state.vision && !e.faster?.(photo)))) return false
     try {
-      await e.load(eyes ? { ...o, vision: true, early: true, needs: e.keep?.main?.tokens } : o)
+      await e.load(eyes ? { ...o, ...photo } : o)
     } catch (x) {
       if (!eyes || x.message === 'Stopped') throw x
       this.photo = false // The question itself tries it once more and says what is wrong.

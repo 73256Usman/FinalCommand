@@ -1,11 +1,11 @@
 {
-  "version": "0.9.29",
+  "version": "0.9.30",
   "notes": [
-    "A chart that is asked for as a picture comes as a picture, and no longer inside a workbook.",
-    "Save a web page, list what was saved and search it in everyday words, such as \"keep this page for later\".",
-    "Totals, tax and averages of a screenshot are worked out with a script and no longer in the head.",
-    "Files that are to be changed stay closed. Before, PowerPoint or Excel could open first and lock them.",
-    "Hidden text in a web page that tells AI programs to drop your question is left out.",
-    "Links with a wrong folder lead to the file, marks such as ** in a PDF are noticed, and Auto asks less about harmless listings."
+    "\"Do D4 to D15 please\" changes the workbook that you attached, instead of only answering in the chat.",
+    "What a long pasted brief asks for in the middle, such as a Word file with a chart, is no longer missed.",
+    "The first picture in a job no longer makes the model start again, and long chats with pictures go on sooner.",
+    "The same slides are not built again and again, and a table that has only its headings gets noticed.",
+    "A value that moves to another cell in Excel no longer stays behind in the old one.",
+    "Bold, italic and underlined words in Word files, and a second table on a sheet, are read more reliably. Long spreadsheet jobs get stuck less often."
   ]
 }
