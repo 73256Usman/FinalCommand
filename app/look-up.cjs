@@ -11,6 +11,16 @@ const WARN = ' In the first paragraph give the most important warning of that pa
 const ALARM = ' Somebody may be in danger right now, and whoever helps has no hand free to read. So this time the voice reads the whole answer, and it needs no summary. The first paragraph is two short sentences: one to call emergency services, and one with what the page says must never be done. Then the numbered steps of the page follow at once, each in one short sentence and none of them twice. Fewer than ten are better than a single one that does not stand there. Behind them write only the name of the page.'
 // With gas or a fire in the house the call comes after the way out.
 const LEAVE = ALARM.replace('one to call emergency services,', 'one to get everybody out at once and to call emergency services from outside,')
+// The page of an emergency. "Never do abdominal thrusts unless you are trained" stood above the very steps that tell to do them, in 1 of 13 answers. On the page that is a
+// remark in brackets behind its step, and there it stays when it does not begin with a "don't".
+const inStep = (page) => page.replace(/\((?:do not|don['’]t|never) ([^()]{0,80}?) unless ([^()]{0,40}\btrain[^()]{0,40})\)/gi, '(Only $1 if $2)')
+// 10 of the same 13 did not say that a baby needs other steps, although the page has a list of its own for that, beside the one for everybody else.
+// Asked to say above the list as well for whom its steps are, the model left the baby out in 12 of 12 answers: ALARM wants the steps at once.
+const INFANT = /\b(?:infants?|bab(?:y|ies)|newborns?)\b/i, ITEM = /^(?:[-•*–]|\d{1,2}[.)])\s/, BABY = 'This page has other steps for a baby. Behind the list say in one sentence what to do with a baby instead.'
+const baby = (page, ask) => {
+  const heads = page.split('\n').filter((s, i, all) => !ITEM.test(s) && [1, 2, 3].every((n) => ITEM.test(all[i + n] || ''))).map((s) => INFANT.test(s))
+  return !INFANT.test(ask) && heads.includes(true) && heads.includes(false) ? BABY : ''
+}
 const RISKY = 'One wrong step in this can badly hurt somebody. Take the answer from the page in this chat that shows it, and name the page. If none does, look it up with research_web, action web_search, before you answer. Add no step of your own.'
 const AGAIN = 'The person says that your answer before was not right, and nothing in this chat has shown that it was. Do not repeat it and do not change it from your own mind. Look it up now with research_web, action web_search, and answer the question again from what the results show. The question was: '
 const POINT = ' What the person wants checked now: '
@@ -285,4 +295,4 @@ function hint(messages, start) {
     if (m.role === 'tool' && typeof m.content === 'string' && m.content.length < 1500 && !m.content.includes(NOHOST) && /\bENOTFOUND\b|could not resolve the host name/i.test(m.content) && /\bweb fetch failed|WebError|WEB_FETCH|fetch/i.test(m.content)) messages[i] = { ...m, content: m.content + NOHOST }
   }
 }
-module.exports = { WEB, CHAIN, RISK, RISKY, WARN, ALARM, LEAVE, AGAIN, POINT, STRANDED, names, years, parts, asks, final, abroad, riddle, clued, core, worked, ANYONE, LEAD, story, chained, problem, specs, foreign, lacks, showed, browsed, readPc, covered, doubted, checks, stranded, hint }
+module.exports = { WEB, CHAIN, RISK, RISKY, WARN, ALARM, LEAVE, BABY, inStep, baby, AGAIN, POINT, STRANDED, names, years, parts, asks, final, abroad, riddle, clued, core, worked, ANYONE, LEAD, story, chained, problem, specs, foreign, lacks, showed, browsed, readPc, covered, doubted, checks, stranded, hint }
