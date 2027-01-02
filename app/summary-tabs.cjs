@@ -26,9 +26,12 @@ function tables(file) {
   })
 }
 const QUOTED = /["“”]([^"“”\n]{1,40})["“”]/g, PLACE = String.raw`(?:tabs?|(?:work)?sheets?|pages?)`
+// "a tab called Sales by Region with these columns": the name without its quotes. They go in where a letter less tells nothing, so every place in the text stays.
+const BARE = new RegExp(`(\\b${PLACE}\\s+(?:called|named|titled))\\s([A-Z0-9][\\p{L}\\p{N} &-]{1,30}?)(?=(?:\\s+(?:with|that|which|showing|where|and|for|containing|listing)\\b|[.,:;!?\\n]|$))(.?)`, 'gu')
+const quoted = (ask) => ask.replace(BARE, (all, a, name, next) => `${a}"${name}"${/\s/.test(next) ? '' : next}`)
 // The tabs that the request names in quotes, and the new name for the one with the rows: rename it the "Data" tab.
 function named(ask) {
-  const all = [...ask.matchAll(QUOTED)].map((m) => ({ name: m[1].trim(), at: m.index, before: ask.slice(Math.max(0, m.index - 70), m.index), after: ask.slice(m.index + m[0].length, m.index + m[0].length + 12) }))
+  const all = [...quoted(ask).matchAll(QUOTED)].map((m) => ({ name: m[1].trim(), at: m.index, before: ask.slice(Math.max(0, m.index - 70), m.index), after: ask.slice(m.index + m[0].length, m.index + m[0].length + 12) }))
   const first = (list) => list.filter((x, i) => list.findIndex((y) => y.name.toLowerCase() === x.name.toLowerCase()) === i)
   const data = all.find((x) => /\b(?:re-?name|re-?title)\b[^.!?\n]{0,50}$/i.test(x.before))
   const tabs = first(all.filter((x) => x.name.toLowerCase() !== data?.name.toLowerCase() && (new RegExp(`^\\s*${PLACE}\\b`, 'i').test(x.after) || new RegExp(`\\b${PLACE}\\b[^.!?\\n]{0,30}$|\\b(?:title|call|name)d?\\s+(?:it\\s+|them\\s+)?$`, 'i').test(x.before))))
@@ -47,7 +50,7 @@ const MONEY = /[$€£]|\b(?:amount|revenue|price|cost|value)\b/i
 // One column of a tab, as fc_tabs.py wants it, or null when it is not plain what it holds. more.notes takes what was decided for the person.
 function column(head, heads, all, table, ask, notes) {
   const hit = match(head, table.heads.map((h) => h.name)), it = table.heads.find((h) => h.name === hit)
-  if (it?.text) return `by ${hit}`
+  if (it && !it.number && !it.day) return `by ${hit}`
   const day = table.heads.filter((h) => h.day), span = /^(month|year)$/i.exec(head.trim())?.[1]
   if (!it && span && day.length === 1) return `by ${span.toLowerCase()} of ${day[0].name}`
   // A store that is a number is still a group: "by store".
@@ -75,7 +78,9 @@ function column(head, heads, all, table, ask, notes) {
   return it?.number && !/%|\b(?:percent\w*|rate|price|average|avg|margin|ratio|unit cost|cost per)\b/i.test(hit) ? `sum ${hit}` : null
 }
 // The whole step for a request that lists the columns of each tab, or ''.
-function step(file, ask, as) {
+function step(file, said, as) {
+  // A list with a line for each column.
+  const ask = said.replace(/:[ \t]*\n((?:[ \t]*(?:[-*\u2022]|\d{1,2}[.)])[ \t]+[^\n]{1,60}(?:\n|$)){2,})/g, (all, list) => `: ${list.trim().split('\n').map((l) => l.replace(/^\s*(?:[-*\u2022]|\d{1,2}[.)])\s+/, '').replace(/[.,;]\s*$/, '').trim()).join(', ')}.\n`)
   const { data, tabs } = named(ask), cols = lists(ask), notes = []
   if (!tabs.length || tabs.length > 8 || !cols.length || !/\b(?:totals?|sums?|pivot|summar\w+|compil\w+|aggregat\w+|group(?:ed)?|add up)\b/i.test(ask)) return null
   const has = tables(file)

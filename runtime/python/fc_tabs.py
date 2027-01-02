@@ -343,7 +343,9 @@ def tabs(source, tabs, rename=None, sheet=None, out=None, total="Grand Total"):
         said, more, _ = _tab(book, data, name, columns, total)
         told.append(said)
         notes += [n for n in more if n not in notes]
-    out = out or os.path.basename(source)
+    # An upload always stays as it is. A workbook of the project is changed where it lies.
+    full, sent = os.path.normcase(os.path.abspath(source)), os.path.normcase(os.path.join("attachments", "v1") + os.sep)
+    out = out or (source if full.startswith(os.path.normcase(os.path.join(os.getcwd(), ""))) and sent not in full else os.path.basename(source))
     book.save(out)
     print(f'Saved {os.path.basename(out)}. "{ws.title}" keeps its {data.end - data.top} rows as they were.')
     print("\n".join(told + notes))

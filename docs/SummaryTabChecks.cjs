@@ -66,6 +66,9 @@ function requests() {
   is('One tab in everyday words', ['add a new sheet with the total amount per region', 'add a second tab called "Months" with amount by month', 'make a tab with the number of orders by region and SKU please', 'insert a pivot table of units and amount by region', 'create a new tab with the average price per region'].map((a) => one(a)), [
     '"By Region": {"Region": "by Region", "Total Amount": "sum Amount"},', '"Months": {"Month": "by month of Order Date", "Total Amount": "sum Amount"},', '"By Region and SKU": {"Region": "by Region", "SKU": "by SKU", "Count": "count rows"},', '"By Region": {"Region": "by Region", "Total Units": "sum Units", "Total Amount": "sum Amount"},', '"By Region": {"Region": "by Region", "Average Price (each": "average Price (each"},'])
   for (const ask of ["what's the total by region?", 'add a new sheet with totals by customer', 'add a tab with the top 5 orders', 'sort the sheet by region', 'make the header row bold', 'make a chart of the amount by region']) is('Nothing for: ' + ask, one(ask), '')
+  const listed = (ask) => S.step(at('orders.xlsx'), ask, 'orders.xlsx')?.code.split('\n')[2].trim() || ''
+  is('A name without quotes, and a list with a line for each column', [listed('Add a tab called Region Totals with the totals per region and these columns: Region, Units, Amount.'), listed('Please create a new sheet named "Overview" that sums up the orders. Columns:\n- Region\n- SKU\n- Amount\n\nThanks!'), listed('Add a tab called Region Totals with the totals per region and these columns: Region, Units, Profit.')],
+    ['"Region Totals": {"Region": "by Region", "Units": "sum Units", "Amount": "sum Amount"},', '"Overview": {"Region": "by Region", "SKU": "by SKU", "Amount": "sum Amount"},', ''])
   const books = [{ name: 'shops.xlsx', opens: 'shops.xlsx' }], first = (ask, b = books) => S.first(ask, b, at('shops.xlsx'))
   const full = S.first(ASK.replaceAll('"Data"', '"Rows"'), [{ name: 'shops.xlsx', opens: at('shops.xlsx') }], at('shops.xlsx'))
   check(/out="shops updated\.xlsx"\)$/.test(full?.page?.input.code), 'Another file of that name in the project is left alone', full)
@@ -106,6 +109,12 @@ async function step() {
   const go = async (ask) => { const turn = {}, body = { messages: [{ role: 'system', content: '' }, { role: 'user', content: ask }], tools }, file = path.join(kept, 'report.xlsx'); await prepare({ engine, body, turn, ask, folder: dir, mode: 'work', used: 0, selected: { question: '' }, attached: ['report.xlsx'], tables: [{ name: 'report.xlsx', file }] }); return { truth: turn.truth, choice: body.tool_choice } }
   const a = await go(ASK), b = await go('Please add a new tab to this workbook with the total WTD Sold $ by department')
   check(/^from fc_tabs import tabs\ntabs\("report\.xlsx"/.test(a.truth?.page?.input.code) && a.choice === 'required' && a.truth.books && /Do not write them again/.test(a.truth.note), 'The app makes the tabs of a full request by itself', a)
+  // A workbook of the project, in a folder of its own. It is changed where it lies.
+  fs.mkdirSync(at('shop files'), { recursive: true }); fs.copyFileSync(at('orders.xlsx'), at('shop files/orders 26.xlsx'))
+  const turn = {}, said = 'add a tab to shop files/orders 26.xlsx with the total amount per region', body = { messages: [{ role: 'system', content: '' }, { role: 'user', content: said }], tools }
+  await prepare({ engine, body, turn, ask: said, folder: dir, mode: 'work', used: 0 })
+  const code = /from fc_tabs[^]*?\n\}\)/.exec(turn.truth?.note)?.[0] || '', r = await run(code)
+  check(/tabs\("shop files\/orders 26\.xlsx"/.test(code) && r.exitCode === 0 && D.grids(at('shop files/orders 26.xlsx')).map((s) => s.name).join() === 'Orders,By Region' && !fs.existsSync(at('orders 26.xlsx')), 'A workbook of the project is changed where it lies', [turn.truth?.note, r.all])
   check(!b.truth?.page && /"By Department": \{"Department": "by Department", "Total Week to Date Sold \$": "sum Week to Date Sold \$"\}/.test(b.truth?.note) && /Sheet "Shop Report": the names stand in row 1: A "Shop Number"/.test(b.truth.note), 'A short one gets the line for it', b.truth?.note)
 }
 async function main() {
