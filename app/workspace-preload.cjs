@@ -1736,7 +1736,7 @@ const resumeTurn = (() => {
     if (now && f.off) {
       for (let gone = Math.min(34, now - f.last) / 1000; gone > 0; gone -= 0.008) {
         const part = Math.min(gone, 0.008),
-          pull = 11 + Math.abs(f.off) * 0.1
+          pull = Math.min(90, 11 + Math.abs(f.off) * 0.1)
         f.speed += (-pull * pull * f.off - 2 * pull * f.speed) * part
         f.off += f.speed * part
       }
