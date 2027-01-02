@@ -886,6 +886,9 @@ class Bridge {
         if ((this.startOf.has(session) && this.startOf.get(session) !== eng.readyAt) || eng.keep?.lost(session)) await settlePictures(true)
       }
       if (session) (this.startOf ||= new Map()).set(session, eng.readyAt)
+      // The same when something before the pictures was shortened. On the card that is quicker, so there those of this request stay.
+      if (images.count && session && !compress && !planned && !structured && !lookup && mode !== 'internal' && vision.moved((this.heads ||= new Map()), session, body.messages))
+        await settlePictures(eng.state.eyes !== 'card' || 'earlier')
       if (eng.state.model) {
         const caps = eng.state.capabilities || require('./model-library.cjs').capabilities(eng.state.model)
         if (!caps?.hasThink && !require('./model-library.cjs').profile(eng.state.model)) o.level = 0

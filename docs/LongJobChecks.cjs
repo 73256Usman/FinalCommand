@@ -54,6 +54,25 @@ for i in range(10):
   assert.match(text(mine[1]), /Gauge 9 shows 199 bar/)
   pass('many pictures become text once they were looked at, and too many new ones never stop a job')
 
+  {
+    const heads = new Map(), job = (k, file = 'whole') => { const ms = chat(k); ms.splice(1, 0, { role: 'user', content: 'Read the file.' }, { role: 'assistant', content: file }); return ms }
+    assert.equal(vision.moved(heads, 's', job(2)), false, 'the first request')
+    assert.equal(vision.moved(heads, 's', job(3)), false, 'one more picture behind the others')
+    assert.equal(vision.moved(heads, 't', job(3, 'short')), false, 'another chat')
+    assert.equal(vision.moved(heads, 's', job(3, 'short')), true, 'an older result was shortened')
+    const cut = job(3, 'short'), worded = new Set(); await vision.settle(cut, { done: worded, more: true })
+    assert.equal(pictures(cut), 1, 'the newest has not been looked at yet')
+    assert.equal(vision.moved(heads, 's', cut), false, 'text in place of a picture is no change before it')
+    const again = job(4, 'short'); await vision.settle(again, { done: worded })
+    assert.equal(pictures(again), 2)
+    assert.equal(vision.moved(heads, 's', again), false)
+    const same = job(3); await vision.settle(same, { done: new Set(), more: 'earlier' })
+    assert.equal(pictures(same), 3, 'those of this request stay')
+    const after = [...job(3), { role: 'assistant', content: 'Done.' }, { role: 'user', content: 'And now the total.' }]; await vision.settle(after, { done: new Set(), more: 'earlier' })
+    assert.equal(pictures(after), 0)
+  }
+  pass('pictures that were looked at are not read once more when something before them was shortened')
+
   // Cuts stay where they are while the job goes on.
   const line = (s, i) => Array.from({ length: 150 }, (_, k) => `${s} row ${k} value ${k * i + 7}`).join('\n')
   const steps = (k) => [{ role: 'system', content: 's' }, { role: 'user', content: 'Sum it all.' }, ...Array.from({ length: k }, (_, i) => [{ role: 'assistant', content: '', tool_calls: [{ id: 't' + i, function: { name: 'read', arguments: '{}' } }] }, { role: 'tool', tool_call_id: 't' + i, content: line('set' + i, i + 1) }]).flat()]

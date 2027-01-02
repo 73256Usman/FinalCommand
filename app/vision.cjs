@@ -101,14 +101,26 @@ function label(messages) {
     m.content = [{ type: 'text', text: `<system-reminder>${many ? 'The pictures' : 'The picture'} from the result above${files.length ? ': ' + files.join(', ') : ''}</system-reminder>` }, ...m.content.filter((p) => p.type !== 'text')]
   }
 }
+// Has the part before the first picture changed since the last request of this chat? The engine then reads the pictures once more as well.
+function moved(heads, session, messages) {
+  const first = messages.findIndex((m) => Array.isArray(m.content) && m.content.some(isPicture))
+  if (first < 0) return false
+  const sum = (n) => idOf(JSON.stringify(messages.slice(0, n))), last = heads.get(session)
+  heads.delete(session)
+  heads.set(session, { first, sum: sum(first) })
+  if (heads.size > 100) heads.delete(heads.keys().next().value)
+  return !!last && (first < last.first || sum(last.first) !== last.sum)
+}
 // Pictures from earlier steps have been looked at. Each one costs about a thousand tokens and seconds to read again,
 // so in a long job their text takes their place. "done" keeps that the same at every later step.
+// "more": true for all of them, "earlier" for those from before the current request.
 async function settle(messages, { done, more = false, most = 8, signal }) {
   const seen = messages.findLastIndex((m) => m.role === 'assistant')
   const all = messages.flatMap((m, i) => (Array.isArray(m.content) ? m.content.flatMap((p, k) => (isPicture(p) ? [{ i, k, id: idOf(p.image_url.url), url: p.image_url.url, own: !/^\s*<system-reminder>/.test(said(m)) }] : [])) : []))
   const old = all.filter((x) => x.i < seen)
   let left = all.length - old.filter((x) => done.has(x.id)).length
-  if (more || left > most) for (const x of old) if (!x.own && !done.has(x.id)) done.add(x.id), left--
+  const every = more === true || left > most, asked = more === 'earlier' ? messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(said(m))) : -1
+  for (const x of old) if ((every || x.i < asked) && !x.own && !done.has(x.id)) done.add(x.id), left--
   // Then those of the person, the oldest first. The newest ones have not been looked at yet and stay.
   for (const x of old) if (left > most && !done.has(x.id)) done.add(x.id), left--
   const go = old.filter((x) => done.has(x.id))
@@ -193,4 +205,4 @@ function rule(messages) {
     return { ...m, content: [...m.content, { type: 'text', text: i === at ? RULE : OURS(n) }] }
   })
 }
-module.exports = { rule, projector, location, exists, eyesOf, pair, pairs, inspect, blind, cannot, inWords, label, settle, beside }
+module.exports = { rule, projector, location, exists, eyesOf, pair, pairs, inspect, blind, cannot, inWords, label, settle, moved, beside }
