@@ -538,6 +538,9 @@ async function prepare({ engine, body, turn, ask, folder, mode, signal, used, se
     // "Put the result in A6:C6 and save the finished workbook": the attached one is changed, and no new one is made in its place.
     const books = mode === 'work' && tools.has('run_python') ? require('./attached-book.cjs').wanted(ask, kinds.some((k) => k.ext[0] === '.xlsx'), attached, tables, folder, { copies: copies || tables, other: kinds.some((k) => k.ext[0] !== '.xlsx') }) : null
     const change = books && { act: true, tool: kinds.some((k) => k.ext[0] !== '.xlsx') ? undefined : 'run_python', books, note: [require('./wanted-kind.cjs').note(kinds, ask, books), rows === PART && rows].filter(Boolean).join('\n') }
+    // "Create a new tab "Sales by Brand" with these columns": the app knows the step that writes such tabs.
+    const kept = change && [...(copies || []), ...(tables || [])].find((t) => t.name === books[0].name)?.file, ready = kept && require('./summary-tabs.cjs').first(ask, books, kept), layout = kept && books.length === 1 && require('./table-copy.cjs').layout(kept)
+    if (ready || layout) Object.assign(change, { note: [change.note, layout, ready?.note].filter(Boolean).join('\n') }, ready?.page && { tool: 'run_python', page: ready.page })
     turn.truth = paid || look || (work && unopened(ask, body.messages.slice(0, start), folder, tools, turn, attached)) || change || (kinds.length || rows ? { act: true, tool: kinds.length ? undefined : 'run_python', script: !!rows, note: [kinds.length && require('./wanted-kind.cjs').note(kinds, ask), rows].filter(Boolean).join('\n') } : null)
   }
   if (first && turn.truth === undefined) {

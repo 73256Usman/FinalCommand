@@ -8,6 +8,7 @@ REF = re.compile(r"(?<![\w.!$'\"\]#])((?:'(?:[^']|'')+'|[^\W\d][\w.]*)!)?(\$?)([
 ROWS = re.compile(r"(?<![\w.!$'\"\]:])((?:'(?:[^']|'')+'|[^\W\d][\w.]*)!)?(\$?)(\d+):(\$?)(\d+)(?![\w(.!:])")
 COLS = re.compile(r"(?<![\w.!$'\"\]:#])((?:'(?:[^']|'')+'|[^\W\d][\w.]*)!)?(\$?)([A-Z]{1,3}):(\$?)([A-Z]{1,3})(?![\w(.!:])")
 _moved, _open, _saved, _lifted, _put, _over, _own, _gone = [], [], [], {}, set(), [], [], []
+_beside = {}
 
 
 def number(letters):
@@ -214,6 +215,21 @@ def settle(book):
             _moved.append((o["own"], o["thing"], o["grown"]))
 
 
+def renamed(book, old, new):
+    """A sheet got another name. Excel writes it into every formula, openpyxl into none, and each of them then showed #REF!."""
+    one = re.compile(r"(?<![\w.'\]!:])(?:" + re.escape("'" + old.replace("'", "''") + "'") + "|" + re.escape(old) + r")!", re.I)
+    name = "'" + new.replace("'", "''") + "'!"
+    change = lambda f: "".join(x if x.startswith('"') else one.sub(lambda m: name, x) for x in re.split(r'("(?:[^"]|"")*")', f))
+    rules = [(rule, "formula", ws.title) for ws in book.worksheets for group in ws.conditional_formatting for rule in group.rules if rule.formula]
+    lists = [(d, field, ws.title) for ws in book.worksheets for d in getattr(ws.data_validations, "dataValidation", []) for field in ("formula1", "formula2")]
+    for thing, field, _ in [*_places(book), *rules, *lists]:
+        now = getattr(thing, field, None)
+        if isinstance(now, list):
+            setattr(thing, field, [change(str(f)) for f in now])
+        elif isinstance(now, str) and "!" in now:
+            setattr(thing, field, change(now))
+
+
 NAMES = {"red": "FF0000", "green": "008000", "blue": "0000FF", "white": "FFFFFF", "black": "000000", "yellow": "FFFF00", "orange": "FFA500", "gray": "808080", "grey": "808080", "purple": "800080", "lightblue": "ADD8E6", "lightgray": "D3D3D3", "lightgrey": "D3D3D3", "lightgreen": "90EE90", "darkblue": "00008B", "darkgreen": "006400", "navy": "000080", "gold": "FFD700"}
 
 
@@ -346,6 +362,23 @@ def ready(moving=True, emptied=()):
         setattr(owner, name, new)
 
     if moving:
+        from openpyxl.workbook.child import _WorkbookChild
+
+        title = _WorkbookChild.title
+
+        def naming(self, value):
+            old = title.fget(self)
+            title.fset(self, value)
+            try:
+                if old and old != self.title and any(ws is self for ws in self.parent.worksheets):
+                    renamed(self.parent, old, self.title)
+            except Exception:
+                pass
+
+        _WorkbookChild.title = property(title.fget, naming, doc=title.__doc__)
+        # ws.name = "Data" is how Excel's own scripts say it. Here it changed nothing, and nothing said so.
+        Worksheet.name = property(lambda self: self.title, lambda self, value: setattr(self, "title", value))
+
         def mover(axis, sign):
             def made(real):
                 def move(self, idx=None, amount=1, **said):
@@ -423,6 +456,16 @@ def ready(moving=True, emptied=()):
         return remove
 
     wrap(Workbook, "remove", removing)
+
+    # A script that saved to the path of the upload and opened that path again went on with the original, and its next save threw the work before away (issue 225).
+    def opening(real):
+        def load_workbook(filename, *a, **k):
+            if _beside and isinstance(filename, (str, os.PathLike)) and os.path.abspath(sys._getframe(1).f_code.co_filename) == (os.path.abspath(sys.argv[0]) if sys.argv else ""):
+                filename = _beside.get(os.path.normcase(os.path.abspath(os.fspath(filename))), filename)
+            return real(filename, *a, **k)
+        return load_workbook
+
+    wrap(sys.modules["openpyxl"], "load_workbook", opening)
 
     # append() writes below the lowest cell that was ever touched, also when that one only got a border. Rows that were
     # made pretty first pushed the numbers down, and the next lines of the script then wrote over them.
@@ -624,7 +667,8 @@ def _own_copy(name):
             return name
         here = os.path.basename(os.fspath(name))
         print(f"Saved as {here} in the project folder, because the uploaded file itself always stays as it is. Open {here} for the next changes.")
-        return os.path.join(os.getcwd(), here)
+        _beside[full] = os.path.join(os.getcwd(), here)
+        return _beside[full]
     except TypeError:
         return name
 

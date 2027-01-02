@@ -110,12 +110,13 @@ function grids(file) {
   const goes = new Map([...z.read('xl/_rels/workbook.xml.rels').matchAll(/<Relationship\b[^>]*>/g)].map((m) => [/\bId="([^"]*)"/.exec(m[0])?.[1], /\bTarget="\/?(?:xl\/)?([^"]*)"/.exec(m[0])?.[1]]))
   return [...z.read('xl/workbook.xml').matchAll(/<sheet\b[^>]*>/g)].slice(0, 40).map((m) => {
     const rows = new Map(), xml = z.read('xl/' + goes.get(/\br:id="([^"]*)"/.exec(m[0])?.[1]))
-    for (const r of [...xml.matchAll(/<row\b([^>]*)>([\s\S]*?)<\/row>/g)].slice(0, 5000)) {
+    // An empty row closes itself, <row r="1"/>. With it the next row was taken for row 1, and every address that was told from there on was wrong.
+    for (const r of [...xml.matchAll(/<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g)].filter((m) => m[2]).slice(0, 5000)) {
       const row = new Map()
       for (const c of r[2].matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
         const at = [...(/\br="([A-Z]+)/.exec(c[1])?.[1] || '')].reduce((n, x) => n * 26 + x.charCodeAt(0) - 64, 0), raw = /<v>([\s\S]*?)<\/v>/.exec(c[2] || '')?.[1]
-        const v = String((/\bt="s"/.test(c[1]) ? shared[raw] : /\bt="inlineStr"/.test(c[1]) ? plain(c[2] || '') : raw && plain(raw)) ?? '').trim(), f = /<f[\s>/]/.test(c[2] || '')
-        if (at && (v || f)) row.set(at, { v, f, x: f ? plain(/<f\b[^>]*>([^<]*)<\/f>/.exec(c[2])?.[1] || '') : '', ...(/<f\b[^>]*\bt="array"/.test(c[2] || '') && { a: true }), ...(!f && /\bt="(?:s|inlineStr)"/.test(c[1]) && { t: true }), s: Number(/\bs="(\d+)"/.exec(c[1])?.[1] || 0) })
+        const whole = String((/\bt="s"/.test(c[1]) ? shared[raw] : /\bt="inlineStr"/.test(c[1]) ? plain(c[2] || '') : raw && plain(raw)) ?? ''), v = whole.trim(), f = /<f[\s>/]/.test(c[2] || '')
+        if (at && (v || f)) row.set(at, { v, ...(whole !== v && { whole }), f, x: f ? plain(/<f\b[^>]*>([^<]*)<\/f>/.exec(c[2])?.[1] || '') : '', ...(/<f\b[^>]*\bt="array"/.test(c[2] || '') && { a: true }), ...(!f && /\bt="(?:s|inlineStr)"/.test(c[1]) && { t: true }), s: Number(/\bs="(\d+)"/.exec(c[1])?.[1] || 0) })
       }
       if (row.size) rows.set(Number(/\br="(\d+)"/.exec(r[1])?.[1]), row)
     }
