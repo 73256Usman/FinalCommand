@@ -7,7 +7,7 @@ import re
 REF = re.compile(r"(?<![\w.!$'\"\]#])((?:'(?:[^']|'')+'|[^\W\d][\w.]*)!)?(\$?)([A-Z]{1,3})(\$?)(\d+)(?::(\$?)([A-Z]{1,3})(\$?)(\d+))?(?![\w(.!])")
 ROWS = re.compile(r"(?<![\w.!$'\"\]:])((?:'(?:[^']|'')+'|[^\W\d][\w.]*)!)?(\$?)(\d+):(\$?)(\d+)(?![\w(.!:])")
 COLS = re.compile(r"(?<![\w.!$'\"\]:#])((?:'(?:[^']|'')+'|[^\W\d][\w.]*)!)?(\$?)([A-Z]{1,3}):(\$?)([A-Z]{1,3})(?![\w(.!:])")
-_moved, _open, _saved, _lifted, _put, _over, _own = [], [], [], {}, set(), [], []
+_moved, _open, _saved, _lifted, _put, _over, _own, _gone = [], [], [], {}, set(), [], [], []
 
 
 def number(letters):
@@ -411,6 +411,19 @@ def ready(moving=True, emptied=()):
 
     wrap(Workbook, "save", saving)
 
+    def removing(real):
+        def remove(self, worksheet):
+            if len(_gone) < 20 and getattr(worksheet, "_cells", None):
+                rows = {}
+                for (r, _), c in worksheet._cells.items():
+                    if c.value is not None:
+                        rows.setdefault(r, set()).add(c.value)
+                _gone.append((self, worksheet.title, rows, _line()))
+            return real(self, worksheet)
+        return remove
+
+    wrap(Workbook, "remove", removing)
+
     # append() writes below the lowest cell that was ever touched, also when that one only got a border. Rows that were
     # made pretty first pushed the numbers down, and the next lines of the script then wrote over them.
     def adding_rows(real):
@@ -626,6 +639,19 @@ def lost():
     return f"Not saved: what the script wrote into the sheet {' and '.join(out[:6])} stands in another workbook, which Workbook() made there and which was never saved. Make such a sheet in the workbook that the script opens and saves: wb.create_sheet(\"Name\"), and not Workbook().create_sheet(\"Name\")." if out else ""
 
 
+def emptied():
+    """wb.remove(ws) and create_sheet("Data") for "rename it to Data": 936 rows were gone, seven times in one job, and nothing said so (issue 225)."""
+    for book, title, rows, line in _gone:
+        names = [ws.title for ws in book.worksheets]
+        if len(rows) < 5 or title in names or not any(book is b for b in _saved):
+            continue
+        there = {c.value for ws in book.worksheets for c in getattr(ws, "_cells", {}).values() if c.value is not None}
+        few = [rows[r] for r in sorted(rows)[1 :: max(1, len(rows) // 12)]]
+        if sum(len(v & there) * 2 >= len(v) for v in few) * 3 < len(few):
+            return f'Gone: line {line} removed the sheet "{title}", and its {len(rows)} rows stand nowhere in the saved workbook. If the request only wants another name for it, open the file with these rows again and write wb["{title}"].title = "New name". Then they stay.'
+    return ""
+
+
 def _again(ws, here, flat):
     """A table for each store and brand whose row number went up once for each store: seven of eight brands were written over by the next one, and nobody noticed (issue 225)."""
     rows, times = {}, {}
@@ -702,7 +728,7 @@ def report():
         pass
     said += ["append() went on right below the last filled row, and not below cells that only have a format (" + "; ".join(up) + ")."] if up and _saved else []
     try:
-        said += [lost()] if lost() else []
+        said += [x for x in (lost(), emptied()) if x]
     except Exception:
         pass
     if not last:

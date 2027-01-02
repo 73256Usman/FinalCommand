@@ -246,7 +246,8 @@ function notice(messages, folder, said = '', turn = null) {
   if (!done) return ''
   const blind = actions.unread(said, messages), never = actions.unseen(said, messages, folder), cited = require('./cited.cjs').check(String(said || ''), 'answer.md', folder)
   const credit = require('./credits.cjs').wrong(done.ask, String(said || ''), folder)
-  const open = (credit ? `\n\n> **Look again:** this answer ${credit.split(/\. (?=A credit)/)[0]}.` : '') + (cited.length ? `\n\n> **Look again:** ${cited.slice(0, 4).map((s) => s.split('\n').map((x) => x.trim()).join(' ').replaceAll('`', "'")).join(' ')}` : '') + (actions.unfinished(said, done.failed) || actions.refused(said, done.tries)) +
+  const against = unfit(messages, folder), bad = (x) => [...x.said.matchAll(/^ {2}(.+?) DOES NOT FIT: /gm)].map((m) => m[1]).join(' and ')
+  const open = (against ? `\n\n> **Checked by the app, still open:** in ${path.basename(against.file)} ${against.lines.map((x) => `"${x.line}" holds ${bad(x)}`).join(', and ')}, which the rules of the file do not take there.` : '') + (credit ? `\n\n> **Look again:** this answer ${credit.split(/\. (?=A credit)/)[0]}.` : '') + (cited.length ? `\n\n> **Look again:** ${cited.slice(0, 4).map((s) => s.split('\n').map((x) => x.trim()).join(' ').replaceAll('`', "'")).join(' ')}` : '') + (actions.unfinished(said, done.failed) || actions.refused(said, done.tries)) +
     (require('./verdict.cjs').absent(done.ask, String(said || '')) ? '\n\n> **Checked by the app:** this is open, not refuted. The answer names no record that shows the opposite, only that nothing was found, and a missing entry proves nothing.' : '') +
     (blind.length ? `\n\n> **Not confirmed:** ${blind.join(', ')} could not be read, so nothing in this answer about ${blind.length > 1 ? 'them' : 'it'} is proven.` : '') +
     (never.length ? `\n\n> **Not confirmed:** ${never.slice(0, 4).join(', ')} ${never.length > 1 ? 'were' : 'was'} never opened, so nothing in this answer about ${never.length > 1 ? 'them' : 'it'} is proven.` : '') +
@@ -392,6 +393,12 @@ const peek = (messages, folder, turn) => question(messages, folder, turn && { ..
 // The question for the model, or an empty string when there is nothing to check.
 // The workbooks of this turn without the day that an earlier request gave for one of their rows.
 const forgotten = (files, before, ask) => [...new Set(files)].filter((f) => before.length && /\.xlsx$/i.test(f) && fs.existsSync(f) && fs.statSync(f).size < 3e6).map((f) => [f, require('./given.cjs').forgotten(require('./defects.cjs').grids(f), before, ask, path.basename(f))]).filter((x) => x[1])
+// Lines of a Word file that the last edit left against the rule of their card, as far as they still stand there.
+function unfit(messages, folder) {
+  const found = require('./by-looks.cjs').unfit(messages), now = found && report(path.resolve(folder, found.file))
+  const lines = now ? found.lines.filter((x) => now.split('\n').some((l) => l.trim() === x.line)) : []
+  return lines.length ? { file: found.file, lines } : null
+}
 function question(messages, folder, turn, said = '') {
   messages = standing(messages, turn)
   if (!folder || !turn || turn.userDenied || turn.skippedQuestion) return ''
@@ -445,6 +452,11 @@ function question(messages, folder, turn, said = '') {
       turn.mergeAsked = true
       return `${SURE}${MERGE}The merge in ${merges[0] === '.' ? 'this project' : merges[0]} is still open, although the answer says that it is done. Finish it now with git_ops, action "commit"${merges[0] === '.' ? '' : `, folder "${merges[0]}"`} and a message that follows the rules of the repository.`
     }
+  }
+  const against = turn.looksAsked ? null : unfit(messages, folder)
+  if (against) {
+    turn.looksAsked = true
+    return `${SURE}${against.file} still holds ${against.lines.length > 1 ? 'lines' : 'a line'} with items that its own rules do not take:\n${against.lines.map((x) => `- ${x.line}\n${x.said}`).join('\n')}\nCorrect this now with one call of edit: file_path ${JSON.stringify(against.file)}, old_string ${against.lines.length > 1 ? 'these lines' : 'this line'} without the dash, new_string the same with the right items.`
   }
   const idle = untouched(done, folder, turn, said)
   if (idle) return idle + again

@@ -97,6 +97,8 @@ def hint(error, line, scope):
                 return [f"  {name} has {len(row)} values: {name}[0] to {name}[{len(row) - 1}], so there is no {name}[{n}]." + (f" They are: {names}." if names else "") + " What is no column of the table, such as a share or a total, has to be worked out from the others."]
     if isinstance(error, AttributeError) and type(getattr(error, "obj", None)).__name__ == "Cells":
         return ["  This is a whole row of cells and not one cell. Write: for cell in row: cell.row and cell.column are numbers, cell.column_letter is the letter. len(row) is the number of its columns."]
+    if isinstance(error, AttributeError) and type(getattr(error, "obj", None)).__name__ in ("Workbook", "Worksheet") and re.search(r"(?i)renam|^(?:set|change|update)_?(?:sheet_?)?(?:title|name)", error.name or ""):
+        return ['  A sheet gets another name with ws.title = "New name", such as wb["Old name"].title = "New name". Its rows stay. Never remove it and make a new one for that: the new one is empty.']
     if isinstance(error, ValueError) and "column_letter" in line and re.match(r"invalid literal for int\(\) with base 10: '[A-Z]{1,3}'", said):
         return ["  cell.column_letter is a letter. The number of the column is cell.column."]
     if isinstance(error, KeyError) and re.match(r"['\"]?Worksheet .+ does not exist", said):
