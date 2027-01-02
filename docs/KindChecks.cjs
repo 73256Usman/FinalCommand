@@ -64,6 +64,20 @@ const pass = (name) => { n++; console.log('PASS ' + name) }
   ]) assert.equal(kinds(ask), '', ask)
   pass('A file that is asked for is recognised whatever its content is about, and a question about files is none')
 }
+// 420: a long brief with its handbook pasted below it. The order stands after the first 1,000 characters, and nobody read it there.
+{
+  const { wanted } = require('../app/wanted-kind.cjs'), kinds = (s) => wanted(s).map((k) => k.ext.join('/')).sort().join(' ')
+  const story = (n) => Array.from({ length: n }, (_, i) => `The ${['first', 'second', 'third', 'fourth'][i % 4]} hub moved ${120 + i} pallets in that week, and the crew wrote down what broke, who repaired it and how long the line stood still.`).join(' ')
+  const brief = (own, order, rest = '') => `${own}\n\nAbout this project\n${story(12)}\n\n${order}\n\nAPPENDIX: HANDBOOK EXCERPTS (REFERENCE MATERIAL)\n${story(14)}\n${rest}${story(14)}`
+  for (const [own, order, want] of [
+    ['I have to do a project.', 'Include photos or charts to show your work.\nFormatting\nPlease write your project in MLA format and submit it as a Word/PDF file.', '.docx/.pdf'],
+    ['hey i have to turn in our vendor evaluation before 4pm and im pasting the whole brief below.', 'Please calculate every score, check the budget, and save the complete matrix as an Excel workbook (.xlsx) with live formulas.', '.xlsx/.xlsm'],
+  ]) assert.equal(kinds(brief(own, order)), want, order)
+  for (const [own, order] of [
+    ['Summarize this in three sentences for me, here in the chat.', 'Please write your project in MLA format and submit it as a PDF file.'],
+  ]) assert.equal(kinds(brief(own, order)), '', own)
+  pass('420: an order in the middle of a long brief is found, and what is only material is none')
+}
 // 227: "Put the result in A6:C6 and save the finished workbook as an .xlsx file" with a workbook attached. The app named build_spreadsheet first, which
 // makes a new file, and all that stood in the workbook of the person was gone. Now that one is opened and changed, and only what is new is made anew.
 async function attachedBooks() {
