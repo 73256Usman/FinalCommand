@@ -15,7 +15,8 @@ const LEAVE = ALARM.replace('one to call emergency services,', 'one to get every
 // remark in brackets behind its step, and there it stays when it does not begin with a "don't".
 const inStep = (page) => page.replace(/\((?:do not|don['’]t|never) ([^()]{0,80}?) unless ([^()]{0,40}\btrain[^()]{0,40})\)/gi, '(Only $1 if $2)')
 // 10 of the same 13 did not say that a baby needs other steps, although the page has a list of its own for that, beside the one for everybody else.
-const INFANT = /\b(?:infants?|bab(?:y|ies)|newborns?)\b/i, ITEM = /^(?:[-•*–]|\d{1,2}[.)])\s/, BABY = 'This page has other steps for a baby. Behind the list say in one sentence what to do with a baby instead.'
+// With the sentence only behind the list, whoever holds a baby heard the thrusts for adults first.
+const INFANT = /\b(?:infants?|bab(?:y|ies)|newborns?)\b/i, ITEM = /^(?:[-•*–]|\d{1,2}[.)])\s/, BABY = 'This page has other steps for a baby. Above the list say for whom its steps are, and behind it say in one sentence what to do with a baby instead.'
 const baby = (page, ask) => {
   const heads = page.split('\n').filter((s, i, all) => !ITEM.test(s) && [1, 2, 3].every((n) => ITEM.test(all[i + n] || ''))).map((s) => INFANT.test(s))
   return !INFANT.test(ask) && heads.includes(true) && heads.includes(false) ? BABY : ''
