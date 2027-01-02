@@ -1431,6 +1431,9 @@ class Bridge {
           verified: mode === 'work' && !body.tools?.length ? body[Symbol.for('FinalCommand.verifiedLine')] : '',
           required: !lookup && mode === 'work' && body.tool_choice === 'required' && !!body.tools?.length,
           instead: mode === 'work' && !lookup && liveTurn?.truth?.only ? require('./calc-plan.cjs').instead(body.messages) : undefined,
+          // Only while there is still a try left to ask for the text in another form.
+          tagged: mode === 'work' && !lookup && (liveTurn?.correctedCount || 0) < 3 && (liveTurn?.correctedInAll || 0) < 40 ? (fn) => require('./text-kept.cjs').tagged(fn, activeFolder, liveTurn) : undefined,
+          cut: mode === 'work' && !lookup ? (call) => require('./text-kept.cjs').cut(call, activeFolder, liveTurn) : undefined,
           insist: () => require('./required-call.cjs').insist(eng, sent, signal, { prefer: liveTurn?.calculate ? 'run_python' : liveTurn?.truth?.tool, max: Math.min(cap, 1200), ask: short, folder: activeFolder, home: liveTurn?.truth?.home }),
           rescue: mode === 'work' && require('./answer-boundary.cjs').rescue(
             eng, body, liveTurn, signal, current, Math.min(cap,capacity - used - 256)),

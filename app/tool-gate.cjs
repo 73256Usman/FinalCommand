@@ -168,7 +168,7 @@ function behind(shown, more) {
 }
 async function* gate(
   incoming,
-  { tools = [], enough, again, insist, current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', onlyCode = () => false, required = false, replay = () => false, stalled = () => false, expand, undoes = () => false, instead, before, permits: inScope = () => true, forbids = () => '', once = () => true, fine = () => false, why = () => '', paused = () => '', unchanged = () => '', unread, standing = () => '', locate, onUsage, onSkipped, stuck, inWords },
+  { tools = [], enough, again, insist, current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', onlyCode = () => false, required = false, replay = () => false, stalled = () => false, expand, undoes = () => false, instead, tagged, cut, before, permits: inScope = () => true, forbids = () => '', once = () => true, fine = () => false, why = () => '', paused = () => '', unchanged = () => '', unread, standing = () => '', locate, onUsage, onSkipped, stuck, inWords },
 ) {
   const output = require('./answer-boundary.cjs')
   const permits = (call) => !forbids(call) && !paused(call) && inScope(call)
@@ -187,6 +187,7 @@ async function* gate(
     count = 0,
     grown = 0,
     endless,
+    plain = '',
     callMap = new Map(),
     more = [],
     usage
@@ -304,6 +305,12 @@ async function* gate(
     if (instead && insist && !reason && callMap.size === 1 && instead(callMap.values().next().value.function)) {
       reason = 'required tool missing'
       blocked = true
+      closed = true
+      break
+    }
+    // A Word file typed as tags is stopped at its first words, too, and its text is asked for.
+    if (tagged && retry && observed && !reason && !terminal && callMap.size === 1 && (plain = tagged(callMap.values().next().value.function))) {
+      reason = 'tags for a document'
       closed = true
       break
     }
@@ -483,6 +490,9 @@ async function* gate(
     return
   }
   const calls = [...callMap.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => v)
+  // The limit of a reply cut a long text off. What came of it is saved, and the model hears that the rest is missing.
+  const part = !reason && closed && terminal === 'length' && calls.length === 1 && !more.length && cut?.(calls[0])
+  if (part) (calls[0] = part), (terminal = 'tool_calls')
   const call = calls[0] || null
   let batch = batchOf(calls)
   if (!reason && closed && ['tool_calls', 'stop'].includes(terminal) && enough?.(batch, proseText)) {
@@ -569,6 +579,7 @@ async function* gate(
       'endless tool request',
       'unavailable tool',
       'invalid identity',
+      'tags for a document',
     ].includes(reason) &&
     (tools.some((t) => t.function?.name === call?.function?.name) || (tools.length && !['invalid parameters', 'expected an object', 'invalid JSON', 'invalid arguments'].includes(reason)))
   ) {
@@ -594,6 +605,8 @@ async function* gate(
         ? 'That request already ran. Use its result above and go on with the next step.'
         : reason === 'endless tool request'
         ? 'The same text came again and again without an end, so it was stopped and nothing was saved. If the request wants that many equal rows or lines, make them with a loop in run_python. If not, write each of them once.'
+        : plain
+        ? plain
         : terminal === 'length'
         ? (/^(?:write|edit)$/.test(call?.function?.name) ? 'The text was too long for one reply. Write only the first part of the file now, at most half as long, and add the rest with edit in the next steps.'
           : 'It was too long for one reply. Make it at most half as long: do the first part now and the rest in the next steps.')
@@ -605,12 +618,15 @@ async function* gate(
     } catch {}
     const retryMsg = result?.choices?.[0]?.message
     const retryCall = retryMsg?.tool_calls
+    const less = result?.choices?.[0]?.finish_reason === 'length' && retryCall?.length === 1 && cut?.(retryCall[0])
+    if (less) (retryCall[0] = less), (result.choices[0].finish_reason = 'tool_calls')
     if (
       current() &&
       result?.choices?.[0]?.finish_reason === 'tool_calls' &&
       retryCall?.length >= 1 &&
       // Now that the model sees all tools, it often looks at the file before it sends a failed edit again. Any other change of the tool is no correction.
-      (retryCall[0]?.function?.name === call?.function?.name || free || (call?.function?.name === 'edit' && retryCall[0]?.function?.name === 'read')) &&
+      // What was too long is often done with another tool, in parts, and nothing of it has run so far.
+      (retryCall[0]?.function?.name === call?.function?.name || free || plain || terminal === 'length' || (call?.function?.name === 'edit' && retryCall[0]?.function?.name === 'read')) &&
       !seen?.has(retryCall[0].id) &&
       !check(retryCall[0], tools) &&
       !replay(retryCall[0]) &&

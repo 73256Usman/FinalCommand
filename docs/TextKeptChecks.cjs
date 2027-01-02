@@ -7,7 +7,7 @@ for (const d of [path.join(dir, 'out'), path.join(home, 'storages')]) fs.mkdirSy
 Object.assign(process.env, { DSH_HOME: home, FINALCOMMAND_KEY: 'test', FC_KEEP: path.join(temp, 'keep') })
 let count = 0
 const failed = [], check = (ok, what, got) => { count++; if (!ok) failed.push(what + (got === undefined ? '' : ': ' + JSON.stringify(got).slice(0, 900))) }
-const { before, note, kept } = app('text-kept.cjs'), at = (n) => path.join(dir, n)
+const { before, note, kept, tagged, cut, stops } = app('text-kept.cjs'), at = (n) => path.join(dir, n)
 const MORE = 'When we look up at the night sky, it appears as though we are encased in a giant bowl. The Moon and the Sun look the same size in it, although one of them is four hundred times as far away as the other one. That is why a total eclipse of the Sun can be seen from the Earth at all, and why its edge is so thin.'
 // What the model of the two runs wrote: a text with a few signs of Markdown, and a page with Word tags and styles of its own.
 const TEXT = `Estimating the Diameters of the Moon and the Sun\nStudent Name\nIntroduction to Astronomy\nProfessor Name\nJanuary 2, 2027\n\nEstimating the Diameters of the Moon and the Sun\n\n${MORE}\n\nMethod\n\nMaterials:\n- two sheets of paper\n- one pin\n\nD = d x 0.5 / 57.3\n\n| Body | Miles |\n|---|---|\n| Moon | 2,159 |\n\n![Measured and real](moon_chart.png)\n\nWorks Cited\n\nCourse lessons, 2027.`
@@ -72,6 +72,68 @@ function steps() {
   check(/only saves plain text[^]*\.md file and turn it into \.docx with doc_analytics convert_doc/.test(gate('a.docx', 'short').reason) && /build_slides/.test(gate('a.pptx', TEXT).reason) && /build_spreadsheet/.test(gate('a.xlsx', TEXT).reason) && !/build_/.test(gate('a.docx', 'short').reason + gate('a.pdf', 'short').reason), 'the refusal names the right tool for each kind', gate('a.docx', 'short').reason)
   for (const f of ['moon.md', 'there.docx']) fs.rmSync(at(f), { force: true })
 }
+// The report with Word tags ran over the limit of a reply, and after 73 seconds nothing was left of it.
+const LONG = `# Sizes of the Moon and the Sun\n\n## Method\n\n${MORE}\n\n${MORE}\n\n## Results\n\n| Body | Miles |\n|---|---|\n| Moon | 2,159 |\n| Sun | 864,0`
+function limits() {
+  const start = (file, content, n = 400) => ({ name: 'write', arguments: JSON.stringify({ file_path: file, content }).slice(0, n) })
+  for (const [file, content] of [['moon.docx', WORD], ['out/moon.docx', '<?xml version="1.0"?>\n<w:document xmlns:w="http://x">' + WORD], ['moon.doc', `<html><body><h1>Plan</h1><p>${MORE}</p>`], ['moon.pdf', '<w:p><w:r>' + WORD]]) {
+    const turn = {}, said = tagged(start(file, content), dir, turn)
+    check(said.includes(`file_path "${file.replace(/\.\w+$/, '.md')}"`) && /plain Markdown, without any tags[^]*convert_doc/.test(said), 'tags are stopped at their first words: ' + file, said)
+    check(!tagged(start(file, content), dir, turn), 'only once in a job')
+  }
+  fs.writeFileSync(at('there.docx'), 'PK')
+  for (const [file, content] of [['moon.docx', TEXT], ['moon.md', WORD], ['moon.html', '<html><body><p>' + MORE], ['moon.pdf', '<html><body><p>' + MORE], ['there.docx', WORD]]) check(!tagged(start(file, content), dir, {}), 'is not stopped: ' + file)
+  check(!tagged({ name: 'run_python', arguments: start('a.docx', WORD).arguments }, dir, {}) && !tagged(start('moon.docx', WORD, 50), dir, {}), 'nor another tool, nor a call whose text has not begun')
+  // Cut in the middle of a row, an escape, a tag or a word.
+  const half = (file, content, off = 0) => { const all = JSON.stringify({ file_path: file, content }), c = cut({ id: 'w', function: { name: 'write', arguments: all.slice(0, all.length - 2 - off) } }, dir, {}); return c ? args(c).content : null }
+  const text = half('moon.md', LONG)
+  check(stops(text) && text.includes('| Moon | 2,159 |\n\n*(The text stops here.') && !text.includes('864'), 'a text is kept up to its last whole line', text?.slice(-200))
+  check(half('moon.md', LONG + '\n\nThe Sun is far away. It is 4.5 times as')?.includes('The Sun is far away.\n\n*(The text stops'), 'or sentence')
+  for (let off = 0; off < 12; off++) check(stops(half('moon.md', LONG + ' \u2013 "x\\y" \n\t', off) || ''), 'wherever it is cut', off)
+  const tags = half('moon.docx', WORD.replace(/<\/w:body>[^]*$/, '') + `<w:p><w:r><w:t>${MORE}</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>Planet</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>Mars</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t sty`)
+  check(stops(tags) && !/<w:|sty/.test(tags) && tags.includes('| Planet |') && /^# Estimating/.test(tags), 'tags become a text here too, and a table that was not finished keeps its rows', tags?.slice(-300))
+  for (const [file, content] of [['there.docx', TEXT], ['moon.py', LONG], ['moon.html', LONG], ['moon.pdf', `<html><body><p>${MORE}${MORE}</p>`], ['moon.md', 'Too short. To']]) check(half(file, content) === null, 'nothing is kept of it: ' + file)
+  for (const a of ['', '{', '{"file_path":"a.md"', '{"content":"' + 'a b. '.repeat(300), '[1,2', '{"file_path":"a.md","host":"pc","content":"' + 'a b. '.repeat(300)]) check(cut({ function: { name: 'write', arguments: a } }, dir, {}) === null, 'broken or half a call: ' + a.slice(0, 20))
+  // What the model hears, for a text and for a Word file, and that a file with that line is not done.
+  const hear = (file, content) => { const turn = {}, c = call(file, content); before(c, dir, turn, ASK); const a = args(c), to = path.resolve(dir, a.file_path); fs.writeFileSync(to, a.content); return [note(turn, to), to] }
+  const [own, file] = hear('moon.md', text), [doc, other] = hear('sun.docx', text)
+  check(/too long for one reply[^]*one edit of moon\.md: old_string is exactly "\*\(The text stops here[^]*still missing/.test(own) && !/convert_doc/.test(own), 'the model hears where to go on', own)
+  check(/sun\.docx is not there yet[^]*put your text into sun\.md\. The text was too long[^]*convert_doc/.test(doc) && !/Nothing of it is lost/.test(doc), 'also for a Word file', doc)
+  const faults = (f) => app('defects.cjs').defects(f, { about: ASK }).join('\n')
+  check(/breaks off at the line/.test(faults(file)) && (fs.writeFileSync(file, text.replace(/\n\*\(The text stops.*\n/, '\n| Sun | 864,000 |\n')), !/breaks off/.test(faults(file))), 'the app finds a text that breaks off, and is content once the rest is there', faults(file))
+  // A text that the model writes as .md itself, for a request that wants a Word file.
+  const shot = LONG.replace('## Results', '![The pinhole camera](setup.jpg)\n\n![Bar chart of both](sizes.png)\n\n## Results') + '00 |\n'
+  for (const f of [file, other]) fs.rmSync(f)
+  const [mine, at1] = hear('moon.md', shot)
+  check(/No photo can be made here[^]*The pinhole camera[^]*not there yet: sizes\.png/.test(mine) && !/is not there yet\. write saves/.test(mine) && /\*Photo to add here: The pinhole camera\*/.test(fs.readFileSync(at1, 'utf8')), 'photos that nobody can take are marked there too', mine)
+  fs.rmSync(at1)
+  const free = call('moon.md', shot); before(free, dir, {}, 'write a readme for my project'); check(args(free).content === shot, 'and nothing is changed where no Word or PDF file is wanted')
+  fs.rmSync(at('there.docx'), { force: true })
+}
+// The gate itself: what it asks for, and what it lets through.
+async function gates() {
+  const { gate } = app('tool-gate.cjs'), S = { type: 'string' }, tools = [['write', { file_path: S, content: S }], ['run_python', { code: S }], ['edit', { file_path: S, old_string: S, new_string: S }]].map(([name, properties]) => ({ type: 'function', function: { name, parameters: { type: 'object', properties } } }))
+  const line = (c) => 'data: ' + JSON.stringify({ choices: [{ index: 0, ...c }] }) + '\n\n', tool = (name, a, finish = 'tool_calls') => ({ choices: [{ finish_reason: finish, message: { tool_calls: [{ id: 'n' + ++count, type: 'function', function: { name, arguments: typeof a === 'string' ? a : JSON.stringify(a) } }] } }] })
+  const run = async (name, raw, finish, back) => {
+    let sent = 0, asked = []
+    const turn = {}, stream = (async function* () { for (const [i, part] of raw.match(/[^]{1,40}/g).entries()) { sent += part.length; yield Buffer.from(line({ delta: { tool_calls: [{ index: 0, ...(!i && { id: 'w1', type: 'function' }), function: { ...(!i && { name }), arguments: part } }] } })) } yield Buffer.from(line({ delta: {}, finish_reason: finish }) + 'data: [DONE]\n\n') })()
+    let out = ''
+    for await (const x of gate(stream, { tools, current: () => true, seen: new Set(), tagged: (f) => tagged(f, dir, turn), cut: (c) => cut(c, dir, turn), retry: async (n, why, detail) => { asked.push([n, why, detail]); return back } })) out += x
+    const packets = [...out.matchAll(/^data: (\{.*)$/gm)].map((m) => JSON.parse(m[1]).choices?.[0]?.delta || {})
+    return { sent, asked, calls: packets.flatMap((d) => d.tool_calls || []).map((c) => [c.function.name, JSON.parse(c.function.arguments)]), text: packets.map((d) => d.content || '').join('') }
+  }
+  const raw = (file, content) => JSON.stringify({ file_path: file, content }), md = { file_path: 'moon.md', content: LONG }
+  const tags = await run('write', raw('moon.docx', WORD + WORD.repeat(20)), 'tool_calls', tool('write', md))
+  check(tags.sent < 1000 && tags.asked.length === 1 && /plain Markdown/.test(tags.asked[0][2]) && tags.calls[0]?.[1].content === LONG, 'a report in Word tags ends after its first words, and the text comes', [tags.sent, tags.asked, tags.calls])
+  const long = await run('write', raw('moon.md', LONG + LONG).slice(0, -2), 'length', null)
+  check(!long.asked.length && long.calls.length === 1 && stops(long.calls[0][1].content) && !long.text, 'a text that fills the reply is saved and not asked for again', [long.asked, long.calls, long.text])
+  const other = await run('run_python', '{"code":"' + 'print(1) '.repeat(200), 'length', tool('write', md))
+  check(other.asked.length === 1 && other.calls[0]?.[0] === 'write', 'a script that was too long may become another step', [other.asked, other.calls, other.text])
+  const twice = await run('run_python', '{"code":"' + 'print(1) '.repeat(200), 'length', tool('write', raw('moon.md', LONG + LONG).slice(0, -2), 'length'))
+  check(stops(twice.calls[0]?.[1].content || ''), 'also where the second reply is cut off', twice.calls)
+  const gone = await run('run_python', '{"code":"' + 'print(1) '.repeat(200), 'length', null)
+  check(!gone.calls.length && /too long for one reply, so nothing was saved/.test(gone.text), 'with nothing to keep the person hears so', gone.text)
+}
 // One whole step: the engine sends the call, the chat gets the other file, and the next step hears why.
 let server, bridge
 async function whole() {
@@ -100,8 +162,14 @@ async function whole() {
   check(/Moon Report\.docx is not there yet[^]*moon_chart\.png[^]*convert_doc/.test(heardNext), 'the next step hears where the text is and what comes next', heardNext || sent.length)
   await go(3)
   check((sent.at(-1).messages.filter((m) => m.role === 'tool').map(text).join('\n').match(/do not write it again/g) || []).length === 1, 'it is said once and stays there', sent.at(-1).messages.filter((m) => m.role === 'tool').map(text))
+  // The same way for a report that begins with tags: the real provider asks for the text.
+  const json = eng.json, asks = []
+  eng.json = async (u, b) => { if (u !== '/v1/chat/completions' || !/plain Markdown/.test(text(b.messages.at(-1)))) return json(u, b); asks.push(text(b.messages.at(-1))); return { choices: [{ finish_reason: 'tool_calls', message: { tool_calls: [{ id: 'm1', type: 'function', function: { name: 'write', arguments: JSON.stringify({ file_path: 'Sun.md', content: TEXT }) } }] } }] } }
+  answer = { name: 'write', text: JSON.stringify({ file_path: 'Sun.docx', content: WORD }) }
+  const next = await go(4)
+  check(asks.length === 1 && /file_path \\?"Sun\.md\\?"/.test(next.replaceAll('\\"', '"').replaceAll('"file_path":', 'file_path ')) && !/w:body/.test(next), 'tags never reach the chat', [asks, next.slice(0, 500)])
 }
-Promise.resolve().then(texts).then(steps).then(whole).then(() => {
+Promise.resolve().then(texts).then(steps).then(limits).then(gates).then(whole).then(() => {
   assert.equal(failed.length, 0, failed.length + ' of ' + count + ' failed:\n' + failed.join('\n'))
   console.log(count + ' checks of a text that was written into a Word or PDF file passed.')
 }).catch((e) => { console.error(e.stack || e); process.exitCode = 1 }).finally(() => {

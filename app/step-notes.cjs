@@ -310,6 +310,8 @@ function annotate(messages, turn, folder) {
   const looseAt = turn ? (turn.looseAt ??= new Map()) : new Map()
   const doubt = (file, list) => { const key = base(String(file)), had = looseAt.get(key) || new Set(); looseAt.set(key, had); for (const x of list) loose.add(Number(x)), had.add(Number(x)) }
   let material = false, lastCode = ''
+  // Files whose numbers were named as not proven, and those that a script has looked at since.
+  const named = new Set(), looked = new Set()
   const turned = new Map()
   if (turn) require('./as-asked.cjs').begin(turn.at)
   const loose = turn ? (turn.loose ??= new Set()) : new Set(), scripted = turn ? (turn.scripted ??= new Map()) : new Map()
@@ -356,8 +358,11 @@ function annotate(messages, turn, folder) {
         // Real sources were read, and still the values of an asked file come from nowhere: that is no example.
         if (odd.length >= 3 && material && (cells !== undefined || /\.(?:json|csv|tsv)$/i.test(file)) && goals.some((g) => base(g) === base(file)) && !free(file))
           note += `\nMade up: ${few(odd, 8)} in ${base(file)} stand in nothing that was read, and no script has calculated them. A file with made up numbers is worse than an open one. Write it again now with run_python: read the source, calculate every value there and print how many entries each one rests on. If the last script found too little, repair its search. Do this before any other task, and use this file for nothing until then.`
-        else if (odd.length)
+        // Without a source there is nothing to compare an invented measurement with. Said after each small correction, it cost three rounds of script and edit (issue 420).
+        else if (odd.length && !(f.name === 'edit' && !material && looked.has(base(file)))) {
+          named.add(base(file))
           note += `\nNot proven: ${odd.slice(0, 8).join(', ')}${odd.length > 8 ? ` and ${odd.length - 8} more` : ''} in ${base(file)} stand in no file, message or result so far. If ${odd.length > 1 ? 'they come' : 'it comes'} from your own calculation, do that calculation now with run_python on ${attached(messages)} and correct the file. If ${odd.length > 1 ? 'they are' : 'it is'} only an example or a setting, go on.`
+        }
         // A search came back empty, and still the field has a value.
         const value = String(input.content ?? input.new_string ?? '')
         const blind = [...lost].filter((t) => {
@@ -448,6 +453,7 @@ function annotate(messages, turn, folder) {
     if (!bad && f?.name === 'write' && folder && !notes.has(m.tool_call_id)) note += require('./text-kept.cjs').note(turn, path.resolve(folder, String(input.file_path || '')))
     // Said before the script is repaired, not only once its result is saved.
     if (f?.name === 'run_python') {
+      if (!bad) for (const x of named) looked.add(x)
       runs.push(said)
       const change = require('./script-change.cjs')
       if (!notes.has(m.tool_call_id)) note += change.stillEmpty(runs) + change.hint(String(input.code || ''), said, whole())

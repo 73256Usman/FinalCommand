@@ -726,6 +726,9 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
     if (ext === 'xlsx' && info.size < 3e6) { const own = require('./as-asked.cjs'), all = grids(file), s = own.astray(all) || own.scattered(all) || own.misstated(all) || require('./row-shift.cjs').found(all); if (s) out.unshift(s) }
     out.unshift(...require('./as-asked.cjs').faults(file))
     if (fresh && folder) { const from = require('./source-text.cjs'), s = from.foreign(file, part || asked, folder) || from.dropped(file, part || asked, folder); if (s) return [s] }
+    // The limit of a reply cut its text off, and nobody has written the rest, see text-kept.cjs.
+    if (/^(?:docx|md|txt)$/.test(ext) && info.size < 3e6 && require('./text-kept.cjs').stops(ext === 'docx' ? (unzip(file)?.read('word/document.xml') || '').replace(/<[^>]*>/g, '') : fs.readFileSync(file, 'utf8')))
+      out.push(`breaks off at the line "(The text stops here. The rest is still missing.)". Write what is still missing in the place of that line with one edit${ext === 'docx' ? ' of the .md file that it was made from, and convert that file again with doc_analytics convert_doc' : ''}`)
     if (fresh && ext === 'docx' && !BLANK.test(asked) && !FORM.test(asked)) { const s = unfilled(file) || plainLines(file, asked); if (s) out.push(s) }
     if (fresh && /^(?:pptx|docx)$/.test(ext) && !out.length) { const s = require('./given.cjs').unsaid(lettering(file), asked, path.basename(file)); if (s) out.push(s) }
     if (ext === 'pptx') { const s = [offSlide(file), crammed(file)].filter(Boolean); out.push(...s) }

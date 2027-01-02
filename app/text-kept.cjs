@@ -49,6 +49,7 @@ function fromWord(xml) {
     if (!end && heavy) bold = true
   }
   close()
+  if (table) { if (row?.some((c) => c.length)) table.push(row.map((c) => c.join(' '))); if (table.length) out.push({ table }) }
   const usual = [...sizes].sort((a, b) => b[1] - a[1])[0]?.[0] || 12, big = Math.max(0, ...out.filter((q) => q.runs && line(q).length <= 120).map((q) => q.size))
   let titled = false
   return out.map((q) => {
@@ -104,14 +105,57 @@ function before(call, folder, turn, ask = '', since = 0) {
   if (call.function?.name !== 'write' || !folder || !turn) return
   try {
     const args = JSON.parse(call.function.arguments), given = String(args.file_path || ''), ext = path.extname(given).toLowerCase(), file = path.resolve(folder, given)
-    if (args.host || !/^\.(?:docx?|pdf)$/.test(ext) || there(file) || require('./file-place.cjs').copyOf(ask, folder, file)) return
-    const got = kept(args.content, ext), to = got && place(file, got.ext, since)
+    const own = ext === '.md' && String(args.content ?? '').length >= LEAST * 2 && require('./wanted-kind.cjs').wanted(ask).some((k) => /^\.(?:docx|pdf)$/.test(k.ext[0]))
+    if (args.host || !(own || /^\.(?:docx?|pdf)$/.test(ext)) || there(file) || require('./file-place.cjs').copyOf(ask, folder, file)) return
+    const got = own ? { ext, text: args.content } : kept(args.content, ext), to = own ? file : got && place(file, got.ext, since)
     if (!to) return
     const missing = (p) => !there(path.resolve(path.dirname(to), p)) && !there(path.resolve(folder, p)), { text, gone } = places(got.text, missing)
+    // A text that the model wrote as .md itself: only the photos and charts that it names and that are not there are worth a word.
+    const open = own && [...new Set(shown(text).map((p) => p.file))].filter(missing)
+    if (own) { if (gone.length) call.function.arguments = JSON.stringify({ ...args, content: text }); if (gone.length || open.length) (turn.textOf ??= new Map()).set(to.toLowerCase(), { text: given, photos: gone, pictures: open }); return }
     const name = given.slice(0, given.length - path.basename(given).length) + path.basename(to)
     call.function.arguments = JSON.stringify({ ...args, file_path: name, content: text })
     ;(turn.textOf ??= new Map()).set(to.toLowerCase(), { text: name, file: given.slice(0, -ext.length) + (ext === '.pdf' ? ext : '.docx'), chart: require('./sheet-charts.cjs').paper(ask), gap: GAP.exec(text)?.[0] || '', photos: gone, pictures: [...new Set(shown(text).map((p) => p.file).filter(missing))] })
   } catch {}
+}
+// A report with Word tags has three times the length of its text: one of them ran into the limit of a reply after 70 seconds, and nothing was left of it. So it is
+// stopped at its first words and asked for as plain text. Only once: who insists on the tags gets them turned into text, as above.
+const PATH = /"file_path"\s*:\s*"((?:[^"\\]|\\.)*)"/, CONTENT = /"content"\s*:\s*"((?:[^"\\]|\\.)*)/
+function tagged(fn, folder, turn) {
+  const said = fn?.arguments || ''
+  if (fn?.name !== 'write' || !folder || !turn || turn.untagged || said.length < 60 || said.length > 1500) return ''
+  const start = CONTENT.exec(said)?.[1] || '', given = PATH.exec(said)?.[1]
+  if (!given || /"host"\s*:/.test(said)) return ''
+  const word = /<\?mso|<w:|schemas\.(?:openxmlformats|microsoft)/i.test(start)
+  if (!word && !/^(?:\s|\\[nrt])*<(?:!doctype html|html|body|h1|div|p)\b/i.test(start)) return ''
+  try {
+    const name = JSON.parse(`"${given}"`), ext = path.extname(name).toLowerCase()
+    if (!/^\.docx?$/.test(ext) && !(word && ext === '.pdf')) return ''
+    if (there(path.resolve(folder, name))) return ''
+    turn.untagged = true
+    return `A Word or PDF file is not written as tags, so that call was stopped and nothing was saved. Write the same content now as plain Markdown, without any tags, in one call: write with file_path "${name.slice(0, -ext.length)}.md" (# for the title, ## for the headings, lists, tables with |). Then doc_analytics convert_doc makes ${path.basename(name)} of it.`
+  } catch { return '' }
+}
+// The limit of a reply cut the text off. What came is kept up to its last whole line or sentence, and a line of its own says so, to the model and to the person.
+const STOPS = '*(The text stops here. The rest is still missing.)*', stops = (text) => String(text).includes(STOPS.slice(1, -1))
+function cut(call, folder, turn) {
+  const said = call?.function?.arguments || ''
+  if (call?.function?.name !== 'write' || !folder || !turn) return null
+  let args
+  const whole = said.replace(/(?:^|[^\\])(?:\\\\)*\\(?:u[\da-f]{0,3})?$/i, (m) => m.slice(0, m.lastIndexOf('\\')))
+  for (const end of ['"}', '}', '']) try { args = JSON.parse(whole + end); break } catch {}
+  try {
+    const given = String(args?.file_path || ''), ext = path.extname(given).toLowerCase(), file = path.resolve(folder, given)
+    if (!given || args.host || typeof args.content !== 'string' || !/^\.(?:md|markdown|txt|docx?|pdf)$/.test(ext) || there(file)) return null
+    let s = args.content.replace(/\r\n?/g, '\n')
+    if (/^\.(?:docx?|pdf)$/.test(ext)) { const got = kept(s.replace(/<[^<>]*$/, ''), ext); if (got?.ext !== '.md') return null; s = got.text }
+    s = s.trimEnd()
+    const line = s.lastIndexOf('\n'), sentence = [...s.slice(line + 1).matchAll(/(?<=[\p{L}\p{N})"”%]{2})[.!?]["”)]?(?=\s)/gu)].at(-1), at = sentence ? line + 1 + sentence.index + sentence[0].length : line
+    s = (at > s.length / 2 ? s.slice(0, at) : s).trimEnd()
+    if (s.length < LEAST * 2) return null
+    if ((s.match(/^ {0,3}```/gm)?.length || 0) % 2) s += '\n```'
+    return { ...call, function: { ...call.function, arguments: JSON.stringify({ ...args, content: s + '\n\n' + STOPS + '\n' }) } }
+  } catch { return null }
 }
 const SHOWN = /!\[([^\]\n]*)\]\(\s*(?:<([^>\n]+)>|([^)\s]+))[^)\n]*\)|<img\b[^>]*?\bsrc="([^"]+)"[^>]*>/gi
 const shown = (text) => [...text.matchAll(SHOWN)].map((m) => ({ all: m[0], alt: (m[1] ?? /\balt="([^"]*)"/i.exec(m[0])?.[1] ?? '').trim(), file: m[2] || m[3] || m[4] })).filter((p) => !/^(?:https?|data):/i.test(p.file))
@@ -128,15 +172,17 @@ function places(text, missing) {
 }
 // What the model hears after that step.
 function note(turn, file) {
-  const key = path.resolve(file).toLowerCase(), o = turn?.textOf?.get(key)
-  if (!o) return ''
+  const key = path.resolve(file).toLowerCase(), o = turn?.textOf?.get(key), short = /\.(?:md|markdown|txt)$/i.test(file) && stops(textOf(file))
+  const rest = short ? `The text was too long for one reply, so it was saved only as far as it came. Write the rest now, in short, with one edit of ${o?.text || path.basename(file)}: old_string is exactly "${STOPS}" and new_string is everything that is still missing. Do not write again what is there.` : ''
+  if (!o) return rest && '\n' + rest
   turn.textOf.delete(key)
   const html = /\.html$/i.test(o.text), many = o.pictures.length > 1
   const how = 'in one short script with run_python and matplotlib, as a plain bar or line chart of the calculated numbers and nothing else (numbers of very different size each get a panel of their own)'
   const photos = o.photos.length ? `No photo can be made here, so the text marks the ${o.photos.length > 1 ? 'places' : 'place'} where the person adds ${o.photos.length > 1 ? 'them' : 'it'} (${o.photos.slice(0, 4).join('; ')}). Do not draw ${o.photos.length > 1 ? 'these' : 'it'}, and say in the answer that ${o.photos.length > 1 ? 'they are' : 'it is'} still to be added. ` : ''
-  const first = photos + (o.pictures.length ? `The text shows ${many ? 'pictures that are' : 'a picture that is'} not there yet: ${o.pictures.slice(0, 6).join(', ')}. First draw ${many ? 'them' : 'it'} ${how}, and save ${many ? 'each' : 'it'} under exactly this name. Then`
+  const first = photos + (o.pictures.length ? `The text shows ${many ? 'pictures that are' : 'a picture that is'} not there yet: ${o.pictures.slice(0, 6).join(', ')}. First draw ${many ? 'them' : 'it'} ${how}, and save ${many ? 'each' : 'it'} under exactly this name.${o.file ? ' Then' : ''}`
     : (o.gap || o.chart) && !shown(textOf(key)).length ? `${o.gap ? 'The text leaves room for a chart' : 'The request wants a chart in it'}: first draw one ${how}, save it as a .png and put it into ${o.text} with one edit${o.gap ? `, in the place of "${o.gap}",` : ''} as ${html ? '<img src="name.png">' : '![what it shows](name.png)'}. Then` : 'Now')
-  return `\n${path.basename(o.file)} is not there yet. write saves only plain text, so the app put your whole text into ${o.text}. Nothing of it is lost: do not write it again, and make no other kind of file. ${first} call doc_analytics with action "convert_doc", file "${o.text.replaceAll('\\', '/')}" and outputPath "${o.file.replaceAll('\\', '/')}".`
+  if (!o.file) return '\n' + [rest, (o.pictures.length ? first : photos).trim()].filter(Boolean).join(' ')
+  return `\n${path.basename(o.file)} is not there yet. write saves only plain text, so the app put your ${short ? '' : 'whole '}text into ${o.text}. ${rest || 'Nothing of it is lost: do not write it again, and make no other kind of file.'} ${first} call doc_analytics with action "convert_doc", file "${o.text.replaceAll('\\', '/')}" and outputPath "${o.file.replaceAll('\\', '/')}".`
 }
 const textOf = (file) => { try { return fs.readFileSync(file, 'utf8') } catch { return '' } }
-module.exports = { before, note, kept, fromWord, fromText }
+module.exports = { before, note, kept, tagged, cut, stops, fromWord, fromText }
