@@ -74,7 +74,9 @@ function uncolored(file, asked) {
   if (!m || NO_COLOR.test(asked)) return ''
   const z = require('./defects.cjs').unzip(file), styles = z?.read('xl/styles.xml') || ''
   const list = (tag, one) => (new RegExp(`<${tag}\\b[^>]*>([^]*?)</${tag}>`).exec(styles)?.[1] || '').match(one) || []
-  const fills = list('fills', /<fill>[^]*?<\/fill>|<fill\/>/g).map((f) => /gradientFill/.test(f) || (/patternType="(?!none|gray125)/.test(f) && !/<fgColor[^>]*rgb="(?:FF|00)?FFFFFF"/i.test(f))), filled = list('cellXfs', /<xf\b[^>]*>/g).map((x) => !!fills[+(/\bfillId="(\d+)"/.exec(x)?.[1] || 0)])
+  const fills = list('fills', /<fill>[^]*?<\/fill>|<fill\/>/g).map((f) => /gradientFill/.test(f) || (/patternType="(?!none|gray125)/.test(f) && !/<fgColor[^>]*rgb="(?:FF|00)?FFFFFF"/i.test(f))), ink = /\bcolou?r\s/i.test(m[1]) ? list('fonts', /<font>[^]*?<\/font>|<font\/>/g).map((f) => /<color\b[^>]*rgb="(?!(?:FF|00)?000000)/i.test(f)) : []
+  // "Color the negative values red" can mean the letters.
+  const at = (x, name) => +(new RegExp(`\\b${name}="(\\d+)"`).exec(x)?.[1] || 0), filled = list('cellXfs', /<xf\b[^>]*>/g).map((x) => !!(fills[at(x, 'fillId')] || ink[at(x, 'fontId')]))
   let body = 0
   for (const [i, name] of z.names.filter((n) => /^xl\/worksheets\/[^/]+\.xml$/.test(n)).entries()) {
     const xml = z.read(name)
