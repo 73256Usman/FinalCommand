@@ -547,6 +547,18 @@ wb.save('stock.xlsx')`)
   }
   const cut = await run(read('Plan', ', skiprows=1') + "print(t['SKU'])")
   check(!/header=2/.test(cut), '225: no wrong number when rows were left out', cut.slice(-900))
+  // A row of totals below a table failed 20 times in one job (I225B, 2027-01-02), and a name with an apostrophe in each second script.
+  const table = "import pandas as pd\nt = pd.DataFrame({'Brand': ['A', 'B'], 'WTD': [1, 2], 'ST%': [0.5, 0.25]})\ns = t[['WTD', 'ST%']].sum()\n"
+  for (const line of ["t.loc['Grand Total'] = ['Grand Total'] + [s]", "t.iloc[-1] = ['Grand Total'] + list(s) + [0]", "t.iloc[-1] = [7.5, 3, 2]", "t.iloc[-1] = ['Grand Total'] + s.values"]) {
+    const said = await run(table + line)
+    check(said.includes("one value for each of its 3 columns: ['Brand', 'WTD', 'ST%']") && said.includes("t.loc['Grand Total'] = {**t.sum(numeric_only=True), 'Brand': 'Grand Total'}.") && /'ST%' is no sum/.test(said), '225: how a row of totals is written: ' + line, said.slice(-700))
+  }
+  const total = await run(table + "t.loc['Grand Total'] = {**t.sum(numeric_only=True), 'Brand': 'Grand Total'}\nprint(*t.iloc[-1])")
+  check(/Grand Total 3(?:\.0)? 0\.75/.test(total), '225: and it works so', total)
+  check(!/A row of/.test(await run("import pandas as pd\nt = pd.DataFrame({'a': ['x']})\nt.loc[0] = ['x', 'y']")), '225: nothing about totals where nothing is a number')
+  const row = "row = {\"Today's Date\": 1}\n", plainly = await run(row + "if row['Today's Date']:\n    print(1)"), inside = await run(row + `print(f"Date={row['Today's Date']}, x")`)
+  check(/apostrophe in Today's Date ends the text[^]*"Today's Date"\./.test(plainly) && !/take the value out/.test(plainly) && /take the value out first, such as value = row\["Today's Date"\]/.test(inside), '225: a name with an apostrophe', [plainly.slice(-400), inside.slice(-400)])
+  check(!/apostrophe/.test(await run("x = 'abc\nprint(x)") + await run("print('a' 'b' c)")), '225: another slip is told as it was')
   const own = await run("from read_any import table\nprint(table('stock.xlsx', 'Stock')[0])\nprint(table('stock.xlsx', 'Plan')[0])")
   check(/'Product SKU': '?1000/.test(own) && !/Month End/.test(own), "225: the app's own reader finds the names below the date", own.slice(-900))
 }

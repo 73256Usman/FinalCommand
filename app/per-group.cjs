@@ -24,7 +24,7 @@ function missing(sheets, ask) {
     for (const [, r] of list.slice(at + 1)) { if ([...r.values()].some((o) => /^\W*(?:(?:grand|sub|overall) ?)?(?:totals?|sum|summe|gesamt)\b/i.test(o.v))) break; body.push(r) }
     const money = head.filter(([c, h]) => AMOUNT.test(h) && !NOT.test(h) && body.length && body.every((r) => !isNaN(num(r.get(c))))).at(-1)
     if (body.length < 3 || body.length > 3000 || !money) continue
-    const size = SPAN[word], own = head.find(([c, h]) => one(h).split(/[\s_]+/).includes(one(word)) && c !== money[0])
+    const size = SPAN[word], own = head.find(([c, h]) => one(h).split(/[\s_]+/).includes(one(word)) && !/\bto[ -]date\b/i.test(h) && c !== money[0])
     const dated = size && head.find(([c, h]) => body.every((r) => day(r.get(c), h).length >= size)), by = dated || own
     if (!by) continue
     const sums = new Map()

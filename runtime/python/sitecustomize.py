@@ -213,6 +213,11 @@ def _show_values():
                 if os.path.realpath(trace.tb_frame.f_code.co_filename) == entry:
                     frame = (trace.tb_frame, trace.tb_lineno)
                 trace = trace.tb_next
+            if isinstance(error, SyntaxError) and os.path.realpath(error.filename or "") == entry:
+                import fc_seen
+
+                if fc_seen.quoted(error):
+                    print("About the line that failed:", fc_seen.quoted(error), sep="\n", file=sys.stderr)
             if not frame:
                 return
             if isinstance(error, AssertionError) and not error.args and last:

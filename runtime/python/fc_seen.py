@@ -1601,6 +1601,33 @@ def _spelled(error, names):
     return f" {wanted!r} is written {same[0]!r} there." if same and same[0] != wanted else ""
 
 
+def quoted(error):
+    """row['Today's Date']: the apostrophe of a name ends the text. "unterminated string literal" did not say so, and the same line came back in the next script."""
+    m = re.search(r"""(?:^|[\[(,={:\s])'([^'\n]*[^\W\d_])'((?:s|t|re|ve|ll|d|m)\b[^'\n]*)'""", error.text or "")
+    if not m:
+        return ""
+    name = f"{m[1]}'{m[2]}"
+    inside = re.search(r"""\bf(?:"|\"\"\")""", error.text[: m.start()])
+    return f'  The apostrophe in {name} ends the text there. Write it between double quotes: "{name}".' + (f' Inside of f"..." take the value out first, such as value = row["{name}"], and then write {{value}}.' if inside else "")
+
+
+def _summed(error, line, scope):
+    """A row of totals below a table. A list with one value too few or a text in a column of numbers failed 20 times in one job, each time in another way."""
+    m = re.match(r"\s*(\w+)\.(?:i?loc)\[(?:[^\[\]]|\[[^\[\]]*\])*\](?:\.\w+(?:\(\))?)?\s*=(?!=)", line)
+    table = scope.get(m[1]) if m else None
+    said = str(error)
+    if type(table).__name__ != "DataFrame" or not re.search(r"mismatched columns|equal len keys|Invalid value .* for dtype|did not contain a loop|has no setter|could not broadcast|setting an array element", said):
+        return ""
+    names, numbers = list(table.columns), [c for c in table.columns if table[c].dtype.kind in "iuf"]
+    words = [c for c in names if c not in numbers]
+    if not numbers:
+        return ""
+    shares = [c for c in numbers if re.search(r"%|rate|ratio|share|margin|avg|average|mean|percent", str(c), re.I)]
+    label = f", {words[0]!r}: 'Grand Total'" if words else ""
+    return (f"  A row of {m[1]} needs one value for each of its {len(names)} columns: {names[:40]}. A row of totals below it is one line: {m[1]}.loc['Grand Total'] = {{**{m[1]}.sum(numeric_only=True){label}}}."
+            + (f" {shares[0]!r} is no sum: work it out from the totals afterwards, such as {m[1]}.loc['Grand Total', {shares[0]!r}] = ..." if shares else ""))
+
+
 def _headings(error, scope, name):
     """A sheet often begins with a title or a date, and the names of its columns stand below that. pandas takes the first row for them, so each script failed
     at the next name, up to 15 times in one job. Gives the row where the names really stand."""
@@ -1740,6 +1767,7 @@ def help_for(error, line, scope):
     import fc_marks
 
     out += fc_marks.groups(error, line, scope)
+    out += filter(None, [_summed(error, line, scope)])
     below = ""
     if isinstance(error, (KeyError, IndexError)):
         for name in dict.fromkeys(re.findall(r"(?<![.\w])[A-Za-z_]\w*", line)):

@@ -179,6 +179,10 @@ w.save("a.xlsx")`)
   assert.match(group(grid(orders), 'sales by customer'), /Bell is 460/)
   assert.equal(group(grid([...orders, ['October', '', 290], ['November', '', 540]]), 'the total per month'), '')
   assert.equal(group(grid(orders), 'put the orders into excel'), '')
+  // 225: "analyze sales performance by week, month, and year" over columns such as "Week to Date Sales $". Each amount in such a column was taken for a week of its own.
+  const weekly = [['Store', 'Week to Date Sales Quantity', 'Week to Date Sales $'], ['Store 1', 84, 3914.63], ['Store 1', 84, 1682.43], ['Store 2', 62, 2459.33], ['Store 2', 24, 4740.71]]
+  assert.equal(group(grid(weekly), 'We want to analyze sales performance by week, month, and year.'), '')
+  assert.match(group(grid([['Week', 'Sales'], ['W1', 5], ['W1', 7], ['W2', 9]]), 'sales by week'), /W1 is 12/)
   const money = path.join(home, 'money.xlsx'), script = path.join(home, 'money.py')
   fs.writeFileSync(script, `import sys\nsys.path.insert(0, r"${path.join(__dirname, '../runtime/python')}")\nimport fc_files\nfc_files.ready()\nimport openpyxl\nb = openpyxl.Workbook()\nfor r in [["Ana", 200], ["TOTAL", "$1,475.00"], ["Note", "$5 off"]]: b.active.append(r)\nb.save(r"${money}")\nprint([c.value for c in openpyxl.load_workbook(r"${money}").active["B"]])\n`)
   assert.equal(require('node:child_process').execFileSync(path.join(__dirname, '../runtime/python/python.exe'), ['-I', '-B', script], { encoding: 'utf8' }).trim(), "[200, 1475, '$5 off']")
