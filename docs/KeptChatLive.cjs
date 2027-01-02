@@ -56,6 +56,7 @@ async function main() {
   const ask = async (text) => { turn++; step = 0; asked = text; raw.push(user(text), ...(turn === 1 ? [user('<system-reminder>\nThe following information describes your current session:\nYou work in ' + dir + '\n</system-reminder>')] : []), clock(turn, 1)); await event('start') }
   const did = (name, args, said, thought, ...more) => { const id = 'call_' + String(++ids).padStart(8, '0'); raw.push({ role: 'assistant', content: '', reasoning_content: thought || `Next is ${name}.`, tool_calls: [{ id, type: 'function', function: { name, arguments: JSON.stringify(args) } }] }, { role: 'tool', tool_call_id: id, content: said }, ...more, clock(turn, step + 1)) }
   const file = (n) => { const name = `bank_${n}.csv`, data = table(n); fs.writeFileSync(path.join(dir, name), data); did('read', { file_path: name }, data) }
+  const look = (name, url, thought) => did('read_image', { file_path: name }, `<path>${name}</path>\n<type>image</type>\n<content>\nimage/png image\n</content>`, thought, user('Attached image(s) from tool result:', { type: 'image_url', image_url: { url } }))
   const done = async (r) => { raw.push({ role: 'assistant', content: r.said || 'Done.', reasoning_content: r.thought || 'That is all.' }); await event('complete') }
   try {
     const opened = Date.now(), ram = Math.round(os.freemem() / 1048576)
@@ -80,10 +81,10 @@ async function main() {
     await ask('write summary.csv again with the columns branch, total and share for all 4 branches, and then look at the logo in logo.png')
     did('write', { file_path: 'summary.csv', content: 'branch,total\nnorth,100\nsouth,200\n' }, 'The file summary.csv has been updated successfully.')
     r = await go('third message')
-    did('read_image', { file_path: 'logo.png' }, 'logo.png', 'I look at the logo.', user('The picture logo.png', { type: 'image_url', image_url: { url: png() } }))
+    look('logo.png', png(), 'I look at the logo.')
     r = await go('a picture')
     for (const n of [1, 2]) {
-      did('read_image', { file_path: `page_${n}.png` }, `page_${n}.png`, 'I look at the page.', user(`The picture page_${n}.png`, { type: 'image_url', image_url: { url: sheet(n) } }))
+      look(`page_${n}.png`, sheet(n), 'I look at the page.')
       r = await go('a page ' + n)
     }
     await done(r)
