@@ -83,6 +83,11 @@ def _names(rows, i, first):
         return all(isinstance(c, str) for _, c in cells) and len(set(words)) == len(words)
     if not words:
         return False
+    # Words and their values over a row of names: "Today's Date, 2025-07-04, Month End, 2025-07-31" says something about the table below it.
+    if len(cells) % 2 == 0 and all(_word(c) == (n % 2 == 0) for n, (_, c) in enumerate(cells)) and i + 2 < len(rows):
+        below = [str(c).strip() for c in rows[i + 1] if c not in (None, "")]
+        if _wordy(rows[i + 1]) and not _wordy(rows[i + 2]) and len(set(below)) == len(below) and len(below) >= (len(cells) + 1 if len(cells) < 4 else 2):
+            return None
     # A row that starts with a date or a number, repeats a word or leaves its corner empty can stand above the row of names.
     # None says so: the next full row is then looked at like a first one.
     if not _word(cells[0][1]) or len(set(words)) < len(words) or cells[0][0] > 0:

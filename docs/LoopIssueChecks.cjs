@@ -370,7 +370,7 @@ function failing() {
     for (let i = 0; i < count; i++) {
       for (const m of make(i)) list.push(m)
       const body = { messages: structuredClone(list), tools: structuredClone(tools) }, end = route(body, 'work', '', turn), said = body.messages.at(-1).content
-      told.push(/scripts (?:in a row|for the same step) failed/.test(said) ? said : '')
+      told.push(/scripts (?:in a row|for the same step|of this job) failed/.test(said) ? said : '')
       if (end === 'limited') return { ran: i + 1, told, turn }
     }
     return { ran: Infinity, told, turn }
@@ -390,7 +390,7 @@ function failing() {
   const on = (what, make, count = 120) => { const r = job(1600, count, make); check(r.ran === Infinity, '225: goes on: ' + what, r.ran); return r }
   on('five failures and then a script that saves the file', (i) => (i % 6 === 5 ? saves(i) : fails(i)))
   on('nine failures and then a script that saves the file', (i) => (i % 10 === 9 ? saves(i) : fails(i)))
-  on('five failures and then the same script without the fault, which only prints', (i) => (i % 6 === 5 ? solved(i) : fails(i)))
+  on('five failures and then the same script without the fault, which only prints', (i) => (i % 6 === 5 ? solved(i) : fails(i, `KeyError: 'part ${Math.floor(i / 6)} ${i % 2}'`)))
   on('each script saves a new file before it fails', (i) => fails(i, errors[i % 2], [`created part${i}.csv (4 rows)`]))
   on('the code is corrected between the runs', (i) => (i % 2 ? fails(i) : step('edit', { file_path: 'a.py', old_string: 'x' + i, new_string: 'y' }, 'The file a.py has been updated successfully.')))
   on('fifteen different errors, each solved', (i) => (i % 16 === 15 ? saves(i) : fails(i, `ValueError: row ${i} has no date`)))
@@ -406,6 +406,19 @@ function failing() {
   }
   const other = job(1600, 7, (i) => (i % 4 === 3 ? works(i) : i < 4 ? fails(i) : step('run_python', { code: `chart(${i})` }, crash(`TypeError: chart ${i}`, `chart(${i})`))))
   check(other.turn.failed.n === 3 && !other.told[4] && !other.told[5] && /3 scripts in a row failed/.test(other.told[6]), '225: after a look another script with another error is a new piece of the work', [other.turn.failed.n, other.told])
+  // Seen on 0.9.29 (W44-BM-10): 18 of 25 scripts failed, and nothing was ever saved. After each one that went well the count began anew, also when it was the same script without the step that fails.
+  const back = job(1600, 60, (i) => (i % 3 === 2 ? solved(i) : fails(i, errors[0])))
+  check(back.ran === 14 && back.turn.failed.over && back.turn.failed.n === 10, '225: an error that comes back after each script that went well ends the job too', [back.ran, back.turn.failed.n])
+  check(!back.told[1] && /^(?:<system-reminder>)?3 scripts of this job failed with the same error, also after one that went well: KeyError: 'WTD ST%'\. Take the last script that went well as it is/.test(back.told[3]?.trim()) && /This way does not work/.test(back.told[7]), '225: the model is told that the error is back, and later to do it another way', back.told.slice(0, 8))
+  const w44 = ["KeyError: 'Product SKU'", 'SyntaxError: unterminated string literal (detected at line 18)', "KeyError: 'Product SKU'", 0, 'SyntaxError: invalid syntax. Perhaps you forgot a comma?', 'SyntaxError: unterminated string literal (detected at line 23)', "KeyError: '2025-07-04 00:00:00'", "AttributeError: 'dict' object has no attribute 'to_string'", 0, "KeyError: '2025-07-04 00:00:00'", "KeyError: '2025-07-04 00:00:00'", 0, 'IndexError: list index out of range', "KeyError: 'In Stock (cases)'", 0, 'ValueError: cannot convert float NaN to integer', "KeyError: 'SKU'", "KeyError: 'Product SKU'", "ValueError: You are trying to merge on int64 and str columns for key 'Product SKU'", 0, "KeyError: 'Product SKU'", "KeyError: 'Days On Hand'", "KeyError: 'Days On Hand'", 0]
+  for (const [what, between] of [['looks', works], ['the same script without the step that fails', solved]]) {
+    const seen = job(1600, w44.length, (i) => (w44[i] ? fails(i, w44[i]) : between(i)))
+    check(seen.ran <= 21 && /scripts (?:of this job|for the same step) failed/.test(seen.told[12]), `225: the job of W44-BM-10 with ${what} in between ends before its time is up, and the model hears of it before`, [seen.ran, seen.told[12]])
+  }
+  const kept = job(1600, 60, (i) => (i % 3 === 2 ? saves(i) : fails(i, errors[0])))
+  check(kept.ran === Infinity && /scripts? of this job failed/.test(kept.told[7]), '225: a job that saves something in between goes on, and hears that the error is back', [kept.ran, kept.told[7]])
+  const many = job(1600, 120, (i) => (i % 5 === 4 ? fails(i, "NameError: name 'df' is not defined") : solved(i)))
+  check(many.ran === Infinity, '225: a slip now and then in many scripts that go well ends nothing', many.ran)
   const wait = job(1600, 4, (i) => step(...script(i), crash('This script changes a.csv, and the user has to allow that. Send exactly the same script once more, then the user is asked.', 'x')))
   check(!wait.told.some(Boolean) && !wait.turn.failed?.n, '225: a script that waits for a yes has not failed')
 }
@@ -505,6 +518,39 @@ async function identical() {
   check(yes.exitCode === 0 && /The tests passed/.test(yes.stderr) && no.exitCode === 1 && /FAILED/.test(no.stderr), '225: the same with the real Python', [yes, no])
 }
 
+// 225, seen on 0.9.29: the names of the columns stood in the second and the third row, and each script failed at the next one of them.
+async function headings() {
+  const dir = path.join(temp, 'sheets')
+  fs.mkdirSync(dir, { recursive: true })
+  const run = async (code) => { const r = await app('local-tools.cjs').runPython({ cwd: dir, root: dir, code }); return [r.stdout, r.stderr].join('\n') }
+  const made = await run(`import openpyxl, datetime as d
+wb = openpyxl.Workbook(); ws = wb.active; ws.title = 'Stock'
+ws.append(["Today's Date", d.date(2025, 7, 4), 'Month End', d.date(2025, 7, 31)]); ws.append(['Product SKU', 'In Stock (cases)', 'Rate of Sale'])
+for n in range(5): ws.append([1000 + n, 40 + n, 2.5])
+b = wb.create_sheet('Plan'); b.append(['Plan for July', None, None]); b.append([None, None, None]); b.append(['Product SKU', 'Cases', 'Week'])
+for n in range(5): b.append([1000 + n, n, 27 + n])
+c = wb.create_sheet('Plain'); c.append(['Item', 'Cases', 'Week'])
+for n in range(5): c.append([1000 + n, n, 27 + n])
+wb.save('stock.xlsx')`)
+  check(!/Error/.test(made), '225: the workbook is there', made)
+  const read = (sheet, more = '') => `import pandas as pd\nt = pd.read_excel('stock.xlsx', sheet_name='${sheet}'${more})\n`
+  for (const [sheet, line, at, name] of [['Stock', "print(t['In Stock (cases)'].sum())", 1, 'In Stock (cases)'], ['Stock', "for _, row in t.iterrows():\n    print(row['Product SKU'])", 1, 'Product SKU'], ['Plan', "print(t['Product SKU'])", 2, 'Product SKU'], ['Plan', "print(t['SKU'])", 2, 'Product SKU']]) {
+    const said = await run(read(sheet) + line)
+    check(said.includes('do not stand in the first row') && said.includes(`header=${at} in pd.read_excel`) && said.includes(`'${name}'`) && said.match(/do not stand in the first row/g).length === 1, `225: the row with the names is told: ${sheet}, ${line}`, said.slice(-900))
+    check(!/KeyError/.test(await run(read(sheet, `, header=${at}`) + line.replace("t['SKU']", "t['Product SKU']"))), '225: and the script goes well with it', sheet)
+  }
+  const raw = await run(read('Plan', ', header=None') + "print(t['Product SKU'])")
+  check(/with header=2 in pd\.read_excel/.test(raw), '225: the same when the sheet was read without any names', raw.slice(-900))
+  for (const [what, line, more] of [['a name that is nowhere', "print(t['Price'])"], ['a row of it', "for _, row in t.iterrows():\n    print(row['item'])"]]) {
+    const said = await run(read('Plain', more) + line)
+    check(!/do not stand in the first row/.test(said) && /'Item', 'Cases', 'Week'/.test(said), '225: a sheet with its names on top is told as it is: ' + what, said.slice(-900))
+  }
+  const cut = await run(read('Plan', ', skiprows=1') + "print(t['SKU'])")
+  check(!/header=2/.test(cut), '225: no wrong number when rows were left out', cut.slice(-900))
+  const own = await run("from read_any import table\nprint(table('stock.xlsx', 'Stock')[0])\nprint(table('stock.xlsx', 'Plan')[0])")
+  check(/'Product SKU': '?1000/.test(own) && !/Month End/.test(own), "225: the app's own reader finds the names below the date", own.slice(-900))
+}
+
 // 211: the app's own text helpers were taken for tools whose result may change, so the same count ran until the turn was ended.
 async function helpers() {
   const lab = app('lab.cjs'), safety = app('tool-safety.cjs'), ask = user('Wrap your whole response with double quotation marks.'), text = 'I wear a mask to hide my face,\nWhat am I?\n\nAnswer: façade', name = 'mcp__lab__frequencies'
@@ -532,7 +578,7 @@ async function helpers() {
 }
 
 async function main() {
-  for (const part of [helpers, once, eight, allowed, code, finished, repair, crashing, failing, identical, written, shown, circles, looking, pausing, pages, sizes]) await part()
+  for (const part of [helpers, once, eight, allowed, code, finished, repair, crashing, failing, identical, headings, written, shown, circles, looking, pausing, pages, sizes]) await part()
   fs.rmSync(temp, { recursive: true, force: true })
   if (failed.length) { console.error(failed.join('\n')); process.exit(1) }
   console.log(`LoopIssueChecks: ${count} checks passed`)

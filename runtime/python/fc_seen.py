@@ -1589,6 +1589,38 @@ def _spelled(error, names):
     return f" {wanted!r} is written {same[0]!r} there." if same and same[0] != wanted else ""
 
 
+def _headings(error, scope, name):
+    """A sheet often begins with a title or a date, and the names of its columns stand below that. pandas takes the first row for them, so each script failed
+    at the next name, up to 15 times in one job. Gives the row where the names really stand."""
+    import linecache
+
+    value = scope.get(name)
+    table = value
+    if type(value).__name__ == "Series":
+        # One row of a table. The table itself mostly stands beside it.
+        table = next((v for v in reversed(scope.values()) if type(v).__name__ == "DataFrame" and len(v.columns) == len(value.index) and list(map(str, v.columns)) == list(map(str, value.index))), None)
+        if table is None:
+            return ""
+    asked = str(error.args[0]) if error.args else ""
+    wanted = {" ".join(w.split()).lower() for w in ([asked] + re.findall(r"'([^'\n]+)'", asked)) if w.strip()}
+    rows = [["" if c is None or c != c else " ".join(str(c).split()) for c in table.iloc[at].tolist()] for at in range(min(len(table), 30))]
+    names = [[c for c in row if c and not re.fullmatch(r"-?[\d.,:\s-]+", c)] for row in rows]
+    spots = [at for at, row in enumerate(rows) if len(names[at]) >= min(2, len(row)) and wanted & {c.lower() for c in row}]
+    if not spots and sum(str(c).startswith("Unnamed:") for c in table.columns) * 2 >= len(table.columns) > 1:
+        # The script did not know the names, and the first row has none: the first row of different words that fills as many columns as the rows below it.
+        full = max((sum(map(bool, row)) for row in rows), default=0)
+        spots = [at for at, row in enumerate(rows) if len(set(names[at])) == sum(map(bool, row)) >= max(2, full * 0.6)]
+    for at in spots[:1]:
+        row = rows[at]
+        # The number counts from the first row that was read. Where the script gave one already, or took rows away, it is not known.
+        bare = list(table.columns) == list(range(len(table.columns)))
+        script = "".join(linecache.getlines(sys.argv[0])) if sys.argv else ""
+        plain = type(table.index).__name__ == "RangeIndex" and table.index[0] == 0 and not re.search(r"header\s*=\s*(?:[1-9]|\[)|\bnames\s*=|\.reset_index\(", script)
+        fix = f"Read this sheet with header={at if bare else at + 1} in pd.read_excel or pd.read_csv" if plain else "Read this sheet with the header= of that row"
+        return f"  The names of the columns do not stand in the first row of the sheet behind {name}, but below it: {[c for c in row if c][:30]}. {fix}, and do so in every script that reads it. The other sheets have rows of their own, so look at each of them first."
+    return ""
+
+
 def _boxes(error, scope):
     """What stands in the boxes of the slide that a failed line worked with. python-pptx names a box by a number, and "the subtitle" was guessed in five ways."""
     if "pptx" not in sys.modules or not isinstance(error, (AttributeError, KeyError, IndexError, TypeError)):
@@ -1696,16 +1728,25 @@ def help_for(error, line, scope):
     import fc_marks
 
     out += fc_marks.groups(error, line, scope)
+    below = ""
     if isinstance(error, (KeyError, IndexError)):
         for name in dict.fromkeys(re.findall(r"(?<![.\w])[A-Za-z_]\w*", line)):
             value = scope.get(name)
             if type(value).__name__ == "DataFrame":
                 out.append(f"  The columns of {name} are: {list(value.columns)[:40]}, {len(value)} rows.{_spelled(error, list(value.columns)) if isinstance(error, KeyError) else ''}")
+                below = below or (_headings(error, scope, name) if isinstance(error, KeyError) else "")
+            elif type(value).__name__ == "Series" and isinstance(error, KeyError) and len(value) and not any(isinstance(k, int) for k in value.index):
+                found = _headings(error, scope, name)
+                below = below or found
+                if not found:
+                    out.append(f"  The names in {name} are: {list(value.index)[:40]}.{_spelled(error, list(value.index))}")
             elif isinstance(value, dict) and len([k for k in value if k is not None]) == 1 and isinstance(next(iter(value)), str) and re.search(r"\w[;\t|]\w", next(iter(value))):
                 mark = re.search(r"\w([;\t|])\w", next(iter(value)))[1]
                 out.append(f"  The columns of this file are parted by {mark!r} and not by a comma: csv.DictReader(f, delimiter={mark!r}) or pd.read_csv(path, sep={mark!r}).")
             elif isinstance(value, dict) and isinstance(error, KeyError):
                 out.append(f"  The keys of {name} are: {[k for k in list(value)[:30]]}" + (f" and {len(value) - 30} more" if len(value) > 30 else "") + ("." + _spelled(error, list(value)) if _spelled(error, list(value)) else ""))
+    if below:
+        out.append(below)
     return out
 
 

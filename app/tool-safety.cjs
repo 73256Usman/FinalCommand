@@ -148,7 +148,7 @@ function track(state, messages) {
       // The same step with the same error will not go well the fourth time either.
       const said = results.get(c.id)?.content, bad = /"exitCode":\s*-?[1-9]|\[exit code:\s*-?[1-9]|^\s*(?:<[a-z_]+>)?\s*Error\b|^\s*\{"error":/i.test(typeof said === 'string' ? said : (said || []).map((p) => p.text || '').join(''))
       // A new step that changed a file is what a long job lives on, see aside().
-      if (count === 1 && !bad && (mutation(c) || /"(?:created|converted)"\s*:|"(?:created|changed|moved|deleted) [^"]/.test(typeof said === 'string' ? said : ''))) state.gain = state.ids.size
+      if (count === 1 && !bad && (mutation(c) || SAVED.test(typeof said === 'string' ? said : ''))) state.gain = state.ids.size
       if (failing(state, c, results.get(c.id), !!bad, count === 1)) {
         state.limited = true
         return true
@@ -217,16 +217,30 @@ const HINT = 3, // failed scripts in a row until the model is told to look at it
   LEAVE = 6, // until it is told to leave this part
   ROW = 10, // until the job ends, when at least half of the errors had been there before
   ROWS = 20, // until it ends in any case. A new error each time may mean that the one before was solved.
+  BACK = 5, // times that an error came back after a script that went well, until a job ends whose scripts mostly fail and that saved nothing meanwhile
   SAME = 0.5 // lines that two versions of one script have in common
+const SAVED = /"(?:created|converted)"\s*:|"(?:created|changed|moved|deleted) [^"]/
+// The line number of the same slip is another one in each version of a script.
+const plain = (error) => error.replace(/\b(line|column|char|position) \d+/g, '$1')
 function failing(state, call, result, bad, fresh) {
   if (!result) return false
   const name = call.function?.name, said = typeof result.content === 'string' ? result.content : (result.content || []).map((p) => p.text || '').join('')
   const row = (state.failed ??= { n: 0, known: 0, errors: new Set(), files: new Set() })
+  // A script that goes well between two that fail ends the row, but the same errors came back after it, 15 times in one job. This count goes on until something is saved.
+  const all = (row.all ??= { n: 0, back: 0, well: 0, part: 0, errors: new Map() })
   row.last = false
   const over = () => { row.n = row.known = 0; row.look = row.looked = false; row.errors.clear() }, back = require('./file-feedback.cjs'), like = () => back.alike(back.code(call.function.arguments), back.code(row.script))
+  const settled = (gone) => { all.n = all.back = all.well = 0; if (gone) all.errors.clear() }
   let ran = {}
   try { ran = JSON.parse(said) || {} } catch {}
   if (name !== 'run_python' || !bad) {
+    if (fresh && !bad) {
+      all.part++
+      // The code was corrected, so the same error may have another cause now. After a saved file it has not.
+      if (mutation(call) && !unchanged(result, name)) settled(true)
+      else if (SAVED.test(said) && !/NOTHING in it is different/.test(said)) settled()
+      else if (name === 'run_python') all.well++
+    }
     if (!row.n || bad || !fresh || pure.has(name) || /^(?:more_tools|todo_write|ask_user_question)$/.test(name)) return false
     const saved = (Array.isArray(ran.fileChanges) ? ran.fileChanges : []).some((s) => !/NOTHING in it is different/.test(s))
     if (glanced(call) || (name === 'run_python' && !saved && like() < SAME)) row.look = row.looked = true
@@ -237,12 +251,17 @@ function failing(state, call, result, bad, fresh) {
   if (/the user has to allow that\. Send exactly/.test(said)) return false
   const made = (Array.isArray(ran.fileChanges) ? ran.fileChanges : []).map((s) => /^created (.+?)(?: \(|$)/.exec(s)?.[1]).filter((f) => f && !row.files.has(f))
   for (const f of made) row.files.add(f)
-  if (made.length) over()
+  if (made.length) over(), settled()
   const report = String(ran.stderr || ran.stdout || said).replace(/\r/g, '')
   let error = report.match(/^[\w.]*(?:Error|Exception|Exit|Interrupt)\b.*$/gm)?.at(-1)?.trim() || report.trim().split('\n').at(-1).trim()
   // "AssertionError" alone is another one on each line.
   if (/^[\w.]+:?$/.test(error)) error += ' at ' + ([...report.matchAll(/File "[^"]+", line \d+.*\n\s+(\S.*)/g)].at(-1)?.[1].trim() || '')
   const again = row.errors.has(error)
+  const had = all.errors.get(plain(error)) || { times: 0, part: all.part }, returned = had.part < all.part
+  all.errors.set(plain(error), { times: had.times + 1, part: had.part })
+  all.n++
+  if (returned) all.back++
+  all.error = error
   // After a look another script with another error is the next piece of the work, and not the one that failed before.
   if (row.look && !again && like() < SAME) over()
   row.look = false
@@ -251,16 +270,24 @@ function failing(state, call, result, bad, fresh) {
   if (again) row.known++
   row.last = true
   row.script = String(call.function.arguments || '')
-  return (row.over = (row.n >= ROW && again && row.known >= ROW / 2) || row.n >= ROWS)
+  const turns = all.n >= ROW && returned && all.back >= BACK && all.n > all.well
+  if (turns && row.n < all.n) row.n = all.n, row.looked = true
+  return (row.over = (row.n >= ROW && again && row.known >= ROW / 2) || row.n >= ROWS || turns)
 }
 // What the model is told while its scripts go on failing.
 function failedHint(state) {
-  const row = state?.failed
-  if (!row?.last || row.n < HINT) return ''
-  const begin = `${row.n} scripts ${row.looked ? 'for the same step' : 'in a row'} failed: ${[...row.errors].slice(-3).map((s) => s.slice(0, 120)).join(' | ')}. `
-  if (row.n < LEAVE && row.looked)
+  const row = state?.failed, all = row?.all
+  if (!row?.last) return ''
+  const times = all.errors.get(plain(all.error)).times, stuck = all.back >= BACK - 2 && all.n > row.n
+  if (row.n < HINT && times < HINT && !stuck) return ''
+  const begin = row.n < HINT || (stuck && row.n < LEAVE)
+    ? `${all.n} scripts of this job failed${all.n > times ? `, and ${times} of them` : ''} with the same error, also after one that went well: ${all.error.slice(0, 160)}. `
+    : `${row.n} scripts ${row.looked ? 'for the same step' : 'in a row'} failed: ${[...row.errors].slice(-3).map((s) => s.slice(0, 120)).join(' | ')}. `
+  if (row.n < HINT && !stuck)
+    return begin + 'Take the last script that went well as it is, and add only the next small step to it. Use exactly the names that stand below the error or that you have printed.'
+  if (row.n < LEAVE && !stuck && row.looked)
     return begin + 'What you printed in between is above. Compare each name and each number in the error with it, and then write only the step that fails, in a script of a few lines, with exactly the names that stand there.'
-  if (row.n < LEAVE)
+  if (row.n < LEAVE && !stuck)
     return begin + 'Do not send another version of the whole script. First run a script of a few lines that only prints what is really there: for a table its column names, the first two rows and the types. Then write the step with exactly the names that it shows.'
   const script = row.script.toLowerCase(), next = (state.wanted?.files || []).filter((f) => !state.savedFiles?.has(f) && !script.includes(f.split(/[\\/]/).at(-1).toLowerCase()))
   return begin + (next.length
