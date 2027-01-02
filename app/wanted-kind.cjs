@@ -204,7 +204,7 @@ function made(kind, folder, since, said = '') {
     return false
   }
   if (look(folder, 0)) return true
-  for (const m of String(said).replaceAll('\\\\', '\\').matchAll(/[a-z]:[\\/][^\r\n"'<>|*?]{1,400}?\.[a-z]{3,4}\b/gi)) if (fits(m[0]) && fresh(m[0])) return true
+  for (const m of String(said).replaceAll('\\\\', '\\').matchAll(/[a-z]:[\\/][^\r\n"'<>|*?]{1,400}?\.[a-z]{3,4}\b/gi)) if (fits(m[0]) && !/[\\/]attachments[\\/]v1[\\/]files[\\/]/i.test(m[0]) && fresh(m[0])) return true
   return false
 }
 const missing = (ask, folder, since, said) => (folder && since ? wanted(ask).filter((k) => !made(k, folder, since, said)) : [])
@@ -212,6 +212,7 @@ const list = (kinds) => kinds.map((k) => k.name).join(' and ')
 // Who asks to compare or to find out something wants to hear the result, too, and not only the name of the file.
 const TELLS = /\b(?:compar\w*|versus|vs\.?|analy[sz]\w*|which (?:one|is|has|of|\w+ (?:is|has|costs?|makes?))|(?:best|cheapest|worst|better) (?:one|option|deal|choice)|recommend\w*|find out|how (?:much|many)|calculate|work out|figure out|reconcil\w*)\b|(?<!\p{L})(?:vergleich|berechn|auswert)\p{L}*/iu
 // "books" are attached workbooks that the person wants to have changed, see attached-book.cjs. No new one is made then.
+const workbook = (folder, since, said) => made(KINDS[0], folder, since, said)
 const note = (all, ask, books) => {
   const kinds = books ? all.filter((k) => k.ext[0] !== '.xlsx') : all
   return [books && require('./attached-book.cjs').way(books) + (kinds.length ? '' : ' At the end say its name and what you changed in one sentence, and answer what else the request asks.'), kinds.length && fresh(kinds, ask)].filter(Boolean).join('\n')
@@ -225,4 +226,4 @@ const script = (ask) => {
   if (!m || NOT.test(said)) return ''
   return `The person wants to keep the ${(m[1] || m[2]).toLowerCase()} script. Save it as a file with a short clear name in the project folder with write${/\b(?:run|execute|start|try|test)\b/i.test(said) ? ', then run that file with pwsh and give its result' : ''}. At the end say its name in one sentence.`
 }
-module.exports = { wanted, blank, limit, wallet: (ask) => MONEY.test(spelled(String(ask || ''))), made, missing, list, note, script, TELLS }
+module.exports = { wanted, blank, limit, wallet: (ask) => MONEY.test(spelled(String(ask || ''))), made, workbook, EXCEL: KINDS[0], missing, list, note, script, TELLS }

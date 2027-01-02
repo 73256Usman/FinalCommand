@@ -1921,6 +1921,115 @@ s.conditional_formatting.add("A1:A3",CellIsRule(operator="lessThan",formula=["0"
   for (const q of ['what is in B2?', 'how do I put a sum into cell F3?', 'write me a summary of the sales in Q2', 'write a report on the sales from Q1 to Q4', 'add the sales of Q1 to Q3', 'write a page in A4 about this table', 'copy the file to S3', 'tell me the highest value in column H', 'compare H1 to H2 and write it in two sentences', 'put the numbers in a chart', 'put the costs in FY2026 beside column B', 'write a short summary of column H for H1', 'how many values are in Q2:V2', 'show me the yellow cells in column H', 'create a new Excel file and put the totals in A1:A5', 'dont put anything in Q2 to V2, just tell me the numbers', 'add up the numbers from C2 to C9', 'add the numbers in B2:B9 and tell me the total', 'write out the names in A2:A9', 'write a sentence about the values in B2:B9', 'where should i put the sum, in D2 or in E2:E5?'])
     check(!wants(q), '379: leaves the workbook alone: ' + q)
 }
+// 408: everyday words for cells of an attached workbook. Nobody names the workbook or says that it is to be saved, so the values came as text in the chat.
+async function everydayCells() {
+  const at = (f) => path.join(dir, f), { wanted, way } = app('attached-book.cjs'), docs = app('document-search.cjs'), { defects } = app('defects.cjs')
+  const book = (f, sheets) => { const r = spawnSync(python, ['-B', '-c', 'import openpyxl,sys,json\nw=openpyxl.Workbook();w.remove(w.active)\nfor n,rows in json.loads(sys.argv[2]).items():\n s=w.create_sheet(n)\n for r in rows: s.append(r)\nw.save(sys.argv[1])', at(f), JSON.stringify(sheets)], { encoding: 'utf8', windowsHide: true }); assert.equal(r.status, 0, r.stderr); return fs.readFileSync(at(f)) }
+  // Names, amounts, months and towns, and nothing in column D.
+  const rows = Array.from({ length: 19 }, (_, i) => ['N' + (i + 2), (i + 2) * 10, i % 2 ? 'Jan' : 'Feb', null, 'North']), sales = upload('sales.xlsx', book('sales_made.xlsx', { Sales: [['Name', 'Amount', 'Month', null, 'Region'], ...rows], Summary: [['Total', 5]] })), copies = [{ name: 'sales.xlsx', file: attach.address(home, sales) }]
+  const wants = (q, more = {}) => !!wanted(q, false, ['sales.xlsx', ...(more.beside || [])], [], dir, { copies, ...more })
+  const first = 'column D should depend on C: 5 to 6 gives 5, 3 to 4 gives 3.75 and 1 to 2 gives 1. mine only does the first one: =IF(AND(C4>=5,C4<=6),5,0). do D4 to D15 please, i just need the results in there'
+  const second = 'for column D: if the country in C isnt US, just take whats in C. if it is US, i need the highest invoice amount (column B) that this customer from column A has in the other countries. the list wont always be sorted by customer. D2 to D27, values only'
+  const third = 'some references in column B are marked as CANCELLED in the other column. for those, does anything in column D have part of that reference in it? put Yes or No in column E, and how many Yes there are in column F. F2 to F6'
+  for (const q of [first, second, third]) check(!!wanted(q, false, ['a.xlsx'], [], dir), '408: a request of the reports: ' + q)
+  for (const q of [
+    'do D4 to D15 please', 'can you do column D too', 'put the margin in column D', 'fill in column D with the amount times 2', 'fill D2 to D20 with amount times 2',
+    'i need the margin in column D', 'i need the margin in D2 to D20', 'in column D i need the amount plus 10%', 'for D2 to D20 take the amount and add 10%. numbers only',
+    'column D should show the amount plus 10%', 'D2 should be the sum of column B', 'calculate the margin in D2 to D20', 'show the month as a number in column D', 'change B5 to 100',
+    'set B5 to 100 and B6 to 120', 'update the amounts in column B, they all went up by 5%', 'round column B to two decimals', 'make column B bold',
+    'highlight the biggest amount in column B', 'mark the duplicates in column A yellow? please put an x in column D', 'sort the Sales sheet by amount', 'sort column A from a to z',
+    'delete column C', 'clear E2 to E20', 'remove the rows where column C is Feb', 'copy column B to the Summary sheet', 'put the total for each month on the Summary sheet',
+    'Fix the formula in D4', 'Put the sum in D21', 'Can you put the sum of column B in D21? thanks', 'please put x in D2, D4 and D6', 'make the header in A1 to E1 blue',
+    'whats wrong with D4 and can you fix it in D4 to D9', 'there are spaces in column A. take them out', 'column E has typos. can u fix them',
+    'column B is in dollars. convert it to euros in column D, rate is 0.9', 'swap columns A and B', 'next to each name i need the month as a number, D2 to D20, no formulas',
+    'D2 to D20 should say yes if the amount is over 100', 'if the amount in B is over 100 write yes in column D, if not write no',
+    'i want yes or no in column D depending on whether B is over 100', 'merge A1 to E1', 'replace Jan with January in column C', 'put todays date in cell D1',
+    'can u finish column D, i did the first two', 'the region in column E should be South for everyone in Feb. everything else stays the same',
+    'in D i want... sorry, in column D i want the amount times 3', 'do the same for column E', 'extend the formula from D2 down to D20',
+    'get the country for each name and put it in column D', 'add 5 to B2:B9', 'add the totals in row 21, B21 and D21 please', 'type the names in capital letters into column D']) check(wants(q), '408: fills or changes cells: ' + q)
+  for (const q of [
+    'what is in B2?', 'how do I put a sum into cell F3?', 'write me a summary of the sales in Q2', 'write a report on the sales from Q1 to Q4', 'add the sales of Q1 to Q3',
+    'tell me the highest value in column B', 'how many values are in Q2:V2', 'show me the yellow cells in column E', 'dont put anything in Q2 to V2, just tell me the numbers',
+    'add up the numbers from B2 to B9', 'add the numbers in B2:B9 and tell me the total', 'write out the names in A2:A9', 'write a sentence about the values in B2:B9',
+    'where should i put the sum, in D2 or in E2:E5?', 'i need the average of the values in B2 to B9', 'i need the sum of column B', 'i want the highest number in column B',
+    'whats the average of column B, just the number', 'what is the sum of B2 to B9? only the number please', 'can you check column B for mistakes?', 'which names in column A come up twice',
+    'column D should be empty, is it?', 'column B should add up to 2000. does it?', 'column B should add up to 2000, can you check if it does', 'can you explain what column C means',
+    'why does D4 to D9 show an error', 'i put the totals in D2 to D9, are they right?', 'i already filled column E by hand. whats missing?',
+    'my colleague fills column E every week. how many rows are in there?', 'compare column A with column C and tell me whats different',
+    'sort the names in column A and tell me the first three', 'remove the outliers in column B and tell me the average', 'make a chart of column B', 'make a bar chart picture from B2:B20',
+    'put the numbers in column B into a chart', 'put the numbers from column B in a table here', 'give me a formula that adds up column B if C is Jan',
+    'what formula do i need in D2 to get the margin?', 'write me a macro that fills column D with the margin', 'list the names in column A that start with N',
+    'find the biggest amount in column B', 'summarize the Sales sheet', 'what does the Summary sheet say', 'is there a way to fill D2 to D9 automatically?',
+    'should i put the margin in column D?', 'explain the formula in D4', 'how can i sort column A by date', 'what would you change in column B',
+    'look at column B and tell me if something is off', 'look at the Sales sheet, is anything missing in column C?', 'count the rows where column C is Jan',
+    'count how many Jan there are in C2:C20', 'add up column B for north', 'calculate the average of column B', 'calculate the total of B2 to B20', 'get me the top 5 from column B',
+    'what was the best month? the months are in column C', 'in column C there are months. which one sold the most?', 'in column B there are amounts, how much is it all together',
+    'in column C i want to know which month comes up most', 'for column C: what do the months mean', 'i need a summary of whats on the Sales sheet',
+    'i need the names from column A as a list', 'i want to see the values in B2 to B5', 'i want to understand column E', 'dont change the file, just tell me what should go in D2 to D9',
+    'dont change anything. column D should have the margin, what would that be?', 'write an email to my boss about the numbers in column B', 'write a poem about cell B2',
+    'write a short text about the sales in column B', 'send me the values in column B', 'make a powerpoint about the numbers in column B', 'make a pdf with the table on the Sales sheet',
+    'draw me a graph of B2 to B20', 'translate the names in column A to german and show me', 'does column D depend on column C?', 'i think column B is wrong, what do you think',
+    'is B5 right?', 'B5 looks odd, why is that', 'what happens if i change B5 to 100', 'if B5 was 100, what would the total be', 'who sold the most in column B', 'compare Jan to Feb',
+    'can you read the sheet', 'tell me whats in the sheet', 'which cells in D2 to D20 are empty?', 'do you see the values in column E?', 'do the numbers in column B look right',
+    'did i fill in column E right', 'has anything in column B changed', 'turn column B and C into a chart picture', 'i need help with column D', 'i need advice for column D',
+    'the values in column B are in euros. whats that in dollars all together', 'what goes in D2', 'seat D4 to D15 are free, which is best',
+    'we have rooms B2 to B5, how many people work there', 'please look at B2 to B9 and explain them', 'please tell me the sum of B2 to B9', 'the formula in E4 doesnt work, why?',
+    'how much did N5 sell, its in column B', 'from B2 to B9, whats the highest?', 'B2 to B9, whats the total?', 'from the Sales sheet i need the total of Feb',
+    'i need the total of column B for Jan', 'give me the average for the values in column B', 'show the names in column A that sold more than 100', 'find the duplicates in column A',
+    'list everything thats in E2 to E5', 'rank the names in column A by amount', 'analyze column B', 'predict the next value for column B',
+    'what is the total on the Summary sheet and is it the same as column B', 'write a product description for the item in A3', 'find me the cheapest one in column B and explain why']) check(!wants(q), '408: only wants to hear something: ' + q)
+  // Without a letter of a column the workbook has to be all that is meant.
+  for (const q of [
+    'sort this sheet by amount', 'clean up this table', 'remove the duplicates', 'can you delete the empty rows', 'add a column with the margin', 'add a total row at the bottom',
+    'fix the dates please, half of them are text', 'format the header row nicely', 'please sort the rows by month and then by amount', 'can u clean up my spreadsheet', 'update the total',
+    'highlight all rows over 100', 'add a new sheet with the totals per month', 'fix the formulas', 'make the header bold']) check(wants(q) && !wants(q, { beside: ['notes.docx'] }) && !wants(q, { other: true }), '408: changes the workbook that is the only thing there: ' + q, [wants(q), wants(q, { beside: ['notes.docx'] }), wants(q, { other: true })])
+  for (const q of [
+    'can you summarize this sheet', 'what is this file about', 'whats the total', 'how do i sort this sheet?', 'how many rows are there', 'sort the rows by amount and tell me the top three',
+    'remove the outliers and tell me the average', 'explain the formulas', 'check the totals', 'is the total right', 'find the duplicates', 'compare the two sheets', 'list the duplicates',
+    'which rows are duplicates', 'make a chart i can put in an email', 'what should i fix in this sheet', 'add up the amounts', 'tell me how to clean up this table',
+    'i already sorted the list. whats the top one', 'who has the most, add a short reason', 'write a summary of this file', 'turn this into a pdf', 'translate this file',
+    'rate this spreadsheet', 'look at my spreadsheet and give me feedback', 'can you read this file', 'group the amounts by month', 'what would you change in this sheet',
+    'write a page in A4 about this table', 'copy the file to S3', 'sort my files by type', 'remove the duplicates from customers.csv', 'create a new Excel file and add a column for the margin']) check(!wants(q), '408: the workbook stays as it is: ' + q)
+  // The same words: a place where nothing stands yet is where the result goes, and one with values is what it is taken from.
+  check(wants('i need the average in D2 to D9') && !wants('i need the average in B2 to B9') && !wanted('i need the average in D2 to D9', false, ['sales.xlsx'], [], dir), '408: the workbook itself says which one is meant')
+  check(wants('on the Summary sheet i need the sum in B5') && !wants('on the Summary sheet i need the value in B1'), '408: on the sheet that the request names')
+
+  // What the model reads: the copy of an attached file is not to be edited, and the name of a cell is no part of its formula.
+  const sums = book('sums408.xlsx', { S: [['a', 'b'], [1, '=A2*2']] }), kept = attach.address(home, upload('sums408.xlsx', sums)), read = await docs.text(kept), own = await docs.text(at('sums408.xlsx'))
+  check(!/use edit on this file/.test(read) && /stays as it is[^\]]*run_python with openpyxl[^\]]*save it in the project folder/.test(read), '408: read does not send anybody to edit the copy of the app', read.slice(0, 900))
+  check(/use edit on this file with these lines/.test(own) && !/copy of an attached file/.test(own), '408: a workbook of the project is changed with edit as before', own.slice(0, 900))
+  check([read, own].every((s) => /^formulas: B2 =A2\*2$/m.test(s) && /a script writes only what begins with =/.test(s)), '408: what stands in front of a formula is explained', read)
+  check(!/begins with =/.test(await docs.text(attach.address(home, sales))), '408: nothing about formulas where there are none')
+  check(/never with the name of its cell in front/.test(way([{ name: 'a.xlsx', opens: 'a.xlsx' }])), '408: and where the script is asked for')
+
+  // "D4 =IF(...)" as the text of a cell.
+  const bad = (f, more) => defects(at(f), { asked: first, ...more }).filter((s) => /where a formula is meant/.test(s)).join('\n'), line = (n) => `D${n} =IF(AND(C${n}>=5,C${n}<=6),5,0)`, grid = (cell) => [['', '', 'values', 'result'], ...Array.from({ length: 12 }, (_, i) => ['', '', i, cell(i + 2)])]
+  book('text408.xlsx', { S: grid(line) }); book('same408.xlsx', { S: grid(() => 'D2: =SUM(C2:C4)') }); book('good408.xlsx', { S: grid((n) => line(n).slice(3).trim()) })
+  book('words408.xlsx', { S: [['Cell', 'What'], ['B2', 'B9 =SUM(B2:B8)'], ['B3', 'B3 = the rate'], ['B4', 'B4 = total'], ['B5', 'A1 == B1'], ['B6', 'x = 5']] })
+  check(/in D2, D3, D4, D5, D6, D7 and 6 more cells: D2 says "D2 =IF/.test(bad('text408.xlsx')) && bad('text408.xlsx').endsWith('ws["D2"] = "=IF(AND(C2>=5,C2<=6),5,0)"'), '408: text that looks like a formula is found', bad('text408.xlsx'))
+  check(/6 more cells: D2 says/.test(bad('same408.xlsx')), '408: also when the same one went down the column', bad('same408.xlsx'))
+  check(!bad('good408.xlsx') && !bad('words408.xlsx'), '408: a real formula and a remark are fine', [bad('good408.xlsx'), bad('words408.xlsx')])
+  check(!bad('text408.xlsx', { sources: [at('text408.xlsx')] }), '408: what the person had in there is no fault of this job')
+
+  // The whole way: the script comes first, and an answer that only shows the values does not end the job.
+  for (const f of fs.readdirSync(dir)) if (/408\.xlsx$|^sales/.test(f)) fs.unlinkSync(at(f))
+  const ask = 'for column D: if the month is Jan take the amount, if not write no. D2 to D20, values only', shown = '**Column D values:**\n\n| Row | Value |\n|---|---|\n| D2 | no |\n| D3 | 30 |', steps = ran('D2 no\nD3 30')
+  const start = await whole(ask, [sales])
+  check(start.truth?.books?.[0]?.name === 'sales.xlsx' && start.truth.tool === 'run_python' && /wants the attached workbook \\?"sales\.xlsx\\?" back/.test(start.sent.messages.map(text).join('\n')), '408: the model hears that the workbook is to be changed', start.truth)
+  check(!(await whole('whats the highest amount in column B?', [sales])).truth?.books, '408: a question stays a question')
+  const books = [{ name: 'sales.xlsx', opens: 'sales.xlsx' }], engine = { sent: [], json(url, body) { this.sent.push(body); return { choices: [{ message: { tool_calls: [{ id: 'n1', function: { name: 'run_python', arguments: '{}' } }] } }] } } }
+  const go = async (said, t = {}) => { engine.sent = []; const messages = [{ role: 'system', content: 's' }, user(ask), ...steps], got = await final.resume(engine, { messages, tools: all, max_tokens: 9000 }, { messages }, { folder: dir, turn: t.ids ? t : turn({ at: Date.now(), truth: { act: true, books }, ...t }), said, room: 5000 }); return { got, last: engine.sent[0], text: engine.sent[0] ? text(engine.sent[0].messages.at(-1)) : '' } }
+  const once = turn({ at: Date.now(), truth: { act: true, books } }), one = await go(shown, once)
+  check(one.got && one.last.tool_choice === 'required' && /no changed workbook was saved\.[^]*load_workbook\("sales\.xlsx"\)/.test(one.text) && !/build_spreadsheet, or|does not exist/.test(one.text), '408: values in the chat alone are followed by a step', one.text)
+  check(!(await go(shown, once)).last, '408: once in a job')
+  const end = (said, t) => final.notice([user(ask), ...steps], dir, said, t)
+  check(/Left unchanged:\*\* no changed workbook was saved\. The result only stands in this answer/.test(end(shown, once)) && !/Left unchanged/.test(end(shown, turn({ truth: { act: true, books } })) + end('Which sheet do you mean?', once)), '408: then the person hears that nothing was saved', end(shown, once))
+  check((await go('**Column E:**\n- F2: Yes\n- F3: No\n- F4: No')).last, '408: a list of cells with "No" is no reason')
+  for (const [why, said, t] of [['a question back', 'Do you mean the first sheet?'], ['a reason', 'There is no month in column C, so nothing was written.'], ['the person said no', shown, { userDenied: true }], ['no workbook was to be changed', shown, { truth: {} }]]) check(!(await go(said, t)).last, '408: left in peace: ' + why)
+  put('sales.xlsx', 'x')
+  check(!(await go(shown, { at: Date.now() - 500 })).last, '408: a saved workbook is enough')
+  fs.unlinkSync(at('sales.xlsx'))
+}
 // 362: an answer with the path of an attached file and of one in the project, from the request to what the person sees. The cases of the rule are in ShortPathChecks.
 async function noPaths() {
   const bill = upload('water_bill.md', 'Amount 40. Due on 4 May.'), stored = attach.address(home, bill), made = put('march_close.md', 'x')
@@ -1935,7 +2044,7 @@ async function noPaths() {
 async function main() {
   if (Number.isNaN(mine)) return shares()
   await open()
-  const all = [quoted, noteKept, lookedOnce, ownStep, beside, places, parts, restOfFile, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook, rowsKept, lastTries, shownWrong, finished, savedPages, longPage, chartPicture, firstPlace, unnamedTarget, intoFile, stoppedFile, readByCode, noPaths, columnLetters]
+  const all = [quoted, noteKept, lookedOnce, ownStep, beside, places, parts, restOfFile, shown, newPage, toFill, ordinary, lasting, planted, unmade, lookFirst, compared, toldFirst, closedEarly, apart, creditSide, madeOnce, byPlace, lastOnes, writtenOver, units, newRows, onTop, otherSheets, otherSide, editedToo, lastSlips, sameLook, rowsKept, lastTries, shownWrong, finished, savedPages, longPage, chartPicture, firstPlace, unnamedTarget, intoFile, stoppedFile, readByCode, noPaths, columnLetters, everydayCells]
   for (const part of all.filter((_, i) => i % SHARES === mine)) await (async () => part())().catch((e) => failed.push(part.name + ' crashed: ' + e.stack))
   assert.equal(failed.length, 0, '\n' + failed.join('\n'))
   console.log(`${count} checks passed.`)
