@@ -445,6 +445,7 @@ function annotate(messages, turn, folder) {
     const older = !bad && /^(?:write|edit)$/.test(f?.name) && turned.get(base(String(input.file_path || '')))
     if (older)
       note += `\n${older} was made from ${base(String(input.file_path))} before this change, so it still holds the old text. Once the text is right, convert it again with doc_analytics convert_doc.`
+    if (!bad && f?.name === 'write' && folder && !notes.has(m.tool_call_id)) note += require('./text-kept.cjs').note(turn, path.resolve(folder, String(input.file_path || '')))
     // Said before the script is repaired, not only once its result is saved.
     if (f?.name === 'run_python') {
       runs.push(said)

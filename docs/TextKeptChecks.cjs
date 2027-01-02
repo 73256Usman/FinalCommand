@@ -1,0 +1,96 @@
+'use strict'
+// Issue 420: a whole report written with write into a .docx was thrown away, and the model wrote all of it once more. Now its text is kept as .md, and the next
+// step is named. Without a model: a stand-in engine sends the call, and the real provider passes it on.
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), assert = require('node:assert'), http = require('node:http')
+const app = (n) => require('../app/' + n), temp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'fc-kept-'))), dir = path.join(temp, 'project'), home = path.join(temp, 'data', 'harness')
+for (const d of [path.join(dir, 'out'), path.join(home, 'storages')]) fs.mkdirSync(d, { recursive: true })
+Object.assign(process.env, { DSH_HOME: home, FINALCOMMAND_KEY: 'test', FC_KEEP: path.join(temp, 'keep') })
+let count = 0
+const failed = [], check = (ok, what, got) => { count++; if (!ok) failed.push(what + (got === undefined ? '' : ': ' + JSON.stringify(got).slice(0, 900))) }
+const { before, note, kept } = app('text-kept.cjs'), at = (n) => path.join(dir, n)
+const MORE = 'When we look up at the night sky, it appears as though we are encased in a giant bowl. The Moon and the Sun look the same size in it, although one of them is four hundred times as far away as the other one. That is why a total eclipse of the Sun can be seen from the Earth at all, and why its edge is so thin.'
+// What the model of the two runs wrote: a text with a few signs of Markdown, and a page with Word tags and styles of its own.
+const TEXT = `Estimating the Diameters of the Moon and the Sun\nStudent Name\nIntroduction to Astronomy\nProfessor Name\nJanuary 2, 2027\n\nEstimating the Diameters of the Moon and the Sun\n\n${MORE}\n\nMethod\n\nMaterials:\n- two sheets of paper\n- one pin\n\nD = d x 0.5 / 57.3\n\n| Body | Miles |\n|---|---|\n| Moon | 2,159 |\n\n![Measured and real](moon_chart.png)\n\nWorks Cited\n\nCourse lessons, 2027.`
+const run = (s, style = '') => `<w:r><w:t${style && ` style="${style}"`}>${s}</w:t></w:r>`, para = (...a) => `<w:p>${run(...a)}</w:p>`, cell = (s) => `<w:tc>${para(s)}</w:tc>`, item = (s) => `<w:p><w:pPr><w:numPr/></w:pPr>${run(s)}</w:p>`
+const WORD = `<!DOCTYPE html>\n<html xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">\n<head><meta charset="UTF-8"/></head>\n<body><w:body>\n${para('Estimating the Diameters', 'font-size: 24; font-weight: bold;')}\n${para('Name: [Your Name]', 'font-size: 16; font-style: italic;')}\n${para('Introduction', 'font-size: 18; font-weight: bold;')}\n<w:p>${run('The Moon &amp; the Sun look ')}<w:r><w:rPr><w:b/></w:rPr><w:t>equally</w:t></w:r>${run(' large. ' + MORE)}</w:p>\n<w:tbl><w:tr>${cell('Body')}${cell('Miles')}</w:tr><w:tr>${cell('Moon')}${cell('2,159')}</w:tr></w:tbl>\n![Pinhole](pinhole.png)\n${item('two sheets')}${item('one pin')}\n</w:body></body></html>`
+
+function texts() {
+  const plain = kept(TEXT)
+  check(plain.ext === '.md' && plain.text.startsWith('# Estimating the Diameters of the Moon and the Sun\n\nStudent Name  \nIntroduction to Astronomy  \nProfessor Name  \nJanuary 2, 2027\n\n'), 'the title is one, and the lines of the name stay lines', plain.text.slice(0, 200))
+  check(/\n## Method\n/.test(plain.text) && /\n## Works Cited\n/.test(plain.text) && !/#.*(?:Materials|D = )/.test(plain.text) && plain.text.match(/^#/gm).length === 3, 'a short line over a part is its heading, and a formula or a label is none', plain.text)
+  check(['Materials:\n- two sheets of paper\n- one pin', '| Body | Miles |\n|---|---|\n| Moon | 2,159 |', '![Measured and real](moon_chart.png)'].every((s) => plain.text.includes(s)), 'lists, tables and pictures stay as they are', plain.text)
+  const word = kept(WORD)
+  check(word.ext === '.md' && word.text.startsWith('# Estimating the Diameters\n\nName: [Your Name]\n\n## Introduction\n\nThe Moon & the Sun look **equally** large. When'), 'Word tags become a text with its headings', word.text.slice(0, 300))
+  check(word.text.includes('| Body | Miles |\n| --- | --- |\n| Moon | 2,159 |') && word.text.includes('![Pinhole](pinhole.png)') && word.text.includes('- two sheets\n- one pin') && !/[<>]/.test(word.text), 'its table, picture and list too', word.text)
+  // Every word that stood there is there afterwards.
+  const words = (s) => s.replace(/<[^>]*>/g, ' ').replace(/&amp;/g, '&').match(/[\p{L}\d]+/gu).join(' ')
+  check(words(plain.text) === words(TEXT) && words(word.text) === words(WORD), 'no word is lost or changes its place')
+  const own = `# Report\n\n## One\n${MORE}\n\nA line\nand the next one\n`, letter = `Jane Miller\n12 Lake Road\nSpringfield\n\nDear Ms. Smith,\n\n${MORE}\n\nThe second visit\n\n${MORE}\n\nSincerely,\nJane`
+  check(kept(own).text === own, 'what is Markdown already is not touched', kept(own).text)
+  check(!/^#/m.test(kept(letter).text) && /Jane Miller  \n12 Lake Road  \nSpringfield\n/.test(kept(letter).text) && /Sincerely,  \nJane/.test(kept(letter).text), 'a letter gets no headings and keeps its lines', kept(letter).text)
+  check(kept(`<html><body><h1>Plan</h1><p>${MORE}</p></body></html>`).ext === '.html', 'a real web page stays one')
+  for (const s of ['a', '%PDF-1.4 ' + MORE + MORE, '{\\rtf1 ' + MORE + MORE, `from docx import Document\nd = Document()\nd.add_paragraph("${MORE} ${MORE}")\nd.save("a.docx")`, 'UEsDBBQABgAIAAAAIQ'.repeat(40), `<?xml version="1.0"?><data>${MORE}${MORE}</data>`, '[content of the report]']) check(kept(s) === null, 'no text to keep', s.slice(0, 40))
+  for (const s of ['<w:p>'.repeat(20000), '<w:t>a '.repeat(8000), 'Ab\n\n'.repeat(20000), '<'.repeat(60000), '&amp;'.repeat(20000), 'a b '.repeat(20000)]) { const from = performance.now(); kept(s); check(performance.now() - from < 1500, 'speed', [s.slice(0, 8), performance.now() - from]) }
+}
+const call = (file, content, name = 'write') => ({ function: { name, arguments: JSON.stringify({ file_path: file, content }) } }), args = (c) => JSON.parse(c.function.arguments)
+const ASK = 'Write a report about the Moon as a Word file', DRAWN = 'Write a Word report about the Moon with a bar chart of both diameters'
+function steps() {
+  const put = (file, content, ask = ASK, since = 0) => { const turn = {}, c = call(file, content); before(c, dir, turn, ask, since); const a = args(c), to = path.resolve(dir, a.file_path); if (a.file_path !== file) fs.writeFileSync(to, a.content); const said = note(turn, to); if (a.file_path !== file) fs.rmSync(to); return { to: a.file_path, content: a.content, said } }
+  const pic = put('Moon Report.docx', TEXT)
+  check(pic.to === 'Moon Report.md' && /^# Estim/.test(pic.content) && /Moon Report\.docx is not there yet[^]*do not write it again[^]*moon_chart\.png[^]*exactly this name[^]*convert_doc", file "Moon Report\.md" and outputPath "Moon Report\.docx"\.$/.test(pic.said), 'the text is kept, and the missing picture and the next step are named', pic)
+  const bare = TEXT.replace(/!\[.*\n/, ''), chart = put('moon.docx', bare, DRAWN), none = put('moon.docx', bare)
+  check(/wants a chart in it: first draw it[^]*one edit as !\[/.test(chart.said) && /again, and make no other kind of file\. Now call doc_analytics/.test(none.said), 'a chart is named only where the request wants one', [chart.said, none.said])
+  check(put('out/moon.pdf', TEXT).said.endsWith('file "out/moon.md" and outputPath "out/moon.pdf".') && put('moon.doc', TEXT).said.endsWith('outputPath "moon.docx".'), 'also for a PDF in a folder, and .doc becomes .docx')
+  check(!/pptx|slides/i.test(pic.said + chart.said + none.said), 'no word of slides')
+  const page = put('moon.docx', `<html><body><h1>Plan</h1><p>${MORE}</p></body></html>`, DRAWN)
+  check(page.to === 'moon.html' && /<img src="name\.png">/.test(page.said), 'a web page is kept as one', page.said)
+  // What is there already, and what is none of it.
+  fs.writeFileSync(at('moon.md'), 'mine'); fs.writeFileSync(at('there.docx'), 'PK')
+  const mine = fs.statSync(at('moon.md')).birthtimeMs
+  check(put('moon.docx', TEXT).to === 'moon_text.md' && fs.readFileSync(at('moon.md'), 'utf8') === 'mine', 'a file of the person is not written over')
+  check(put('moon.docx', TEXT, ASK, mine - 1000).to === 'moon.md', 'what this job wrote before is')
+  for (const [file, content, ask] of [['there.docx', TEXT], ['deck.pptx', TEXT], ['book.xlsx', TEXT], ['note.md', TEXT], ['a.docx', 'short'], ['copy of there.docx', TEXT, 'Copy there.docx to copy of there.docx']]) check(put(file, content, ask).to === file, 'stays as it was sent: ' + file)
+  const c = call('a.docx', TEXT, 'edit'); before(c, dir, {}, ASK); check(args(c).file_path === 'a.docx', 'only write')
+  for (const bad of [{ function: { name: 'write', arguments: '{"file_path":' } }, { function: { name: 'write', arguments: 'null' } }]) before(bad, dir, {}, ASK)
+  // What cannot be kept is turned down, and the way to the file is named for its kind.
+  const gate = (file, content) => app('file-access.cjs').gate({ get: () => ({ current: () => 'full-files' }) }, { name: 'write', arguments: { file_path: file, content }, agent: { session: { id: 's', header: { cwd: dir } } } }, { kind: 'allow' })
+  check(/only saves plain text[^]*\.md file and turn it into \.docx with doc_analytics convert_doc/.test(gate('a.docx', 'short').reason) && /build_slides/.test(gate('a.pptx', TEXT).reason) && /build_spreadsheet/.test(gate('a.xlsx', TEXT).reason) && !/build_/.test(gate('a.docx', 'short').reason + gate('a.pdf', 'short').reason), 'the refusal names the right tool for each kind', gate('a.docx', 'short').reason)
+  for (const f of ['moon.md', 'there.docx']) fs.rmSync(at(f), { force: true })
+}
+// One whole step: the engine sends the call, the chat gets the other file, and the next step hears why.
+let server, bridge
+async function whole() {
+  const { Bridge } = app('provider.cjs'), { Engine } = app('engine.cjs'), sent = [], text = (m) => (typeof m.content === 'string' ? m.content : (m.content || []).map((p) => p.text || '').join('\n')), line = (c) => 'data: ' + JSON.stringify({ choices: [{ index: 0, ...c }] }) + '\n\n'
+  let answer = { name: 'write', text: JSON.stringify({ file_path: 'Moon Report.docx', content: TEXT }) }
+  server = http.createServer(async (q, r) => { let all = ''; for await (const x of q) all += x; sent.push(JSON.parse(all)); r.writeHead(200, { 'content-type': 'text/event-stream' }).end((answer.text ? answer.text.match(/[^]{1,40}/g).map((part, i) => ({ tool_calls: [{ index: 0, ...(!i && { id: 'w1', type: 'function' }), function: { ...(!i && { name: answer.name }), arguments: part } }] })) : [{ content: answer }]).map((delta) => line({ delta })).join('') + line({ delta: {}, finish_reason: answer.text ? 'tool_calls' : 'stop' }) + 'data: [DONE]\n\n') })
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  const eng = new Engine(() => {}, () => false)
+  Object.assign(eng, { url: 'http://127.0.0.1:' + server.address().port, load: async () => {}, state: { ctx: 32768, loaded: true, capabilities: { hasThink: true } } })
+  eng.json = async (u, b) => (u === '/apply-template' ? { prompt: b.messages.map(text).join('\n') } : u === '/tokenize' ? { tokens: { length: Math.ceil(b.content.length / 4) } } : { choices: [{ finish_reason: 'stop', message: { content: 'OK' } }] })
+  bridge = new Bridge(eng, () => ({ mode: 'work', quant: 'auto', backend: 'auto', ctx: 32768, level: 0, max: 8192, idle: 10 }), home, dir)
+  await bridge.listen()
+  const post = (route, body = '') => fetch(`http://127.0.0.1:${bridge.port}${route}`, { method: 'POST', headers: { authorization: 'Bearer ' + bridge.token, 'x-fc-session': 'kept1' }, body })
+  const tools = ['read', 'run_python', 'write', 'edit', 'doc_analytics'].map((name) => ({ type: 'function', function: { name, description: name, parameters: { type: 'object', properties: { file: { type: 'string' } } } } }))
+  const events = [{ type: 'turn/start', data: { turn: 1 } }, { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: DRAWN }] } }], session = { seq: 2, eventAt: (i) => events[i], surface: { nodes: [1] } }, done = []
+  await (await post('/event/start')).text()
+  const go = async (n) => { const { frame } = app('session-context.cjs').project(session, [], { turn: 1, step: n }); if (frame) Object.assign(frame, { access: 'full', cwd: dir }); return (await post('/v1/chat/completions', JSON.stringify({ model: 'local', stream: true, tools, messages: [{ role: 'system', content: 'You help.' }, { role: 'user', content: [{ type: 'text', text: DRAWN }] }, ...done], ...(frame && { fc_session: frame }) }))).text() }
+  const heard = await go(1), got = [...heard.matchAll(/^data: (\{.*)$/gm)].flatMap((m) => JSON.parse(m[1]).choices?.[0]?.delta?.tool_calls || []), all = got.map((c) => c.function?.arguments || '').join('')
+  let a = {}; try { a = JSON.parse(all) } catch {}
+  check(a.file_path === 'Moon Report.md' && /^# Estimating/.test(a.content || ''), 'the chat gets the call for the .md file', heard.slice(0, 600))
+  if (a.content) fs.writeFileSync(at(a.file_path), a.content)
+  done.push({ role: 'assistant', content: '', tool_calls: [{ id: got[0]?.id || 'w1', type: 'function', function: { name: 'write', arguments: all } }] }, { role: 'tool', tool_call_id: got[0]?.id || 'w1', content: 'Wrote Moon Report.md' })
+  answer = 'Fine.'
+  await go(2)
+  const heardNext = sent.at(-1).messages.filter((m) => m.role === 'tool').map(text).join('\n')
+  check(/Moon Report\.docx is not there yet[^]*moon_chart\.png[^]*convert_doc/.test(heardNext), 'the next step hears where the text is and what comes next', heardNext || sent.length)
+  await go(3)
+  check((sent.at(-1).messages.filter((m) => m.role === 'tool').map(text).join('\n').match(/do not write it again/g) || []).length === 1, 'it is said once and stays there', sent.at(-1).messages.filter((m) => m.role === 'tool').map(text))
+}
+Promise.resolve().then(texts).then(steps).then(whole).then(() => {
+  assert.equal(failed.length, 0, failed.length + ' of ' + count + ' failed:\n' + failed.join('\n'))
+  console.log(count + ' checks of a text that was written into a Word or PDF file passed.')
+}).catch((e) => { console.error(e.stack || e); process.exitCode = 1 }).finally(() => {
+  bridge?.close(); server?.close(); server?.closeAllConnections()
+  try { app('memory-db.cjs').openDb(':memory:') } catch {}
+  setTimeout(() => { try { fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch {} process.exit() }, 200)
+})
