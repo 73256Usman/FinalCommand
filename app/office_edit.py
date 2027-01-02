@@ -1343,6 +1343,8 @@ def taken_apart(text):
             cells += [(sheet, a, "=" + f.strip()) for a, f in SUMS.findall(line[10:])]
         elif (m := re.match(r"^([A-Z]{1,3}\d+) \((=.+)\)$", line)):
             cells.append((sheet, m[1], m[2]))
+        elif m := re.match(r"^(?:'?([^'!|]+)'?!)?([A-Z]{1,3}[1-9]\d*):$", line):
+            cells.append((m[1] or sheet, m[2], ""))
         elif " | " not in line and (m := PLACE.match(re.sub(r"^(?:row|cell) (?=[A-Z]+\d)", "", line))):
             cells.append((m[1] or sheet, m[2], m[3].strip()))
         elif " | " in line and all(re.match(r"^[A-Z]{1,3}\d+: ?", x.strip()) for x in line.split(" | ")):
@@ -1449,10 +1451,57 @@ def loose(book, text, old, new, every):
             return None
         if re.match(r"^=\s*=|^[A-Z]+\(", value):
             value = "=" + value.lstrip("= ")
+        if re.fullmatch(r"\((?:empty|blank)\)", value, re.I):
+            value = ""
         # What the text only repeats is no change.
         if not (real(name, a) and same(value.lstrip("= "), real(name, a))) and not (rows and any(x[1] == a and x[2] == value for x in cells)):
             out.append((name, a, value))
-    return text, out
+    return text, out + (left_out(book, cells, sets, known) if known else [])
+
+
+def by_place(book, old, new):
+    """"row 14: 2 | South | 99.5" became "A14: 2 | B14: South | C14: 99.5", and the cells held the words "A14: 2" afterwards. The old rows with the place
+    of each cell, when the new text names places and the rows are found in one place."""
+    (rows, cells), (now, sets) = taken_apart(old), taken_apart(new)
+    if cells or not rows or now or not sets or any(a is None for _, a, _ in sets):
+        return old
+    numbers, out = {int(re.sub(r"\D", "", a)) for _, a, _ in sets}, []
+    for sheet, n, parts in rows:
+        n = n or (min(numbers) if len(rows) == len(numbers) == 1 else 0)
+        found = [(s, filled) for s in book.sheets if not sheet or s.lower() == sheet.lower() for at, filled in book.values[s] if at == n and len(filled) == len(parts) and all(
+            same(f, book.first.get((s, n, c))) if f else flat(v or "").lower() == flat(filled[c][0]).lower() for c, (v, f) in zip(sorted(filled), map(as_shown, parts)))]
+        if len(found) != 1:
+            return old
+        name, filled = found[0]
+        out += [f"[sheet {name}]"] + [f"{letter(c)}{n}: " + (f"={f.lstrip('= ')}" if (f := book.first.get((name, n, c))) else flat(filled[c][0])) for c in sorted(filled)]
+    return "\n".join(out) if numbers <= {n or min(numbers) for _, n, _ in rows} else old
+
+
+def left_out(book, cells, sets, known):
+    """"A19: 1 | C19: Steel | F19: 0" became "A19: 1 | C19: Steel | D19: 0", and the 0 stood in F19 as well afterwards (issue 424). The cells of a row that
+    the new text leaves out are emptied: when their value moved to another cell, when nothing else changes, or when the new text still gives most of the row.
+    "C19: Wood" alone for a row of three cells only says what changes, so the others stay."""
+    number, word, out = lambda a: re.sub(r"\D", "", a), lambda v: flat(v.strip().lstrip("= ")).lower(), []
+    was, new = ({a: word(v) for _, a, v in x} for x in (cells, sets))
+    changes = any(was.get(a) != v for a, v in new.items())
+    for n in dict.fromkeys(number(a) for _, a, _ in cells):
+        old = {a: v for _, a, v in cells if number(a) == n}
+        stays = [a for a in old if a in new]
+        gone = {a: v for a, v in old.items() if a not in new and v.strip()}
+        # "D14: 99.5" became "C14: 99.5": as many cells as before, all of them others.
+        whole = not stays and len(old) == sum(number(a) == n for a in new)
+        if not gone or not stays and not whole:
+            continue
+        came = [v for a, v in new.items() if number(a) == n and a not in old and v]
+        most = len(stays) > len(gone) and next(iter(old)) in new
+        for a, v in gone.items():
+            moved = word(v) in came and (bool(stays) or (known[a], *book.spot(a)) not in book.first)
+            # A formula is not lost over a row that was only written shorter.
+            if moved or not changes or most and (known[a], *book.spot(a)) not in book.first:
+                out.append((known[a], a, ""))
+            if moved:
+                came.remove(word(v))
+    return out
 
 
 def longer(text, old, new):
@@ -1633,6 +1682,8 @@ def run(job):
     if book:
         data = Book(pack)
         data.plain_formulas()
+        if "old" in job and not job.get("all"):
+            job["old"] = by_place(data, job["old"], job["new"])
     try:
         now = job["content"] if "content" in job else replaced(text, job["old"], job["new"], job.get("all"))
         if book:

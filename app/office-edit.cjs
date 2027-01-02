@@ -14,20 +14,45 @@ const python = (job, signal) => new Promise((resolve, reject) => {
   child.stdin.on('error', () => {})
   child.stdin.end(JSON.stringify(job))
 })
+// The tables of a sheet, each as its row of headings and the rows below it. An empty row ends a table. The next one is new where it begins with headings:
+// words alone, and a number below them. Otherwise it goes on with the ones above.
+function tables(rows) {
+  const words = (r) => [...r.values()].filter((o) => /\p{L}/u.test(o.v) && !o.f).length, parts = [], out = []
+  for (const [n, r] of rows) (parts.at(-1)?.at(-1)[0] === n - 1 ? parts.at(-1) : parts[parts.push([]) - 1]).push([n, r])
+  for (const list of parts) {
+    const at = list.findIndex(([, r], i) => (out.length ? r.size > 1 && words(r) === r.size && list.slice(i + 1).some(([, x]) => [...x.values()].some((o) => o.f || /^-?[\d.,]+$/.test(o.v))) : words(r) >= 3))
+    if (at < 0) { out.at(-1)?.body.push(...list); continue }
+    out.at(-1)?.body.push(...list.slice(0, at))
+    out.push({ top: list[at][1], body: list.slice(at + 1) })
+  }
+  return out
+}
 // A row is shown without its empty cells, so "Salary | 5400" looks as if Salary stood under "Date". A model that wrote the rows anew moved them all.
+// The same with one value beside the table: "1 | Category 2 | Material 2 | 25.43" looked right, and the 25.43 stood in E18, where no heading is (issue 424).
 function bare(file) {
   try {
     if (!/\.xls[xm]$/i.test(file) || fs.statSync(file).size > 3e6) return ''
-    const out = []
-    for (const { name, rows } of require('./defects.cjs').grids(file)) {
-      const top = [...rows].find(([, r]) => [...r.values()].filter((o) => /\p{L}/u.test(o.v) && !o.f).length >= 3)?.[0]
-      if (!top || rows.size > 60) continue
-      for (const [c, h] of [...rows.get(top)].slice(0, -1)) {
-        const at = [...rows].filter(([n, r]) => n > top && !(r.get(c)?.v || r.get(c)?.f) && [...r].filter(([k, o]) => k > c && (o.v || o.f)).length >= 2).map(([n]) => n)
-        if (at.length) out.push(`under "${h.v}"${name ? ` on the sheet "${name}"` : ''} in row ${at.length > 2 && at.at(-1) - at[0] === at.length - 1 ? `${at[0]} to ${at.at(-1)}` : at.slice(0, 12).join(', ')}`)
+    const out = [], aside = [], { grids } = require('./defects.cjs'), { letter } = require('./sheet-sums.cjs')
+    for (const { name, rows } of grids(file)) {
+      if (rows.size > 60) continue
+      const on = name ? ` on the sheet "${name}"` : ''
+      for (const { top, body } of tables(rows)) {
+        const heads = [...top], [last, h] = heads.at(-1), free = ([, r], c) => !(r.get(c)?.v || r.get(c)?.f)
+        for (const [c, h] of heads.slice(0, -1)) {
+          const at = body.filter((x) => free(x, c) && [...x[1]].filter(([k, o]) => k > c && (o.v || o.f)).length >= 2).map(([n]) => n)
+          if (at.length) out.push(`under "${h.v}"${on} in row ${at.length > 2 && at.at(-1) - at[0] === at.length - 1 ? `${at[0]} to ${at.at(-1)}` : at.slice(0, 12).join(', ')}`)
+        }
+        for (const x of body) {
+          const [c, o] = [...x[1]].find(([k, o]) => k > last && (o.v || o.f)) || []
+          if (!c || ![...x[1]].some(([k]) => k < last)) continue
+          const at = `${letter(last)}${x[0]} under "${h.v}"${on}`, v = (o.v || 'a formula').slice(0, 40)
+          if (free(x, last)) aside.push(`${at} is empty, and ${v} stands in ${letter(c)}${x[0]}, where no heading is`)
+          else if (o.v && !o.f && x[1].get(last).v === o.v) aside.push(`${v} stands in ${at} and again in ${letter(c)}${x[0]}, where no heading is`)
+        }
       }
     }
-    return out.length ? `\nNothing stands ${out.slice(0, 3).join(', and nothing ')}. An empty cell is not shown above, so the values of these rows stand under the headings behind it.` : ''
+    return (out.length ? `\nNothing stands ${out.slice(0, 3).join(', and nothing ')}. An empty cell is not shown above, so the values of these rows stand under the headings behind it.` : '') +
+      (aside.length ? `\n${few(aside, 8)}. Empty cells are not shown above, so such a value looks as if it stood in the right place. If it belongs under the heading, write it there and empty the other cell.` : '')
   } catch { return '' }
 }
 // job: { old, new, all } or { content }. Gives the text before and after, and what was done.
@@ -35,6 +60,8 @@ async function apply(file, job, signal) {
   const home = process.env.DSH_HOME || path.join(root, 'data', 'harness'), docs = require('./document-search.cjs')
   const done = await python({ path: path.resolve(file), cache: path.join(home, 'cache', 'documents'), ...job }, signal)
   if (done.error) throw Error(`${done.error} ${OTHER[/\.(.)[^.]*$/.exec(file)[1].toLowerCase()]}`)
+  // A row that is written anew repeats most of its cells. Only what is new is told.
+  const news = done.said.filter((s) => !/^\S+ (.+) is now \1$/s.test(s)), said = news.length ? news : done.said
   let open = ''
   if (/\.xls[xm]$/i.test(file)) {
     const results = require('./sheet-results.cjs')
@@ -42,7 +69,7 @@ async function apply(file, job, signal) {
   }
   const after = docs.whole((await docs.parts(file, signal)).list)
   const kept = done.kept?.length ? `\nKept as formulas, because their numbers come from other cells: ${few(done.kept, 6)}. To replace one, give a new formula that begins with =.` : ''
-  return { before: done.before + '\n', after, note: `\nDone in the real file, everything else in it stayed as it was: ${few(done.said, 12)}.${kept}${open}${after.length < 3000 ? `\nIt holds now:\n${after.trim()}${bare(path.resolve(file))}` : ''}` }
+  return { before: done.before + '\n', after, note: `\nDone in the real file, everything else in it stayed as it was: ${few(said, 12)}.${kept}${open}${after.length < 3000 ? `\nIt holds now:\n${after.trim()}${bare(path.resolve(file))}` : ''}` }
 }
 // How to go on from the copy that was kept before a script spoiled the file.
 const again = (kept, file) => `Put the kept original back with run_python: import shutil; shutil.copyfile(r"${kept}", r"${path.resolve(file)}"). Then make every change of the request with edit on ${path.basename(file)}, line by line as read shows it${/\.xls/i.test(file) ? '. Formulas and totals move along by themselves' : ''}`
