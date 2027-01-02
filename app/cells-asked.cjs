@@ -25,7 +25,7 @@ const re = (s, flags = '') => new RegExp(s, flags)
 // "Write me a sentence about B2" and "write out the names in A2:A9" are texts.
 const PUTS = String.raw`(?:put|place|enter|insert|paste|fill|type|write(?!\s+(?:out|down|(?:me\s+)?(?:an?|one|two|three|some|short)\s+(?!formula|sum|total|[\w-]+\s+(?:in|into)\b))))`, TAKES = String.raw`(?:copy|move|transfer|pull|bring|take|send|add(?!\s+up\b|[^.!?;\n]*\bfrom\b))`
 // "Change", "fix" and the like leave no doubt. "Sort" and "remove" can also be a step on the way to an answer.
-const HARD = String.raw`(?:fix|re-?do|finish|complete|update|correct|repair|change|edit|extend|apply|populate|set|fill(?:\s+(?:in|out|up|down))?|highlight|colou?r|shade|format|swap|rename|clear|empty|blank|cent(?:er|re)|adjust|overwrite)`
+const HARD = String.raw`(?:fix|re-?do|finish|complete|update|correct|repair|change|edit|extend|apply|populate|set|number|switch|fill(?:\s+(?:in|out|up|down))?|highlight|colou?r|shade|format|swap|rename|clear|empty|blank|cent(?:er|re)|adjust|overwrite)`
 const SOFT = String.raw`(?:sort|re-?order|re-?arrange|remove|delete|drop|replace|convert|round|clean(?:\s+up)?|merge|split|separate|trim|tidy(?:\s+up)?|de-?dup(?:e|licate))`
 // "Show the margin in D2 to D9" is a place for it when nothing stands there yet, and a look at it otherwise.
 const LOOKS = String.raw`(?:show|list|display|return|add|sum(?:\s+up)?|count|get|calculate|compute|work\s+out|figure\s+out|find|look\s+up|give\s+me|make|write|have|compare)`
@@ -35,25 +35,27 @@ const ELSEWHERE = String.raw`(?!\s+(?:in|into|on|to|as|next)\s+(?:an?|order|one|
 
 const RULES = {
   // "Put Yes or No in column E", "put in column C how many", "make the list without the doubles in A14 to E17", "add 5 to B2:B9".
-  put: String.raw`${ORDERED}(?:${PUTS}\s+${WORDS(140)}\b(?:in|into|inside|to|on|onto|at|under|for)\s+${PLACE}${ELSEWHERE}|${TAKES}\s+${WORDS(140)}\b(?:to|into|onto)\s+${PLACE}|fill\s+(?:(?:in|out|up)\s+)?${PLACE}|make\s+${WORDS(90)}\b(?:in|into)\s+${MANY})`,
+  put: String.raw`${ORDERED}(?:${PUTS}\s+${WORDS(140)}\b(?:in|into|inside|to|on|onto|at|under|for)\s+(?:the\s+(?:\w+\s+){0,2}?(?:cells?|rows?|fields?|gaps?|blanks?)\s+(?:of|in)\s+)?${PLACE}${ELSEWHERE}|${TAKES}\s+${WORDS(140)}\b(?:to|into|onto)\s+${PLACE}|fill\s+(?:(?:in|out|up)\s+)?${PLACE}|make\s+${WORDS(90)}\b(?:in|into)\s+${MANY})`,
   // "Put them on the Output sheet", "copy everything from the INPUT sheet to the OUTPUT sheet".
   onto: String.raw`${ORDERED}(?:${PUTS}|${TAKES})\s+${WORDS(140)}\b(?:to|on|onto|into|in)\s+${SHEET}`,
   // "Do D4 to D15", "do that for G4 to G8", "the same for column F".
   again: String.raw`${ORDERED}(?:do|redo|repeat)\s+(?:(?:it|that|this|so|the\s+(?:same|rest))\s+)?(?:(?:for|in|on|to|down|with)\s+)*${PLACE}|\bsame\s+(?:thing\s+)?(?:for|in|with)\s+${PLACE}`,
   // "Fix F2 to F17", "change the formula in column D", "make H2 to S28 light green".
-  change: String.raw`${ORDERED}(?:${HARD}\s+${WORDS(70)}${PLACE}|(?:make|turn)\s+${PLACE}(?![^.!?;\n]*\binto\s+(?:an?\s+)?(?:[\w-]+\s+){0,2}?(?:charts?|graphs?|plots?|diagrams?|pictures?|images?|pdf|tables?|lists?|texts?|sentences?)\b))`,
+  change: String.raw`${ORDERED}(?:${HARD}\s+${WORDS(70)}${PLACE}|make\s+${OBJECT}\s+(?:\w+\s+)?(?:in|of)\s+${PLACE}|give\s+(?:every|each|all)\b${WORDS(40)}${PLACE}|(?:make|turn)\s+${PLACE}(?![^.!?;\n]*\binto\s+(?:an?\s+)?(?:[\w-]+\s+){0,2}?(?:charts?|graphs?|plots?|diagrams?|pictures?|images?|pdf|tables?|lists?|texts?|sentences?)\b))`,
   // "If the amount is over 100 write yes in column D".
   ifSo: String.raw`(?:^|[.,;:(]\s*)(?:[Ii]f|[Ww]hen|[Ww]henever|[Ww]here|[Ww]herever)\s+${WORDS(100)}(?<!\b(?:i|you|u|we|they|he|she|to|I)\s)\b${PUTS}\s+${WORDS(60)}\b(?:in|into)\s+${PLACE}`,
 }
 // "Sort column A by how often each thing comes up". With "and tell me the top three" it is a step on the way there.
 const SOFTLY = String.raw`${ORDERED}${SOFT}\s+${WORDS(70)}(?:${PLACE}|${SHEET})`
 // "Can you fix that cell", "swap all of them", "just fill in the rates", "take everything out that isnt a number": the place stands in another sentence.
-const THERE = String.raw`${ORDERED}(?:(?:fix|correct|swap|replace|finish|complete|fill(?:\s+(?:in|out|up))?|update|change|re-?do)\s+(?:${OBJECT}|(?:the|that|this|these|those|my)\s)|(?:empty|clear|blank\s+out|strip|remove|delete|take|pull|get|throw|cut)\s+(?:${OBJECT}|(?:the|all)\s+\w+)|(?:put|fill|write|enter)\s+(?:${OBJECT}|the\s+(?:\w+\s+){1,2}?)\s*(?:in|there|up|down)\b(?:\s+there\b)?(?=\s*(?:$|[.,;:!?)]|and\b|as\b))|make\s+(?:the|all|those|these)\s+(?:\w+\s+){0,2}(?:cells?|rows?|columns?)\b)`
+const THERE = String.raw`${ORDERED}(?:add\s+${OBJECT}(?!\s+(?:all\s+)?(?:up|together)\b)|(?:fix|correct|swap|switch|replace|finish|complete|fill(?:\s+(?:in|out|up))?|update|change|re-?do)\s+(?:${OBJECT}|(?:the|that|this|these|those|my)\s)|(?:empty|clear|blank\s+out|strip|remove|delete|take|pull|get|throw|cut|split|convert|round|move|join|combine|translate)\s+(?:${OBJECT}|(?:the|all)\s+\w+)|(?:put|fill|write|enter)\s+(?:${OBJECT}|the\s+(?:\w+\s+){1,2}?)\s*(?:in|there|up|down)\b(?:\s+there\b)?(?=\s*(?:$|[.,;:!?)]|and\b|as\b))|make\s+(?:the|all|those|these)\s+(?:\w+\s+){0,2}(?:cells?|rows?|columns?)\b)`
 // "Everything else stays the same" and "dont touch any other column": then something is changed.
 const REST = /\b(?:(?:the\s+)?(?:others?|rest)|everything\s+else|all\s+(?:the\s+)?others?)\b[^.!?\n]{0,30}\b(?:stays?|remains?|(?:how|as|where)\s+(?:it|they)\s+(?:is|are))\b|\b(?:leave|keep)\s+(?:the\s+(?:rest|others?)|everything\s+else|how)\b|\b(?:do\s+not|don['’]?t)\s+(?:touch|change|edit|move)\s+(?:any\s?(?:thing\s+(?:else|other)|\s*other)|the\s+(?:rest|others?)|how)\b/i
-// "Column D should depend on C", "B13 should add up column B", "it goes in A1 to D6".
-const SHOULD = String.raw`(?:^|[.,;:(\n]|\b(?:and|but|so|then|(?:formula|values?|numbers?|cells?|results?|totals?)\s+in))\s*${PLACE}(?:\s+(?:on|in)\s+${SHEET})?\s+(?:(?:also|only|always|just)\s+)*(?:should|must|has\s+to|have\s+to|needs?\s+to|ought\s+to)\b|\b(?:it|this|that|they|the\s+(?:results?|answers?|values?|list|numbers?))\s+(?:goes?|belongs?|should\s+(?:go|be|stand)|(?:has|have)\s+to\s+(?:go|be))\s+(?:in|into|to)\s+${PLACE}`
 const NEEDS = String.raw`(?:[Ii]|[Ww]e)(?:\s+(?:(?:only|just|really|now|also)\s+)*(?:need|want|would\s+like)|['’]?d\s+like)\b(?!\s+(?:(?:some|any|an?|your|more)\s+)?(?:help|advice|explanations?|ideas?|hints?|tips?)\b)`
+// "D should be B divided by the total": a letter alone is a column only there.
+const BARE = String.raw`(?<![\w'’])[B-HJ-Z](?=\s+(?:should|must|has\s+to|needs\s+to)\b)`
+// "Column D should depend on C", "B13 should add up column B", "it goes in A1 to D6".
+const SHOULD = String.raw`(?:^|[.,;:(\n]|\b(?:and|but|so|then|(?:formula|values?|numbers?|cells?|results?|totals?)\s+in))\s*${PLACE}(?:\s+(?:on|in)\s+${SHEET})?\s+(?:(?:also|only|always|just)\s+)*(?:should|must|has\s+to|have\s+to|needs?\s+to|ought\s+to)\b|(?:^|[.,;:(\n]|\b(?:and|so|then))\s*(?:${MANY}\s*=\s*\S|${BARE})|\b${NEEDS}\s+${PLACE}\s+to\b|\b(?:it|this|that|they|the\s+(?:results?|answers?|values?|list|numbers?))\s+(?:goes?|belongs?|should\s+(?:go|be|stand)|(?:has|have)\s+to\s+(?:go|be))\s+(?:in|into|to)\s+${PLACE}`
 // "In column B i want a 1 when it shows up the first time", "for column D: if the country isnt US, take C".
 const FIRST = String.raw`(?:^|[.!?,;:(\n]|\band)\s*(?:(?:so|then|now|and)\s+)*(?:in|for)\s+(${PLACE})(?:\s+(?:of|on|in)\s+(?:${SHEET}|[A-Z]\w*))?(?:\s*:|\s+(?:take|use|write|put|if)\b|${WORDS(50)}\b${NEEDS}(?!\s+(?:to\s+(?:know|see|find|check|understand|look|compare|ask)|your|advice|help)\b))`
 // "I need the commission rate in A2 and A3": that is where it goes, if nothing stands there yet. "I need the average of the values in B2 to B9" reads them.
@@ -82,7 +84,7 @@ const FORMULA = /[=@+]{0,2}\b[A-Z][A-Z0-9.]+\((?:[^()]|\((?:[^()]|\((?:[^()]|\([
 // A page in A4 and a place in the cloud are no cells.
 const PAPER = /\b(?:(?:in|on|to|as|for)\s+)?(?:an?\s+)?A[3-5]\b(?=\s+(?:page|paper|size|format|sheet of))|(?<=\b(?:page|paper|letter|flyer|poster|print\w*|pdf)\b[^.!?\n]{0,20}?)\b(?:in|on|to|as|for)\s+A[3-5]\b|\b(?:to|into|from|on|in)\s+(?:(?:an?|the|our|my)\s+)?S3\b(?=\s+bucket)|(?<=\b(?:files?|folders?|upload\w*|back\s?ups?)\b[^.!?\n]{0,40}?)\b(?:to|into|from|on)\s+S3\b/g
 const rules = Object.values(RULES).map((s) => re(s)), soft = re(SOFTLY), there = re(THERE), should = re(SHOULD), whole = re(WHOLE), first = re(FIRST, 'g'), last = re(LAST, 'g'), alone = re(ALONE, 'g')
-const SPOT = re(`${RANGE}|${LIST}|${COLUMN}|${CALLED}|${ROW}|${SINGLE}`), NAMED = re(`${SPOT.source}|${SHEET}`), BESIDE = re(`${RANGE}|${COLUMN}|${CALLED}`)
+const SPOT = re(`${RANGE}|${LIST}|${COLUMN}|${CALLED}|${ROW}|${BARE}|${SINGLE}`), NAMED = re(`${SPOT.source}|${SHEET}`), BESIDE = re(`${RANGE}|${COLUMN}|${CALLED}`)
 const sentences = (s) => s.split(/(?<=[.!?])\s+|\n+/).filter((x) => /\w/.test(x)).map((x) => x.replace(/^(\W*)([A-Z][a-z]+|I)\b(?!\s*\d)/, (_, a, b) => a + b.toLowerCase()))
 /**
  * Whether the request wants the workbook beside it filled or changed.
@@ -104,7 +106,7 @@ function asked(ask, { open = () => undefined, only = false } = {}) {
     const asks = ASKS.test(s), said = asks ? /\b(?:and|also)\s+(?:then\s+)?(?=(?:please|pls|can|could|put|fill|fix|write|do)\b)(?!(?:can|could|do) (?:i|we)\b|do you\b)[^]*$/i.exec(s)?.[0] : s
     if (asks || TAIL.test(s)) questions++
     if (!said) continue
-    if (named && (rules.some((r) => r.test(said)) || (there.test(said) && !(tells && /\b(?:remove|delete|strip|take|pull|get|throw|cut)\b/i.test(said))) || (!tells && soft.test(said)))) return true
+    if (named && (rules.some((r) => r.test(said)) || (there.test(said) && !(tells && /\b(?:remove|delete|strip|take|pull|get|throw|cut|split|convert|round|move|join|combine|translate)\b/i.test(said))) || (!tells && soft.test(said)))) return true
     if (only && !tells && whole.test(said)) return true
     if (!asks && free(said, last)) return true
   }
