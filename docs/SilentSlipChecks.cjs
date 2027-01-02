@@ -200,8 +200,8 @@ async function sloped() {
   assert.match((await taken(list + 'vals = [c.value for c in ws["A"]]\nprint(sorted(set(vals)))')).stderr, /vals has 3 numbers and the text 'Number'\. It comes first, so it is the heading of the column: begin one row lower\. Don't make text of the numbers: \[x for x in vals if not isinstance\(x, str\)\]/)
   assert.match((await taken('seen = {5, 7, "Number", 9}\nprint(max(seen))')).stderr, /seen has 3 numbers and the text 'Number'\. That is most likely the heading/)
   // 420: one slip in the name of a part, and matplotlib was called not installed.
-  const slip = (await taken('import json.decodr\n')).stderr
-  assert.match(slip, /json is installed, but it has no part called decodr\. Names like it are there: decoder/); assert.doesNotMatch(slip, /not installed here/)
+  const typo = (await taken('import json.decodr\n')).stderr
+  assert.match(typo, /json is installed, but it has no part called decodr\. Names like it are there: decoder/); assert.doesNotMatch(typo, /not installed here/)
   assert.match((await taken('import nothere.part\n')).stderr, /nothere is not installed here/)
   assert.match((await taken('seen = [5, 7, 9, "1,200"]\nprint(sum(seen))')).stderr, /3 numbers and 1 written as text, such as '1,200'\. Make numbers of those first/)
   assert.doesNotMatch((await taken('print(sorted(["a", "b", "c", 1, 2]))\n')).stderr, /heading of the column/)
