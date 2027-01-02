@@ -68,7 +68,7 @@ async function apply(file, job, signal) {
     if (!(await results.fill(path.resolve(file), signal, { limit: 20e6, time: 60000 })) && results.lacks(file)) open = '\nThe results of its formulas are missing until Excel opens it and works them out. Say so to the person.'
   }
   const now = await docs.parts(file, signal), after = docs.whole(now.list)
-  const looks = now.marked?.length && docs.marks(now.marked, after) ? require('./by-looks.cjs').taken(now.marked, done.before, after, path.resolve(file)) : ''
+  const looks = now.marked?.length && docs.marks(now.marked, after) ? ((by) => by.cards(now.marked, done.before, after, path.resolve(file)) + by.taken(now.marked, done.before, after, path.resolve(file)))(require('./by-looks.cjs')) : ''
   const kept = done.kept?.length ? `\nKept as formulas, because their numbers come from other cells: ${few(done.kept, 6)}. To replace one, give a new formula that begins with =.` : ''
   return { before: done.before + '\n', after, note: `\nDone in the real file, everything else in it stayed as it was: ${few(said, 12)}.${kept}${open}${after.length < 3000 ? `\nIt holds now:\n${after.trim()}${bare(path.resolve(file))}` : ''}${looks}` }
 }

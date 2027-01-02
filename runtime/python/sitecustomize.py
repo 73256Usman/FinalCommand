@@ -194,7 +194,7 @@ def _show_values():
 
                 fc_names.supply(told[0], told[1])
                 fc_files.given()
-            fc_branches.watch({entry, sys.argv[0], os.path.realpath(entry)}, fc_marks.watched(told[0], fc_sums.watched(told[0]) if "*" in told[0] else None))
+            fc_branches.watch({entry, sys.argv[0], os.path.realpath(entry)}, fc_marks.watched(told[0], fc_sums.watched(told[0]) if "*" in told[0] else None), told[0])
     except Exception:
         pass
 
@@ -630,13 +630,15 @@ def _keep_files():
                         continue
                     inside = ((fc_seen.lost(before_it, path, read, born) or (fc_seen.newer(last, before_it) if last and last != before_it and not path.lower().endswith(fc_seen.PAPER) else "")) if before_it else "") + (fc_seen.covered(last, path) if word == "changed" and last and os.path.isfile(last) else "") + fc_seen.inside(path)
                     if paper and word == "changed" and last and os.path.isfile(last):
-                        inside = fc_seen.thinner(last, path) + inside
+                        inside = fc_seen.thinner(last, path) + inside + fc_seen.altered(last, path)
                     looked += bool(inside)
                 except Exception:
                     pass
             if path in same:
                 inside = f" (the script had named it {os.path.basename(same[path])}. The request wants this file changed and no second one beside it, so the app put the result into {os.path.basename(path)}. {os.path.basename(same[path])} is gone, so go on with {os.path.basename(path)} and name only that in the answer)" + inside
-            rows.append([path, f"{word} {short(path)}" + (f" ({real[path]})" if path in real else "") + inside])
+            # The copy from before this script, for the app to compare the two.
+            kept = copies.get(path, [None])[0] if word == "changed" and path.lower().endswith(".docx") and path not in same else None
+            rows.append([path, f"{word} {short(path)}" + (f" ({real[path]})" if path in real else "") + inside] + ([kept] if kept else []))
         with open(os.environ["FC_CHANGES"], "w", encoding="utf-8") as f:
             json.dump(rows, f)
 

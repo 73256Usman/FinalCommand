@@ -387,8 +387,16 @@ def _renamed(old, new):
         # The kept copy ends in .bak, and openpyxl only takes such a name as an open file.
         with open(path, "rb") as f:
             books.append([(s.title, Counter(str(v) for row in s.iter_rows(values_only=True) for v in row if v is not None and not str(v).startswith("="))) for s in openpyxl.load_workbook(f).worksheets])
-    if len(books[0]) != len(books[1]) or looks[1] < looks[0]:
+    if len(books[0]) > len(books[1]) or looks[1] < looks[0]:
         return {}
+    if len(books[0]) < len(books[1]):
+        # "Rename it Data and add a tab Sales by Brand" in one step: the old sheet was told as lost, and the finished file was to be put back.
+        names, out = {x for x, _ in books[0]}, {}
+        for a, was in books[0]:
+            b = a not in {x for x, _ in books[1]} and next((b for b, has in books[1] if b not in names and b not in out.values() and was and (was & has).total() >= was.total() * 0.95), None)
+            if b:
+                out[a] = b
+        return out
     return {a: b for (a, was), (b, has) in zip(*books) if b not in ("Sheet", "Sheet1", *(x for x, _ in books[0])) and (was & has).total() >= max(1, was.total() * 0.95)}
 
 
@@ -872,7 +880,7 @@ def lost(old, new, read=False, born=0):
     except Exception:
         return ""
     gone, names = [s for s in sheets if s not in now], {}
-    if gone and len(sheets) == len(now) and max(os.path.getsize(old), os.path.getsize(new)) < 1 << 20:
+    if gone and len(sheets) <= len(now) and max(os.path.getsize(old), os.path.getsize(new)) < 1 << 20:
         try:
             import html
 
@@ -960,6 +968,64 @@ def thinner(old, new):
     if size(was) < 20 or has * 2 > size(was) or size(gone) * 2 < size(was):
         return ""
     return f" (it held {size(was)} words before this script and holds {has} now. Gone: " + "; ".join(f'"{_cut(x, 60)}"' for x in gone[:8]) + (f" and {len(gone) - 8} more lines" if len(gone) > 8 else "") + f". If that was not meant, put the fuller one back and change only what is wrong in it: import shutil; shutil.copyfile({_said(old)}, {_said(new)}))"
+
+
+def _rows(path):
+    """The paragraphs of a Word file and the rows of its tables in their order: [place, text, looks]."""
+    import zipfile
+
+    from lxml import etree
+
+    with zipfile.ZipFile(path) as z:
+        root = etree.fromstring(z.read("word/document.xml"))
+    etree.strip_elements(root, "{*}Fallback", with_tail=False)
+    words = lambda node: " ".join("".join(t.text or "" if t.tag.endswith("}t") else " " for t in node.iter("{*}t", "{*}tab", "{*}br")).split())
+    name = lambda node: node.tag.rsplit("}", 1)[-1]
+    off = ("0", "false", "off", "none")
+    out, above, tables = [], "", 0
+    for p in root.iter("{*}p", "{*}tbl"):
+        if name(p) == "tbl":
+            tables += 1
+            for i, r in enumerate(p.iterchildren("{*}tr"), 1):
+                marks = lambda c: {name(e) for e in c.iter("{*}b", "{*}i", "{*}u", "{*}strike", "{*}highlight") if name(e.getparent()) == "rPr" and name(e.getparent().getparent()) == "r" and e.get(e.tag.rsplit("}", 1)[0] + "}val", "1") not in off}
+                looks = [marks(c) for c in r.iterchildren("{*}tc")]
+                out.append((f"row {i} of table {tables}" + (f' under "{_cut(above, 60)}"' if above else ""), " | ".join(words(c) for c in r.iterchildren("{*}tc")), looks))
+        elif not any(name(x) == "tc" for x in p.iterancestors()):
+            text = words(p)
+            if text:
+                above = text
+                out.append(("", text, []))
+    return out
+
+
+def altered(old, new):
+    """What a script changed in a Word file, line by line as edit says it. "Nothing else should change", and a script had written its results over three tables. Its
+    result said "tables: 2x3, 2x3", and the answer said nothing of it (issue 317)."""
+    import difflib
+
+    if not new.lower().endswith(".docx"):
+        return ""
+    try:
+        was, now = _rows(old), _rows(new)
+    except Exception:
+        return ""
+    lack = lambda x, y: set().union(*(p - q for p, q in zip(x[2], y[2]))) if len(x[2]) == len(y[2]) else set()
+    said, count, looks = [], 0, {"b": "bold", "i": "italic", "u": "underlined", "strike": "struck out", "highlight": "highlighted"}
+    for what, a, b, c, d in difflib.SequenceMatcher(None, [x[1] for x in was], [x[1] for x in now], autojunk=False).get_opcodes():
+        if what == "equal":
+            pairs = [(x, y) for x, y in zip(was[a:b], now[c:d]) if lack(x, y)]
+            said += [f'{x[0]} lost its {" and ".join(looks[k] for k in looks if k in lack(x, y))} marks' for x, y in pairs]
+            continue
+        count += max(b - a, d - c)
+        for i in range(max(b - a, d - c)):
+            x, y = was[a + i] if a + i < b else None, now[c + i] if c + i < d else None
+            place = (x or y)[0] and (x or y)[0] + ": "
+            lost = [looks[k] for k in looks if x and y and k in lack(x, y)]
+            said.append(place + (f'"{_cut(x[1], 100)}" is now "{_cut(y[1], 100)}"' if x and y else f'"{_cut(x[1], 100)}" is gone' if x else f'new is "{_cut(y[1], 100)}"') + (f' and lost its {" and ".join(lost)} marks' if lost else ""))
+    # A document that was written anew is nothing to be told line by line.
+    if not said or count * 2 > len(was) and count > 12:
+        return ""
+    return ". Changed in it: " + "; ".join(said[:12]) + (f"; and {len(said) - 12} more places" if len(said) > 12 else "")
 
 
 _TRIED, _AMOUNTS, _PLACES = {}, {}, {}

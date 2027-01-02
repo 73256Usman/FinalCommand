@@ -6,14 +6,48 @@ import sys
 
 _TOOL, _MOST = 3, 5000
 _seen = {}
+_rounds, _values = {}, {}
 # A list of problems is meant to stay empty.
 _FINE = re.compile(r"err|miss|problem|issue|invalid|bad|wrong|dup|skip|fail|warn|unmatch|mismatch|conflict|unknown|leftover|remain|gap|broken|differ|orphan|reject|lost|over|exceed|violat", re.I)
 _MAYBE = "If the data really has none, the result is right. Otherwise correct the condition."
 _MUTATE = {"append", "add", "extend", "update", "write", "writerow", "insert", "setdefault", "appendleft"}
 
 
-def watch(entry, also=None):
+def _conditions(source):
+    """Line of each condition in a loop of the script: the names it looks at, and the line that it guards."""
+    out = {}
+
+    def visit(node, chain, looped):
+        for n in ast.iter_child_nodes(node):
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+                continue
+            if isinstance(n, ast.If):
+                if looped and n.body[0].lineno != n.lineno:
+                    out[n.lineno] = ({x.id for t in [n.test, *chain] for x in ast.walk(t) if isinstance(x, ast.Name)}, n.body[0].lineno)
+                visit(ast.Module(n.body, []), [*chain, n.test], looped)
+                visit(ast.Module(n.orelse, []), chain, looped)
+            else:
+                visit(n, chain, looped or isinstance(n, (ast.For, ast.While)))
+
+    try:
+        visit(ast.parse(source or ""), [], False)
+    except (SyntaxError, ValueError, RecursionError):
+        return {}
+    return out
+
+
+def _keep(number, frame):
+    """What a condition saw in its last round. At the end of the script the same names may hold something else."""
+    names, guarded = _rounds[number]
+    if guarded in _seen:
+        _values.pop(number, None)
+    else:
+        _values[number] = {x: frame.f_globals[x] for x in names if x in frame.f_globals}
+
+
+def watch(entry, also=None, source=""):
     """Count the lines of the script itself. Lines of modules are looked at once and then left alone."""
+    _rounds.update(_conditions(source))
     mon = sys.monitoring
     try:
         mon.use_tool_id(_TOOL, "fc")
@@ -25,6 +59,8 @@ def watch(entry, also=None):
         n = _seen[number] = _seen.get(number, 0) + 1
         if number in also:
             also[number](sys._getframe(1))
+        if number in _rounds:
+            _keep(number, sys._getframe(1))
         return mon.DISABLE if n >= _MOST else None
 
     def start(code, offset):
@@ -107,7 +143,7 @@ def report(source, scope):
                         said = f"{' and '.join(names)} stayed empty: the condition in line {n.lineno} was never true in {_times(n.lineno)}: if {text(n.test)}"
                         for test, body in chain:
                             said += f" (reached only when {text(test)}, which was true in {_times(body)})"
-                        shown = _shown([n.test, *(t for t, _ in chain)], scope)
+                        shown = _shown([n.test, *(t for t, _ in chain)], {**scope, **_values.get(n.lineno, {})})
                         out.append(said + (". Last values: " + "; ".join(shown) if shown else "") + ". Compare them with the real data. " + _MAYBE)
                 visit(ast.Module(n.body, []), [*chain, (n.test, n.body[0].lineno)], looped)
                 visit(ast.Module(n.orelse, []), chain, looped)

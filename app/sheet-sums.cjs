@@ -971,14 +971,22 @@ function reworded(x, own, c, book) {
 // A column with the days was put in, and "=SUMIF(B:B,"Income",C:C)" still names the letter that held the amounts before. Days as text add up to 0,
 // and real days are numbers such as 46204, so the sum is far too big.
 const DAY_SAID = /^(?:\d{4}([-/.])\d{1,2}\1\d{1,2}(?:[T ]\d{1,2}:\d\d(?::\d\d)?)?|\d{1,2}([-/.])\d{1,2}\2(?:19|20)?\d\d)$/, DAY_HEAD = /(?<!\p{L})(?:dates?|datum|fecha|fechas|data di|tag|day|due|paid on|bought on)(?!\p{L})/iu
+// Only a column with a day in it is looked at closely. Without this the check of a workbook with 3,800 sums over 936 rows took 17 seconds (issue 225).
+// "Year to Date Sales" holds no days.
+const days = new WeakMap(), ofDay = (head) => DAY_HEAD.test(head.replace(/\bto[ -]date\b/gi, ' ')) && !AMOUNT.test(head)
+function holdsDays(rows, k) {
+  const known = days.get(rows) || days.set(rows, { top: look(rows).top, cols: new Map() }).get(rows), head = rows.get(known.top)?.get(k)?.v || '', named = ofDay(head)
+  if (!known.cols.has(k)) known.cols.set(k, [...rows.values()].some((row) => { const o = row.get(k); return !!o && !o.f && (DAY_SAID.test(o.v) || (named && /^\d{5}(?:\.\d+)?$/.test(o.v))) }))
+  return known.cols.get(k)
+}
 function ofDays(at, r, c, x, book) {
   let now = x, found = ''
   for (const m of [...x.matchAll(/(?<![\w.])(SUM|SUMIFS?)\(/gi)].reverse()) {
     const from = m.index + m[0].length, { list } = inside(x, from), nth = /^sumif$/i.test(m[1]) && list.length > 2 ? 2 : 0, o = reads(list[nth]).find((p) => p.said === list[nth].trim())
     const rows = !o || o.c1 !== o.c2 || (nth === 0 && /^sum$/i.test(m[1]) && list.length > 1) ? null : o.sheet === undefined ? at.rows : book?.get(o.sheet.toLowerCase())
-    if (!rows || rows.size > 5000) continue
+    if (!rows || rows.size > 5000 || !holdsDays(rows, o.c1)) continue
     const { top, label, title } = look(rows), k = o.c1, head = title(k), cells = [...rows].filter(([i, row]) => i > top && i >= o.r1 && i <= o.r2 && row.has(k) && !(rows === at.rows && i === r) && !label(i)).map(([, row]) => row.get(k))
-    if (!top || !cells.length || !cells.every((v) => !v.f && (DAY_SAID.test(v.v) || (DAY_HEAD.test(head) && !AMOUNT.test(head) && /^\d{5}(?:\.\d+)?$/.test(v.v) && v.v > 20000 && v.v < 80000)))) continue
+    if (!top || !cells.length || !cells.every((v) => !v.f && (DAY_SAID.test(v.v) || (ofDay(head) && /^\d{5}(?:\.\d+)?$/.test(v.v) && v.v > 20000 && v.v < 80000)))) continue
     let { amounts } = amountsOf(rows)
     amounts = amounts.filter((n) => n !== k && !(rows === at.rows && n === c) && !CODED.test(title(n)))
     // Of "Planned" and "Actual" the one of that name is meant.

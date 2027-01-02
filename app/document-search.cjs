@@ -127,7 +127,7 @@ const COLORED = new RegExp(String.raw`\b${COLOR}(?:[ -](?:marked|highlighted|sha
 const unseen = (file, question, tools) => (!(NAMED.test(question) || COLORED.test(question)) || !looks(file) ? '' : tools ? looks(file).slice(2) + '.' : `${UNSEEN}. Say so if the answer depends on them.`)
 function marks(marked, all) {
   const word = marked.length && NAMED.exec(all)?.[0]
-  return word ? `\n[This text speaks of "${word}". The words with such a look are:]\n${marked.join('\n')}\n` : ''
+  return word ? `\n[This text speaks of "${word}". The words with such a look are:]\n${marked.join('\n')}\n${require('./by-looks.cjs').due(marked, all)}` : ''
 }
 // The copy of an attached file is never changed. A model that was sent to edit there lost two steps and then put the shown lines into a new file (issue 408).
 const given = (file) => { const home = process.env.DSH_HOME || path.join(root, 'data', 'harness'), at = path.relative(path.join(home, 'attachments').toLowerCase(), path.resolve(file).toLowerCase()); return !!at && !at.startsWith('..') && !path.isAbsolute(at) }

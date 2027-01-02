@@ -109,17 +109,21 @@ function grids(file) {
   const shared = [...z.read('xl/sharedStrings.xml').matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g)].map((m) => plain(m[1]))
   const goes = new Map([...z.read('xl/_rels/workbook.xml.rels').matchAll(/<Relationship\b[^>]*>/g)].map((m) => [/\bId="([^"]*)"/.exec(m[0])?.[1], /\bTarget="\/?(?:xl\/)?([^"]*)"/.exec(m[0])?.[1]]))
   return [...z.read('xl/workbook.xml').matchAll(/<sheet\b[^>]*>/g)].slice(0, 40).map((m) => {
+    let wide = 0, spaces = false
     const rows = new Map(), xml = z.read('xl/' + goes.get(/\br:id="([^"]*)"/.exec(m[0])?.[1]))
-    for (const r of [...xml.matchAll(/<row\b([^>]*)>([\s\S]*?)<\/row>/g)].slice(0, 5000)) {
+    // An empty row closes itself, <row r="1"/>. With it the next row was taken for row 1, and every address that was told from there on was wrong.
+    for (const r of [...xml.matchAll(/<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g)].filter((m) => m[2]).slice(0, 5000)) {
       const row = new Map()
       for (const c of r[2].matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
         const at = [...(/\br="([A-Z]+)/.exec(c[1])?.[1] || '')].reduce((n, x) => n * 26 + x.charCodeAt(0) - 64, 0), raw = /<v>([\s\S]*?)<\/v>/.exec(c[2] || '')?.[1]
-        const v = String((/\bt="s"/.test(c[1]) ? shared[raw] : /\bt="inlineStr"/.test(c[1]) ? plain(c[2] || '') : raw && plain(raw)) ?? '').trim(), f = /<f[\s>/]/.test(c[2] || '')
-        if (at && (v || f)) row.set(at, { v, f, x: f ? plain(/<f\b[^>]*>([^<]*)<\/f>/.exec(c[2])?.[1] || '') : '', ...(/<f\b[^>]*\bt="array"/.test(c[2] || '') && { a: true }), ...(!f && /\bt="(?:s|inlineStr)"/.test(c[1]) && { t: true }), s: Number(/\bs="(\d+)"/.exec(c[1])?.[1] || 0) })
+        const whole = String((/\bt="s"/.test(c[1]) ? shared[raw] : /\bt="inlineStr"/.test(c[1]) ? plain(c[2] || '') : raw && plain(raw)) ?? ''), v = whole.trim(), f = /<f[\s>/]/.test(c[2] || '')
+        if (at > wide) wide = at
+        if (whole && !v) spaces = true
+        if (at && (v || f)) row.set(at, { v, ...(whole !== v && { whole }), f, x: f ? plain(/<f\b[^>]*>([^<]*)<\/f>/.exec(c[2])?.[1] || '') : '', ...(/<f\b[^>]*\bt="array"/.test(c[2] || '') && { a: true }), ...(!f && /\bt="(?:s|inlineStr)"/.test(c[1]) && { t: true }), s: Number(/\bs="(\d+)"/.exec(c[1])?.[1] || 0) })
       }
       if (row.size) rows.set(Number(/\br="(\d+)"/.exec(r[1])?.[1]), row)
     }
-    return { name: plain(/\bname="([^"]*)"/.exec(m[0])?.[1] || ''), rows, ...(!/<(?:c|drawing)\b/.test(xml) && { bare: true }) }
+    return { name: plain(/\bname="([^"]*)"/.exec(m[0])?.[1] || ''), rows, wide, spaces, ...(!/<(?:c|drawing)\b/.test(xml) && { bare: true }) }
   })
 }
 const letter = (n) => (n > 26 ? letter(Math.floor((n - 1) / 26)) : '') + String.fromCharCode(65 + ((n - 1) % 26))
@@ -177,6 +181,11 @@ function headless(file, sheets) {
     const bare = under.filter((c) => c > 1 && !heads.includes(c) && body.filter(([, r]) => r.get(c)?.v || r.get(c)?.f).length > Math.max(1, body.length * 0.6))
     // One heading over several columns leaves the others empty on purpose.
     if (!bare.length || heads.length < 2 || body.length < 2 || joined(file, top[0])) return []
+    // Eight headings over nine values: an empty column of the file that was read came along ("Unnamed: 3"). Each value behind it stood under the heading of its neighbour, and
+    // "Write what they are into I1" would have named the last one only (issue 225).
+    const empty = heads.filter((c) => !body.some(([, r]) => r.get(c)?.v || r.get(c)?.f)), last = Math.max(...heads)
+    if (bare.length === 1 && empty.length === 1 && bare[0] === last + 1 && body.length > 2 && empty[0] > 1 && heads.filter((c) => c > empty[0]).every((c) => body.filter(([, r]) => r.get(c)?.v || r.get(c)?.f).length > body.length * 0.6))
+      return [`has numbers without a heading in the column ${letter(bare[0])}${sheets.length > 1 ? ` on the sheet "${name}"` : ''} (${letter(bare[0])}${body[0][0]} is ${body[0][1].get(bare[0]).v}), because its values stand one column too far to the right: ${letter(empty[0])}, "${top[1].get(empty[0]).v}", is empty, and ${letter(empty[0] + 1)}${body[0][0]}, under "${top[1].get(empty[0] + 1)?.v || ''}", holds ${body[0][1].get(empty[0] + 1)?.v || 'the next one'}. An empty column came along into the rows, such as "Unnamed: ${empty[0] - 1}" of a sheet that was read. Leave it out, and check that every row has one value for each heading`]
     return [`has numbers without a heading in the column${bare.length > 1 ? 's' : ''} ${bare.map(letter).join(' and ')}${sheets.length > 1 ? ` on the sheet "${name}"` : ''} (${bare.slice(0, 3).map((c) => `${letter(c)}${body[0][0]} is ${body[0][1].get(c).v}`).join(', ')}). Write what they are into ${bare.map((c) => letter(c) + top[0]).join(' and ')}`]
   })
 }
@@ -281,7 +290,10 @@ function unpriced(file, folder) {
 function renamed(old, file) {
   const [was, now] = [grids(old), grids(file)], words = ({ rows }) => { const n = new Map(); for (const r of rows.values()) for (const c of r.values()) if (!c.f) n.set(c.v, (n.get(c.v) || 0) + 1); return n }
   const look = (f) => (unzip(f)?.read('xl/styles.xml').match(/<xf /g) || []).length
-  return was.length !== now.length || look(file) < look(old) ? [] : was.filter((s, i) => { let all = 0, left = 0; const has = words(now[i]); for (const [v, n] of words(s)) (all += n), (left += Math.min(n, has.get(v) || 0)); return !was.some((x) => x.name === now[i].name) && !/^Sheet1?$/.test(now[i].name) && left >= Math.max(1, all * 0.95) }).map((s) => s.name)
+  if (was.length > now.length || look(file) < look(old)) return []
+  // A new name and new tabs beside it, in one step.
+  if (was.length < now.length) { const free = now.filter((x) => !was.some((s) => s.name === x.name)).map((x) => words(x)); return was.filter((s) => !now.some((x) => x.name === s.name)).filter((s) => { const own = [...words(s)], all = own.reduce((n, [, k]) => n + k, 0), at = all ? free.findIndex((has) => own.reduce((n, [v, k]) => n + Math.min(k, has.get(v) || 0), 0) >= all * 0.95) : -1; if (at >= 0) free.splice(at, 1); return at >= 0 }).map((s) => s.name) }
+  return was.filter((s, i) => { let all = 0, left = 0; const has = words(now[i]); for (const [v, n] of words(s)) (all += n), (left += Math.min(n, has.get(v) || 0)); return !was.some((x) => x.name === now[i].name) && !/^Sheet1?$/.test(now[i].name) && left >= Math.max(1, all * 0.95) }).map((s) => s.name)
 }
 // Less than half of what the old workbook held stands in this one, and most of its headings or of the names below them, or every sheet, are gone:
 // it is another one and not a changed one. New numbers beside the same names are the old workbook brought up to date.
@@ -704,6 +716,7 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
     if (/^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6) { const s = require('./given.cjs').dated(grids(file), asked, path.basename(file)) || require('./given.cjs').nameless(grids(file), asked); if (s) out.push(s) }
     if (fresh && ext === 'xlsx' && info.size < 3e6) { const s = require('./given.cjs').against(grids(file), asked); if (s) out.push(s) }
     if (ext === 'xlsx' && info.size < 3e6) { const s = require('./sheet-charts.cjs').missing(file, asked, book(file)?.charts, grids(file)); if (s) out.push(s) }
+    if (ext === 'xlsx' && info.size < 3e6) { const s = require('./sheet-shown.cjs').uncolored(file, asked); if (s) out.push(s) }
     if (ext === 'xlsx' && info.size < 3e6) { const own = require('./sheet-below.cjs'), all = grids(file), s = [own.below(all, asked), fresh && own.hollow(all)].filter(Boolean); out.push(...s) }
     // "Total cost" stands above a column, and nothing stands under it.
     if (fresh && /^(?:xlsx|csv|tsv)$/.test(ext) && info.size < 3e6 && !BLANK.test(asked) && !require('./wanted-kind.cjs').blank(asked)) for (const { rows } of grids(file).slice(0, 8)) {
