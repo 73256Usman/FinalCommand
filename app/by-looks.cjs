@@ -38,12 +38,16 @@ function rule(name, lines, names = [], marked = []) {
   // "Take what is highlighted in each column, with hyphens between the three": the end of a sentence that names the looks.
   const tails = says.flatMap((s) => { const m = /^.*(?:\b(?:bold|italics?|underlined?|highlighted)\b|\bcolumns?\b|\brows?\b|\bright\b)[^,;]*?(?:[,;]\s*|\s+)(?:and |then )*((?:with|join|joined|separated?|put|write|connect(?:ed)?|link(?:ed)?)\b[^;]*)$/i.exec(s); return m && MARK.test(m[1]) && !LOOK.test(m[1]) ? [m[1]] : MARK.test(s) ? [''] : [] })
   // write: the whole of it, where the app may put the line together. Another sentence can still change how it is written.
-  const write = tails.length > 1 || tails.includes('') || (tails.length && forms.length) || rest.some((s) => ALSO.test(s) && !PLAIN.test(s)) ? '' : tails[0] || forms.join(' ')
+  // So can the paragraph behind it: "Then add the year at the end."
+  const behind = under.map((l) => lines[lines.indexOf(l) + 1] || '').filter((l) => l && !under.includes(l) && !LOOK.test(l) && !names.some((n) => n !== name && brief(n).length > 2 && naming(brief(n)).test(l)) && !l.includes(' | ') && !/^#+ /.test(l) && !names.includes(bare(l)))
+  const write = behind.some((l) => (FORM.test(l) || ALSO.test(l)) && !PLAIN.test(l)) || tails.length > 1 || tails.includes('') || (tails.length && forms.length) || rest.some((s) => !PLAIN.test(s) && (ALSO.test(s) || (all.indexOf(s) > all.indexOf(says[0]) && !LOOK.test(s) && MORE.test(s)))) ? '' : tails[0] || forms.join(' ')
   return { all, says, form: (forms.length ? forms.join(' ') : write).slice(0, 300), write }
 }
-const MARK = /\b(?:spaces?|slash(?:es)?|commas?|hyphens?|dash(?:es)?|colons?|dots?|full stops?|together)\b/i, FORM = /\b(?:spaces?|slash(?:es)?|commas?|hyphens?|dash(?:es)?|colons?)\b|\bwrit(?:e|ten)\b.*\b(?:then|together|order|first)\b/i
+const MARK = /\b(?:spaces?|slash(?:es)?|commas?|hyphens?|dash(?:es)?|colons?|dots?|full stops?|together)\b/i, FORM = /\b(?:spaces?|slash(?:es)?|commas?|hyphens?|dash(?:es)?|colons?)\b|\b(?:separat|join|connect)\w*\b.*\b(?:dots?|full stops?)\b|\b(?:dots?|full stops?) between\b|\bwrit(?:e|ten)\b.*\b(?:then|together|order|first)\b/i
 // "Do not add a full stop" takes nothing from the line and adds nothing to it.
 const PLAIN = /^(?:do not|don['’]t|never|no)\s+(?:(?:add|write|put|use|type|set|place)\s+)?(?:an?|any|the)?\s*(?:full stops?|dots?|brackets?|parenthes[ie]s|quot(?:es|ation marks?))(?: (?:at the end|behind (?:it|them)|around (?:it|them)|or (?:brackets?|quotes?|full stops?)))*[.!]?$/i
+// "Then the year 2026." "The number has three digits." What comes behind the rule and is not understood can belong to the line.
+const MORE = /^(?:then|and|also|next|finally|add|put|leave|write|use|start|end|finish|begin|drop|skip|omit|remember|make sure|please)\b|\b(?:digits?|twice|times|numbers?|letters?|year|month|day|word|parts?|values?|code|line|result)\b/i
 const ALSO = /\b(?:capitals?|upper ?case|lower ?case|brackets?|parenthes[ie]s|quot(?:es?|ation)|zeros?|abbreviat\w*|shorten\w*|round(?:ed)?|roman|backwards?|revers\w*|as an? (?:number|word)|in (?:words|figures|full)|spell\w*|dots?|full stops?|at the (?:end|beginning|start)|in front|append\w*|prefix(?:ed)? with|add(?:ed)?)\b/i
 const LOOKS = [['bold', /\bbold/i], ['italic', /\bitalic/i], ['underlined', /\bunderlin/i], ['highlighted', /\bhighlight/i], ['struck out', /\bstruck\b/i]], looksOf = (s) => LOOKS.filter(([, r]) => r.test(s)).map(([l]) => l)
 const UPPER = /\b(?:upper|top|(?:first|1st) (?:row|line)|row (?:1|one))\b/i, LOWER = /\b(?:lower|bottom|(?:second|2nd|last) (?:row|line)|row (?:2|two))\b/i, NTH = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth']
@@ -88,7 +92,10 @@ function read({ all, says }) {
       out.push({ own, looks, heading: (heads = HEADING.test(t) || (heads && /\b(?:ones?|it)\b/i.test(own))), row: up ? 'upper row' : low ? 'lower row' : '', col: !n ? 0 : n === 'left' ? 1 : NTH.indexOf(n) + 1 || parseInt(n), one: /\bis the\b/i.test(own) && !/\b(?:each|every|any|all)\b/i.test(own), says: s })
     }
   }
-  return rest ? [...out, rest] : out
+  // "For the letter take the italic one, for the number take the italic one as well": one rule that takes two items.
+  const same = (a, b) => a.heading === b.heading && a.row === b.row && a.col === b.col && a.looks.join() === b.looks.join(), merged = []
+  for (const p of out) { const had = !p.heading && merged.find((x) => same(x, p)); if (had) had.owns.push(p.own); else merged.push({ ...p, owns: [p.own] }) }
+  return rest ? [...merged, rest] : merged
 }
 const takes = (y, parts) => parts.find((p) => p.looks.some((l) => y.looks.includes(l)) && (!p.row || p.row === y.row) && (!p.col || p.col === y.col))
 // The one item of each column that a plain rule takes. "The month is the one in bold" takes a single one: where the year has a bold item too, that tells which is meant.
@@ -96,7 +103,7 @@ function whole(all, parts) {
   if (!parts || all.some((y) => !/^(?:upper|lower) row$/.test(y.row)) || parts.some((p) => all.some((x) => p.heading !== !!x.by))) return []
   const cols = [...new Set(all.map((x) => x.col))].sort((a, b) => a - b), good = cols.map((c) => all.filter((x) => x.col === c && takes(x, parts)))
   if (cols.length < 2 || cols.length > 6) return []
-  const ways = good.reduce((ways, g) => ways.flatMap((way) => g.map((x) => [...way, x])), [[]]).filter((way) => parts.every((p) => { const n = way.filter((x) => takes(x, parts) === p).length; return p.one ? n === 1 : p.rest || n > 0 }))
+  const ways = good.reduce((ways, g) => ways.flatMap((way) => g.map((x) => [...way, x])), [[]]).filter((way) => parts.every((p) => { const n = way.filter((x) => takes(x, parts) === p).length; return p.owns?.length > 1 ? n === p.owns.length : p.one ? n === 1 : p.rest || n > 0 }) && parts.every((p) => require('./written-form.cjs').suits(p, way.filter((x) => takes(x, parts) === p))))
   return ways.length === 1 ? ways[0] : []
 }
 // For one item: true where it is what the rule takes, { text, says } where the rule takes one other item of the column, and undefined where that cannot be told.

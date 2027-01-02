@@ -6,16 +6,22 @@ const MARK = '(?:one |a |an |single |plain |forward |blank )*(slash|hyphen|dash|
 const THEM = '(?:them|each(?: one| other)?|all(?: of them)?|(?:the|these|all|all the) (?:(?:two|three|four|five|six) )?(?:parts?|items?|values?|pieces?|ones|words?|numbers?|entries|elements?|cells?)|the (?:two|three|four|five|six))'
 const NTH = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth'], NUMBER = /^\d[\d.,]*$/, WORD = /^\p{L}[\p{L}'’ .-]*$/u
 const MONTH = /^(?:jan|feb|m[aä]r|apr|ma[yi]|jun|jul|aug|sep|o[ck]t|nov|de[cz])\p{L}*\.?$/iu
-const KIND = { day: (t) => /^\d{1,2}$/.test(t) && +t < 32, month: (t) => MONTH.test(t) || (/^\d{1,2}$/.test(t) && +t < 13), year: (t) => /^(?:\d{4}|\d\d)$/.test(t), number: (t) => NUMBER.test(t), word: (t) => WORD.test(t), letter: (t) => /^\p{L}{1,4}$/u.test(t) }
+const WEEKDAY = /^(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?\.?$/i
+const KIND = { weekday: (t) => WEEKDAY.test(t), day: (t) => (/^\d{1,2}(?:st|nd|rd|th)?\.?$/i.test(t) && parseInt(t) < 32) || WEEKDAY.test(t), month: (t) => MONTH.test(t) || (/^\d{1,2}$/.test(t) && +t < 13), year: (t) => /^(?:\d{4}|\d\d)$/.test(t), number: (t) => NUMBER.test(t), word: (t) => WORD.test(t), letter: (t) => /^\p{L}{1,4}$/u.test(t) }
 const bare = (t) => t.toLowerCase().replace(/[’']s\b/g, '').replace(/^(?:the|a|an|its|this|that)\s+/, '').trim()
 const one = (t) => t.replace(/s$/, '')
+// "The day and the year are the ones in italics", "for the letter take the italic one": what a part of a rule calls what it takes.
+function names_(own) {
+  const s = String(own || ''), said = /^(?:.*[,;:]\s*)?(?:and\s+)?for\s+(the .{2,50}?),?\s+(?:take|use|pick|choose|go with)\b/i.exec(s) || /^(?:.*[,;:]\s*)?(?:and\s+)?(.{3,60}?)\s+(?:is|are)\s+(?:always\s+)?(?:the|an?|whatever|what|in)\b/i.exec(s)
+  return said ? said[1].split(/\s*,\s*(?:and\s+)?|\s+and\s+/).map(bare).filter(Boolean) : []
+}
+// Whether these items can be what the part calls them: no weekday is a July. True where the names say nothing of it.
+const suits = (part, items) => { const names = (part.owns || [part.own]).flatMap(names_); return names.length !== items.length || names.every((n, i) => !KIND[n] || KIND[n](items[i].text)) }
 // What the note calls its items: "the first word is the underlined one", "the day and the year are the ones in italics". null where two of them would be the same.
 function roles(items, parts, taker) {
   const out = new Map()
   for (const p of parts) {
-    const said = /^(?:.*[,;:]\s*)?(?:and\s+)?(.{3,60}?)\s+(?:is|are)\s+(?:always\s+)?(?:the|an?|whatever|what|in)\b/i.exec(p.own || '')
-    if (!said) continue
-    const names = said[1].split(/\s*,\s*(?:and\s+)?|\s+and\s+/).map(bare).filter(Boolean), mine = items.filter((x) => taker(x) === p)
+    const names = (p.owns || [p.own]).flatMap(names_), mine = items.filter((x) => taker(x) === p)
     if (names.length !== mine.length) continue
     // "The day and the year are the ones in italics" tells which is which by what stands there. "The surname and the first name" does not.
     if (names.some((n, i) => (KIND[n] ? !KIND[n](mine[i].text) : names.length > 1))) continue
@@ -32,16 +38,16 @@ function called(name, items, known) {
   if (nth) { const x = nth[1] === 'last' ? items.at(-1) : items[NTH.indexOf(nth[1])]; return x ? [x] : null }
   const col = new RegExp(`^(?:item|part|one|value|piece|number|word|letters?)? ?(?:from|in|of) (?:the )?(${NTH.join('|')}) column$`).exec(n)
   if (col) { const x = items.find((x) => x.col === NTH.indexOf(col[1]) + 1); return x ? [x] : null }
-  const some = new RegExp('^(?:(first|last) )?(two|three|four|five|six) (.+)$').exec(n)
+  const some = new RegExp('^(?:(first|last) )?(two|three|four|five|six)(?: (.+))?$').exec(n)
   if (some) {
-    const count = COUNT[some[2]], kind = one(some[3]), all = /^(?:item|part|one|value|piece|entrie|element|cell)$/.test(kind) ? items : KIND[kind] ? items.filter((x) => KIND[kind](x.text)) : []
+    const count = COUNT[some[2]], kind = one(some[3] || 'items'), all = /^(?:item|part|one|value|piece|entrie|element|cell)$/.test(kind) ? items : KIND[kind] ? items.filter((x) => KIND[kind](x.text)) : []
     return some[1] ? (all.length >= count ? (some[1] === 'first' ? all.slice(0, count) : all.slice(-count)) : null) : all.length === count ? all : null
   }
   if (/^(?:items|parts|values|pieces|them|all|all of them)$/.test(n)) return items
   // The heading over the item: "the file number" for the heading "File".
   const words = (t) => bare(t).split(/[^\p{L}\p{N}]+/u).filter((w) => w && !/^(?:number|no|nr|name|code|value|item|part|mark|letters?|figure|entry|one|the|of|from|under|heading|column)$/.test(w)), mine = words(n)
   const near = (k) => { const own = words(k); return own.length && mine.length && (own.every((w) => mine.includes(w)) && mine.every((w) => own.includes(w))) }
-  const under = items.filter((x) => x.by && near(x.by)), end = [...known].filter(([k]) => near(k) || k.endsWith(' ' + n)).map(([, x]) => x)
+  const under = items.filter((x) => x.by && near(x.by)), end = [...known].filter(([k]) => near(k) || k.endsWith(' ' + n) || k.startsWith(n + ' of ')).map(([, x]) => x)
   if (under.length || end.length) return new Set([...under, ...end]).size === 1 ? [under[0] || end[0]] : null
   const like = KIND[one(n)] ? items.filter((x) => KIND[one(n)](x.text)) : []
   return like.length === 1 ? like : null
@@ -60,12 +66,14 @@ function sentence(text, items, known) {
   m = new RegExp(`^(.+?),?\\s+(?:(?:joined|separated|divided|written|all) )?(?:with|by|and) ${MARK}(?:(?: in)? between(?: ${THEM})?)$`, 'i').exec(s) || new RegExp(`^(.+?),?\\s+(?:joined|separated|divided) (?:with|by) ${MARK}$`, 'i').exec(s)
   if (m && !new RegExp(`\\b(?:slash|hyphen|dash|comma|colon|space|dot|point|period|full stop|then|word|followed)`, 'i').test(m[1])) s = m[1], glue = SEP[m[2].toLowerCase()]
   s = s.replace(/^(?:(?:it|the line|the value|this) (?:is|reads|goes|has) |(?:write|put|type|give|enter|use|take|start with|begin with|first(?: comes| write)?)[: ]\s*)/i, '')
-  const row = [], spaces = /\bspaces?\b/i.test(text)
+  const row = []
+  // Where a space is a step of its own, every other one would be named too.
+  let spaces = false
   const part = (t, tight) => {
     t = t.trim().replace(/^(?:(?:and|then|next|finally|lastly|after (?:that|it)|afterwards|followed by|comes?|write|put|add|with|plus)\b\s*)+/i, '').trim()
     if (!t) return true
     const sep = fixed(t, MARK)
-    if (sep) { row.push({ sep: SEP[sep[1].toLowerCase()] }); return true }
+    if (sep) { row.push({ sep: SEP[sep[1].toLowerCase()] }); spaces ||= row.at(-1).sep === ' '; return true }
     const word = /^(?:the )?(?:words?|letters?|text|abbreviation) ["“”'‘’]?([\p{L}][\p{L}.]{0,20})["“”'‘’]?$/iu.exec(t) || /^["“”]([^"“”]{1,30})["“”]$/.exec(t)
     if (word && !KIND[one(word[1].toLowerCase())] && !known.has(bare(t))) { row.push({ text: word[1] }); return true }
     // "The first two items with one space between them"
@@ -114,4 +122,4 @@ function written(form, items, parts = [], taker = () => null) {
   }
   return /\s{2}/.test(out) ? '' : out
 }
-module.exports = { written }
+module.exports = { written, suits }
