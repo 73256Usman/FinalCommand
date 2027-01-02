@@ -423,7 +423,7 @@ d.save("cards.docx")`)
 The edit is saved. What this line takes from the table, with the look and the row that each item really has:
 - Code: QF 508/9
   508 DOES NOT FIT: it is underlined in the upper row. The rule says: The second is the underlined item in the LOWER row. That is 382 (lower row), so 382 belongs where 508 stands.
-  How it is written, says the note: Write them with a space.
+  How it is written, says the note: Write them with a space. The line has QF, then " ", then 508, then "/", then 9.
 Correct the line that does not fit with edit now, before anything else.`, '317: what a line has taken, beside the rule')
   // One right line of five was taken for a refused edit, and the other four were never written.
   ok(/\nThe edit is saved\. What [^]*\n- Code: QF 382\/6\n {2}It has QF [^]*\n {2}The rule: The first part is the ITALIC item in the UPPER row\. [^]*\nCompare the look/.test((await edit('cards.docx', 'Code: QF 508/9', 'Code: QF 382/6')).note), '317: an item without a rule stays for the model')
@@ -432,7 +432,7 @@ Correct the line that does not fit with edit now, before anything else.`, '317: 
   ok(/^- Report: HV\/22\n {2}It has HV \(upper row, under the underlined heading Prefix; the lower row has KP\), 22 \(lower row, under the italic heading File; the upper row has 14\)\./m.test(both), '317: a heading with a look ' + both)
   // "QF 508/382": both numbers of one column. And a line that stays wrong is told again behind the next edit, whatever that one changes.
   const two_ = await taken('Code: QF 382/6', 'Code: QF 508/382 6'), later = await taken('Plain: none', 'Plain: nothing'), mended = await taken('Code: QF 508/382 6', 'Code: QF 382/6'), after = await taken('Plain: nothing', 'Plain: none')
-  ok(/That is 382 \(lower row\), which the line has too, so 508 is one too many: take it out\.\n {2}How it is written, says the note: Write them with a space\.\nCorrect the line/.test(two_), '317: an item too many ' + two_)
+  ok(/That is 382 \(lower row\), which the line has too, so 508 is one too many: take it out\.\n {2}How it is written, says the note: Write them with a space\. The line has QF, [^\n]*\nCorrect the line/.test(two_), '317: an item too many ' + two_)
   ok(/\n- Code: QF 508\/382 6\n {2}508 DOES NOT FIT[^]*\nCorrect the line that does not fit/.test(later), '317: a wrong line stays open ' + later)
   ok(!/DOES NOT FIT/.test(mended) && after === '', '317: until it is right ' + mended + after)
   const all = await taken('Name: Wych Society No 288', 'Name: Wych Society No. 288'); ok(/\nNothing is to be corrected here\. Go on with what is still to do\.$/.test(all), '317: a right line is no refusal ' + all)
@@ -466,7 +466,7 @@ d.add_comment(p.runs, "The day and the year are the ones in italics, the month i
   ok(/\nThe comment "The day and the year are the ones in italics, [^"]*…" stands under "Card 1 - Next inspection"/.test(await docs.view(at('hall.docx'))), '317: where a comment belongs')
   const one = await hall('Workshop: open\nRoom key: none\nNext inspection: soon', 'Workshop: Raku, Glazing session, 3\nRoom key: E/2/41\nNext inspection: 4 June 2029'); is(bad(one), 'Glazing>Firing E>W 41>68 June>October 2029>2027', '317: ' + one)
   const next = await hall('Workshop: Raku, Glazing session, 3\nRoom key: E/2/41\nNext inspection: 4 June 2029', 'Workshop: Raku Firing, session 3\nRoom key: W5/68\nNext inspection: October 4, 2027'); is(bad(next), '5>2', '317: ' + next)
-  ok(/with a space between them\. The line has them in the order October, 4, 2027\.\n/.test(next) && /they are, unless one is not written the way its note says\.$/.test(next), '317: right items in a wrong form ' + next)
+  ok(/with a space between them\. The line has October, then " ", then 4, then ", ", then 2027\.\n/.test(next) && /they are, unless one is not written the way its note says\.$/.test(next), '317: right items in a wrong form ' + next)
   const last = await hall('Room key: W5/68\nNext inspection: October 4, 2027', 'Room key: W2/68\nNext inspection: 4 October'); ok(!bad(last) && /\n- Room key: W2\/68\n {2}It fits its rule: W \(/.test(last) && /\n {2}Its rule takes 4 \(italic, upper row\), October \(bold, lower row\), 2027 \(italic, lower row\)\. Not in this line: 2027\./.test(last), '317: ' + last)
   // "One too many: take it out" stood at the only item of its column. What is missing is named, and told again behind the next edit.
   const odd = await hall('Workshop: Raku Firing, session 3', 'Workshop: Raku, Coil session, 3'); ok(/\n {2}Coil DOES NOT FIT: [^\n]*That is Raku \(upper row\), which the line has too\.\n {2}Not in this line yet: Firing \(bold, lower row\)\. The rule takes it too\./.test(odd), '317: ' + odd)
@@ -480,6 +480,20 @@ d.add_comment(p.runs, "The day and the year are the ones in italics, the month i
   ok(!/DOES NOT FIT/.test(fine) && !/do not take/.test(check_.question(step(fine), dir, { at: 0 }, 'Done.') + check_.notice(step(over), dir, 'Done.', { at: 0 })), '317: right lines are left in peace ' + fine)
   // A row of a card is no line of the sheet. With "3" in both rows of a column, the one that fits is meant.
   is([await hall('Raku | Glazing | 5', 'Raku | Firing | 3'), bad(await hall('Workshop: Raku Firing, session 3', 'Workshop: Raku, Firing, session 3'))], ['', ''], '317: a number that stands twice')
+  // The model wrote its results into the cards that it was to read from, with a script, and the answer said nothing of it. "tables: 2x3, 2x3" was all that the app told.
+  const script = (code) => require('../app/local-tools.cjs').runPython({ code: 'import docx\nd = docx.Document("hall.docx")\n' + code + '\nd.save("hall.docx")', cwd: dir, root: dir, chat: 'cards' }), rowOf = 'd.tables[1].rows[0].cells[1].text'
+  process.env.FC_KEEP ||= at('keep'); await hall('Raku | Firing | 3', 'Raku | Glazing | 5')
+  const ran = await script(`${rowOf} = "Raku, Firing session"\nfor p in d.paragraphs:\n    if p.text.startswith("Room key:"): p.text = "Room key: W/5/68"`), said = ran.fileChanges?.join('\n') || ''
+  ok(/Changed in it: "Room key: W2\/68" is now "Room key: W\/5\/68"; row 1 of table 2 under "Card 2 - Workshop": "Raku \| Glazing \| 5" is now "Raku \| Raku, Firing session \| 5" and lost its bold marks\n/.test(said), '317: what a script changed in a Word file ' + JSON.stringify(ran))
+  ok(/\nTHE CARDS THEMSELVES WERE CHANGED in hall\.docx\.[^]*\n- "Card 2 - Workshop": row 1 was "Raku \| Glazing \| 5" and is "Raku \| Raku, Firing session \| 5"\. The result belongs in the line "Workshop: Raku, Firing, session 3"\n[^]*shutil\.copyfile\(r"[^"]+\.bak", r"[^"]+hall\.docx"\)/.test(said), '317: a card is no place to fill in ' + said)
+  ok(/\nhall\.docx is saved\. What [^]*\n- Room key: W\/5\/68\n {2}5 DOES NOT FIT/.test(said), '317: the lines are judged behind a script too ' + said)
+  const job = [{ role: 'user', content: 'Fill in the four lines of the member sheet in hall.docx from the cards.' }, { role: 'assistant', content: null, tool_calls: [{ id: 's1', type: 'function', function: { name: 'run_python', arguments: '{"code":"x"}' } }] }, { role: 'tool', tool_call_id: 's1', content: JSON.stringify(ran) }], own = { at: 0 }
+  const first_ = check_.question(job, dir, own, 'Done.'), second = check_.question(job, dir, own, 'Done.')
+  ok(/^In hall\.docx the job has changed the table under "Card 2 - Workshop", [^]*"Raku \| Glazing \| 5"\. Correct this now/.test(first_) && /^Not done yet\. hall\.docx still holds a line [^]*5 DOES NOT FIT/.test(second), '317: both are asked for once ' + first_ + second)
+  ok(/\*\*Changed as well:\*\* the table under "Card 2 - Workshop" in hall\.docx no longer holds what it did\. It had: Raku \| Glazing \| 5\./.test(check_.notice(job, dir, 'Done.', own)), '317: the person hears of it')
+  const undone = (await script(`${rowOf} = "Glazing"`)).fileChanges.join('\n'); ok(!/THE CARDS/.test(undone) && !/Changed as well/.test(check_.notice(job, dir, 'Done.', own)), '317: a card that was put back ' + undone)
+  await hall('Room key: W/5/68', 'Room key: W2/68')
+  for (const [what, code] of [['a line without cards', 'd.add_paragraph("Thank you.")'], ['nothing of the cards', 'd.paragraphs[0].text = "Members"']]) ok(!/THE CARDS|is saved\. What/.test((await script(code)).fileChanges.join('\n')), '317: ' + what)
   is([await taken('Plain: none', 'Plain: 508 of them'), await taken('Plain: 508 of them', 'Plain: QFX 15082')], ['', ''], '317: one word alone, or a part of a word, is nothing that was taken from a table')
   const many = await docs.view(at('many.docx')); ok(/\n- italic: y{300}…\n- bold: Line 0 x+\n/.test(many) && /\nand \d+ more, not shown here\. To see them use run_python with python-docx$/.test(many) && many.length < 30000, '317: a long list says what it leaves out')
   // What the note names for a workbook does give the ink.

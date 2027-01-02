@@ -91,10 +91,20 @@ function held(value, all, own) {
   const rest = plain.map((x) => x.text).sort((a, b) => b.length - a.length).reduce((v, t) => v.replaceAll(t, ' \0 '), value).replace(/(?<=\p{L})(?=\p{N})|(?<=\p{N})(?=\p{L})/gu, '\0')
   return [...plain, ...all.filter((x) => !plain.includes(x) && has(rest, x.text))]
 }
+// "House and floor are written together, then a slash and the hook" over "W/2/68": what stands between the items, where the note names it less often or not at all.
+function spelled(form, value, items) {
+  const order = [...items].sort((a, b) => value.indexOf(a.text) - value.indexOf(b.text)), gaps = []
+  let at = 0
+  for (const [i, x] of order.entries()) { const next = value.indexOf(x.text, at); if (next < 0) return ''; if (i) gaps.push(value.slice(at, next)); at = next + x.text.length }
+  const all = gaps.join(''), between = /\bbetween\b|\beach\b|\bjoin/i.test(form)
+  const odd = [['/', /\bslash(?:es)?\b|\//gi], ['-', /\b(?:hyphens?|dash(?:es)?)\b|-/gi], [',', /\bcommas?\b/gi], [':', /\bcolons?\b/gi]].some(([mark, word]) => { const n = all.split(mark).length - 1, named = (form.match(word) || []).length; return n > (named && between ? gaps.length : named) || (named > 0 && !n) })
+  const moved = new Set(items.map((x) => x.col)).size === items.length && order.some((x, i) => x !== items[i])
+  return odd || moved ? ` The line has ${order.map((x, i) => (i ? `then ${JSON.stringify(gaps[i - 1])}, then ` : '') + x.text).join(', ')}.` : ''
+}
 // Lines that an earlier edit of this file left wrong. The next edit corrected another line, was told that nothing is to be corrected, and the 9B said that all five are right.
 const wrongs = new Map()
 // What the new lines of a changed file take from its tables. marked: the list of looks. Empty where the change has nothing to do with them.
-function taken(marked, before, after, file = '') {
+function taken(marked, before, after, file = '', by = '') {
   const all = tables(marked), was = new Set(before.split('\n')), lines = after.split('\n'), out = []
   const names = [...new Set(all.map((t) => t.name).filter(Boolean))]
   let wrong = 0, open = 0, forms = 0, short = 0
@@ -118,8 +128,7 @@ function taken(marked, before, after, file = '') {
     // Only what stands beside a full line is one too many. "Raku, Coil session, 3" would have lost Coil and never got Firing.
     const spare = (x) => new Set(items.filter((y) => y !== x).map((y) => y.col)).size === new Set(best.t.items.map((y) => y.col)).size
     const off = items.flatMap((x, i) => (found[i]?.text ? `\n  ${x.text} DOES NOT FIT: it ${x.by ? `stands in the ${x.row} under the ${x.looks.join(' and ')} heading ${x.by}` : `is ${x.looks.join(' and ')} in the ${x.row}`}. The rule says: ${found[i].says.slice(0, 300)} That is ${found[i].text} (${found[i].row}), ${items.some((y) => y.text === found[i].text && y.row === found[i].row) ? `which the line has too${spare(x) ? `, so ${x.text} is one too many: take it out` : ''}` : `so ${found[i].text} belongs where ${x.text} stands`}.` : []))
-    const order = [...items].sort((a, b) => value.indexOf(a.text) - value.indexOf(b.text)), moved = order.some((x, i) => x !== items[i]) && new Set(items.map((x) => x.col)).size === items.length
-    const form = note.form ? `\n  How it is written, says the note: ${note.form}${moved ? ` The line has them in the order ${order.map((x) => x.text).join(', ')}.` : ''}` : ''
+    const form = note.form ? `\n  How it is written, says the note: ${note.form}${spelled(note.form, value, items)}` : ''
     if (form) forms++
     const gone = lacks.filter((x) => !found.some((f) => f?.text === x.text && f.row === x.row))
     if (off.length && gone.length) off.push(`\n  Not in this line yet: ${gone.map((x) => `${x.text} (${where(x)})`).join(', ')}. The rule takes ${gone.length > 1 ? 'them' : 'it'} too.`)
@@ -132,20 +141,70 @@ function taken(marked, before, after, file = '') {
   if (file) wrongs.delete(file), left.size && wrongs.set(file, left)
   if (!out.length) return ''
   const many = out.length > 1
-  return `\nThe edit is saved. What ${many ? 'these lines take' : 'this line takes'} from the table${many ? 's' : ''}, with the look and the row that each item really has:\n${out.join('\n')}\n` +
+  return `\n${by || 'The edit'} is saved. What ${many ? 'these lines take' : 'this line takes'} from the table${many ? 's' : ''}, with the look and the row that each item really has:\n${out.join('\n')}\n` +
     (wrong ? `Correct ${wrong > 1 ? 'the lines that do' : 'the line that does'} not fit with edit now, before anything else.` : '') +
     (short ? (wrong ? ' ' : '') + 'Put in what is not in a line yet with edit now, unless the line says the same in another form.' : '') +
     (open ? (wrong || short ? ' ' : '') + 'Compare the look and the row of every item with its rule. Where one differs, take the item that the rule names and correct the line with edit now. Leave the lines that fit.' : wrong || short ? (many ? ` Leave the others as they are${forms ? ', unless one is not written the way its note says' : ''}.` : '') : (forms ? 'These are the right items. Only where a line is not written the way its note says, correct that. ' : 'Nothing is to be corrected here. ') + 'Go on with what is still to do.')
 }
-// The lines that the newest edit of a job left wrong, as its note says: { file, lines: [{ line, said }] }. "All four are right" was the answer over three of them.
+// The model wrote its results into the cards that it was to read from, three times in six runs, and its answer said nothing of it. Only a table with a note that takes from it counts.
+const kept = new Map()
+function cards(marked, before, after, file = '', name = '', copy = '') {
+  const names = [...new Set(tables(marked).map((t) => t.name).filter(Boolean))], a = before.split('\n'), b = after.split('\n'), out = []
+  const rows = (lines, name) => { const bare = (l) => l.replace(/^#+ /, '').trim(), from = lines.findIndex((l) => bare(l) === name), next = lines.findIndex((l, i) => i > from && (/^#+ /.test(l) || /^Comments in the document:$/.test(l) || names.includes(bare(l)))); return from < 0 ? null : lines.slice(from + 1, next < 0 ? undefined : next).filter((l) => l.includes(' | ')) }
+  for (const card of names) {
+    const was = rows(a, card), now = rows(b, card)
+    if (!was?.length || !now || was.join('\n') === now.join('\n') || !rule(card, a, names, marked).says.length) continue
+    // Put back as they were: that is no second change.
+    const key = file + '\n' + card, first = kept.get(key)
+    if (first === now.join('\n')) { kept.delete(key); continue }
+    if (!first) kept.set(key, was.join('\n'))
+    const line = b.find((l) => { const label = /^(?:#+ |[-*•] )?([^:|]{2,60}):/.exec(l)?.[1]; return label && card.toLowerCase().includes(label.toLowerCase()) })
+    out.push(`- "${card}": ${was.flatMap((r, i) => (r === now[i] ? [] : [`row ${i + 1} was ${JSON.stringify(r)} and is ${now[i] === undefined ? 'gone' : JSON.stringify(now[i])}`])).concat(now.length > was.length ? [`${now.length - was.length} more rows`] : []).slice(0, 6).join('; ')}${line ? `. The result belongs in the line ${JSON.stringify(line.slice(0, 120))}` : ''}`)
+  }
+  return out.length ? `\n${CARDS}${name ? ' in ' + name : ''}. Their notes say what to take from them, so they are the source and no place to fill in:\n${out.join('\n')}\nUnless the request asks to change these tables, ${copy ? `take the file back as it was before this script: import shutil; shutil.copyfile(r"${copy}", r"${file}"). Then write each result into its own line with edit` : 'put them back as they were with edit now, and then write each result into its own line'}.` : ''
+}
+const CARDS = 'THE CARDS THEMSELVES WERE CHANGED'
+// What the results of this job say of its Word files, the newest last. A script gives its files as JSON.
+function told(messages) {
+  const from = messages.slice(messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(words(m))) + 1), calls = new Map(from.flatMap((m) => m.tool_calls || []).map((c) => [c.id, c.function]))
+  return from.filter((m) => m.role === 'tool').flatMap((m) => {
+    const said = words(m), call = calls.get(m.tool_call_id)
+    if (/Done in the real file, everything else in it stayed/.test(said)) { try { const file = JSON.parse(call.arguments).file_path; return file ? [{ file, said }] : [] } catch { return [] } }
+    if (!/\.docx is saved\. What |THE CARDS THEMSELVES/.test(said)) return []
+    try { return JSON.parse(said).fileChanges.flatMap((s) => { const file = /^changed (.+?\.docx)(?= \(|$|\.)/i.exec(s)?.[1]; return file ? [{ file, said: s }] : [] }) } catch { return [] }
+  })
+}
+// The lines that the newest change of a job left wrong, as its note says: { file, lines: [{ line, said }] }. "All four are right" was the answer over three of them.
 function unfit(messages) {
-  const from = messages.slice(messages.findLastIndex((m) => m.role === 'user' && !/^\s*</.test(words(m))) + 1), note = from.findLast((m) => m.role === 'tool' && /Done in the real file, everything else in it stayed/.test(words(m)))
-  const call = note && from.flatMap((m) => m.tool_calls || []).find((c) => c.id === note.tool_call_id)
-  let file = ''
-  try { file = JSON.parse(call.function.arguments).file_path || '' } catch {}
-  if (!file) return null
-  const lines = (words(note).split('\nThe edit is saved. What ')[1] || '').split(/\n(?=- )/).slice(1).filter((x) => / DOES NOT FIT: /.test(x)).map((x) => ({ line: x.slice(2).split('\n')[0], said: x.split('\n').slice(1).filter((l) => /^ {2}\S/.test(l)).join('\n') }))
-  return lines.length ? { file, lines } : null
+  const last = told(messages).at(-1)
+  const lines = (last?.said.split(/ is saved\. What /)[1] || '').split(/\n(?=- )/).slice(1).filter((x) => / DOES NOT FIT: /.test(x)).map((x) => ({ line: x.slice(2).split('\n')[0], said: x.split('\n').slice(1).filter((l) => /^ {2}\S/.test(l)).join('\n') }))
+  return lines.length ? { file: last.file, lines } : null
+}
+// The rows of cards that this job has changed: [{ file, card, rows }], each row with the cells that it had.
+function spoiled(messages) {
+  const out = new Map()
+  for (const { file, said } of told(messages)) for (const [, card, rows] of (said.split(CARDS)[1] || '').matchAll(/^- "(.+?)": (row .+)$/gm)) {
+    const key = file + '\n' + card, one = out.get(key) || { file, card, rows: new Map() }
+    for (const [, n, was] of rows.matchAll(/\brow (\d+) was ("(?:[^"\\]|\\.)*") and is /g)) if (!one.rows.has(n)) one.rows.set(n, JSON.parse(was).split(' | '))
+    out.set(key, one)
+  }
+  return [...out.values()].map((x) => ({ ...x, rows: [...x.rows.values()] })).filter((x) => x.rows.length)
 }
 const words = (m) => (typeof m.content === 'string' ? m.content : Array.isArray(m.content) ? m.content.map((p) => p?.text || '').join('\n') : '')
-module.exports = { taken, tables, read, fits, unfit }
+// Behind a script that saved a Word file: the same notes as behind an edit. copy: the file as it was before the script.
+async function scripted(file, copy, signal) {
+  const fs = require('node:fs'), path = require('node:path'), { unzip } = require('./defects.cjs'), docs = require('./document-search.cjs')
+  try {
+    if (!/\.docx$/i.test(file) || !copy || fs.statSync(file).size > 3e6 || fs.statSync(copy).size > 3e6) return ''
+    const z = unzip(copy), bare = ['word/document.xml', 'word/comments.xml'].map((n) => (z.read(n) || '').replace(/<[^>]+>/g, '')).join('\n')
+    if (!LOOK.test(bare)) return ''
+    const old = copy + '-' + process.pid + '.docx'
+    fs.copyFileSync(copy, old)
+    let was, now
+    try { [was, now] = await Promise.all([docs.parts(old, signal), docs.parts(file, signal)]) } finally { fs.rmSync(old, { force: true }) }
+    const before = docs.whole(was.list), after = docs.whole(now.list), name = path.basename(file)
+    // The cards as they were tell the looks, also when the script has spoiled them.
+    return was.marked.length && docs.marks(was.marked, before) ? cards(was.marked, before, after, path.resolve(file), name, copy) + taken(was.marked, before, after, path.resolve(file), name) : ''
+  } catch { return '' }
+}
+module.exports = { taken, tables, read, fits, unfit, cards, spoiled, scripted }

@@ -409,7 +409,11 @@ function runPython({ code, file, args = [], cwd, root, protect = [], given = [],
         for (const [f, what] of rows) { const now = /^kept .+? as it was, because it was there before the request\. The new (?:workbook|file) is (.+?): go on/.exec(what)?.[1]; if (now) spares.set(chat, { since: require('./wish.cjs').since(chat, homeDir()), files: new Map([...sparedIn(chat), [low(f), now]]) }) }
         const fileChanges = rows.slice(0, 40).map((r) => r[1])
         if (rows.length > 40) fileChanges.push(`and ${rows.length - 40} more`)
-        resolve({
+        // A Word file whose notes say what to take by its looks gets the same words as behind an edit.
+        const papers = exitCode || quiet ? [] : rows.slice(0, 40).map((r, i) => [i, r]).filter(([, r]) => r[2] && /\.docx$/i.test(r[0])).slice(0, 2)
+        const looked = Promise.all(papers.map(async ([i, r]) => { fileChanges[i] += await require('./by-looks.cjs').scripted(r[0], r[2], signal) })).catch(() => {})
+        const give = (r) => (papers.length ? looked.then(() => resolve(r)) : resolve(r))
+        give({
           ...(place.why ? { ranIn: place.why } : {}),
           exitCode,
           stdout: out.text,
