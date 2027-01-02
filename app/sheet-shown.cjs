@@ -66,4 +66,28 @@ function addressed(sheets, had = []) {
   const [one] = now, more = now.length > 1
   return `holds text where a formula is meant, in ${now.slice(0, 6).map((o) => o.at).join(', ')}${now.length > 6 ? ` and ${now.length - 6} more cells` : ''}${sheets.length > 1 ? ` on the sheet "${one.name}"` : ''}: ${one.at} says "${one.said.slice(0, 60)}${one.said.length > 60 ? '...' : ''}". The name of the cell stands in front, so Excel shows these words and works nothing out. It only says where a formula stands and is no part of it. Write ${more ? 'each formula' : 'it'} again so that it begins with =, as in ws["${one.at}"] = ${JSON.stringify(one.x.length > 200 ? '=...' : one.x)}`
 }
-module.exports = { hundredfold, winners, worded, addressed }
+// "Clearly highlight those rows": the workbook had no colored row at all, and the answer spoke of rows in red (issue 225). Only rows and cells, for "highlight the main themes" is no color.
+const COLOR_IN = /(?:^|[.;:,!?\n]|\b(?:and|then|also|please|clearly|should|must|to|can you|could you))\s*((?:also |please |clearly |then |visibly )*(?:highlight|colou?r|shade)\s+(?:(?:in (?:red|yellow|green|orange|blue) )?(?:all|any|every|each|the|those|these|only|whole|entire)\b)[^.;\n]{0,60}?\b(?:rows?|cells?|lines?|entries|skus?|products?|items?|orders?|invoices?|customers?|dates?|values?|ones)\b)/i
+const NO_COLOR = /\b(?:no|without|not?|never|remove|clear)\b[^.;\n]{0,30}\b(?:highlight\w*|colou?r\w*|shad(?:e|ing)|fills?)\b/i
+function uncolored(file, asked) {
+  const m = COLOR_IN.exec(String(asked || ''))
+  if (!m || NO_COLOR.test(asked)) return ''
+  const z = require('./defects.cjs').unzip(file), styles = z?.read('xl/styles.xml') || ''
+  const list = (tag, one) => (new RegExp(`<${tag}\\b[^>]*>([^]*?)</${tag}>`).exec(styles)?.[1] || '').match(one) || []
+  const fills = list('fills', /<fill>[^]*?<\/fill>|<fill\/>/g).map((f) => /gradientFill/.test(f) || (/patternType="(?!none|gray125)/.test(f) && !/<fgColor[^>]*rgb="(?:FF|00)?FFFFFF"/i.test(f))), filled = list('cellXfs', /<xf\b[^>]*>/g).map((x) => !!fills[+(/\bfillId="(\d+)"/.exec(x)?.[1] || 0)])
+  let body = 0
+  for (const [i, name] of z.names.filter((n) => /^xl\/worksheets\/[^/]+\.xml$/.test(n)).entries()) {
+    const xml = z.read(name)
+    if (i > 30 || /<conditionalFormatting\b/.test(xml)) return ''
+    // The row of the headings, and what stands over it, has its color from the look of the table.
+    let head = false
+    for (const [, inner] of xml.matchAll(/<row\b[^>]*[^/>]>([^]*?)<\/row>/g)) {
+      const cells = inner.match(/<c\b[^>]*>/g) || []
+      if (!head) { head = (inner.match(/\bt="(?:s|inlineStr|str)"/g) || []).length >= 2; continue }
+      body++
+      if (cells.some((c) => filled[+(/\bs="(\d+)"/.exec(c)?.[1] || 0)])) return ''
+    }
+  }
+  return body > 1 ? `has no highlighted row or cell, though the request says "${m[1].trim().replace(/\s+/g, ' ').slice(0, 100)}". Give every cell of each row that is meant a color, such as PatternFill("solid", fgColor="FFF2CC") from openpyxl.styles, and say in the answer which rows they are and why. If none is meant, say so in the answer` : ''
+}
+module.exports = { hundredfold, winners, worded, addressed, uncolored }

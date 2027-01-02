@@ -67,7 +67,7 @@ const NUMBER = /^-?\d+(?:\.\d+)?(?:e[-+]?\d+)?$/i, DAY = /^\d{4}-\d\d?-\d\d?|^\d
 function sheets(file, opens, cells) {
   if (!/\.xls[xm]$/i.test(file) || fs.statSync(file).size > 3e6) return ''
   const out = [], all = require('./defects.cjs').grids(file)
-  for (const { name, rows } of all.slice(0, 8)) {
+  for (const { name, rows, wide } of all.slice(0, 8)) {
     const list = [...rows].sort((a, b) => a[0] - b[0]), at = list.findIndex(([, r], i) => i < 30 && r.size >= 2 && [...r.values()].every((o) => o.v && !o.f && !NUMBER.test(o.v)) && Math.max(list[i + 1]?.[1].size * 2, list[i + 1]?.[1].size > 3 ? 1e9 : 0) >= r.size)
     // "Item, 2023, 2024" are names as well, and "Resident 1" above "Resident 2" is none.
     const shape = (o) => (o?.v || '').replace(/\d+/g, '#'), head = at < 0 ? [] : [...list[at][1].values()]
@@ -76,7 +76,9 @@ function sheets(file, opens, cells) {
     const names = cols.map(([, o], i) => { const exact = (x) => (x.whole ?? x.v).replace(/\r\n?/g, '\n'), twice = cols.slice(0, i).filter(([, x]) => exact(x) === exact(o)).length; return exact(o) + (twice && !cells ? '.' + twice : '') })
     // The same for openpyxl, which counts cells: "column 7" was Week to Date Stock in one script and Month to Date Sales in the next.
     if (cells) { out.push(`Sheet ${q(name)}: the names stand in row ${list[at][0]}: ${cols.slice(0, 30).map(([c], i) => `${letter(c)} ${q(names[i].slice(0, 80))}`).join(', ')}. The rows below go from ${list[at + 1][0]} to ${rows.size < 5000 ? list.at(-1)[0] : 'more than 5000'}.`); continue }
-    out.push(`pandas.read_excel(${opens}, sheet_name=${q(name)}${list[at][0] > 1 ? `, header=${list[at][0] - 1}` : ''}) gives its ${rows.size < 5000 ? body.length : 'more than 5000'} rows. Its columns, written exactly so: ${columns(names)}.${mixed.length ? ' ' + mixed.slice(0, 3).join(' ') : ''}`)
+    // A date beside the title, or a cell with nothing but a color, brings an empty column "Unnamed: 3" along. Eight headings were then written over nine values.
+    const from = cols[0][0], to = cols.at(-1)[0], own = (from > 1 || wide > to) && to - from === cols.length - 1 && body.every((r) => [...r.keys()].every((c) => c >= from && c <= to))
+    out.push(`pandas.read_excel(${opens}, sheet_name=${q(name)}${list[at][0] > 1 ? `, header=${list[at][0] - 1}` : ''}${own ? `, usecols="${letter(from)}:${letter(to)}"` : ''}) gives its ${rows.size < 5000 ? body.length : 'more than 5000'} rows. Its columns, written exactly so: ${columns(names)}.${mixed.length ? ' ' + mixed.slice(0, 3).join(' ') : ''}`)
   }
   return out.length && out.length * 2 >= all.length ? out.join('\n') : ''
 }

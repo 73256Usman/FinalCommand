@@ -288,8 +288,9 @@ def _tab(book, data, name, columns, total):
         _paint(ws, last + 1, len(heads), "total")
     ws.freeze_panes, ws.auto_filter.ref = "A2", f"A1:{get_column_letter(len(heads))}{last}"
     made = ", ".join(f'{h} = {f}' if k == "by" else f"{h} = {k} of {f}" for h, (k, f) in cols.items() if h in groups)
-    some = ", ".join(" / ".join(_shown(v) if v is not None else "(blank)" for v in k) for k in keys[:3])
-    return f'"{name}": one row for each {" and ".join(groups)} ({made}), {len(keys)} rows from {some}{" …" if len(keys) > 3 else ""}' + (f', and "{total}" in row {last + 1}' if plus else "") + ".", notes, (ws, last + bool(plus), cols, groups)
+    some = ", ".join(" / ".join(_shown(v) if v is not None else "(blank)" for v in k) for k in keys[: 3 if len(keys) > 12 else 12])
+    # "10 rows" of the whole sheet became "10 brands" in the answer, and of eight brands seven were named.
+    return f'"{name}": one row for each {" and ".join(groups)} ({made}), {len(keys)} in all: {some}{" …" if len(keys) > 12 else ""}' + (f', and "{total}" in row {last + 1}' if plus else "") + ".", notes, (ws, last + bool(plus), cols, groups)
 
 
 def _part(v, kind):
@@ -349,5 +350,6 @@ def tabs(source, tabs, rename=None, sheet=None, out=None, total="Grand Total"):
     book.save(out)
     print(f'Saved {os.path.basename(out)}. "{ws.title}" keeps its {data.end - data.top} rows as they were.')
     print("\n".join(told + notes))
-    print("All totals are live formulas: they follow when the rows change. They are normal cells and no PivotTable object of Excel, so say so if the person asked for a pivot table.")
+    pivot = "pivot" in os.environ.get("FC_ASK", "").lower()
+    print("All totals are live formulas: they follow when the rows change." + (" The person asked for a pivot table. These tabs are normal cells and no PivotTable object of Excel: say this in one sentence of the answer." if pivot else ""))
     return out

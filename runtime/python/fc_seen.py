@@ -387,8 +387,16 @@ def _renamed(old, new):
         # The kept copy ends in .bak, and openpyxl only takes such a name as an open file.
         with open(path, "rb") as f:
             books.append([(s.title, Counter(str(v) for row in s.iter_rows(values_only=True) for v in row if v is not None and not str(v).startswith("="))) for s in openpyxl.load_workbook(f).worksheets])
-    if len(books[0]) != len(books[1]) or looks[1] < looks[0]:
+    if len(books[0]) > len(books[1]) or looks[1] < looks[0]:
         return {}
+    if len(books[0]) < len(books[1]):
+        # "Rename it Data and add a tab Sales by Brand" in one step: the old sheet was told as lost, and the finished file was to be put back.
+        names, out = {x for x, _ in books[0]}, {}
+        for a, was in books[0]:
+            b = a not in {x for x, _ in books[1]} and next((b for b, has in books[1] if b not in names and b not in out.values() and was and (was & has).total() >= was.total() * 0.95), None)
+            if b:
+                out[a] = b
+        return out
     return {a: b for (a, was), (b, has) in zip(*books) if b not in ("Sheet", "Sheet1", *(x for x, _ in books[0])) and (was & has).total() >= max(1, was.total() * 0.95)}
 
 
@@ -872,7 +880,7 @@ def lost(old, new, read=False, born=0):
     except Exception:
         return ""
     gone, names = [s for s in sheets if s not in now], {}
-    if gone and len(sheets) == len(now) and max(os.path.getsize(old), os.path.getsize(new)) < 1 << 20:
+    if gone and len(sheets) <= len(now) and max(os.path.getsize(old), os.path.getsize(new)) < 1 << 20:
         try:
             import html
 

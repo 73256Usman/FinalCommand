@@ -8,7 +8,8 @@ const app = (f) => require(path.join(root, 'app', f)), at = (n) => path.join(dir
 const S = app('summary-tabs.cjs'), T = app('table-copy.cjs'), D = app('defects.cjs'), R = app('sheet-results.cjs'), { runPython } = app('local-tools.cjs')
 let passed = 0
 const failed = [], check = (ok, what, got) => { ok ? passed++ : failed.push(what + (got === undefined ? '' : ': ' + JSON.stringify(got).slice(0, 900))) }, is = (what, got, want) => check(JSON.stringify(got) === JSON.stringify(want), what, got)
-const run = async (code) => { const r = await runPython({ code, cwd: dir }); return { ...r, all: `${r.stdout}\n${r.stderr}` } }
+const run = async (code) => { // Python ends its lines with \r\n on Windows.
+  const r = await runPython({ code, cwd: dir }); r.stdout = r.stdout.replaceAll("\r\n", "\n"); return { ...r, all: `${r.stdout}\n${r.stderr}` } }
 // The finished cells of a sheet, worked out by the office program of the app.
 const cells = (file, name) => [...D.grids(at(file)).find((s) => s.name === name).rows.values()].map((r) => Array.from({ length: Math.max(...r.keys()) }, (_, i) => { const v = r.get(i + 1)?.v ?? ''; return v !== '' && !isNaN(v) ? Math.round(v * 1e6) / 1e6 : v }))
 const MAKE = `import openpyxl, datetime
@@ -34,7 +35,7 @@ async function tabs() {
   const it = S.step(at('shops.xlsx'), ASK, 'shops.xlsx')
   check(it && it.code.includes('"Label": "by Label Name", "WTD Units Sold": "sum Week to Date Units Sold"') && it.code.includes('"Shop": "by Shop Number", "Label Name": "by Label Name"') && it.code.includes('"WTD SR%": "WTD Units Sold / WTD Units in Stock"') && it.code.includes('"YTD SR%": "YTD Units Sold / YTD Units in Stock"') && it.code.includes('rename={"Shop Report": "Data"}'), 'Every column of both tabs is read from the request', it)
   check(/"SR%" is calculated from Units Sold and not from Sold \$/.test(it?.notes.join()), 'What was decided for the person is told', it?.notes)
-  const r = await run(it.code); check(r.exitCode === 0 && /^Saved shops\.xlsx\. "Data" keeps its 36 rows as they were\./.test(r.stdout) && /"Sold by Label": one row for each Label[^\n]* 3 rows[^\n]*"Grand Total" in row 5/.test(r.stdout) && /no PivotTable object/.test(r.stdout), 'The step says what it made', r.all); if (r.exitCode) return
+  const r = await run(it.code); check(r.exitCode === 0 && /^Saved shops\.xlsx\. "Data" keeps its 36 rows as they were\./.test(r.stdout) && /"Sold by Label": one row for each Label[^\n]* 3 in all: [^\n…]*"Grand Total" in row 5/.test(r.stdout) && !/PivotTable/.test(r.stdout) && /The person asked for a pivot table\. [^\n]*no PivotTable object/.test((await run(`import os; os.environ["FC_ASK"] = "insert a pivot table"\n${it.code}`)).stdout), 'The step says what it made', r.all); if (r.exitCode) return
   is('The sheets', D.grids(at('shops.xlsx')).map((s) => s.name), ['Data', 'Cover', 'Sold by Label', 'Sold by Shop'])
   const label = D.grids(at('shops.xlsx'))[2].rows
   check([...label.get(2).values()].slice(1).every((o) => o.f) && /^SUMIFS\('Data'!/.test(label.get(2).get(2).x) && /^IFERROR\(B2\/D2,""\)/.test(label.get(2).get(5).x), 'The totals are live formulas', [...label.get(2).values()])
@@ -50,7 +51,7 @@ async function tabs() {
   const odd = await run(`from fc_tabs import tabs
 tabs("orders.xlsx", {"Regions": {"Region": "Region", "Units": "sum Units", "Revenue": "Units * Price (each", "Mean": "average Amount", "Orders": "count rows", "Largest": "max Amount", "Per unit": "Amount / Units"},
   "SKUs": {"SKU": "by SKU", "Amount": ""}, "Months": {"Month": "by month of Order Date", "Amount": "total Amount"}}, out="odd.xlsx")`)
-  check(odd.exitCode === 0 && /"Months": one row for each Month \(Month = month of Order Date\), 3 rows from Jan 2026, Feb 2026, Mar 2026, and/.test(odd.stdout), 'Groups of all kinds', odd.all); if (odd.exitCode) return
+  check(odd.exitCode === 0 && /"Months": one row for each Month \(Month = month of Order Date\), 3 in all: Jan 2026, Feb 2026, Mar 2026, and/.test(odd.stdout), 'Groups of all kinds', odd.all); if (odd.exitCode) return
   await R.fill(at('odd.xlsx'))
   const ids = Array.from({ length: 24 }, (_, i) => i), part = (i) => ids.filter((n) => n % 6 === i), row = (name, i) => { const mine = part(i), u = mine.reduce((n, x) => n + x + 1, 0); return [name, u, u * 1.5, six(u * 1.5 / mine.length), mine.length, (mine.at(-1) + 1) * 1.5, 1.5] }
   is('Names with a star, a sign, a blank behind them, and none at all', cells('odd.xlsx', 'Regions').slice(1), [row('>5', 4), row('N*', 2), row('North', 0), row("O'Neil", 5), row('South', 1), row('(blank)', 3), ['Grand Total', 300, 450, 18.75, 24, 36, 1.5]])
@@ -115,6 +116,33 @@ async function step() {
   await prepare({ engine, body, turn, ask: said, folder: dir, mode: 'work', used: 0 })
   const code = /from fc_tabs[^]*?\n\}\)/.exec(turn.truth?.note)?.[0] || '', r = await run(code)
   check(/tabs\("shop files\/orders 26\.xlsx"/.test(code) && r.exitCode === 0 && D.grids(at('shop files/orders 26.xlsx')).map((s) => s.name).join() === 'Orders,By Region' && !fs.existsSync(at('orders 26.xlsx')), 'A workbook of the project is changed where it lies', [turn.truth?.note, r.all])
+  // The stock job: a date over the table brought an empty column along, eight headings stood over nine values, and no row had a color although the request asks for it twice.
+  const made = await run(`import openpyxl, pandas as pd
+b = openpyxl.Workbook(); s = b.active; s.title = "Stock"
+for r in [["Today's Date", 45842, "Month End", 45869], [], ["Product SKU", "In Stock", "Rate"]] + [[f"PRD-00{i}", 100 + i, 10 + i] for i in range(1, 7)]: s.append(r)
+b.save("stock.xlsx")
+d = pd.read_excel("stock.xlsx", sheet_name="Stock", header=2); print(list(d.columns))
+def book(name, rows, color=None):
+    b = openpyxl.Workbook(); s = b.active; s.append(["Product SKU", "In Stock", "Rate", "Days", "Out of Stock", "Pallets"])
+    for c in s[1]: c.fill = openpyxl.styles.PatternFill("solid", fgColor="DDEBF7")
+    for r in rows: s.append(r)
+    if color:
+        for c in s[3]: c.fill = openpyxl.styles.PatternFill("solid", fgColor=color)
+    b.save(name)
+day = [[*r, 9.5, "2026-07-13", i] for i, r in enumerate(d[["Product SKU", "In Stock", "Rate"]].values.tolist())]
+book("shifted.xlsx", [[*r[:3], None, *r[3:]] for r in day]); book("right.xlsx", day); book("marked.xlsx", day, "FFF2CC"); book("white.xlsx", day, "FFFFFF")`)
+  const about = require('../app/table-copy.cjs').about([{ name: 'stock.xlsx', file: at('stock.xlsx') }], () => ''), rows = 'Work out the days of stock. Round up the pallets and clearly highlight those rows.'
+  check(/'Unnamed: 3'/.test(made.stdout) && /^pandas\.read_excel\("stock\.xlsx", sheet_name="Stock", header=2, usecols="A:C"\) gives its 6 rows\. Its columns, written exactly so: "Product SKU", "In Stock", "Rate"\./.test(about), 'An empty column is not read along', [about, made.all])
+  // A new name for the sheet and new tabs in one step: the old sheet counted as lost, and the finished file was to be put back.
+  fs.copyFileSync(at('right.xlsx'), at('own.xlsx'))
+  const keep = process.env.FC_KEEP; process.env.FC_KEEP = at('keep')
+  const told = (await runPython({ code: 'from fc_tabs import tabs\ntabs("own.xlsx", {"By Day": {"Day": "by Out of Stock", "Pallets": "sum Pallets"}}, rename={"Sheet": "Data"})', cwd: dir, root: dir, chat: 'tabs' })).fileChanges?.join('\n') || ''
+  if (keep === undefined) delete process.env.FC_KEEP; else process.env.FC_KEEP = keep
+  check(/the sheet Sheet is now called Data/.test(told) && !/LOST/.test(told), 'A sheet with a new name beside new tabs is not lost', told)
+  const wrong = (file, asked = rows) => D.defects(at(file), { asked, fresh: true }).join('\n')
+  check(/has numbers without a heading in the column G \(G2 is 0\), because its values stand one column too far to the right: D, "Days", is empty, and E2, under "Out of Stock", holds 9\.5\./.test(wrong('shifted.xlsx')) && !/Write what they are/.test(wrong('shifted.xlsx')), 'Values beside their headings are told as such', wrong('shifted.xlsx'))
+  const color = /has no highlighted row or cell, though the request says "clearly highlight those rows"/
+  check(color.test(wrong('right.xlsx')) && color.test(wrong('white.xlsx')) && !color.test(wrong('marked.xlsx')) && !color.test(wrong('right.xlsx', 'Work out the days of stock and highlight the main problems in your answer.')) && !color.test(wrong('right.xlsx', 'No colors please, do not highlight any rows.')), 'Rows that are to be highlighted', [wrong('right.xlsx'), wrong('marked.xlsx')])
   check(!b.truth?.page && /"By Department": \{"Department": "by Department", "Total Week to Date Sold \$": "sum Week to Date Sold \$"\}/.test(b.truth?.note) && /Sheet "Shop Report": the names stand in row 1: A "Shop Number"/.test(b.truth.note), 'A short one gets the line for it', b.truth?.note)
 }
 async function main() {

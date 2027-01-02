@@ -24,7 +24,7 @@ const has = (line, text) => { const at = line.indexOf(text); return at >= 0 && !
 // The note that names this table, "Card A" for "Card A - Reference code", and the sentences in it that name a look.
 function rule(name, lines, names = [], marked = []) {
   const brief = (n) => n.split(/\s+[-–—:|]\s+|[:,(]/)[0].trim(), short = brief(name), bare = (l) => l.replace(/^#+ /, '').trim()
-  if (short.length < 3) return { all: [], says: [], form: '' }
+  if (short.length < 3) return { all: [], says: [], form: '', write: '' }
   const naming = (n) => new RegExp(`(?<![\\p{L}\\p{N}])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'iu'), named = naming(short), own = lines.filter((l) => LOOK.test(l) && named.test(l) && l !== name)
   // A note that stands under its card does not always name it: what comes up to the next card belongs to this one.
   const others = names.filter((n) => n !== name && brief(n).length > 2), from = lines.findIndex((l) => bare(l) === name), next = lines.findIndex((l, i) => i > from && (/^Comments in the document:$/.test(l) || others.some((n) => bare(l) === n)))
@@ -34,8 +34,17 @@ function rule(name, lines, names = [], marked = []) {
   const under = own.length ? own : [...near, ...noted].filter((l) => LOOK.test(l) && !l.includes(' | ') && !others.some((n) => naming(brief(n)).test(l)))
   const all = under.flatMap((l) => l.split(/(?<=[.!?])\s+/)), says = all.filter((s) => LOOK.test(s))
   // "House and floor are written together, then a slash and the hook": right items in a wrong form were three of six wrong lines.
-  return { all, says, form: all.filter((s) => !LOOK.test(s) && /\b(?:spaces?|slash(?:es)?|commas?|hyphens?|dash(?:es)?|colons?)\b|\bwrit(?:e|ten)\b.*\b(?:then|together|order|first)\b/i.test(s)).join(' ').slice(0, 300) }
+  const forms = all.filter((s) => !LOOK.test(s) && FORM.test(s)), rest = all.filter((s) => !forms.includes(s))
+  // "Take what is highlighted in each column, with hyphens between the three": the end of a sentence that names the looks.
+  const tails = says.flatMap((s) => { const m = /^.*(?:\b(?:bold|italics?|underlined?|highlighted)\b|\bcolumns?\b|\brows?\b|\bright\b)[^,;]*?(?:[,;]\s*|\s+)(?:and |then )*((?:with|join|joined|separated?|put|write|connect(?:ed)?|link(?:ed)?)\b[^;]*)$/i.exec(s); return m && MARK.test(m[1]) && !LOOK.test(m[1]) ? [m[1]] : MARK.test(s) ? [''] : [] })
+  // write: the whole of it, where the app may put the line together. Another sentence can still change how it is written.
+  const write = tails.length > 1 || tails.includes('') || (tails.length && forms.length) || rest.some((s) => ALSO.test(s) && !PLAIN.test(s)) ? '' : tails[0] || forms.join(' ')
+  return { all, says, form: (forms.length ? forms.join(' ') : write).slice(0, 300), write }
 }
+const MARK = /\b(?:spaces?|slash(?:es)?|commas?|hyphens?|dash(?:es)?|colons?|dots?|full stops?|together)\b/i, FORM = /\b(?:spaces?|slash(?:es)?|commas?|hyphens?|dash(?:es)?|colons?)\b|\bwrit(?:e|ten)\b.*\b(?:then|together|order|first)\b/i
+// "Do not add a full stop" takes nothing from the line and adds nothing to it.
+const PLAIN = /^(?:do not|don['’]t|never|no)\s+(?:(?:add|write|put|use|type|set|place)\s+)?(?:an?|any|the)?\s*(?:full stops?|dots?|brackets?|parenthes[ie]s|quot(?:es|ation marks?))(?: (?:at the end|behind (?:it|them)|around (?:it|them)|or (?:brackets?|quotes?|full stops?)))*[.!]?$/i
+const ALSO = /\b(?:capitals?|upper ?case|lower ?case|brackets?|parenthes[ie]s|quot(?:es?|ation)|zeros?|abbreviat\w*|shorten\w*|round(?:ed)?|roman|backwards?|revers\w*|as an? (?:number|word)|in (?:words|figures|full)|spell\w*|dots?|full stops?|at the (?:end|beginning|start)|in front|append\w*|prefix(?:ed)? with|add(?:ed)?)\b/i
 const LOOKS = [['bold', /\bbold/i], ['italic', /\bitalic/i], ['underlined', /\bunderlin/i], ['highlighted', /\bhighlight/i], ['struck out', /\bstruck\b/i]], looksOf = (s) => LOOKS.filter(([, r]) => r.test(s)).map(([l]) => l)
 const UPPER = /\b(?:upper|top|(?:first|1st) (?:row|line)|row (?:1|one))\b/i, LOWER = /\b(?:lower|bottom|(?:second|2nd|last) (?:row|line)|row (?:2|two))\b/i, NTH = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth']
 // A rule with an exception is read by the model alone.
@@ -76,7 +85,7 @@ function read({ all, says }) {
       // "Bold and underlined" can be one look or two, "the upper or the lower" decides nothing, and "the right column" is the last one of an unknown number.
       if ((looks.length > 1 && !/\bor\b|\//i.test(own)) || (up && low) || /\b(?:right|middle|last)(?:[ -]hand)? column\b/i.test(own)) return null
       const n = (col?.[1] || col?.[2] || '').toLowerCase()
-      out.push({ looks, heading: (heads = HEADING.test(t) || (heads && /\b(?:ones?|it)\b/i.test(own))), row: up ? 'upper row' : low ? 'lower row' : '', col: !n ? 0 : n === 'left' ? 1 : NTH.indexOf(n) + 1 || parseInt(n), one: /\bis the\b/i.test(own) && !/\b(?:each|every|any|all)\b/i.test(own), says: s })
+      out.push({ own, looks, heading: (heads = HEADING.test(t) || (heads && /\b(?:ones?|it)\b/i.test(own))), row: up ? 'upper row' : low ? 'lower row' : '', col: !n ? 0 : n === 'left' ? 1 : NTH.indexOf(n) + 1 || parseInt(n), one: /\bis the\b/i.test(own) && !/\b(?:each|every|any|all)\b/i.test(own), says: s })
     }
   }
   return rest ? [...out, rest] : out
@@ -99,11 +108,13 @@ function fits(x, all, parts) {
 const placed = (x) => (x.by ? `${x.row}, under the ${x.looks.join(' and ')} heading ${x.by}` : `${x.looks.join(' and ')}, ${x.row}`)
 // The line that a card is for: "Workshop: open" for "Card 2 - Workshop".
 const target = (lines, name) => lines.find((l) => { const label = /^(?:#+ |[-*•] )?([^:|]{2,60}):/.exec(l)?.[1]; return label && name.toLowerCase().includes(label.toLowerCase()) })
+// The whole line as its card says it, or an empty string where a word of the note leaves that open.
+const line_ = (note, items, parts) => (note?.write && items.length && parts ? require('./written-form.cjs').written(note.write, items, parts, (x) => takes(x, parts)) : '')
 // What the notes take from their tables, told with the text itself: the same reading that judges the lines behind an edit. With the list of looks alone, the 4B had
 // 9 of 32 lines right in two documents, also where the app knew every item. Only where a note is plain.
 function due(marked, text) {
   const all = tables(marked), names = [...new Set(all.map((t) => t.name).filter(Boolean))], lines = text.split('\n')
-  const out = all.flatMap((t) => { const note = t.name && names.length && all.filter((x) => x.name === t.name).length === 1 ? rule(t.name, lines, names, marked) : null, items = note ? whole(t.items, read(note)) : []; const line = items.length && target(lines, t.name); return items.length ? [`- "${t.name}"${line ? `, for the line ${JSON.stringify(line.slice(0, 120))}` : ''}: ${items.map((x) => `${x.text} (${placed(x)})`).join(', ')}.${note.form ? ` How it is written, says the note: ${note.form}` : ''}`] : [] })
+  const out = all.flatMap((t) => { const note = t.name && names.length && all.filter((x) => x.name === t.name).length === 1 ? rule(t.name, lines, names, marked) : null, parts = note && read(note), items = note ? whole(t.items, parts) : [], line = items.length && target(lines, t.name), full = line_(note, items, parts); return items.length ? [`- "${t.name}"${line ? `, for the line ${JSON.stringify(line.slice(0, 120))}` : ''}: ${items.map((x) => `${x.text} (${placed(x)})`).join(', ')}.${note.form ? ` How it is written, says the note: ${note.form}` : ''}${full ? ` So ${line ? `the line reads ${JSON.stringify(/^[^:]*: ?/.exec(line)[0].trim() + ' ' + full)}` : `it reads ${JSON.stringify(full)}`}.` : ''}`] : [] })
   return out.length ? `[Read by the app: what the notes take from these tables, from the left column to the right. The tables are the source and stay as they are]\n${out.join('\n')}\n` : ''
 }
 // The items of a table in a line. In its own line "W2/68" holds W and 2 too, as far as no longer item covers them.
@@ -150,7 +161,15 @@ function taken(marked, before, after, file = '', by = '') {
     // Only what stands beside a full line is one too many. "Raku, Coil session, 3" would have lost Coil and never got Firing.
     const spare = (x) => new Set(items.filter((y) => y !== x).map((y) => y.col)).size === new Set(best.t.items.map((y) => y.col)).size
     const off = items.flatMap((x, i) => (found[i]?.text ? `\n  ${x.text} DOES NOT FIT: it ${x.by ? `stands in the ${x.row} under the ${x.looks.join(' and ')} heading ${x.by}` : `is ${x.looks.join(' and ')} in the ${x.row}`}. The rule says: ${found[i].says.slice(0, 300)} That is ${found[i].text} (${found[i].row}), ${items.some((y) => y.text === found[i].text && y.row === found[i].row) ? `which the line has too${spare(x) ? `, so ${x.text} is one too many: take it out` : ''}` : `so ${found[i].text} belongs where ${x.text} stands`}.` : []))
-    const form = note.form ? `\n  How it is written, says the note: ${note.form}${spelled(note.form, value, items)}` : ''
+    // The app knows how the whole line reads: "How it is written, says the note" beside a comma in the wrong place was passed over in four of four runs.
+    const full = best.own ? line_(note, best.due, parts) : '', same = full && has(value.replace(/\s/g, ' '), full)
+    if (full && !same) {
+      wrong++, left.add(line)
+      const should = `\n  The line should read ${JSON.stringify(line.trimEnd().slice(0, line.trimEnd().length - value.trimEnd().length) + full)}, as the note says: ${note.form}`
+      out.push(`- ${line.trim()}` + (off.join('') || `\n  NOT AS ITS NOTE SAYS: ${lacks.length ? `it lacks ${lacks.map((x) => `${x.text} (${where(x)})`).join(', ')}.` : 'the items are right, what stands between them or their order is not.'}`) + should)
+      continue
+    }
+    const form = note.form && !same ? `\n  How it is written, says the note: ${note.form}${spelled(note.form, value, items)}` : ''
     if (form) forms++
     const gone = lacks.filter((x) => !found.some((f) => f?.text === x.text && f.row === x.row))
     if (off.length && gone.length) off.push(`\n  Not in this line yet: ${gone.map((x) => `${x.text} (${where(x)})`).join(', ')}. The rule takes ${gone.length > 1 ? 'them' : 'it'} too.`)
@@ -164,7 +183,7 @@ function taken(marked, before, after, file = '', by = '') {
   if (!out.length) return ''
   const many = out.length > 1
   return `\n${by || 'The edit'} is saved. What ${many ? 'these lines take' : 'this line takes'} from the table${many ? 's' : ''}, with the look and the row that each item really has:\n${out.join('\n')}\n` +
-    (wrong ? `Correct ${wrong > 1 ? 'the lines that do' : 'the line that does'} not fit with edit now, before anything else.` : '') +
+    (wrong ? `Correct ${wrong > 1 ? 'the lines that do' : 'the line that does'} not fit with edit now, before anything else${/\n {2}The line should read /.test(out.join('\n')) ? ': write what the line should read, unless the request itself asks for another form' : ''}.` : '') +
     (short ? (wrong ? ' ' : '') + 'Put in what is not in a line yet with edit now, unless the line says the same in another form.' : '') +
     (open ? (wrong || short ? ' ' : '') + 'Compare the look and the row of every item with its rule. Where one differs, take the item that the rule names and correct the line with edit now. Leave the lines that fit.' : wrong || short ? (many ? ` Leave the others as they are${forms ? ', unless one is not written the way its note says' : ''}.` : '') : (forms ? 'These are the right items. Only where a line is not written the way its note says, correct that. ' : 'Nothing is to be corrected here. ') + 'Go on with what is still to do.')
 }
@@ -199,7 +218,7 @@ function told(messages) {
 // The lines that the newest change of a job left wrong, as its note says: { file, lines: [{ line, said }] }. "All four are right" was the answer over three of them.
 function unfit(messages) {
   const last = told(messages).at(-1)
-  const lines = (last?.said.split(/ is saved\. What /)[1] || '').split(/\n(?=- )/).slice(1).filter((x) => / DOES NOT FIT: /.test(x)).map((x) => ({ line: x.slice(2).split('\n')[0], said: x.split('\n').slice(1).filter((l) => /^ {2}\S/.test(l)).join('\n') }))
+  const lines = (last?.said.split(/ is saved\. What /)[1] || '').split(/\n(?=- )/).slice(1).filter((x) => / DOES NOT FIT: | NOT AS ITS NOTE SAYS: /.test(x)).map((x) => ({ line: x.slice(2).split('\n')[0], said: x.split('\n').slice(1).filter((l) => /^ {2}\S/.test(l)).join('\n') }))
   return lines.length ? { file: last.file, lines } : null
 }
 // The rows of cards that this job has changed: [{ file, card, rows }], each row with the cells that it had.
