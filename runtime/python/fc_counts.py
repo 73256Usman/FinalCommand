@@ -30,28 +30,70 @@ def ones(sql, columns, rows):
     return said + ". Leave GROUP BY out to get the whole."
 
 
+def moved(was, now):
+    """df.columns = [...] gives new names from left to right and moves no column. With names that stood somewhere else before, each of them says what another
+    column holds: "WTD ST%" was added at the end, and its name then stood over the quantities of the month."""
+    was, now = list(was), list(now)
+    if len(was) != len(now) or len(set(map(str, was))) < len(was) or len(set(map(str, now))) < len(now):
+        return ""
+    wrong = [(n, was.index(n), i) for i, n in enumerate(now) if isinstance(n, str) and n in was and was.index(n) != i]
+    if not wrong or len(wrong) == 1 and len(now) < 3:
+        return ""
+    some = "; ".join(f'"{n[:40]}" was column {a + 1} and is now the name of column {b + 1}, which was "{str(was[b])[:40]}"' for n, a, b in wrong[:3])
+    return f"The new names went over other values, because df.columns = [...] only renames from left to right and moves nothing: {some}{f'; and {len(wrong) - 3} more' if len(wrong) > 3 else ''}. To rename, use df.rename(columns={{'old': 'new'}}). To bring the columns into another order, use df = df[['first', 'second']] with the names they have."
+
+
 def watch():
     """pandas is only touched when the script itself loads it."""
     import importlib.abc
     import importlib.util
+    import os
     import sys
+
+    todo = ["pandas.core.frame", "pandas.io.sql"]
 
     class Finder(importlib.abc.MetaPathFinder):
         def find_spec(self, name, path, target=None):
-            if name != "pandas.io.sql":
+            if name not in todo:
                 return None
-            sys.meta_path.remove(self)
+            todo.remove(name)
+            if not todo:
+                sys.meta_path.remove(self)
+            # It asks the others and not itself again: the name is off the list already.
             spec = importlib.util.find_spec(name)
             if spec and spec.loader:
                 run = spec.loader.exec_module
 
                 def exec_module(module):
                     run(module)
+                    if name == "pandas.core.frame":
+                        return naming(module.DataFrame)
                     for which in ("read_sql_query", "read_sql"):
                         setattr(module, which, wrap(getattr(module, which)))
 
                 spec.loader.exec_module = exec_module
             return spec
+
+    def naming(table):
+        real, own = getattr(table, "_set_axis", None), os.path.abspath(sys.argv[0]) if sys.argv else ""
+
+        if real is None:
+            return
+
+        def _set_axis(self, axis, labels):
+            try:
+                frame = sys._getframe(1)
+                frame = frame.f_back if frame.f_code.co_name == "__setattr__" else frame
+                # Only what the script itself writes. pandas names its own tables this way all the time.
+                if axis == 0 and frame and os.path.abspath(frame.f_code.co_filename) == own:
+                    said = moved(self.columns, labels)
+                    if said and said not in _said:
+                        _said.append(said)
+            except Exception:
+                pass
+            return real(self, axis, labels)
+
+        table._set_axis = _set_axis
 
     def wrap(read):
         import functools

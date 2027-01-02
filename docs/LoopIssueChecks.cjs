@@ -375,6 +375,11 @@ function failing() {
     }
     return { ran: Infinity, told, turn }
   }
+  // Two scripts that only look take turns, and the workbook that the person wants back has nothing new in it yet.
+  const look = (turn, before = []) => { const list = [user('Put the values of each race next to each other.'), ...before], out = []; for (let i = 0; i < 14; i++) { list.push(...step('run_python', { code: `print(${i % 2})` }, good('rows ' + (i % 2)))); const body = { messages: structuredClone(list), tools: structuredClone(tools) }; if (route(body, 'work', '', turn) === 'limited') break; out.push(JSON.stringify(body.messages.at(-1)).includes('going round in circles') ? JSON.stringify(body.messages.at(-1)) : '') } return out.join('') }
+  const books = () => Object.assign(safety.turn(), { truth: { books: [{ name: '56427.xlsx' }] } })
+  check(/Nothing is saved yet: no step of this job has written a file, and the person wants 56427\.xlsx back with the changes\.[^]*Write one script now/.test(look(books())), '225: looking without an end is told to write the file', look(books()).slice(0, 600))
+  check(/Do one of these now/.test(look(safety.turn())) && !/Nothing is saved yet/.test(look(safety.turn()) + look(books(), step('run_python', { code: 'save()' }, good('ok', ['changed 56427.xlsx (4 rows)'])))), '225: not where nothing is to be saved, or where it is')
   for (const size of [100, 1600]) {
     const r = job(size, 60, (i) => fails(i))
     check(r.ran === 10, `225: two errors in turn end the job, request of ${size} characters`, r.ran)
@@ -559,6 +564,16 @@ wb.save('stock.xlsx')`)
   const row = "row = {\"Today's Date\": 1}\n", plainly = await run(row + "if row['Today's Date']:\n    print(1)"), inside = await run(row + `print(f"Date={row['Today's Date']}, x")`)
   check(/apostrophe in Today's Date ends the text[^]*"Today's Date"\./.test(plainly) && !/take the value out/.test(plainly) && /take the value out first, such as value = row\["Today's Date"\]/.test(inside), '225: a name with an apostrophe', [plainly.slice(-400), inside.slice(-400)])
   check(!/apostrophe/.test(await run("x = 'abc\nprint(x)") + await run("print('a' 'b' c)")), '225: another slip is told as it was')
+  // The share was added at the end, and a list of new names then put its name over the quantities of the month. No error, and every number below it was wrong.
+  const wide = "import pandas as pd\nt = pd.DataFrame({'Brand': ['A'], 'WTD': [1], 'MTD': [7]})\nt['WTD ST%'] = t['WTD'] / 4\n"
+  const over = await run(wide + "t.columns = ['Brand', 'WTD', 'WTD ST%', 'MTD']\nprint(t)")
+  check(/only renames from left to right and moves nothing: "WTD ST%" was column 4 and is now the name of column 3, which was "MTD"; "MTD" was column 3 and is now the name of column 4[^]*df = df\[\['first', 'second'\]\]/.test(over), '225: names that went over other values are told', over)
+  for (const line of ["t.columns = ['Brand', 'Week', 'Month', 'Share']", 't.columns = [c.lower() for c in t.columns]', "t = t[['Brand', 'WTD ST%', 'WTD']]; t.columns = ['Brand', 'Share', 'Week']", "t = t.rename(columns={'WTD': 'MTD', 'MTD': 'WTD'}); t.index = ['x']", "t = t.groupby('Brand')[['MTD', 'WTD']].sum().reset_index()"])
+    check(!/went over other values|Error/.test(await run(wide + line + '\nprint(t)')), '225: and nothing is told about ' + line)
+  // "Modify this spreadsheet, create a new tab": the scripts only printed the tab, and the answer said that the file was updated.
+  const books = (ask) => app('attached-book.cjs').wanted(ask, false, ['Sales.xlsx'], [], dir)
+  for (const ask of ['Using the attached weekly sales data sheet, modify this spreadsheet to insert a pivot table and rename it the "Data" tab. Create a new tab "Sales by Brand".', 'Update the attached workbook and add two sheets, one for each store.', 'Please clean this sheet and add a second sheet with the totals.']) check(books(ask)?.[0].name === 'Sales.xlsx', '225: this can only be done in the workbook: ' + ask)
+  for (const ask of ['Look at the attached spreadsheet and create a sheet of paper plan for me.', 'Which tab of the attached workbook has the totals?', 'How many tabs are in this spreadsheet?', 'Open a new tab and look up the price.']) check(!books(ask), '225: and this changes nothing in it: ' + ask)
   const own = await run("from read_any import table\nprint(table('stock.xlsx', 'Stock')[0])\nprint(table('stock.xlsx', 'Plan')[0])")
   check(/'Product SKU': '?1000/.test(own) && !/Month End/.test(own), "225: the app's own reader finds the names below the date", own.slice(-900))
 }

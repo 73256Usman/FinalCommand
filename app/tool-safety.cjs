@@ -330,6 +330,10 @@ function aside(state, messages, calls, results, size = 0) {
     return begin + 'It went well, and its result is in place. If one thing of the request is still missing, do only that one, with another step. Otherwise the work is done: write the answer to the person now and say what is there, with the numbers of the last result.'
   if (open.length && state.asides > 1)
     return begin + `This part has to wait. Leave it now and do not touch it again before everything else is ready. These result files were not written yet: ${open.slice(0, 8).join(', ')}${open.length > 8 ? ` and ${open.length - 8} more` : ''}. Read again what the request says about ${open[0]} and begin with it. At the end say which part stayed open.`
+  // Sixteen scripts that only looked, and none of them wrote into the workbook that the person wants back (issue 225).
+  const due = [...new Set([...(state.truth?.books || []).map((b) => b.name), ...(state.wanted?.files || []).filter((f) => !state.savedFiles?.has(f))])]
+  if (due.length && !/"fileChanges":\s*\["|"created":\s*"|has been (?:updated|created)/.test([...results.values()].map((m) => (typeof m?.content === 'string' ? m.content : '')).join('\n')))
+    return begin + `Nothing is saved yet: no step of this job has written a file, and the person wants ${due.slice(0, 4).join(', ')}${state.truth?.books ? ' back with the changes' : ''}. You have looked enough. Write one script now that does the whole work with what the results above show and saves the file at its end. Check the file once after that, and correct it there.`
   return begin +
     'Do one of these now. Use what you already have. Or get the missing part in a different way: another tool, a short script, another search word, another part of the file. ' +
     (size > 1200 ? 'Or leave this part open for now and go on with the next part of the request. Come back to it at the end, and say so if it stays open.' : 'Or tell the person plainly what could not be found.')
