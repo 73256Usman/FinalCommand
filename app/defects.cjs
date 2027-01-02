@@ -616,6 +616,13 @@ function plainLines(file, asked) {
   if (lines.length + (body.match(/<w:br\s*\/>/g) || []).length < (TITLED.test(asked) && !/\b(?:letters?|e-?mails?)\b/i.test(asked) && lines.every((p) => p.replace(/<[^>]*>/g, '').length < 120) ? 3 : 6) || body.length > 5e6 || /<w:(?:tbl|drawing|pict|b|bCs|i|u|jc|sz|color)[ />]/.test(body) || lines.some((p) => /<w:pStyle w:val="(?!(?:BodyText|FirstParagraph|Compact|Normal|PlainText)")/.test(p))) return ''
   return `holds only plain lines without one heading or any design, and the request wants more than that. Write the same content to a .md file with # for the name or title, ## for each section and - for lists, then turn that file into ${path.basename(file)} with doc_analytics convert_doc`
 }
+// "Include photos or charts to show your work", and the finished document holds not one. Only where this is the one file that the request wants.
+function undrawn(file, ext, asked) {
+  if (!require('./sheet-charts.cjs').paper(asked) || require('./harness-intel.cjs').requestedFiles(asked).length > 1) return ''
+  const kinds = require('./wanted-kind.cjs').wanted(asked), z = kinds.length === 1 && kinds[0].ext.includes('.' + ext) && unzip(file)
+  if (!z || z.names.some((n) => /^(?:word|ppt)\/(?:media|charts)\/./.test(n))) return ''
+  return `holds no chart and no picture, although the request asks for one. Draw it with run_python and matplotlib from the calculated numbers and save it as a .png. ${ext === 'pptx' ? 'Then build the deck again with all its slides and give the path as the image of its slide' : 'Then put it into the .md file as ![what it shows](name.png) and make the document again with doc_analytics convert_doc, or add it with add_picture of python-docx'}`
+}
 // openpyxl begins with an empty sheet called "Sheet", and a small model leaves it there.
 const surplus = (all) => (all.some((s) => s.bare && s.name === 'Sheet') && all.some((s) => s.rows.size) ? 'has an empty sheet "Sheet" that nobody asked for. Remove it with del wb["Sheet"] and save' : '')
 function defects(file, { about = '', twin = '', asked = about, part = about, fresh = false, folder = '', sources = [] } = {}) {
@@ -706,6 +713,7 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
     if (fresh && /^(?:pptx|docx)$/.test(ext) && !out.length) { const s = require('./given.cjs').unsaid(lettering(file), asked, path.basename(file)); if (s) out.push(s) }
     if (ext === 'pptx') { const s = [offSlide(file), crammed(file)].filter(Boolean); out.push(...s) }
     if (/^(?:docx|pptx|xlsx|md|txt)$/.test(ext) && info.size < 3e6) { const s = require('./credits.cjs').wrong(asked, ext === 'xlsx' ? grids(file).flatMap(({ rows }) => [...rows.values()].map((r) => [...r.values()].map((o) => o.v).join(' | '))).join('\n') : /x$/.test(ext) ? lettering(file) : fs.readFileSync(file, 'utf8'), folder); if (s) out.push(s) }
+    if (/^(?:pptx|docx)$/.test(ext) && !twin) { const s = undrawn(file, ext, asked); if (s) out.push(s) }
     if (/^(?:pptx|docx)$/.test(ext)) { const s = [coded(file), uneven(lettering(file)), ...(fresh ? rawMarks(file, BLANK.test(asked) || FORM.test(asked)) : [])].filter(Boolean); out.push(...s) }
     if (ext === 'pdf') { const raw = fs.readFileSync(file, 'latin1'); if (!/\/Root\b/.test(raw) || !raw.includes('startxref')) return ['is a broken PDF that no program can open. Make it anew from a .md file with doc_analytics convert_doc, or in Python with fpdf']; out.push(...crossed(file, info, fresh && !MARKED.test(asked))) }
     const single = onePage(file, ext, part)

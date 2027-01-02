@@ -387,7 +387,7 @@ async function docAnalytics(args = {}, cwd, signal, wish = {}) {
     payload.sheets = payload.sheets.filter((s) => s && typeof s === 'object' && !Array.isArray(s))
     let had = 0
     try { if (payload.outputPath && fs.existsSync(payload.outputPath)) had = require('./defects.cjs').book(payload.outputPath)?.charts || 0 } catch {}
-    require('./sheet-charts.cjs').take(payload, wish.ask, had)
+    require('./sheet-charts.cjs').take(payload, wish.orders ? `${wish.ask}\n${wish.orders}` : wish.ask, had)
     const extras = require('./sheet-extras.cjs'), unknown = extras.unknown(payload.sheets)
     payload.sheets = extras.inside(payload)
     const K = require('./kept-sheets.cjs'), alter = changing(args), whole = K.join(payload.sheets, payload.outputPath || '', { ask: wish.ask, since: wish.since, edit: alter })

@@ -64,19 +64,88 @@ const pass = (name) => { n++; console.log('PASS ' + name) }
   ]) assert.equal(kinds(ask), '', ask)
   pass('A file that is asked for is recognised whatever its content is about, and a question about files is none')
 }
-// 420: a long brief with its handbook pasted below it. The order stands after the first 1,000 characters, and nobody read it there.
+// 420: a long brief with its lessons or its handbook pasted below it. The order stands after the first 1,000 characters, and nobody read it there. What
+// the material says about files is no order, and a file that nobody asked for is worse than one that was missed.
+const story = (n) => Array.from({ length: n }, (_, i) => `The ${['first', 'second', 'third', 'fourth'][i % 4]} hub moved ${120 + i} pallets in that week, and the crew wrote down what broke, who repaired it and how long the line stood still.`).join(' ')
+const brief = (own, middle, end = '') => `${own}\n\nAbout this\n${story(12)}\n\n${middle}\n\n${story(24)}${end && '\n\n' + end}`
+const ASTRONOMY = brief('I have to do a project. About this Project', 'After the measurements write a report with the calculated diameters.\nInclude photos or charts to show your work and calculations from your experiment.\nFormatting\nPlease write your project in MLA format and submit it as a Word/PDF file.\n\nGrading\nThe rubric looks at the charts.\nUse the rubric to self-assess your work THESE ARE THE LESSONS THAT CAN HELP 1. The Celestial Sphere\nCreate a PowerPoint presentation of the sky.')
 {
-  const { wanted } = require('../app/wanted-kind.cjs'), kinds = (s) => wanted(s).map((k) => k.ext.join('/')).sort().join(' ')
-  const story = (n) => Array.from({ length: n }, (_, i) => `The ${['first', 'second', 'third', 'fourth'][i % 4]} hub moved ${120 + i} pallets in that week, and the crew wrote down what broke, who repaired it and how long the line stood still.`).join(' ')
-  const brief = (own, order, rest = '') => `${own}\n\nAbout this project\n${story(12)}\n\n${order}\n\nAPPENDIX: HANDBOOK EXCERPTS (REFERENCE MATERIAL)\n${story(14)}\n${rest}${story(14)}`
-  for (const [own, order, want] of [
-    ['I have to do a project.', 'Include photos or charts to show your work.\nFormatting\nPlease write your project in MLA format and submit it as a Word/PDF file.', '.docx/.pdf'],
-    ['hey i have to turn in our vendor evaluation before 4pm and im pasting the whole brief below.', 'Please calculate every score, check the budget, and save the complete matrix as an Excel workbook (.xlsx) with live formulas.', '.xlsx/.xlsm'],
-  ]) assert.equal(kinds(brief(own, order)), want, order)
-  for (const [own, order] of [
-    ['Summarize this in three sentences for me, here in the chat.', 'Please write your project in MLA format and submit it as a PDF file.'],
-  ]) assert.equal(kinds(brief(own, order)), '', own)
+  const { wanted, note, list } = require('../app/wanted-kind.cjs'), { paper } = require('../app/sheet-charts.cjs'), long = require('../app/long-brief.cjs'), kinds = (s) => wanted(s).map((k) => k.ext[0]).sort().join(' ')
+  for (const [want, own, middle] of [
+    ['.xlsx', 'hey i have to turn in our vendor evaluation before 4pm and im pasting the whole brief plus the handbook below.', 'Deliverable & Formatting Requirements\nPlease calculate every score, check the budget, and save the complete matrix as an Excel workbook (.xlsx) with live formulas.\n\nAPPENDIX: HANDBOOK EXCERPTS (REFERENCE MATERIAL)\nSave every claim as a PDF file.'],
+    ['.pptx', 'hey pasting our whole Slack thread from this morning, can you pull everything together for Friday board review?', '[09:18] Alex (CFO): The margin is a yellow flag.\n[09:22] Priya (VP Finance): Before Friday board meeting, build a clean 5-slide PowerPoint deck (.pptx) covering the results.\n[09:26] Sam: Send me the numbers as an Excel file please.'],
+    ['.pdf', 'i need help finishing my lab report tonight, heres the full assignment', 'Include a clean bar chart with error bars, and submit the complete lab report as a formatted PDF file (.pdf).\n\nPASTED COURSE READINGS (CHAPTERS 6.1 - 6.3)\nWrite your notes as a Word document.'],
+    ['.pdf', 'need help with my lab report tonight', 'Submission\nWhen you are done, save your work as a PDF file and upload it.'],
+    ['.pdf', 'here is my assignment, can you do it for me', 'The report must be submitted as a PDF file.'],
+    ['.pptx', 'here is my assignment, can you do it for me', 'Students must create a PowerPoint presentation with at least eight slides.'],
+    ['.docx', 'You are a compliance officer at a hospital.', 'Task 2: Draft the remediation plan as a Word document (.docx).'],
+    ['.docx', 'my essay, due tomorrow', 'Background reading\nThe hubs are old.\n\nWhat to submit\n- Write the essay of 800 words as a Word document\n- Cite two sources'],
+    ['.xlsx', 'ok this is a long one, i run a small trucking company and have to get this done for the board', 'I need a spreadsheet that tracks every truck with its costs.'],
+    ['.pptx', 'Turn this brief into a PowerPoint presentation for my boss.', 'Formatting\nPlease write your project and submit it as a Word document.'],
+    ['.docx .xlsx', 'this is the client brief, please do it', 'Deliverables:\n- A scoring workbook (.xlsx)\n- A memo to the CFO (.docx)'],
+  ]) assert.equal(kinds(brief(own, middle)), want, middle)
+  const job = 'i have to do a project on this'
+  for (const [own, middle, end] of [
+    ['Summarize this in three sentences for me, here in the chat.', 'Formatting\nPlease write your project in MLA format and submit it as a PDF file.'],
+    ['Ten tips for teams', 'Create a spreadsheet to track your costs. Make a PDF of every contract.'],
+    ['Ten tips for teams', 'Instructions\nCreate a spreadsheet to track your costs. Make a PDF of every contract.', 'What do you think about this?'],
+    ['what does priya want from me here?', '[09:22] Priya: Before Friday, build a clean 5-slide PowerPoint deck (.pptx) covering the results.'],
+    ['write a reply to this email', 'Please prepare the report as a PDF file and send it to me before noon.'],
+    ['Translate this into Spanish', 'Instructions\nPlease write your report and submit it as a Word document.'],
+    ['explain this assignment to me, i dont get it', 'Deliverables:\n- A workbook (.xlsx)\n- A memo (.docx)'],
+    ['my boss sent me this, deal with it', 'Hi Tom,\n\nI need a PDF of the signed contract by Friday. Send me the numbers as an Excel file.\n\nBest regards\nAnna'],
+    [job, 'Save time in the office\nClick File, then Save As, and save the document as a PDF file.'],
+    [job, 'To share it with others, save the workbook as a PDF file. If you travel, submit your receipts as a PDF file. Employees must submit every claim as a PDF file. Vendors fill in the form and submit a PDF document.'],
+    [job, 'Submit it in class. Do not create a PDF file. Never submit a Word document.'],
+    [job, 'EMPLOYEE HANDBOOK EXCERPTS\nPlease write the monthly report and submit it as a PDF file.\nSubmission Requirements\nSave every claim as a PDF file.'],
+    [job, 'He said, "create a PDF file of the plan," and left. "Write it as a Word document." They created a PDF file last year and saved it as a Word document.'],
+    [job, 'By the end of this lesson you should be able to create a spreadsheet and save it as a PDF file.'],
+  ]) assert.equal(kinds(brief(own, middle, end)), '', `${own} | ${middle}`)
+  // One of the two is enough, and the model hears that.
+  const [one, ...more] = wanted(ASTRONOMY), told = note([one], ASTRONOMY)
+  assert.deepEqual([one.ext, more.length, list([one])], [['.docx', '.pdf'], 0, 'a Word or PDF file'])
+  assert.match(told, /\.docx or \.pdf, one of them is enough/); assert.match(told, /show a chart as well[^]*matplotlib[^]*\.md file[^]*convert_doc/)
+  for (const [ask, want] of [['Write a report and save it as PDF or Word.', '.pdf .docx'], ['Please save it as an Excel or CSV file.', '.xlsx .xlsm .csv'], ['Deliver it as a PDF or a Word document.', '.pdf .docx'], ['Make a Word report and a PDF of it.', '.docx|.pdf']]) assert.equal(wanted(ask).map((k) => k.ext.join(' ')).join('|'), want, ask)
+  for (const [ask, want] of [['Write a Word report with a bar chart of sales.', true], ['Create a PDF report with two tables and a line chart', true], ['Make a presentation about sales and include graphs', true], [ASTRONOMY, true], ['Write a PDF guide on how to draw a bar chart.', false], ['Write a PDF about working with charts.', false], ['Make a Word memo with the chart from sales.xlsx', false],
+    ['Create a PDF with a table or a chart', false], ['Make a deck with an org chart', false], ['Create a Word report without charts', false], ['make a clean bar chart PNG comparing the channels and a short 1-page PDF summary', false], ['Make budget.xlsx and add a chart into the workbook, then a pdf report', false], [brief('Summarize this for me', 'Include photos or charts to show your work.'), false]]) assert.equal(paper(ask), want, ask.slice(0, 120))
+  assert.doesNotMatch(note(wanted('Write a Word report about sales.'), 'Write a Word report about sales.'), /chart/)
+  // 40,000 characters without any order must not hold up the answer.
+  for (const s of ['save it as the word or excel ', 'a', 'Create a b, c. ', '- Create a new one and then\n', 'THESE ARE THE ', ' ', 'word/', 'include a b c d e f ', '"a" ', 'Before one, ']) {
+    const text = 'my project\n' + s.repeat(Math.ceil(40000 / s.length)), from = performance.now()
+    wanted(text); long.orders(text, true); paper(text)
+    assert.ok(performance.now() - from < 1500, JSON.stringify(s))
+  }
   pass('420: an order in the middle of a long brief is found, and what is only material is none')
+}
+// What the steps of such a job get: the note for the model, the chart for the workbook, and a document without its chart is sent back.
+async function longBriefs() {
+  const { prepare } = require('../app/truth.cjs'), wish = require('../app/wish.cjs'), { defects } = require('../app/defects.cjs'), folder = path.join(home, 'brief')
+  fs.mkdirSync(folder, { recursive: true })
+  const turn = {}, body = { messages: [{ role: 'system', content: '' }, { role: 'user', content: ASTRONOMY }], tools: ['run_python', 'read', 'doc_analytics', 'write', 'glob'].map((name) => ({ function: { name } })) }
+  await prepare({ engine: { state: {}, json: async () => ({}) }, body, turn, ask: ASTRONOMY, folder, mode: 'work', used: 0, attached: [] })
+  assert.match(turn.truth?.note || '', /The person wants a Word or PDF file[^]*show a chart/); assert.equal(turn.truth.act, true)
+  // Its order stands behind the 4,000 characters that are kept of a request.
+  const late = `${'here is the brief, please do it\n\n'}${story(36)}\n\nSave the model as an Excel workbook (.xlsx) with live formulas, plus a clean bar chart.\n\nAPPENDIX\n${story(12)}`, payload = { sheets: [{ name: 'A', headers: ['Hub', 'Cost'], rows: [['North', 4], ['South', 5]] }] }
+  wish.save(process.env.DSH_HOME, 'late', late, 1)
+  const kept = wish.load('late')
+  assert.deepEqual([kept.kinds, kept.ask.includes('bar chart'), /bar chart/.test(kept.orders)], [['.xlsx'], false, true])
+  require('../app/sheet-charts.cjs').take(payload, `${kept.ask}\n${kept.orders}`)
+  assert.equal(payload.charts?.[0]?.type, 'bar')
+  wish.save(process.env.DSH_HOME, 'late', 'Make a budget spreadsheet', 2); assert.equal(wish.load('late').orders, undefined)
+  const python = path.resolve(__dirname, '../runtime/python/python.exe')
+  execFileSync(python, ['-I', '-c', `
+import sys, os, docx, base64, io
+os.chdir(sys.argv[1])
+png = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==')
+for name, picture in (('bare.docx', False), ('drawn.docx', True)):
+    d = docx.Document(); d.add_heading('The diameter of the Moon', 1); d.add_paragraph('The Moon is 3,474 km wide, and the measured value is 3,350 km.')
+    if picture: d.add_picture(io.BytesIO(png))
+    d.save(name)
+`, folder], { windowsHide: true })
+  const says = (file, asked) => defects(path.join(folder, file), { asked, about: '', fresh: true }).join('\n')
+  assert.match(says('bare.docx', ASTRONOMY), /holds no chart and no picture[^]*convert_doc/); assert.doesNotMatch(says('drawn.docx', ASTRONOMY), /holds no chart/)
+  for (const ask of ['Write a Word report about the Moon.', 'Make an Excel workbook with a chart and a Word memo about it.', 'Make a bar chart picture and a short Word report.']) assert.doesNotMatch(says('bare.docx', ask), /holds no chart/, ask)
+  pass('420: the note names the file and the chart of a long brief, and a document without that chart is not in order')
 }
 // 227: "Put the result in A6:C6 and save the finished workbook as an .xlsx file" with a workbook attached. The app named build_spreadsheet first, which
 // makes a new file, and all that stood in the workbook of the person was gone. Now that one is opened and changed, and only what is new is made anew.
@@ -218,6 +287,7 @@ w.save('led.docx')
 `
 async function main() {
   await attachedBooks()
+  await longBriefs()
   const work = path.join(home, 'work')
   fs.mkdirSync(work, { recursive: true }); fs.mkdirSync(path.join(home, 'home'), { recursive: true })
   fs.writeFileSync(path.join(home, 'make.py'), MAKE)
