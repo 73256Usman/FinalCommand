@@ -24,9 +24,29 @@ def _words(row):
     return ["" if c is None or c != c else " ".join(str(c).split()) for c in row]
 
 
+def _code(script):
+    """The script without its comments and texts. "# read it with header=2" stood above a line that did not, and the note said that header=2 does not fit."""
+    import io
+    import tokenize
+
+    lines, spans = script.splitlines(True), []
+    try:
+        for t in tokenize.generate_tokens(io.StringIO(script).readline):
+            if tokenize.tok_name[t.type] in ("COMMENT", "STRING", "FSTRING_MIDDLE") and t.start[0] == t.end[0]:
+                spans.append((t.start[0] - 1, t.start[1], t.end[1]))
+    except (tokenize.TokenError, SyntaxError):
+        pass
+    for n, a, b in reversed(spans):
+        lines[n] = lines[n][:a] + " " * (b - a) + lines[n][b:]
+    return "".join(lines)
+
+
 def heads(scope, script=""):
     """Tables whose names are no names: a date or a number of the first row stands for them, and the real ones come below. Or the script took one header= for all sheets."""
+    script = _code(script)
     out, given = [], re.search(r"\bheader\s*=\s*([1-9])\b", script)
+    # t = sheets["Stock"].iloc[1:].reset_index(drop=True): its rows are counted anew, so only the sheet itself tells the number.
+    cut = re.search(r"\.iloc\[\s*\d+\s*:", script) and "reset_index" in script
     if re.search(r"\bheader\s*=\s*(?:None|\[)|\bnames\s*=|\.columns\s*=|\.T\b|pivot|unstack|crosstab", script):
         return out
     for name, table in _frames(scope):
@@ -38,7 +58,7 @@ def heads(scope, script=""):
             if len(table) < 30 and len(odd) * 2 > len(cols):
                 out.append(f"header={given[1]} does not fit to {name}: its names would be {[str(c) for c in cols][:8]}, and these are values. Each sheet has its names in a row of its own, so read each one alone with the header= that is right for it, such as header=0 when they stand in the first row.")
             continue
-        if type(table.index).__name__ != "RangeIndex" or not len(table) or table.index[0] != 0:
+        if cut and not name.endswith("]") or type(table.index).__name__ != "RangeIndex" or not len(table) or table.index[0] != 0:
             continue
         rows = [_words(table.iloc[i].tolist()) for i in range(min(len(table), 12))]
         full = max(sum(map(bool, r)) for r in rows)
@@ -97,7 +117,7 @@ def hint(error, line, scope):
 
         # The frame on this line is told by the names that it has. Here the sheets that were read with the number of another one.
         script = "".join(linecache.getlines(sys.argv[0])) if sys.argv else ""
-        if re.search(r"\bheader\s*=\s*[1-9]\b", script):
+        if re.search(r"\bheader\s*=\s*[1-9]\b", _code(script)):
             used = set(re.findall(r"[A-Za-z_]\w*", line))
             return ["  " + x for x in heads({k: v for k, v in scope.items() if k in used}, script)[:2]]
     return []
