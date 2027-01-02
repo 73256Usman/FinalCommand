@@ -129,6 +129,15 @@ function marks(marked, all) {
   const word = marked.length && NAMED.exec(all)?.[0]
   return word ? `\n[This text speaks of "${word}". The words with such a look are:]\n${marked.join('\n')}\n` : ''
 }
+// The copy of an attached file is never changed. A model that was sent to edit there lost two steps and then put the shown lines into a new file (issue 408).
+const given = (file) => { const home = process.env.DSH_HOME || path.join(root, 'data', 'harness'), at = path.relative(path.join(home, 'attachments').toLowerCase(), path.resolve(file).toLowerCase()); return !!at && !at.startsWith('..') && !path.isAbsolute(at) }
+// How a model changes this file.
+function changed(file) {
+  if (!require('./office-edit.cjs').KIND.test(file)) return ''
+  const kind = path.extname(file)[1].toLowerCase()
+  if (given(file)) return `. This is the app's own copy of an attached file and stays as it is. To give the person a changed one, open it in run_python with ${{ x: 'openpyxl', d: 'python-docx', p: 'python-pptx' }[kind]}, change only what the request is about, and save it in the project folder by its name alone`
+  return `. To change it, use edit on this file with these lines: change, add or take out a line, and the ${kind === 'x' ? 'row, with formulas and totals,' : 'text, or the table row where a line has |,'} changes in the real file`
+}
 // The text of one document for the read tool, or undefined for any other kind of file.
 function text(file, signal) {
   if (!opens(file)) return
@@ -136,7 +145,7 @@ function text(file, signal) {
     const all = whole(r.list), pages = r.list.length
     if (all.length < 60000) {
       const mark = pages > 1 && all.includes(`[${r.list[0].place}]`) ? ` The marks like [${r.list[0].place}] stand only here, not in the file.` : ''
-      return `[This is the text taken out of ${path.basename(file)}.${mark} A script gets the same with: from read_any import ${mark ? 'parts; parts(path)' : 'text; text(path)'}${/\.(?:xlsx|xlsm)$/i.test(file) ? `. To work with the rows, use from read_any import table; table(path, ${JSON.stringify((r.list[0]?.place || '').replace(/^sheet /, '') || 'Sheet1')}) gives one dict per row by column name. Without a sheet name it gives the rows of all sheets` : ''}${require('./office-edit.cjs').KIND.test(file) ? `. To change it, use edit on this file with these lines: change, add or take out a line, and the ${/\.x/i.test(file) ? 'row, with formulas and totals,' : 'text, or the table row where a line has |,'} changes in the real file` : ''}${looks(file, !!marks(r.marked, all))}]\n` + orders(r.list) + all + columns(r.list) + targets(r.links) + marks(r.marked, all) + unread(r.left)
+      return `[This is the text taken out of ${path.basename(file)}.${mark} A script gets the same with: from read_any import ${mark ? 'parts; parts(path)' : 'text; text(path)'}${/\.(?:xlsx|xlsm)$/i.test(file) ? `. To work with the rows, use from read_any import table; table(path, ${JSON.stringify((r.list[0]?.place || '').replace(/^sheet /, '') || 'Sheet1')}) gives one dict per row by column name. Without a sheet name it gives the rows of all sheets` : ''}${changed(file)}${/\nformulas: /.test(all) ? `. In the line "formulas:" the cell stands before its formula and is no part of it: a script writes only what begins with =` : ''}${looks(file, !!marks(r.marked, all))}]\n` + orders(r.list) + all + columns(r.list) + targets(r.links) + marks(r.marked, all) + unread(r.left)
     }
     // Reading a long document line by line fills the context before the job has begun.
     return `[${pages > 1 ? pages + ' parts, ' : ''}${(all.match(/\S+/g) || []).length} words. To find something in it use grep on this file, or doc_analytics extract_doc with find or pages${looks(file, !!marks(r.marked, all))}. For the same facts from all of it use run_python on this plain text: ${keep(file, all)}]\n` + all + columns(r.list) + targets(r.links) + marks(r.marked, all) + unread(r.left)

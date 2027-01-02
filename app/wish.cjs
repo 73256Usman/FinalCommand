@@ -17,7 +17,7 @@ const where = (home, session) => path.join(home, 'temp', 'wish', String(session)
 function save(home, session, ask, seq, careful, on) {
   if (!home || !session) return
   const old = load(session, home), said = String(ask || '').slice(0, 4000)
-  const now = JSON.stringify({ before: old.ask === said ? old.before : [old.before, old.ask].filter(Boolean).join('\n').slice(-20000), seq: seq ?? old.seq, totals: totals(ask), kinds: require('./wanted-kind.cjs').wanted(ask).map((k) => k.ext[0]), ask: said, end: String(ask || '').length > 4000 ? String(ask).slice(-1000) : '', files: /\.(?:xlsx|csv|tsv|docx|pdf|pptx)\b/i.test(ask), careful: careful || undefined, on: on || undefined }), file = where(home, session)
+  const now = JSON.stringify({ before: old.ask === said ? old.before : [old.before, old.ask].filter(Boolean).join('\n').slice(-20000), seq: seq ?? old.seq, totals: totals(ask), kinds: require('./wanted-kind.cjs').wanted(ask).map((k) => k.ext[0]), ask: said, end: String(ask || '').length > 4000 ? String(ask).slice(-1000) : '', orders: require('./long-brief.cjs').orders(ask).join('\n').slice(0, 4000) || undefined, files: /\.(?:xlsx|csv|tsv|docx|pdf|pptx)\b/i.test(ask), careful: careful || undefined, on: on || undefined }), file = where(home, session)
   try { if (fs.readFileSync(file, 'utf8') === now) return } catch {}
   try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, now) } catch {}
 }

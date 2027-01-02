@@ -207,9 +207,10 @@ function circle(log, key) {
 }
 // A blocked step that the model insists on may run one more time. The same step gets that chance once in a turn, and no more than three
 // steps get it in a row, or a script that crashes runs again and again after it was stopped.
-function once(turn, call) {
+function once(turn, call, messages) {
   if (!turn) return true
-  if (saves(call.function)) return false
+  // A file that stands there is not made once more either. A call that only ever failed keeps its chance.
+  if (saves(call.function) || (builds(call.function) && (!messages || remade(messages, call.function)))) return false
   const given = (turn.givenAgain ??= new Map()), key = keyOf(call.function), now = turn.ids?.size || 0
   if (given.has(key) || [...given.values()].filter((at) => now - at < 12).length >= 3) return false
   given.set(key, now)
@@ -258,8 +259,72 @@ const act = (f) => String(args(f).action || '').trim()
 // Another call of the same tool in between may have changed what this one shows, unless it only looked as well.
 const glance = (f) => !act(f) || /^(?:extract_doc|auth_status|(?:repo|pr|issue)_(?:list|view)|status|diff|log|list|search)$/i.test(act(f))
 const saves = (f) => /^(?:memory_save|compose_email|case_record|save_reference)$/.test(f.name) || (f.name === 'engagement_findings' && /^(?:add|create|new|log|save)$/i.test(act(f)))
+// A deck, a workbook, a document: all that is in it comes from the call and the files that the call names, so the same call makes the same file again.
+// Seen with five slides that were asked for: the same two were built four times, because the first result reads differently from the next ones (issue 410).
+// A PDF that is changed in its own place is another one afterwards: turned twice, it stands on its head.
+const named = (x) => String(x ?? '').split(/[\\/]/).at(-1).trim().toLowerCase()
+function builds(f) {
+  if (f?.name !== 'doc_analytics') return ''
+  const { meant, output } = require('./pro-workbench.cjs'), a = args(f), kind = meant(a)
+  if (!/^(?:build_slides|build_spreadsheet|convert_doc|change_pdf|compare_files)$/.test(kind)) return ''
+  return kind === 'change_pdf' && named(output(a)) === named(a.file ?? a.file_path ?? a.inputPath ?? a.input ?? a.source) ? '' : kind
+}
+// The names of the files that such a result speaks of. An error names none.
+function madeIn(value) {
+  if (/^\s*(?:<[a-z_]+>)?\s*(?:Error\b|\{"error")/.test(value)) return []
+  const said = /"(?:created|converted)":\s*("(?:[^"\\]|\\.)+"|\[(?:\s*"(?:[^"\\]|\\.)+",?)+\s*\])/.exec(value)?.[1]
+  try { return [JSON.parse(said || '[]')].flat() } catch { return [] }
+}
+// Steps that only show something.
+const SHOWS = /^(?:read_document|inspect_table|data_profile|log_profile|file_identity|code_symbols|find_reference|search_sources|memory_search|this_pc|check_python|more_tools)$/
+// What the same call said when it made its file, if nothing since can have changed that file or what goes into it. Otherwise an empty string.
+function remade(messages, f) {
+  const kind = builds(f)
+  if (!kind) return ''
+  const calls = new Map(messages.flatMap((m) => m.tool_calls || []).map((c) => [c.id, c.function]))
+  // Another time limit does not make another file.
+  const plain = (g) => JSON.stringify(Object.entries(args(g)).filter(([k]) => k !== 'timeoutMs').sort(([x], [y]) => (x < y ? -1 : 1))), own = plain(f)
+  // The slides and the sheets stand in the call itself. A report that is written in between has nothing to do with them, a picture on a slide has.
+  const files = /^build_/.test(kind) && [...new Set((f.arguments.match(/[\p{L}\p{N}_()-]+\.[a-z]\w{1,4}\b/giu) || []).map((x) => x.toLowerCase()))]
+  for (const m of [...messages].reverse()) {
+    if (m.role === 'user' && !/^\s*</.test(text(m) || '')) break
+    const g = m.role === 'tool' && calls.get(m.tool_call_id), value = require('./project-evidence.cjs').before.get(m) ?? (text(m) || '')
+    if (!g) continue
+    if (g.name === f.name && plain(g) === own) return madeIn(value).length ? value : ''
+    // While a script waits, another program may go on with the file that is converted.
+    if (!files && /\bsleep\b/i.test(g.arguments || '')) break
+    if (PURE.test(g.name) || SHOWS.test(g.name) || looked(f, g, value)) continue
+    // Another deck that was turned down has not taken the place of this one.
+    if (builds(g) && /^\s*(?:Error\b|\{"error")/.test(value)) continue
+    if (/^(?:pwsh|bash)$/.test(g.name) && require('./harmless.cjs').glances(code(g.arguments))) continue
+    if (files?.length && /^(?:write|edit|run_python|doc_analytics)$/.test(g.name) && !/"and \d+ more"/.test(value) && !files.some((x) => (g.arguments + value).toLowerCase().includes(x))) continue
+    break
+  }
+  return ''
+}
+// The reason in words. What the result said is still missing is told once more, because the same content cannot bring it.
+function madeBefore(value) {
+  let got = {}
+  try { got = JSON.parse(value) || {} } catch {}
+  const names = madeIn(value).map((x) => String(x).split(/[\\/]/).at(-1)), open = [got.missing, got.same, got.lost].filter((x) => typeof x === 'string' && x).join(' ')
+  return `This exact call already made ${names.slice(0, 3).join(', ')}, and nothing that goes into it has changed since, so it was not done a second time. ` + (open
+    ? `Its result said: "${open.slice(0, 500)}" The same content cannot change that. Send the call with all of the content that the request wants, the part that is missing too, or go on and say in the answer what is missing.`
+    : 'The file is saved. Go on with the next part of the request, or write the answer.')
+}
+// The model insists on a file that stands there. It gets to see the file instead, once for each call, and the job goes on from there.
+function standing(turn, messages, call) {
+  const files = turn && call?.function ? madeIn(remade(messages, call.function)) : [], shown = files.length === 1 && (turn.shownAgain ??= new Set()), key = shown && keyOf(call.function)
+  // A place outside the project would have to be allowed first.
+  if (!shown || shown.has(key) || path.isAbsolute(files[0]) || /^[A-Za-z]:|^\.\.(?:[\\/]|$)/.test(files[0])) return ''
+  shown.add(key)
+  return files[0]
+}
 const refused = (value) => Number(/^Fetched \S+ \(HTTP ([45]\d\d)\)/.exec(value)?.[1] || /^\s*\{[^{}]{0,400}?"status":\s*([45]\d\d)\b/.exec(value)?.[1] || (/\bHTTP (4\d\d|5\d\d)\b/.exec(value.slice(0, 300))?.[1])) || 0
+// A step after which files and entries are as they were before it. "f" is the tool whose next call is looked at.
+const looked = (f, g, value) => (g.name === f.name && glance(g)) || LOOKS.test(g.name) || /^(?:research_web|web_fetch)$/.test(g.name) || (/^(?:write|edit)$/.test(g.name) && /^\s*(?:<[a-z_]+>)?\s*Error\b/.test(value)) || (g.name === 'run_python' && !/"fileChanges"/.test(value))
 function known(messages, f) {
+  const before = remade(messages, f)
+  if (before) return madeBefore(before)
   const save = saves(f), pure = PURE.test(f.name)
   if (save || pure ? /\b(?:twice|(?:\d+|two|three|four|five|ten|few|several) times)\b/i.test(asked(messages)) : waits(messages)) return ''
   const calls = new Map(messages.flatMap((m) => m.tool_calls || []).map((c) => [c.id, c.function])), own = page(f), same = [], turned = new Set(), web = /^(?:research_web|web_fetch)$/.test(f.name)
@@ -284,12 +349,13 @@ function known(messages, f) {
     else if (!save && /\bsleep\b/i.test(g.arguments || '')) break
     // Only a change of the entries themselves makes room for the same one again: one was taken out, or the note of this name got another text.
     else if (save) { if (/^(?:delete|remove|update|clear|undo\w*)$/i.test(act(g)) || (g.name === f.name && args(f).key && args(g).key === args(f).key)) break }
-    else if (!web && !(g.name === f.name && glance(g)) && !LOOKS.test(g.name) && !/^(?:research_web|web_fetch)$/.test(g.name) && !(/^(?:write|edit)$/.test(g.name) && /^\s*(?:<[a-z_]+>)?\s*Error\b/.test(value)) && !(g.name === 'run_python' && !/"fileChanges"/.test(value))) break
+    else if (!web && !looked(f, g, value)) break
     if (own && page(g) && host(page(g)) === host(own)) { if (/^(?:401|403|429|451|503)$/.test(refused(value))) turned.add(page(g)); else if (!refused(value) && !/^\s*(?:\{"error"|Error\b)/.test(value)) open = true }
   }
   if (f.name === 'read') return same.length > 1 && same[0] === same[1] ? 'You read this same part of the file twice in this turn, and nothing changed it since. Its text stands above. Go on with what you know from it, read another part with offset, or answer.' : ''
   if (save && same.length && !BAD.test(same[0]) && !/^\s*\{"error"/.test(same[0])) return 'The same step above already did exactly this, so it was not done a second time. Go on with the next part of the request, or write the answer.'
-  if (!web) return same.length > 1 && same[0] === same[1] ? SAME : ''
+  // How long it took is no news.
+  if (!web) return same.length > 1 && settled(same[0]) === settled(same[1]) ? SAME : ''
   const else1 = 'Answer from the search results and pages that you already have, look for another source with research_web(action="web_search"), or say plainly what could not be read.'
   if (own && !open && turned.size > 1) return `${host(own)} turns away automatic reading: ${turned.size} of its pages were refused in this turn, and the next one would be too. ${else1}`
   if (!same.length) return ''
@@ -533,4 +599,4 @@ async function remark(files, target, outcome, ...more) {
     return { ...outcome, version }
   } catch { return outcome }
 }
-module.exports = { LINES, MARK, IDLE, marked, remark, repeats, stuck, why, once, fine, waits, waiting, settled, code, alike, stale, swapped, forModel, plain, edited, remaining, replaced, closest, missed, noFile, locate, numbered }
+module.exports = { LINES, MARK, IDLE, marked, remark, repeats, stuck, why, once, standing, fine, waits, waiting, settled, code, alike, stale, swapped, forModel, plain, edited, remaining, replaced, closest, missed, noFile, locate, numbered }

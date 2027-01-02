@@ -194,10 +194,12 @@ async function researchWeb(args = {}, cwd, signal, ask, before, careful, held) {
   if (careful && action === 'fetch_url' && handed.ask === ask && handed.url === bare(norm.url)) { handed = {}; return { url: norm.url, note: 'This page is open already: the part with its steps stands above. Go on with those steps, without saying again what you have already said. If one is missing there, open another page of the list.' } }
   let found = await runProPython(norm, cwd, signal, args.timeoutMs || 30000)
   if (careful && found?.opened_page) {
-    const { opened_page: page, ...list } = found, told = require('./page-tables.cjs').note(page.text, careful)
+    const { opened_page: page, ...list } = found, lookup = require('./look-up.cjs'), alarm = careful === 'alarm'
+    const told = [list.note, require('./page-tables.cjs').note(page.text, careful), alarm && lookup.baby(page.text, ask)].filter(Boolean).join(' ')
     handed = { ask, url: bare(page.url) }
+    if (alarm) page.text = lookup.inStep(page.text)
     // The page stays last, see look() in fc_steps.py.
-    if (told) found = { ...list, note: [list.note, told].filter(Boolean).join(' '), opened_page: page }
+    found = { ...list, ...(told ? { note: told } : {}), opened_page: page }
   }
   // Without this the model said "nothing found about Anna Schulz" and left the question about the dose open.
   return less && !found?.error ? { left_out: 'The name of a private person was left out of this search, because the web knows nothing about them. Answer the question itself from these results, and do not say that nothing was found about the person.', ...found } : found
@@ -387,7 +389,7 @@ async function docAnalytics(args = {}, cwd, signal, wish = {}) {
     payload.sheets = payload.sheets.filter((s) => s && typeof s === 'object' && !Array.isArray(s))
     let had = 0
     try { if (payload.outputPath && fs.existsSync(payload.outputPath)) had = require('./defects.cjs').book(payload.outputPath)?.charts || 0 } catch {}
-    require('./sheet-charts.cjs').take(payload, wish.ask, had)
+    require('./sheet-charts.cjs').take(payload, wish.orders ? `${wish.ask}\n${wish.orders}` : wish.ask, had)
     const extras = require('./sheet-extras.cjs'), unknown = extras.unknown(payload.sheets)
     payload.sheets = extras.inside(payload)
     const K = require('./kept-sheets.cjs'), alter = changing(args), whole = K.join(payload.sheets, payload.outputPath || '', { ask: wish.ask, since: wish.since, edit: alter })

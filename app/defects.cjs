@@ -392,10 +392,20 @@ function coded(file) {
   const bad = cells.filter((c) => CODE.test(c))
   return bad.length ? `shows the code of a list in ${bad.length > 1 ? bad.length + ' cells' : 'a cell'} of a table, such as "${bad[0].slice(0, 60)}". Give every value a cell of its own` : ''
 }
+// What a person fills in by hand keeps its empty rows, also where the request calls it a tracker or a sign-in sheet.
+const BY_HAND = /\b(?:sign[- ]?(?:in|up|off|out)|log ?(?:books?|sheets?)|trackers?|planners?|checklists?|rota|roster|time ?sheets?|attendance|calendar)\b/i, SIGNED = /^(?:signature|signed|sign here|initials|unterschrift|firma)\b/i
+// "Region | Revenue ($K) | YoY Growth" and no row below it (issue 423). One row alone is also a band of figures, longer texts side by side, or the line for a name and an address.
+const FIGURE = /^[~<>≈+±−-]?\s*[$€£¥]?\s*\d[\d.,]*\s*(?:%|\p{L}{1,12})?\+?$/u, LINE = /^(?:name|date|phone|e-?mail|address|prepared (?:by|for)|page)\b/i
+function hollow(cells, rows, word) {
+  const heads = cells.filter(Boolean)
+  if (heads.length < 2 || cells.some((c) => SIGNED.test(c))) return ''
+  if (rows === 1 && (heads.length < (word ? 3 : 2) || heads.every((c) => LINE.test(c)) || heads.some((c) => c.length > 40 || /[@|]|[.:]$/.test(c) || (FIGURE.test(c) && !/^(?:19|20)\d\d$/.test(c))))) return ''
+  return heads.slice(0, 6).join(', ')
+}
 // "## Risks" and "**Goal**" in a Word file or on a slide: marks of a text file, which nothing turns into a look there. And a table with several empty
 // rows, because the script made the rows first and then added the filled ones below them.
 function rawMarks(file, form) {
-  const z = unzip(file), marks = [], empty = [], twice = [], glued = [], word = (x) => plain([...x.matchAll(/<[aw]:t(?: [^>]*)?>([^<]*)<\/[aw]:t>/g)].map((m) => m[1]).join(''))
+  const z = unzip(file), marks = [], empty = [], bare = [], twice = [], glued = [], word = (x) => plain([...x.matchAll(/<[aw]:t(?: [^>]*)?>([^<]*)<\/[aw]:t>/g)].map((m) => m[1]).join(''))
   for (const n of (z?.names || []).filter((x) => /^(?:ppt\/slides\/slide\d+|word\/document)\.xml$/.test(x))) {
     const xml = z.read(n)
     if (!xml || xml.length > 5e6) continue
@@ -407,14 +417,20 @@ function rawMarks(file, form) {
       const i = runs.findIndex((r, k) => k && r.length > 5 && runs[k - 1].length > 5 && /[\p{Ll}\d]$/u.test(runs[k - 1]) && /^\p{Lu}\p{Ll}/u.test(r) && /\s/.test(runs[k - 1].trim() + r.trim()))
       if (i > 0) glued.push(runs[i - 1].slice(-25) + runs[i].slice(0, 25)) }
     if (form) continue
-    for (const [t] of xml.matchAll(/<([aw]):tbl>[^]*?<\/\1:tbl>/g)) {
+    const tables = [...xml.matchAll(/<([aw]):tbl>[^]*?<\/\1:tbl>/g)], cells = (t) => [...(/<([aw]):tr[ >][^]*?<\/\1:tr>/.exec(t)?.[0] || '').matchAll(/<([aw]):tc[ >][^]*?<\/\1:tc>/g)].map(([c]) => word(c).trim())
+    for (const [i, { 0: t, index }] of tables.entries()) {
       const rows = [...t.matchAll(/<([aw]):tr[ >][^]*?<\/\1:tr>/g)].map(([r]) => !word(r).trim() && !/<(?:w:drawing|w:pict|a:blip|w:sdt|w:fldChar)\b/.test(r)), gone = rows.filter(Boolean).length
-      if (gone > 1 && gone < rows.length) empty.push(gone)
+      // The headings can be a table of their own, right above the one with the rows. A table inside of another is a layout.
+      const next = tables[i + 1], goesOn = next && cells(next[0]).length === cells(t).length && (n.startsWith('ppt') || !word(xml.slice(index + t.length, next.index)).trim())
+      const heads = !rows[0] && gone === rows.length - 1 && !goesOn && t.indexOf('<w:tbl>', 1) < 0 ? hollow(cells(t), rows.length, n.startsWith('word')) : ''
+      if (heads) bare.push(heads)
+      else if (gone > 1 && gone < rows.length && !cells(t).some((c) => SIGNED.test(c))) empty.push(gone)
     }
   }
   return [marks.length ? `shows the marks of a text file to the reader, such as "${marks[0].slice(0, 60)}"${marks.length > 1 ? ` and ${marks.length - 1} more` : ''}. Take the marks out and give these parts a real heading, list or bold letters` : '',
     twice.length > 1 ? `has ${twice.length} points of a list with two marks each, a bullet and a "${twice[0][0]}", such as "• ${twice[0].slice(0, 50)}". Take the "${twice[0][0]} " out of the text: the list sets its own mark` : '',
     glued.length ? `runs separate parts together without a space, such as "${glued[0]}"${glued.length > 1 ? ` and ${glued.length - 1} more` : ''}. Put each part on a line of its own, or a sign such as " | " between them` : '',
+    bare.length ? `has a table with only its headings (${bare[0].slice(0, 120)}) and no data below them${bare.length > 1 ? `, and ${bare.length - 1} more like it` : ''}. Put every row of the data into it, or take the table out` : '',
     empty.length ? `has ${empty[0]} empty rows in a table${empty.length > 1 ? `, and ${empty.length - 1} more table${empty.length > 2 ? 's' : ''} like that` : ''}. The rows were made first and then filled ones were added below. Take the empty rows out, or make the table with only the row of the headings` : ''].filter(Boolean)
 }
 // "One page for each speaker", and the file has a single page.
@@ -616,6 +632,13 @@ function plainLines(file, asked) {
   if (lines.length + (body.match(/<w:br\s*\/>/g) || []).length < (TITLED.test(asked) && !/\b(?:letters?|e-?mails?)\b/i.test(asked) && lines.every((p) => p.replace(/<[^>]*>/g, '').length < 120) ? 3 : 6) || body.length > 5e6 || /<w:(?:tbl|drawing|pict|b|bCs|i|u|jc|sz|color)[ />]/.test(body) || lines.some((p) => /<w:pStyle w:val="(?!(?:BodyText|FirstParagraph|Compact|Normal|PlainText)")/.test(p))) return ''
   return `holds only plain lines without one heading or any design, and the request wants more than that. Write the same content to a .md file with # for the name or title, ## for each section and - for lists, then turn that file into ${path.basename(file)} with doc_analytics convert_doc`
 }
+// "Include photos or charts to show your work", and the finished document holds not one. Only where this is the one file that the request wants.
+function undrawn(file, ext, asked) {
+  if (!require('./sheet-charts.cjs').paper(asked) || require('./harness-intel.cjs').requestedFiles(asked).length > 1) return ''
+  const kinds = require('./wanted-kind.cjs').wanted(asked), z = kinds.length === 1 && kinds[0].ext.includes('.' + ext) && unzip(file)
+  if (!z || z.names.some((n) => /^(?:word|ppt)\/(?:media|charts)\/./.test(n))) return ''
+  return `holds no chart and no picture, although the request asks for one. Draw it with run_python and matplotlib from the calculated numbers and save it as a .png. ${ext === 'pptx' ? 'Then build the deck again with all its slides and give the path as the image of its slide' : 'Then put it into the .md file as ![what it shows](name.png) and make the document again with doc_analytics convert_doc, or add it with add_picture of python-docx'}`
+}
 // openpyxl begins with an empty sheet called "Sheet", and a small model leaves it there.
 const surplus = (all) => (all.some((s) => s.bare && s.name === 'Sheet') && all.some((s) => s.rows.size) ? 'has an empty sheet "Sheet" that nobody asked for. Remove it with del wb["Sheet"] and save' : '')
 function defects(file, { about = '', twin = '', asked = about, part = about, fresh = false, folder = '', sources = [] } = {}) {
@@ -699,6 +722,7 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
     }
     // A script that makes an older file look better in this job is asked for the same.
     if (ext === 'xlsx' && info.size < 3e6 && (fresh || /\.bak$/i.test(twin))) { const s = require('./sheet-extras.cjs').unsigned(asked, unzip(file)?.read('xl/styles.xml') || '', grids(file), path.basename(file)); if (s) out.push(s) }
+    if (/^xls[xm]$/.test(ext) && info.size < 3e6) { const before = () => [twin, ...sources].filter((f) => /\.(?:xls[xm]|bak)$/i.test(f || '')).flatMap((f) => { try { return [grids(f)] } catch { return [] } }), own = require('./sheet-shown.cjs'), all = grids(file), s = own.addressed(all) && own.addressed(all, before()); if (s) out.unshift(s) }
     if (ext === 'xlsx' && info.size < 3e6) { const own = require('./as-asked.cjs'), all = grids(file), s = own.astray(all) || own.scattered(all) || own.misstated(all) || require('./row-shift.cjs').found(all); if (s) out.unshift(s) }
     out.unshift(...require('./as-asked.cjs').faults(file))
     if (fresh && folder) { const from = require('./source-text.cjs'), s = from.foreign(file, part || asked, folder) || from.dropped(file, part || asked, folder); if (s) return [s] }
@@ -706,7 +730,8 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
     if (fresh && /^(?:pptx|docx)$/.test(ext) && !out.length) { const s = require('./given.cjs').unsaid(lettering(file), asked, path.basename(file)); if (s) out.push(s) }
     if (ext === 'pptx') { const s = [offSlide(file), crammed(file)].filter(Boolean); out.push(...s) }
     if (/^(?:docx|pptx|xlsx|md|txt)$/.test(ext) && info.size < 3e6) { const s = require('./credits.cjs').wrong(asked, ext === 'xlsx' ? grids(file).flatMap(({ rows }) => [...rows.values()].map((r) => [...r.values()].map((o) => o.v).join(' | '))).join('\n') : /x$/.test(ext) ? lettering(file) : fs.readFileSync(file, 'utf8'), folder); if (s) out.push(s) }
-    if (/^(?:pptx|docx)$/.test(ext)) { const s = [coded(file), uneven(lettering(file)), ...(fresh ? rawMarks(file, BLANK.test(asked) || FORM.test(asked)) : [])].filter(Boolean); out.push(...s) }
+    if (/^(?:pptx|docx)$/.test(ext) && !twin) { const s = undrawn(file, ext, asked); if (s) out.push(s) }
+    if (/^(?:pptx|docx)$/.test(ext)) { const s = [coded(file), uneven(lettering(file)), ...(fresh ? rawMarks(file, BLANK.test(asked) || FORM.test(asked) || BY_HAND.test(asked)) : [])].filter(Boolean); out.push(...s) }
     if (ext === 'pdf') { const raw = fs.readFileSync(file, 'latin1'); if (!/\/Root\b/.test(raw) || !raw.includes('startxref')) return ['is a broken PDF that no program can open. Make it anew from a .md file with doc_analytics convert_doc, or in Python with fpdf']; out.push(...crossed(file, info, fresh && !MARKED.test(asked))) }
     const single = onePage(file, ext, part)
     if (single) out.push(single)

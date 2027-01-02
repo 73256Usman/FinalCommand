@@ -288,11 +288,11 @@ async function pausing() {
   const big = go([user('Compare these. ' + 'A long request with many parts. '.repeat(20)), ...Array.from({ length: 8 }, (_, i) => page('https://s' + i + '.gg/1', 200)).flat()])
   check(!big.turn.paused.size, '161: a long request may read more', [...big.turn.paused.keys()])
   check(!go([ask, ...empty('a'), ...page('https://b.gg/1', 200)]).turn.paused.size, '184: nothing is paused while the work goes on')
-  // At the gate: the call does not run, the model is asked twice, then the answer comes from what is known.
+  // At the gate: the call does not run, the model is asked once more, then the answer comes from what is known.
   let asked = 0
   const options = { paused: (c) => third.turn.paused.get(c.function.name) || '', stalled: () => false, retry: async (n, reason, detail) => { asked++; check(/paused/.test(detail), '184: the model is told why', detail); return { choices: [{ finish_reason: 'tool_calls', message: { tool_calls: [call('research_web', { action: 'web_search', query: 'd' })] } }] } } }
   const stopped = await through(asks(call('research_web', { action: 'web_search', query: 'd' })), { ...options, rescue: async () => ({ text: 'Nothing was found about it.' }) })
-  check(!stopped.calls.length && asked === 2 && stopped.words === 'Nothing was found about it.', '184: the answer comes from what is known', [asked, stopped])
+  check(!stopped.calls.length && asked === 1 && stopped.words === 'Nothing was found about it.', '184: the answer comes from what is known', [asked, stopped])
   const other = await through(asks(call('read', { file_path: 'a.txt' })), options)
   check(other.calls.length === 1, '184: other tools run as before')
 }
@@ -604,8 +604,79 @@ async function helpers() {
   check(ran === 2 && !ended && last.words.includes('The riddle.'), '211: after two equal results the model answers', { ran, ended, words: last.words })
 }
 
+// 410: the same two slides were built four times, and each refusal sent the whole chat to the model twice more.
+async function made() {
+  const safety = app('tool-safety.cjs'), ask = user('can you fix everything, and make 5 slides for the team meeting on thursday? let me know when it is done'), json = JSON.stringify
+  const slide = (n, more) => ({ title: 'Slide ' + n, bullets: ['Point ' + n], ...more }), deck = (n, more) => ({ action: 'build_slides', outputPath: 'survey_slides.pptx', slides: Array.from({ length: n }, (_, i) => slide(i + 1)), ...more })
+  const few = (n, tail) => (n < 5 ? { missing: `The request asks for 5 slides, and this deck has ${n}. ${tail}` } : {}), doc = (a) => call('doc_analytics', a)
+  // What the tool really says: the first time the file is new, and after that it was there before.
+  const first = (n) => json({ created: 'survey_slides.pptx', slideCount: n, bytes: 30504, ...few(n, 'Build it again with all 5.') }), next = (n) => json({ created: 'survey_slides.pptx', slideCount: n, bytes: 30504, ...few(n, 'Say so in the answer.'), replaced: 'survey_slides.pptx was there before and is replaced. The old one is kept, workspace_undo with undo_file brings it back.' })
+  const one = [ask, ...step('doc_analytics', deck(2), first(2))], again = (between, a = deck(2)) => back.stuck([...one, ...between], doc(a))
+  check(again([]), '410: the same slides are not built a second time')
+  const why = back.why(one, doc(deck(2)))
+  check(/already made survey_slides\.pptx/.test(why) && /this deck has 2/.test(why) && /all of the content/.test(why), '410: the model hears what is still missing', why)
+  check(/file is saved/.test(back.why([ask, ...step('doc_analytics', deck(5), first(5))], doc(deck(5)))), '410: a deck with all slides is done')
+  check(!again([], deck(5)) && !again([], deck(2, { outputPath: 'other.pptx' })), '410: five slides, or another file, is a new step')
+  check(back.stuck([ask, ...step('doc_analytics', { slides: deck(2).slides, outputPath: 'survey_slides.pptx', action: 'build_slides' }, first(2))], doc(deck(2, { timeoutMs: 90000 }))), '410: another order of the fields or another time limit is the same step')
+  check(!back.stuck([...one, user('The picture is gone, build it again')], doc(deck(2))), '410: the person asked again')
+  // What lies in between and changes neither the deck nor what goes into it.
+  for (const [what, ...s] of [['the deck was read', 'read', { file_path: 'survey_slides.pptx' }, '[This is the text taken out of survey_slides.pptx.]'], ['its text was taken out', 'doc_analytics', { action: 'extract_doc', file: 'survey_slides.pptx' }, 'Slide 1'], ['a script only counted', 'run_python', { code: 'print(len(Presentation("survey_slides.pptx").slides))' }, good('2')], ['the folder was listed', 'pwsh', { command: 'Get-ChildItem' }, 'survey_slides.pptx'],
+    ['a larger deck was turned down', 'doc_analytics', deck(5), json({ error: 'slides has to be a list' })], ['a report was written', 'write', { file_path: 'report.md', content: 'x' }, 'Created file report.md'], ['a workbook was made', 'doc_analytics', { action: 'build_spreadsheet', outputPath: 'results.xlsx', sheets: [] }, json({ created: 'results.xlsx' })], ['a script saved a table', 'run_python', { code: 'df.to_csv("clean.csv")' }, good('', ['created clean.csv (1026 rows)'])]]) check(again(step(...s)), '410: still the same when ' + what)
+  // What makes the same call a new step.
+  for (const [what, ...s] of [['the deck was changed', 'edit', { file_path: 'survey_slides.pptx', old_string: 'a', new_string: 'b' }, 'The file survey_slides.pptx has been updated.'], ['a script wrote to the deck', 'run_python', { code: 'p.save(name)' }, good('', ['changed survey_slides.pptx'])], ['a command ran', 'pwsh', { command: 'Remove-Item *.pptx' }, ''], ['it was taken back', 'workspace_undo', { action: 'undo_file', file: 'survey_slides.pptx' }, 'ok'], ['another deck took its place', 'doc_analytics', deck(3), next(3)], ['a script changed more than it says', 'run_python', { code: 'tidy()' }, good('', ['deleted a.txt', 'and 12 more'])]]) check(!again(step(...s)), '410: a new step after ' + what)
+  const shown = deck(2, { slides: [slide(1, { image: 'charts/mean by region.png' }), slide(2)] }), pictured = [ask, ...step('doc_analytics', shown, first(2))]
+  check(back.stuck([...pictured, ...step('run_python', { code: 'a' }, good('', ['changed other.png']))], doc(shown)) && !back.stuck([...pictured, ...step('run_python', { code: 'a' }, good('', ['changed charts/mean by region.png']))], doc(shown)), '410: a picture on a slide that was drawn anew')
+  const paper = { action: 'convert_doc', file: 'report.md', outputPath: 'report.docx' }, turned = step('doc_analytics', paper, json({ converted: 'report.docx', engine: 'pandoc' }))
+  check(back.stuck([ask, ...turned], doc(paper)) && !back.stuck([ask, ...turned, ...step('run_python', { code: 'a' }, good('', ['changed chart.png']))], doc(paper)) && !back.stuck([ask, ...turned, ...step('edit', { file_path: 'report.md', old_string: 'a', new_string: 'b' }, 'The file report.md has been updated.')], doc(paper)), '410: a document is made anew after any change, because its text may show other files')
+  const pdf = (change, more) => ({ action: 'change_pdf', file: 'scan.pdf', change, ...more }), did = (a, out) => [ask, ...step('doc_analytics', a, json({ created: out, pages: 3 }))]
+  check(back.stuck(did(pdf('rotate', { degrees: 90, outputPath: 'turned.pdf' }), 'turned.pdf'), doc(pdf('rotate', { degrees: 90, outputPath: 'turned.pdf' }))) && !back.stuck(did(pdf('rotate', { degrees: 90, outputPath: 'scan.pdf' }), 'scan.pdf'), doc(pdf('rotate', { degrees: 90, outputPath: 'scan.pdf' }))), '410: a PDF that is turned in its own place may be turned once more')
+  check(back.stuck(did(pdf('split', { outputPath: 'parts' }), ['parts/1.pdf', 'parts/2.pdf']), doc(pdf('split', { outputPath: 'parts' }))), '410: several files from one call')
+  // A call that was turned down has made nothing. It may be meant to be sent again.
+  for (const no of ['Error: survey_slides.pptx was there before this chat. Only if the request wants a new file, send this call again.', json({ error: 'slides has to be a list' })]) check(!back.stuck([ask, ...step('doc_analytics', deck(2), no)], doc(deck(2))), '410: a call that made nothing may come again', no)
+  // The chance of a blocked step to run once more is not for a file that stands there.
+  const turn = { ids: new Set() }, locked = [user('Make a deck'), ...[1, 2].flatMap(() => step('doc_analytics', deck(2), json({ error: 'The file is open in PowerPoint.' })))]
+  check(!back.once(turn, doc(deck(2)), one) && !back.once(turn, doc(deck(2))), '410: insisting does not build it again')
+  check(back.stuck(locked, doc(deck(2))) && back.once(turn, doc(deck(2)), locked), '410: a call that only failed keeps its chance')
+  // How long a look took is no news.
+  const sql = { action: 'sql_query', sql: 'select 1' }, took = (ms) => step('doc_analytics', sql, json({ rows: [[1]], durationMs: ms }))
+  check(back.stuck([user('How many?'), ...took(12), ...took(19)], doc(sql)) && !back.stuck([user('How many?'), ...took(12)], doc(sql)), '410: the same answer in another time')
+
+  // Through the gate as in a chat, with a model that wants its two slides whatever it is told. Each try reads 59,000 tokens.
+  const offered = [...tools, { type: 'function', function: { name: 'doc_analytics', parameters: { type: 'object', properties: {} } } }], usage = { prompt_tokens: 59000, completion_tokens: 300, total_tokens: 59300 }
+  const job = async (answer) => {
+    const messages = [ask], turn = safety.turn(), steps = [], spent = []
+    for (let i = 0; i < 12; i++) {
+      let tries = 0, used
+      const c = doc(deck(2)), r = await through(asks(c), { tools: offered, seen: turn.ids, stalled: (x) => (back.stuck(messages, x) ? 'again' : false), why: (x) => back.why(messages, x), once: (x) => back.once(turn, x, messages), standing: (x) => back.standing(turn, messages, x), onUsage: (u) => { used = u }, rescue: async () => ({ text: 'The deck has 2 of 5 slides.' }), retry: async (name, reason, detail, warm) => (tries++, { usage, choices: [answer(detail, warm) || { finish_reason: 'tool_calls', message: { tool_calls: [doc(deck(2))] } }] }) })
+      spent.push(tries)
+      if (!r.calls.length) return { steps, spent, words: r.words }
+      const f = r.calls[0].function, a = JSON.parse(f.arguments), n = a.slides?.length
+      steps.push(f.name === 'doc_analytics' ? n : f.name + ' ' + a.file_path)
+      messages.push(...step(f.name, a, n ? (steps.length > 1 ? next(n) : first(n)) : '[This is the text taken out of survey_slides.pptx.]\nSlide 1'))
+      if (n === 5) return { steps, spent }
+    }
+    return { steps, spent, words: 'no end' }
+  }
+  const stubborn = await job(() => null)
+  check(stubborn.steps.join() === '2,read survey_slides.pptx' && /2 of 5 slides/.test(stubborn.words), '410: built once, shown once, then the person gets an answer', stubborn)
+  check(Math.max(...stubborn.spent) === 1, '410: a step asks the model once more at most', stubborn.spent)
+  const wakes = await job((detail, warm) => warm && /all of the content/.test(detail) && { finish_reason: 'tool_calls', message: { tool_calls: [doc(deck(5))] } })
+  check(wakes.steps.join() === '2,5' && wakes.spent.join() === '0,1', '410: the whole deck is built at once in the very next step', wakes)
+  const wired = fs.readFileSync(path.join(__dirname, '../app/provider.cjs'), 'utf8')
+  check(/feedback\.once\(liveTurn, call, body\.messages\)/.test(wired) && /standing: [^\n]*feedback\.standing\(liveTurn, body\.messages, call\)/.test(wired), '410: a chat really uses both')
+  // No reason of the gate asks twice.
+  const open = { 'duplicate file change': { replay: () => true }, 'undoes a correction': { undoes: () => true }, 'unchanged failed command': { stalled: () => 'again', once: () => false }, 'forbidden address': { forbids: () => 'evil.example' }, 'paused tool': { paused: () => 'This tool is paused.' } }
+  for (const [reason, options] of Object.entries(open)) {
+    const c = call('edit', { file_path: 'a.md', old_string: 'a', new_string: 'b' }), heard = []
+    let used
+    const r = await through(asks(c), { ...options, rescue: async () => ({ text: 'Done so far.' }), onUsage: (u) => { used = u }, retry: async (name, why2, detail, warm) => (heard.push([why2, warm]), { usage, choices: [{ finish_reason: 'tool_calls', message: { tool_calls: [{ ...c, id: 'again' }] } }] }) })
+    check(heard.length === 1 && heard[0][0] === reason && heard[0][1] === 1 && used?.prompt_tokens === 59000, '410: asked once: ' + reason, { heard, used, kinds: r.kinds })
+    if (reason === 'undoes a correction') check(r.calls[0]?.function.name === 'read' && /"a\.md"/.test(r.calls[0].function.arguments), '410: a correction that the model wants to take back is shown to it', r)
+  }
+}
+
 async function main() {
-  for (const part of [helpers, once, eight, allowed, code, finished, repair, crashing, failing, identical, headings, written, shown, circles, looking, pausing, pages, sizes]) await part()
+  for (const part of [made, helpers, once, eight, allowed, code, finished, repair, crashing, failing, identical, headings, written, shown, circles, looking, pausing, pages, sizes]) await part()
   fs.rmSync(temp, { recursive: true, force: true })
   if (failed.length) { console.error(failed.join('\n')); process.exit(1) }
   console.log(`LoopIssueChecks: ${count} checks passed`)

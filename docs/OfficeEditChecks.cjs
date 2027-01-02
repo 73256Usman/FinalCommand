@@ -168,6 +168,34 @@ w.save("shown.xlsx")`); await results.fill(at('shown.xlsx'))
   await edit('shown.xlsx', 'Plan', '2027'); await edit('shown.xlsx', 'row 2: Rent | 900 | 950\nrow 3: Food | 300 | 280', 'row 2: 1 | 900 | 950\nrow 3: 2 | 300 | 280')
   is(rows().slice(0, 3).map((x) => x.map(String)), [['Category', '2027', 'Real'], ['1', '900', '950'], ['2', '300', '280']], 'a heading may be a year, and rows may get numbers for names')
 }
+// "A19: 1 | F19: 0" became "A19: 1 | D19: 0", and the 0 stood in both cells afterwards (issue 424).
+async function moved() {
+  const make = () => py(`import openpyxl
+w=openpyxl.Workbook(); s=w.active; s.title="Report"
+for r in (["Data"],[],[],["Criteria","Category","Material","Value","Note"],[1,"Category 1","Steel",10.5,"a"],[2,"Category 2","Wood",25.43,"b"],[],[],[],[],["Report"],["Item","Region","Price"],[1,"North",12],[2,"South",None,99.5],[3,"West",5]): s.append(r)
+s["A19"]=1; s["B19"]="Category 3"; s["C19"]="Steel"; s["F19"]=0; s["G19"]="=A19*2"
+w.save("moved.xlsx")`)
+  const row = (n) => cells('moved.xlsx', 'Report')[n - 1], old = 'A19: 1 | B19: Category 3 | C19: Steel | F19: 0'
+  make(); let r = await edit('moved.xlsx', old, 'A19: 1 | B19: Category 3 | C19: Steel | D19: 0')
+  is(row(19), [1, 'Category 3', 'Steel', 0, null, null, '=A19*2'], 'the cell it came from is empty'); ok(/: D19 \(empty\) is now 0; F19 0 is now empty\./.test(r.note), 'and only what is new is told: ' + r.note)
+  make(); await edit('moved.xlsx', old, 'A19: 1 | B19: Category 3 | C19: Steel'); is(row(19), [1, 'Category 3', 'Steel', null, null, null, '=A19*2'], 'a cell that is only left out is emptied')
+  make(); await edit('moved.xlsx', 'A19: 1 | B19: Category 3\nA13: 1 | B13: North | C13: 12', 'A19: 1 | B19: Category 4\nA13: 1 | B13: North | D13: 12')
+  is([row(19), row(13)], [[1, 'Category 4', 'Steel', null, null, 0, '=A19*2'], [1, 'North', null, 12, null, null, null]], 'each row for itself')
+  // Only the cell that changes is given: the rest of the row stays. So does a formula that a shorter row does not repeat.
+  make(); await edit('moved.xlsx', old, 'C19: Wood'); is(row(19), [1, 'Category 3', 'Wood', null, null, 0, '=A19*2'])
+  make(); await edit('moved.xlsx', old + ' | G19: =A19*2', 'A19: 1 | B19: Category 3 | C19: Steel | F19: 3'); is(row(19), [1, 'Category 3', 'Steel', null, null, 3, '=A19*2'])
+  // A value beside the lower table stands in the row as if it were in place, so the answer names both cells.
+  make(); r = await edit('moved.xlsx', 'Report!B13: North', 'Report!B13: Nord'); ok(/\nC14 under "Price" on the sheet "Report" is empty, and 99\.5 stands in D14, where no heading is\. /.test(r.note), r.note)
+  ok(!/under "Region"|C15|D5/.test(r.note), 'rows in place are not named: ' + r.note)
+  await edit('moved.xlsx', 'D14: 99.5', 'C14: 99.5\nD14: '); r = await edit('moved.xlsx', 'Report!B13: Nord', 'Report!B13: North'); ok(!/C14/.test(r.note), r.note)
+  // The ways to say so: every one of them moves the value, and none writes "A14: 2" into a cell.
+  for (const [from, to] of [
+    ['D14: 99.5', 'C14: 99.5'], ['Report!D14: 99.5', 'Report!C14: 99.5\nReport!D14:'], ['D14: 99.5', 'C14: 99.5\nD14: (empty)'], ['row 14: 2 | South | 99.5', 'A14: 2 | B14: South | C14: 99.5'], ['2 | South | 99.5', 'A14: 2 | B14: South | C14: 99.5'],
+  ]) { make(); await edit('moved.xlsx', from, to); is(row(14), [2, 'South', 99.5, null, null, null, null], from + ' to ' + to) }
+  make(); r = await edit('moved.xlsx', 'D14: 99.5', 'C14: 99.5\nD14: 99.5'); ok(/\n99\.5 stands in C14 under "Price" on the sheet "Report" and again in D14/.test(r.note), r.note)
+  // The same value in another row is a copy, and a formula that goes to another cell stays where it was too.
+  make(); await edit('moved.xlsx', 'C13: 12', 'C14: 12'); is([row(13)[2], row(14)[2]], [12, 12]); await edit('moved.xlsx', 'G19: =A19*2', 'E19: =A19*2'); is([row(19)[4], row(19)[6]], ['=A19*2', '=A19*2'])
+}
 // Words beside a photo in a cell leave the photo where it is.
 async function photo() {
   py(`import docx
@@ -439,7 +467,7 @@ function rules() {
   } finally { if (key === undefined) delete process.env.FINALCOMMAND_KEY; else process.env.FINALCOMMAND_KEY = key }
 }
 ;(async () => {
-  try { rules(); totals(); const all = await Promise.allSettled([sheets(), typed(), behind(), asShown(), photo(), words(), slides(), columns(), between(), looks()]); for (const r of all) if (r.status === 'rejected') { console.error(r.reason); process.exitCode = 1 } } finally { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) } catch {} }
+  try { rules(); totals(); const all = await Promise.allSettled([sheets(), typed(), behind(), asShown(), moved(), photo(), words(), slides(), columns(), between(), looks()]); for (const r of all) if (r.status === 'rejected') { console.error(r.reason); process.exitCode = 1 } } finally { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }) } catch {} }
   console.log(`Office edits: ${checks} checks ${process.exitCode ? 'done, with faults' : 'passed'}.`)
   process.exit(process.exitCode || 0)
 })().catch((e) => { console.error(e); process.exit(1) })

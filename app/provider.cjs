@@ -973,7 +973,7 @@ class Bridge {
         // A helper check that breaks must never cost the person the answer.
         await settle('truth', () => require('./truth.cjs').prepare({
           engine: eng, body, turn: liveTurn, ask: require('./places.cjs').typed(stepQuestion), folder: activeFolder, mode, signal, used: o.needs, level: o.level, selected,
-          attached: selected ? (frame.files || []).map((f) => f?.name) : [], partial: evidence?.rows.some((r) => r.full === false), tables: evidence?.tables,
+          attached: selected ? (frame.files || []).map((f) => f?.name) : [], partial: evidence?.rows.some((r) => r.full === false), tables: evidence?.tables, copies: evidence?.rows.filter((r) => r.readOnlyCopy).map((r) => ({ name: r.name, file: r.readOnlyCopy })),
         }))
       // Whoever listens hears that something is done when the step for it has worked, and not before that.
       if (follow) {
@@ -1542,7 +1542,8 @@ class Bridge {
           seen: liveTurn?.ids,
           replay: (call) => require('./tool-safety.cjs').replay(liveTurn, call),
           stalled: (call) => require('./turn-journal.cjs').stalled(liveTurn, call) || (mode === 'work' && feedback.stuck(body.messages, call) ? 'again' : false),
-          once: (call) => feedback.once(liveTurn, call),
+          once: (call) => feedback.once(liveTurn, call, body.messages),
+          standing: (call) => (mode === 'work' ? feedback.standing(liveTurn, body.messages, call) : ''),
           fine: (call) => feedback.fine(body.messages, call),
           // What the person told in this chat and what stands in their files does not go to a search engine. The tool sees only its own call, so the finding is noted for it.
           before: mode === 'work' && session ? async (calls) => {
