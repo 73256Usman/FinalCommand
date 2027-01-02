@@ -237,9 +237,10 @@ function made(kind, folder, since, said = '') {
     return false
   }
   if (look(folder, 0)) return true
-  for (const m of String(said).replaceAll('\\\\', '\\').matchAll(/[a-z]:[\\/][^\r\n"'<>|*?]{1,400}?\.[a-z]{3,4}\b/gi)) if (fits(m[0]) && fresh(m[0])) return true
+  for (const m of String(said).replaceAll('\\\\', '\\').matchAll(/[a-z]:[\\/][^\r\n"'<>|*?]{1,400}?\.[a-z]{3,4}\b/gi)) if (fits(m[0]) && !/[\\/]attachments[\\/]v1[\\/]files[\\/]/i.test(m[0]) && fresh(m[0])) return true
   return false
 }
+const workbook = (folder, since, said) => made(KINDS[0], folder, since, said)
 const missing = (ask, folder, since, said) => (folder && since ? wanted(ask).filter((k) => !made(k, folder, since, said)) : [])
 const list = (kinds) => kinds.map((k) => k.name).join(' and ')
 // Who asks to compare or to find out something wants to hear the result, too, and not only the name of the file.
@@ -264,4 +265,4 @@ const script = (ask) => {
   if (!m || NOT.test(said)) return ''
   return `The person wants to keep the ${(m[1] || m[2]).toLowerCase()} script. Save it as a file with a short clear name in the project folder with write${/\b(?:run|execute|start|try|test)\b/i.test(said) ? ', then run that file with pwsh and give its result' : ''}. At the end say its name in one sentence.`
 }
-module.exports = { wanted, blank, limit, wallet: (ask) => MONEY.test(spelled(String(ask || ''))), made, missing, list, note, script, TELLS }
+module.exports = { wanted, blank, limit, wallet: (ask) => MONEY.test(spelled(String(ask || ''))), made, workbook, EXCEL: KINDS[0], missing, list, note, script, TELLS }

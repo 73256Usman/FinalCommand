@@ -50,4 +50,20 @@ function worded(sheets) {
   }
   return ''
 }
-module.exports = { hundredfold, winners, worded }
+// "formulas: D4 =IF(C4>5,1,0)" is how the read tool shows a formula. A small model wrote the cell in front of it into the workbook as well, and then
+// Excel shows these words and works nothing out (issue 408). "D4 = the rate" is a remark, and so is "B9 =SUM(B2:B8)" in another cell, unless the same
+// words went down a whole column.
+const ADDRESSED = /^\$?([A-Z]{1,3})\$?(\d{1,7})\s*:?\s*(=\s*[^\s=][^]*)$/, PROSE = /^=\s*\p{L}+(?:\s+\p{L}|\s*$)/u
+// had: the same of the workbooks that the file comes from. What stood there before is no fault of this job.
+function addressed(sheets, had = []) {
+  const all = (list) => list.flatMap(({ name, rows }) => {
+    const found = [...rows].flatMap(([r, row]) => [...row].flatMap(([c, o]) => { const m = !o.f && ADDRESSED.exec(o.v); return m && !PROSE.test(m[3]) ? [{ name, at: letter(c) + r, in: m[1] + m[2], said: o.v, x: m[3].replace(/^=\s*/, '=') }] : [] }))
+    const own = found.filter((o) => o.at === o.in)
+    return found.filter((o) => own.some((x) => x.at === o.at || x.said === o.said))
+  })
+  const old = new Set(had.flatMap((list) => all(list).map((o) => o.at + o.said))), now = all(sheets).filter((o) => !old.has(o.at + o.said))
+  if (!now.length) return ''
+  const [one] = now, more = now.length > 1
+  return `holds text where a formula is meant, in ${now.slice(0, 6).map((o) => o.at).join(', ')}${now.length > 6 ? ` and ${now.length - 6} more cells` : ''}${sheets.length > 1 ? ` on the sheet "${one.name}"` : ''}: ${one.at} says "${one.said.slice(0, 60)}${one.said.length > 60 ? '...' : ''}". The name of the cell stands in front, so Excel shows these words and works nothing out. It only says where a formula stands and is no part of it. Write ${more ? 'each formula' : 'it'} again so that it begins with =, as in ws["${one.at}"] = ${JSON.stringify(one.x.length > 200 ? '=...' : one.x)}`
+}
+module.exports = { hundredfold, winners, worded, addressed }

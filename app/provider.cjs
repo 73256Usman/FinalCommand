@@ -969,7 +969,7 @@ class Bridge {
         // A helper check that breaks must never cost the person the answer.
         await settle('truth', () => require('./truth.cjs').prepare({
           engine: eng, body, turn: liveTurn, ask: require('./places.cjs').typed(stepQuestion), folder: activeFolder, mode, signal, used: o.needs, level: o.level, selected,
-          attached: selected ? (frame.files || []).map((f) => f?.name) : [], partial: evidence?.rows.some((r) => r.full === false), tables: evidence?.tables,
+          attached: selected ? (frame.files || []).map((f) => f?.name) : [], partial: evidence?.rows.some((r) => r.full === false), tables: evidence?.tables, copies: evidence?.rows.filter((r) => r.readOnlyCopy).map((r) => ({ name: r.name, file: r.readOnlyCopy })),
         }))
       // Whoever listens hears that something is done when the step for it has worked, and not before that.
       if (follow) {
