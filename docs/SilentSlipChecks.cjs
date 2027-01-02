@@ -223,6 +223,12 @@ async function sloped() {
   assert.match(await where('ws["I1"] = ws["I2"] = 0', report), aside)
   assert.match(missed(report, [{ role: 'user', content: JSON.stringify({ readOnlyCopy: given }) }], JSON.stringify({ fileChanges: ['saved out.xlsx, but NOTHING in it is different from before this script.'] }), work), aside)
   for (const [code, said] of [['for i, v in enumerate(vals): ws.cell(row=7 + i, column=9).value = v', report], ['ws["E2"] = 1', 'The column H has numbers, H2 to H4. Put their sum in E2.'], ['ws["E2"] = 1', 'Leave I7 to I12 empty and put the sum in E2.'], ['ws["E2"] = 1', 'Put the sum of I7 to I12 in E2.'], ['ws["E2"] = 1', 'The requests R1 to R4 and FY2018 to FY2020 count. Put the sum in E2.']]) assert.equal(await where(code, said), '', said)
+  // 424: Excel stores 4.9 as 4.9000000000000004. openpyxl saves it as 4.9, and the note said that the script wrote into that cell.
+  await taken('import openpyxl, zipfile\nwb = openpyxl.Workbook(); ws = wb.active; ws["A1"] = "Share"; ws["A2"] = 4.9; ws["B2"] = 4.9; wb.save("plain.xlsx")\nwith zipfile.ZipFile("plain.xlsx") as a, zipfile.ZipFile("stored.xlsx", "w") as b:\n    for n in a.namelist(): b.writestr(n, a.read(n).replace(b"<v>4.9</v>", b"<v>4.9000000000000004</v>"))')
+  const stored = path.join(work, 'stored.xlsx'), kept = async (code, said) => { const r = await taken(`import openpyxl\nwb = openpyxl.load_workbook("stored.xlsx"); ws = wb.active\n${code}\nwb.save("out2.xlsx")`); return missed(said, [{ role: 'user', content: JSON.stringify({ readOnlyCopy: stored }) }], JSON.stringify(r), work) }
+  assert.match(await kept('ws["D1"] = 1', 'Put the shares in C2 to C4'), /The script wrote into D1\. /)
+  assert.match(await kept('ws["D1"] = 1', 'Put the shares in B2 to B4'), /nothing in B2:B4 is different from the original/)
+  assert.equal(await kept('pass', 'Put the shares in C2 to C4'), '')
   const drawn = 'from PIL import Image\nImage.new("RGB", (40, 30), "red").save("same.png")'
   await taken(drawn); const twice = String((await taken(drawn)).fileChanges); assert.match(twice, /drawn again just as it was/); assert.doesNotMatch(twice, /no condition held/)
   pass('values that stand beside the cells of the request are named')

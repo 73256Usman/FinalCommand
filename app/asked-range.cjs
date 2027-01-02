@@ -19,7 +19,9 @@ function gap(ask) {
 }
 // "Requests R1 to R4" and "FY2018 to FY2020" are no cells: these lie beside or below what the sheet holds.
 const near = ({ rows }, at) => rows.size > 0 && at.top <= Math.max(...rows.keys()) + 12 && at.left <= Math.max(...[...rows.values()].flatMap((r) => [...r.keys()])) + 4
-const cells = (sheet) => new Map([...(sheet?.rows || [])].flatMap(([r, row]) => [...row].map(([c, o]) => [`${letter(c)}${r}`, o.f ? '=' + (o.x || o.v) : o.v])))
+// Excel stores 4.9 as 4.9000000000000004 and openpyxl saves it as 4.9: the same number, so the cell is not new.
+const same = (v) => /^-?\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(v) && /[.e]/i.test(v) ? String(Number(v)) : v
+const cells = (sheet) => new Map([...(sheet?.rows || [])].flatMap(([r, row]) => [...row].map(([c, o]) => [`${letter(c)}${r}`, o.f ? '=' + (o.x || o.v) : same(o.v)])))
 // The note behind the result of a script. Empty where the named cells hold something new, or where that cannot be told.
 function missed(ask, messages, said, folder) {
   const at = range(ask) || gap(ask)
