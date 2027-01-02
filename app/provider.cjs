@@ -1432,7 +1432,7 @@ class Bridge {
           required: !lookup && mode === 'work' && body.tool_choice === 'required' && !!body.tools?.length,
           instead: mode === 'work' && !lookup && liveTurn?.truth?.only ? require('./calc-plan.cjs').instead(body.messages) : undefined,
           // Only while there is still a try left to ask for the text in another form.
-          tagged: mode === 'work' && !lookup && (liveTurn?.correctedCount || 0) < 3 && (liveTurn?.correctedInAll || 0) < 40 ? (fn) => require('./text-kept.cjs').tagged(fn, activeFolder, liveTurn) : undefined,
+          tagged: mode === 'work' && !lookup && (liveTurn?.correctedCount || 0) < 3 && (liveTurn?.correctedInAll || 0) < 40 ? (fn) => require('./text-kept.cjs').tagged(fn, activeFolder, liveTurn, stepQuestion) : undefined,
           cut: mode === 'work' && !lookup ? (call) => require('./text-kept.cjs').cut(call, activeFolder, liveTurn) : undefined,
           insist: () => require('./required-call.cjs').insist(eng, sent, signal, { prefer: liveTurn?.calculate ? 'run_python' : liveTurn?.truth?.tool, max: Math.min(cap, 1200), ask: short, folder: activeFolder, home: liveTurn?.truth?.home }),
           rescue: mode === 'work' && require('./answer-boundary.cjs').rescue(
@@ -1538,7 +1538,7 @@ class Bridge {
             !lookup
               ? (proseText) => {
                   const open = mode === 'work' ? require('./final-check.cjs').notice(body.messages, activeFolder, proseText, liveTurn) : ''
-                  return (mode === 'work' ? harnessIntel.verifyTurnClaims(liveTurn, body.messages, proseText, activeFolder, open) : '') + open + require('./worked-out.cjs').correct(proseText, stepQuestion, body.messages) + (selected ? attachments.blank(frame, proseText) : '')
+                  return (mode === 'work' ? harnessIntel.verifyTurnClaims(liveTurn, body.messages, proseText, activeFolder, open) : '') + open + require('./worked-out.cjs').correct(proseText, stepQuestion, body.messages) + (selected ? attachments.blank(frame, proseText) : '') + (mode === 'work' ? require('./text-kept.cjs').closing(liveTurn, proseText, body.messages) : '')
                 }
               : null,
           current,

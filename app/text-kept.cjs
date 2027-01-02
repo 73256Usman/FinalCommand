@@ -113,10 +113,16 @@ function place(file, ext, since) {
   return ''
 }
 function before(call, folder, turn, ask = '', since = 0, known = () => false) {
-  if (call.function?.name !== 'write' || !folder || !turn) return
+  if (!/^(?:write|edit)$/.test(call.function?.name) || !folder || !turn) return
   try {
-    const args = JSON.parse(call.function.arguments), given = String(args.file_path || ''), ext = path.extname(given).toLowerCase(), file = path.resolve(folder, given)
-    if (args.host || there(file)) return
+    const args = JSON.parse(call.function.arguments), given = String(args.file_path || ''), ext = path.extname(given).toLowerCase(), file = path.resolve(folder, given), part = call.function.name === 'edit' ? 'new_string' : 'content'
+    // The rest of a report comes with edit, and a second try writes over the first one. Links to photos that nobody has taken came in that way too.
+    if (!args.host && there(file) && turn.report?.md === file && typeof args[part] === 'string') {
+      const { text } = places(args[part], (p) => !there(path.resolve(path.dirname(file), p)) && !there(path.resolve(folder, p)), known)
+      if (text !== args[part] && text !== args.old_string) call.function.arguments = JSON.stringify({ ...args, [part]: text })
+      return
+    }
+    if (call.function.name !== 'write' || args.host || there(file)) return
     // A text that the model wrote as .md itself, where a Word or PDF file is wanted. A .md file that the request names is wanted as it is.
     const long = ext === '.md' && String(args.content ?? '').length >= LEAST * 2 && !ask.toLowerCase().includes(path.basename(given).toLowerCase())
     const own = long && require('./wanted-kind.cjs').wanted(ask).find((k) => /^\.(?:docx|pdf)$/.test(k.ext[0]))
@@ -131,26 +137,30 @@ function before(call, folder, turn, ask = '', since = 0, known = () => false) {
     if (!own || text !== args.content) call.function.arguments = JSON.stringify({ ...args, file_path: name, content: text })
     ;(turn.textOf ??= new Map()).set(to.toLowerCase(), {
       text: name, file: own && there(path.resolve(folder, out)) ? '' : out, own: !!own, more, chart: require('./sheet-charts.cjs').paper(ask), gap: GAP.exec(text)?.[0] || '', photos: gone,
-      pictures: [...new Set(shown(text).map((p) => p.file))].filter(missing), stray: STRAY.exec(text)?.[0].trim().replace(/\.$/, '') || '', taken: TAKEN.test(ask),
+      pictures: [...new Set(shown(text).map((p) => p.file))].filter(missing), stray: STRAY.exec(text)?.[0].trim().replace(/\.$/, '') || '', taken: taken(ask),
     })
+    turn.report = { md: to, out: path.resolve(folder, out), taken: taken(ask) }
   } catch {}
 }
 // A report with Word tags has three times the length of its text: one of them ran into the limit of a reply after 70 seconds, and nothing was left of it. So it is
 // stopped at its first words and asked for as plain text. Only once: who insists on the tags gets them turned into text, as above.
 const PATH = /"file_path"\s*:\s*"((?:[^"\\]|\\.)*)"/, CONTENT = /"content"\s*:\s*"((?:[^"\\]|\\.)*)/
-function tagged(fn, folder, turn) {
+function tagged(fn, folder, turn, ask = '') {
   const said = fn?.arguments || ''
   if (fn?.name !== 'write' || !folder || !turn || turn.untagged || said.length < 60 || said.length > 1500) return ''
   const start = CONTENT.exec(said)?.[1] || '', given = PATH.exec(said)?.[1]
   if (!given || /"host"\s*:/.test(said)) return ''
+  // {"document": {"title": ...: seen once as the whole report, in 2276 tokens. Nothing makes a Word file of that.
+  const data = /"content"\s*:\s*(?:\{|"(?:\s|\\[nrt])*\{(?:\s|\\[nrt])*\\")/.test(said) && !/\bjson\b/i.test(ask)
   const word = /<\?mso|<w:|schemas\.(?:openxmlformats|microsoft)/i.test(start)
-  if (!word && !/^(?:\s|\\[nrt])*<(?:!doctype html|html|body|h1|div|p)\b/i.test(start)) return ''
+  if (!data && !word && !/^(?:\s|\\[nrt])*<(?:!doctype html|html|body|h1|div|p)\b/i.test(start)) return ''
   try {
     const name = JSON.parse(`"${given}"`), ext = path.extname(name).toLowerCase()
-    if (!/^\.docx?$/.test(ext) && !(word && ext === '.pdf')) return ''
+    const report = data && ext === '.md' && require('./wanted-kind.cjs').wanted(ask).some((k) => /^\.(?:docx|pdf)$/.test(k.ext[0]))
+    if (!/^\.docx?$/.test(ext) && !(word && ext === '.pdf') && !report) return ''
     if (there(path.resolve(folder, name))) return ''
     turn.untagged = true
-    return `A Word or PDF file is not written as tags, so that call was stopped and nothing was saved. Write the same content now as plain Markdown, without any tags, in one call: write with file_path "${name.slice(0, -ext.length)}.md" (# for the title, ## for the headings, lists, tables with |). Then doc_analytics convert_doc makes ${path.basename(name)} of it.`
+    return `A ${report ? 'report is not written as JSON' : `Word or PDF file is not written as ${data ? 'JSON' : 'tags'}`}, so that call was stopped and nothing was saved. Write the same content now as plain Markdown, without any ${data ? 'JSON' : 'tags'}, in one call: write with file_path "${name.slice(0, -ext.length)}.md" (# for the title, ## for the headings, lists, tables with |). Then doc_analytics convert_doc makes ${report ? 'the Word or PDF file' : path.basename(name)} of it.`
   } catch { return '' }
 }
 // The limit of a reply cut the text off. What came is kept up to its last whole line or sentence, and a line of its own says so, to the model and to the person.
@@ -181,7 +191,10 @@ const shown = (text) => named(text).filter((p) => !WEB.test(p.file) && !/^data:/
 // "D = 555.2 km... wait, this calculation needs correction." stood in a report that was handed over.
 const STRAY = /[^\n]{0,80}(?:\.\.\.|\u2026|[-\u2013\u2014,(.])\s*(?:wait,|hmm\b|no, that['\u2019]s (?:wrong|not right)|let me (?:re-?(?:check|calculate|compute|do)|correct|fix) (?:this|that|it)\b)[^\n]{0,80}/i
 // Only the person can have taken these values. A model makes them up.
-const TAKEN = /\b(?:your|the|an|my) experiments?\b|\b(?:make|take|do|making|taking) (?:a |the |your |some )?measurements?\b|\byour measurements?\b/i
+const TAKEN = /\byour experiments?\b|\b(?:make|take|do|making|taking) (?:a |the |your |some )?measurements?\b|\byour measurements?\b/i
+// "I measured 3.2 cm": then they are there.
+const HAS = /\b(?:i|we)(?: have|['\u2019]ve)? (?:measured|recorded|observed|got|collected|took)\b|\bmy (?:data|results|measurements|readings|values|numbers)\b|readOnlyCopy/i
+const taken = (ask) => TAKEN.test(ask) && !HAS.test(ask)
 // Numbers make a chart, and no script makes a photo of an experiment: a run spent 77 seconds on scripts that were to draw one.
 const CHART = /chart|graph|plot|histogram|curve|trend|timeline|(?:^|[\W_])(?:bar|pie|line)s?(?=$|[\W_])|comparison|\bvs\b/i, PHOTO = /photo|picture|snapshot|selfie|screenshot|camera|set[ _-]?up|\bimage\b|(?:^|[\W_])(?:image|view|scene)(?=$|[\W_])/i
 const photo = (p) => !CHART.test(p.file + ' ' + p.alt) && (/\.(?:jpe?g|heic|webp|gif|bmp)$/i.test(p.file) || PHOTO.test(p.file + ' ' + p.alt))
@@ -211,12 +224,27 @@ function note(turn, file) {
   const how = 'in one short script with run_python and matplotlib, as a plain bar or line chart of the calculated numbers and nothing else (numbers of very different size each get a panel of their own)'
   const photos = o.photos.length ? `No photo can be made here, so the text marks the ${o.photos.length > 1 ? 'places' : 'place'} where the person adds ${o.photos.length > 1 ? 'them' : 'it'} (${o.photos.slice(0, 4).join('; ')}). Do not draw ${o.photos.length > 1 ? 'these' : 'it'}, and say in the answer that ${o.photos.length > 1 ? 'they are' : 'it is'} still to be added. ` : ''
   const stray = o.stray ? `The text still holds a thought of yours: "${o.stray}". Put the right words in its place with one edit. ` : ''
-  const taken = o.taken ? ' Measured values that only the person can take are examples here, so say that in the answer.' : ''
+  const only = o.taken ? ' Measured values that only the person can take are examples here, so say that in the answer.' : ''
   const first = stray + photos + (o.pictures.length ? `The text shows ${many ? 'pictures that are' : 'a picture that is'} not there yet: ${o.pictures.slice(0, 6).join(', ')}. First draw ${many ? 'them' : 'it'} ${how}, and save ${many ? 'each' : 'it'} under exactly this name. Then`
     : (o.gap || o.chart) && !shown(textOf(key)).length ? `${o.gap ? 'The text leaves room for a chart' : 'The request wants a chart in it'}: first draw one ${how}, save it as a .png and put it into ${o.text} with one edit${o.gap ? `, in the place of "${o.gap}",` : ''} as ${html ? '<img src="name.png">' : '![what it shows](name.png)'}. Then` : rest || stray ? 'Then' : 'Now')
   const go = o.file ? ` call doc_analytics with action "convert_doc", file "${o.text.replaceAll('\\', '/')}" and outputPath "${o.file.replaceAll('\\', '/')}".` : ' convert the text again with doc_analytics convert_doc.'
   const lead = o.own ? `${o.more ? 'The app put # before the headings of this text, or Word would not know them as such. ' : ''}${rest}` : `${path.basename(o.file)} is not there yet. write saves only plain text, so the app put your ${short ? '' : 'whole '}text into ${o.text}. ${rest || 'Nothing of it is lost: do not write it again, and make no other kind of file.'}`
-  return '\n' + [lead.trim(), first + go + (o.own ? ' Do not type the text again in a script.' : '') + taken].filter(Boolean).join(' ')
+  return '\n' + [lead.trim(), first + go + (o.own ? ' Do not type the text again in a script.' : '') + only].filter(Boolean).join(' ')
+}
+// Two of three answers left out that the measured values of the report are made up, although they were told, and one that its photos are missing. Then the app says so.
+const OWNS = /\b(?:examples?|samples?|placeholders?|hypothetical|assum\w+|illustrat\w+|simulat\w+|made[- ]up|not (?:really |actually )?measured|your (?:own|actual|real) (?:\w+ )?(?:measure\w*|values?|numbers?|data|results?)|replace (?:them|it|these|those))\b/i
+const LACKS = /\b(?:photos?|pictures?|images?)\b[^.\n]{0,120}\b(?:add|missing|insert|replace|take|need|placeholders?|yourself|your own)\b|\b(?:add|missing|insert|replace|take|need|placeholders?)\b[^.\n]{0,120}\b(?:photos?|pictures?|images?)\b/i
+function closing(turn, said, messages = []) {
+  const o = turn?.report
+  if (!o || !String(said || '').trim()) return ''
+  const file = [o.out, o.md].find(there), text = textOf(o.md), out = []
+  if (!file || !text) return ''
+  // A table or a note that was read may hold the values.
+  const own = path.basename(o.md).toLowerCase(), read = messages.flatMap((m) => m.tool_calls || []).some((c) => /^(?:read|read_document|inspect_table|grep|sql_query|query_database|analyze_data)$/.test(c.function?.name) && !String(c.function.arguments).toLowerCase().includes(own))
+  const gone = [...text.matchAll(/Photo to add here: ([^*<\n]+)/g)].map((m) => m[1].trim())
+  if (o.taken && !read && /\bmeasur/i.test(text) && /\d/.test(text) && !OWNS.test(said)) out.push(`nobody has measured the values that ${path.basename(file)} gives as measured. They are examples, so replace them with your own`)
+  if (gone.length && !LACKS.test(said)) out.push(`${gone.length > 1 ? `${gone.length} photos are` : 'one photo is'} still to be added to ${path.basename(file)}: ${gone.slice(0, 4).join('; ')}`)
+  return out.length ? `\n\n> **Checked by the app:** ${out.join('. Also, ')}.` : ''
 }
 const textOf = (file) => { try { return fs.readFileSync(file, 'utf8') } catch { return '' } }
-module.exports = { before, note, kept, tagged, cut, stops, fromWord, fromText }
+module.exports = { before, note, closing, kept, tagged, cut, stops, fromWord, fromText }

@@ -7,7 +7,7 @@ for (const d of [path.join(dir, 'out'), path.join(home, 'storages')]) fs.mkdirSy
 Object.assign(process.env, { DSH_HOME: home, FINALCOMMAND_KEY: 'test', FC_KEEP: path.join(temp, 'keep') })
 let count = 0
 const failed = [], check = (ok, what, got) => { count++; if (!ok) failed.push(what + (got === undefined ? '' : ': ' + JSON.stringify(got).slice(0, 900))) }
-const { before, note, kept, tagged, cut, stops } = app('text-kept.cjs'), at = (n) => path.join(dir, n)
+const { before, note, closing, kept, tagged, cut, stops } = app('text-kept.cjs'), at = (n) => path.join(dir, n)
 const MORE = 'When we look up at the night sky, it appears as though we are encased in a giant bowl. The Moon and the Sun look the same size in it, although one of them is four hundred times as far away as the other one. That is why a total eclipse of the Sun can be seen from the Earth at all, and why its edge is so thin.'
 // What the model of the two runs wrote: a text with a few signs of Markdown, and a page with Word tags and styles of its own.
 const TEXT = `Estimating the Diameters of the Moon and the Sun\nStudent Name\nIntroduction to Astronomy\nProfessor Name\nJanuary 2, 2027\n\nEstimating the Diameters of the Moon and the Sun\n\n${MORE}\n\nMethod\n\nMaterials:\n- two sheets of paper\n- one pin\n\nD = d x 0.5 / 57.3\n\n| Body | Miles |\n|---|---|\n| Moon | 2,159 |\n\n![Measured and real](moon_chart.png)\n\nWorks Cited\n\nCourse lessons, 2027.`
@@ -129,6 +129,26 @@ function limits() {
   check(!/examples here/.test(write(real, 'Write a report about the Moon as a PDF')[1]), 'measured values are named only where the request is about them')
 }
 // The gate itself: what it asks for, and what it lets through.
+// What only the person can add, and a report that comes as JSON.
+function honest() {
+  const ask = 'About this Project\nEstimate the diameter of the Moon. Use your experiment to make measurements, and include pictures of your experiment.\n\nWrite the report for me as a Word document.'
+  const report = (q = ask) => { const turn = {}, c = call('lab.md', `# Moon\n\n${MORE}\n\nThe measured image was 9.3 mm wide at 1.0 m.\n\n![My setup](setup.jpg)\n\n${MORE}`); fs.rmSync(at('lab.md'), { force: true }); before(c, dir, turn, q); fs.writeFileSync(at('lab.md'), args(c).content); return turn }
+  const turn = report(), silent = closing(turn, 'Your report is ready.')
+  check(/nobody has measured the values that lab\.md gives as measured\. They are examples/.test(silent) && /one photo is still to be added to lab\.md: My setup\./.test(silent), 'the app says what the answer leaves out', silent)
+  check(!closing(turn, 'Ready. The measured values are only examples. A photo of your setup is still missing.') && !closing(turn, '') && !closing({}, 'Ready.') && !closing(undefined, 'Ready.'), 'and nothing where the answer says it, or where there is no report')
+  check(!/measured/.test(closing(turn, 'Replace the values with your own measurements.')) && !/photo/.test(closing(turn, 'Ready. Please insert your own photos.')), 'only the part that is missing', [closing(turn, 'Replace the values with your own measurements.')])
+  check(!/measured/.test(closing(turn, 'Ready.', [{ role: 'assistant', tool_calls: [{ function: { name: 'read', arguments: '{"file":"values.csv"}' } }] }])), 'values that were read are not made up')
+  for (const q of ['I measured 9.3 mm at 1.0 m in my experiment. Write a report about it as a Word document.', 'Write a report about the Michelson experiment as a Word document.', 'Write a report about the experiments of Galileo, with my measurements, as a Word document.']) check(!/measured/.test(closing(report(q), 'Ready.')), 'nobody is asked to measure: ' + q)
+  // The rest of the text comes with edit, or the same file once more.
+  const again = report(), edit = (b, a = {}) => { const c = { id: 'e', type: 'function', function: { name: 'edit', arguments: JSON.stringify({ file_path: 'lab.md', old_string: 'x', new_string: b, ...a }) } }; before(c, dir, again, ask); return args(c).new_string }
+  fs.writeFileSync(at('there.png'), 'x')
+  check(edit('Text.\n\n![The Sun on paper](sun.jpg)\n\n![Chart](chart.png)') === 'Text.\n\n*Photo to add here: The Sun on paper*\n\n![Chart](chart.png)' && edit('![Photo](there.png)') === '![Photo](there.png)' && edit('![A](a.jpg)', { file_path: 'there.docx' }) === '![A](a.jpg)', 'a photo that nobody has taken is no link in an edit either', edit('![The Sun on paper](sun.jpg)'))
+  const once = call('lab.md', '# Moon\n\n![My setup](setup.jpg)'); before(once, dir, again, ask)
+  check(/Photo to add here: My setup/.test(args(once).content), 'nor where the file is written again', args(once).content)
+  const JSONED = '{"document": {"title": "Estimating the Diameters of the Moon and the Sun", "sections": [{"heading": "Introduction"', start = (file, content, q = ask) => tagged({ name: 'write', arguments: JSON.stringify({ file_path: file, content }) }, dir, {}, q)
+  check(/report is not written as JSON[^]*file_path "moon\.md"[^]*makes the Word or PDF file of it/.test(start('moon.md', JSONED)) && /not written as JSON[^]*makes moon\.docx of it/.test(start('moon.docx', JSONED)) && start('moon.docx', { document: { title: 'Estimating the Diameters of the Moon' } }), 'a report in JSON is stopped', start('moon.md', JSONED))
+  for (const [file, text, q] of [['moon.json', JSONED], ['moon.md', JSONED, 'Write a Word document that shows the JSON of the request.'], ['notes.md', JSONED, 'Write notes.md'], ['moon.md', '{{title}} is the first field of this template, and the rest of it comes here.'], ['moon.md', `# Moon\n\n${MORE} {"a": 1}`]]) check(!start(file, text, q), 'is not stopped: ' + file + ' ' + text.slice(0, 20))
+}
 async function gates() {
   const { gate } = app('tool-gate.cjs'), S = { type: 'string' }, tools = [['write', { file_path: S, content: S }], ['run_python', { code: S }], ['edit', { file_path: S, old_string: S, new_string: S }]].map(([name, properties]) => ({ type: 'function', function: { name, parameters: { type: 'object', properties } } }))
   const line = (c) => 'data: ' + JSON.stringify({ choices: [{ index: 0, ...c }] }) + '\n\n', tool = (name, a, finish = 'tool_calls') => ({ choices: [{ finish_reason: finish, message: { tool_calls: [{ id: 'n' + ++count, type: 'function', function: { name, arguments: typeof a === 'string' ? a : JSON.stringify(a) } }] } }] })
@@ -186,8 +206,13 @@ async function whole() {
   answer = { name: 'write', text: JSON.stringify({ file_path: 'Sun.docx', content: WORD }) }
   const next = await go(4)
   check(asks.length === 1 && /file_path \\?"Sun\.md\\?"/.test(next.replaceAll('\\"', '"').replaceAll('"file_path":', 'file_path ')) && !/w:body/.test(next), 'tags never reach the chat', [asks, next.slice(0, 500)])
+  // And the answer says which photo is missing, where the model does not.
+  fs.writeFileSync(at('Sun.md'), TEXT + '\n\n*Photo to add here: The pinhole in the paper*\n')
+  answer = 'The report is ready.'
+  const end = [...(await go(5)).matchAll(/^data: (\{.*)$/gm)].map((m) => JSON.parse(m[1]).choices?.[0]?.delta?.content || '').join('')
+  check(/The report is ready\.[^]*Checked by the app:[^]*one photo is still to be added to Sun\.md: The pinhole in the paper/.test(end), 'the answer names the missing photo', end.slice(0, 700))
 }
-Promise.resolve().then(texts).then(steps).then(limits).then(gates).then(whole).then(() => {
+Promise.resolve().then(texts).then(steps).then(limits).then(honest).then(gates).then(whole).then(() => {
   assert.equal(failed.length, 0, failed.length + ' of ' + count + ' failed:\n' + failed.join('\n'))
   console.log(count + ' checks of a text that was written into a Word or PDF file passed.')
 }).catch((e) => { console.error(e.stack || e); process.exitCode = 1 }).finally(() => {

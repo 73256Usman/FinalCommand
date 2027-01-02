@@ -297,6 +297,11 @@ p = Presentation(); s = p.slides.add_slide(p.slide_layouts[6]); s.shapes.add_tex
   const memory = drawn(hours + "import io; a, b = io.BytesIO(), io.BytesIO(); plt.savefig(a); plt.clf(); plt.bar(['a', 'b'], [1, 2]); plt.savefig(b)")
   check(/hard to read/.test(memory), '122: a second chart in memory does not make up for the first', memory)
   check(!/hard to read|Error/.test(again) && /hours\.png is hard to read/.test(twins), '122: a chart that was corrected is no longer named', [again, twins])
+  // 420: labels at 0 on a log scale made a picture of 3538 x 72264 points, and Word showed an empty frame for it.
+  const big = (f) => { const b = fs.readFileSync(path.join(dir, f)); return [b.readUInt32BE(16), b.readUInt32BE(20)] }, tall = "f, a = plt.subplots(figsize=(8, 5)); a.bar(['Moon', 'Sun'], [3474, 1391000]); a.set_yscale('log'); a.text(0, %s, 'Moon'); plt.savefig('%s.png', dpi=100, bbox_inches='tight')"
+  const far = drawn(tall.replace('%s', '1e-60').replace('%s', 'far')), near = drawn(tall.replace('%s', '5000').replace('%s', 'near')) + drawn("f, a = plt.subplots(figsize=(6, 1)); a.axis('off'); a.table([[i, i * 2] for i in range(40)]); plt.savefig('long.png', dpi=100, bbox_inches='tight')")
+  check(/far\.png is not right yet: a text stands so far outside/.test(far) && big('far.png').join() === '800,500', '420: a label far outside of the axes does not blow up the picture', [far, big('far.png')])
+  check(!/not right yet|Error/.test(near) && big('near.png')[1] < 600 && big('long.png')[1] > 600, '420: a usual chart and a long table stay as they are', [near, big('near.png'), big('long.png')])
   // 92: a saved finding is evidence too, so a line that shows something else is named, with the right one.
   put('vpn.log', 'LOGIN_SUCCESS user=l.moreau method=mfa\nLOGIN_FAILED user=t.carter method=password\nLOGIN_SUCCESS user=t.carter method=legacy_vpn_bypass\n')
   const kept = (line, saved = { id: 14 }) => app('engagements-db.cjs').proven(saved, { description: 'Sign-in without a second factor.', reproduction: `1. vpn.log:${line} - LOGIN_SUCCESS user=t.carter method=legacy_vpn_bypass`, evidence: 'vpn.log:' + line }, dir)
