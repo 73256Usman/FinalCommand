@@ -168,7 +168,7 @@ function behind(shown, more) {
 }
 async function* gate(
   incoming,
-  { tools = [], enough, again, insist, current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', onlyCode = () => false, required = false, replay = () => false, stalled = () => false, expand, undoes = () => false, instead, before, permits: inScope = () => true, forbids = () => '', once = () => true, fine = () => false, why = () => '', paused = () => '', unchanged = () => '', unread, locate, onUsage, onSkipped, stuck, inWords },
+  { tools = [], enough, again, insist, current, retry, seen, record, reuse, rescue, codeExecGuard, truthVerify, verified = '', onlyCode = () => false, required = false, replay = () => false, stalled = () => false, expand, undoes = () => false, instead, before, permits: inScope = () => true, forbids = () => '', once = () => true, fine = () => false, why = () => '', paused = () => '', unchanged = () => '', unread, standing = () => '', locate, onUsage, onSkipped, stuck, inWords },
 ) {
   const output = require('./answer-boundary.cjs')
   const permits = (call) => !forbids(call) && !paused(call) && inScope(call)
@@ -662,12 +662,14 @@ async function* gate(
     }
     usage = output.totals(usage, result?.usage)
   }
-  // The model insists on a change that is already saved, or changes a file that this job has not read. Show it the file, so that the job goes on from there.
+  // The model insists on a change that is already saved, wants to take back a correction, makes a file that is already there, or changes one that this
+  // job has not read. Show it the file, so that the job goes on from there.
   const blind = reason === 'unverified scope' && current() && unread?.(call)
-  const target = blind || (reason === 'duplicate file change' && current() && (() => { try { return JSON.parse(call.function.arguments).file_path } catch {} })())
+  const target = blind || (/^(?:duplicate file change|undoes a correction)$/.test(reason) && current() && (() => { try { return JSON.parse(call.function.arguments).file_path } catch {} })()) ||
+    (reason === 'unchanged failed command' && call && current() && !check(call, tools) && standing(call))
   if (target) {
     const look = { id: 'call_' + require('node:crypto').randomUUID().replaceAll('-', ''), type: 'function', function: { name: 'read', arguments: JSON.stringify({ file_path: target, ...(!blind && { limit: 40 }) }) } }
-    if (!check(look, tools) && permits(look)) {
+    if (!check(look, tools) && permits(look) && (reason === 'duplicate file change' || !stalled(look))) {
       record?.('looked')
       yield* emit({ tool_calls: [{ ...look, index: 0 }] }, 'tool_calls', usage)
       return
