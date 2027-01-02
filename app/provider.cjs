@@ -863,6 +863,7 @@ class Bridge {
         await vision.beside(body.messages, signal)
       }
       o.vision = images.count > 0
+      o.pictures = images.fresh
       o.allowResize = !compress && this.active === 1 && frame?.step === 1 && this.turns.size <= 1
       // A long chat may outgrow the context that fitted when the model started.
       o.allowGrow = !compress && this.active === 1

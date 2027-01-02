@@ -64,7 +64,9 @@ function inspect(messages) {
       }),
     }
   })
-  return { count, prompt }
+  // Those behind the last answer were not looked at yet.
+  const after = messages.findLastIndex((m) => m.role === 'assistant')
+  return { count, prompt, fresh: count && messages.slice(after + 1).reduce((n, m) => n + (Array.isArray(m.content) ? m.content.filter((p) => p.type === 'image_url').length : 0), 0) }
 }
 const PICTURE = /^data:image\/(png|jpe?g|webp|gif|bmp);base64,/i
 // Why the pictures in this request cannot be looked at now, or an empty string.

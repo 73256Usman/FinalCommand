@@ -1,6 +1,7 @@
 'use strict'
 // What the engine really still knows of a chat (issues 289, 360, 364 and 365), measured with a model on this PC. The app must not run, and nothing of it is changed:
-// node docs/KeptChatLive.cjs [model id]
+// node docs/KeptChatLive.cjs [model id] [--late]
+// With --late the part for pictures is only loaded when the first picture comes, so the cost of that new start can be compared.
 // "kept" is the part of the last step that did not have to be read again. A job with long files, a second message, a pause, a file that is checked, a picture, and a job that goes on up to 55,000 tokens. It takes about two minutes.
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), zlib = require('node:zlib'), { execFileSync } = require('node:child_process')
 const temp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'fc-live-'))), dir = path.join(temp, 'project'), home = path.join(temp, 'home')
@@ -14,13 +15,15 @@ const user = (text, ...more) => ({ role: 'user', content: [{ type: 'text', text 
 const clock = (t, s) => user(`<system-reminder>\nTime sampled while preparing turn ${t}, step ${s}: 12:0${s % 10}\n</system-reminder>`)
 // A table of about 6,000 tokens that is another one each time.
 const table = (n) => 'date,branch,item,amount\n' + Array.from({ length: 330 }, (_, i) => `2026-03-${String((i % 28) + 1).padStart(2, '0')},${['north', 'south', 'east', 'west'][(i * 7 + n) % 4]},item ${n}-${i},${((i * 7919 + n * 104729) % 90000) / 100}`).join('\n') + '\n'
-function png(size = 96) {
+function png(size = 96, tall = size, dot = (x, y) => (x < size / 2 ? [200, 30, 30] : [30, 30, (y * 2) % 256])) {
   const crc = (b) => { let c = ~0; for (const x of b) { c ^= x; for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (c & 1 ? 0xedb88320 : 0) } return ~c >>> 0 }
   const part = (type, data) => { const b = Buffer.concat([Buffer.from(type), data]), n = Buffer.alloc(4), c = Buffer.alloc(4); n.writeUInt32BE(data.length); c.writeUInt32BE(crc(b)); return Buffer.concat([n, b, c]) }
-  const head = Buffer.alloc(13); head.writeUInt32BE(size, 0); head.writeUInt32BE(size, 4); head.set([8, 2, 0, 0, 0], 8)
-  const rows = Buffer.concat(Array.from({ length: size }, (_, y) => Buffer.from([0, ...Array.from({ length: size }, (_, x) => (x < size / 2 ? [200, 30, 30] : [30, 30, y * 2])).flat()])))
+  const head = Buffer.alloc(13); head.writeUInt32BE(size, 0); head.writeUInt32BE(tall, 4); head.set([8, 2, 0, 0, 0], 8)
+  const rows = Buffer.concat(Array.from({ length: tall }, (_, y) => Buffer.from([0, ...Array.from({ length: size }, (_, x) => dot(x, y)).flat()])))
   return 'data:image/png;base64,' + Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), part('IHDR', head), part('IDAT', zlib.deflateSync(rows)), part('IEND', Buffer.alloc(0))]).toString('base64')
 }
+// A page of a letter as large as the app shows one, with lines of words. Each one is another picture.
+const sheet = (n) => png(1000, 1414, (x, y) => (x > 90 && x < 910 && y > 120 && y < 1290 && y % 26 < 11 && (Math.floor(x / 7) * 31 + Math.floor(y / 26) * 17 + n) % 6 && (x * 7 + y * 13 + n) % 3 ? [20, 20, 20] : [255, 255, 255]))
 // What the model server holds, in MiB: what lies in the normal memory now, and what Windows has promised to it, the graphics card included.
 function memory(pid) {
   try {
@@ -30,7 +33,7 @@ function memory(pid) {
   } catch (e) { return { error: e.message.slice(0, 80) } }
 }
 async function main() {
-  const engine = new Engine(() => {}, () => false), options = { mode: 'work', quant: process.argv[2] || 'auto', backend: 'auto', ctx: 65536, autoContext: true, level: 2, max: 700, idle: 10 }
+  const engine = new Engine(() => {}, () => false), options = { mode: 'work', quant: process.argv.slice(2).find((a) => !a.startsWith('--')) || 'auto', backend: 'auto', ctx: 65536, autoContext: true, level: 2, max: 700, idle: 10 }
   const bridge = new Bridge(engine, () => ({ ...options }), home, dir)
   app('projects.cjs').lookup = () => ({ id: 'test', folder: dir, title: 'General', note: '' })
   await bridge.listen()
@@ -55,9 +58,10 @@ async function main() {
   const file = (n) => { const name = `bank_${n}.csv`, data = table(n); fs.writeFileSync(path.join(dir, name), data); did('read', { file_path: name }, data) }
   const done = async (r) => { raw.push({ role: 'assistant', content: r.said || 'Done.', reasoning_content: r.thought || 'That is all.' }); await event('complete') }
   try {
-    const opened = Date.now()
+    const opened = Date.now(), ram = Math.round(os.freemem() / 1048576)
+    if (process.argv.includes('--late')) engine.blind = true
     await engine.load(options)
-    console.log(JSON.stringify({ started: Date.now() - opened, model: engine.state.quant, ctx: engine.state.ctx, pictures: !!engine.state.vision, cacheRam: engine.state.cacheRam }))
+    console.log(JSON.stringify({ started: Date.now() - opened, model: engine.state.quant, ctx: engine.state.ctx, pictures: engine.state.vision ? engine.state.eyes : false, cacheRam: engine.state.cacheRam, freeBefore: { card: engine.state.hardware?.gpu?.free, memory: ram }, freeNow: { card: await engine.sampleMemory(), memory: Math.round(os.freemem() / 1048576) } }))
     await ask('can you do the march close for me? everything you need is in the folder, the bank files are the csv files. which branch has the highest total?')
     await go('first message')
     for (const n of [1, 2, 3, 4]) { file(n); var r = await go('file ' + n) }
@@ -78,8 +82,12 @@ async function main() {
     r = await go('third message')
     did('read_image', { file_path: 'logo.png' }, 'logo.png', 'I look at the logo.', user('The picture logo.png', { type: 'image_url', image_url: { url: png() } }))
     r = await go('a picture')
+    for (const n of [1, 2]) {
+      did('read_image', { file_path: `page_${n}.png` }, `page_${n}.png`, 'I look at the page.', user(`The picture page_${n}.png`, { type: 'image_url', image_url: { url: sheet(n) } }))
+      r = await go('a page ' + n)
+    }
     await done(r)
-    console.log(JSON.stringify({ memory: memory(engine.proc?.pid), state: { ctx: engine.state.ctx, pictures: !!engine.state.vision } }))
+    console.log(JSON.stringify({ memory: memory(engine.proc?.pid), state: { ctx: engine.state.ctx, pictures: engine.state.vision ? engine.state.eyes : false }, free: { card: await engine.sampleMemory(), memory: Math.round(os.freemem() / 1048576) } }))
     await ask('and now the other three files')
     for (const n of [6, 7, 8]) { file(n); r = await go('file ' + n) }
     await done(r)

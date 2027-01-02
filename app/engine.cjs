@@ -137,6 +137,7 @@ const ROOMY = 98304 // and where the model leaves much of the card free, so that
 // work that contextFor() adds once more.
 // The natural voice needs 1.4 GB whenever somebody talks. Where it is chosen, that much stays free beside the pictures too.
 const SPARE = { chat: 800, eyes: -384, voice: 0 }
+const CALM = 8000 // MiB of normal memory that are free before the part for pictures waits there. It takes about 1 GB of them.
 const enough = (needs) => Math.max(START, budget.align(Math.min((needs || 0) * 3.5, Math.max((needs || 0) * 2, 131072))))
 // A chat that is this long needs more room. The harness sums a chat up at 80 percent, or where 16,384 words for the answer and 1,024 more are left (pressure() in
 // session-context.cjs). That has to come later, also when the next step brings a long result or writes a long file.
@@ -228,8 +229,9 @@ function plan(h, o, files = available()) {
   let eyes = o.vision ? 'cpu' : undefined, along = false
   const beside = (more) => devicesKnown.limit(contextFor(h, model, margin + EYES + more, true, tuning.kvType), devicesKnown.recall(h, model), effectiveSpace)
   const alone = !!gpu && !gpu.shared && !gpu.unified && !useMultiGpu && !spread, spare = o.talks ? SPARE.voice : SPARE.eyes
-  if (o.vision && o.eyes !== 'cpu' && !eco && alone) {
-    const near = beside(0), most = beside(spare)
+  const near = alone && !eco && o.eyes !== 'cpu' ? beside(0) : 0
+  if (o.vision && near) {
+    const most = beside(spare)
     if (o.autoContext ? near >= 32768 && near * 0.7 > (o.needs || 0) : near >= ctx) {
       eyes = 'card'
       if (o.autoContext) ctx = Math.min(ctx, most >= START ? most : near)
@@ -237,13 +239,18 @@ function plan(h, o, files = available()) {
   }
   // A model that can read pictures has that part from the start on, where a long chat and other programs still have room beside it. Any job may want to
   // look at a page or a chart in its middle, and to load the part then takes a new start of the engine (issue 289).
-  if (!o.vision && o.autoContext && o.able?.(model) && o.eyes !== 'cpu' && !eco && alone && free >= 5000 && !o.resize) {
-    const near = beside(spare)
+  if (!o.vision && o.autoContext && o.able?.(model) && !eco && alone && free >= 5000) {
     // A longer chat that makes a new start anyway takes the part along as well, so that a picture needs no second one.
-    if (near >= Math.max(ALONG, (o.needs || 0) * 1.6, o.grow && !o.grow.eyes ? o.grow.prior * 1.25 : 0)) {
+    const least = Math.max(ALONG, (o.needs || 0) * 1.6, o.grow && !o.grow.eyes ? o.grow.prior * 1.25 : 0), room = near && !o.resize ? beside(spare) : 0
+    if (room >= least) {
       along = true
       eyes = 'card'
-      ctx = Math.min(ctx, near)
+      ctx = Math.min(ctx, room)
+    } else if (free >= CALM && h.logical >= 8) {
+      // The card has no room for it, as with a model of 9B on a card of 10 GB and a browser. It waits in normal memory then, and the processor reads the
+      // picture: about 15 seconds. The new start took 15 to 30, in the middle of the job, and there the processor read the picture too.
+      along = true
+      eyes = 'cpu'
     }
   }
   // Room for a chat that is far from needing it takes the last graphics memory away from everything else. Windows then
@@ -317,6 +324,7 @@ function plan(h, o, files = available()) {
     spread,
     eyes,
     along,
+    near: near >= 32768 ? near : 0,
     quick: tuning.quick,
     oneRam: tuning.oneRam,
     expertCache: spread ? experts.cache || 0 : 0,
@@ -535,6 +543,12 @@ class Engine {
     this.loading = null
     this.status(phase, { error: null, loaded: false, layers: null, quant: null, reason: null, ctx: null })
   }
+  // The processor reads pictures here, and the card would have room for it with a shorter chat. That is worth a new start where nobody waits for it yet, because the
+  // photo is still in the message box, or where several pictures come at once. It is not worth it for one page that a job looks at in its middle.
+  faster(o) {
+    const s = this.state
+    return !!s.vision && s.eyes === 'cpu' && s.near * 0.7 > (o.needs || 0) && (!!o.early || o.pictures >= 3)
+  }
   // Nobody has asked for anything in a while, so the graphics card is free for something else. The chat waits in a file: the next question goes on
   // from there, and the chat is not read from its first word again. Whoever comes back meanwhile finds the engine as it was. The same goes for a
   // chat that was deleted meanwhile: a few seconds later the engine goes to rest without it.
@@ -605,13 +619,14 @@ class Engine {
         // The same model file stays, so a longer chat never changes its answers' style halfway.
         // The part for pictures that no picture has used yet comes along only where the longer chat leaves room for it.
         const spare = this.state.along && !o.vision
-        o = { ...o, pack, vision: o.vision || (this.state.vision && !spare), eyes: (!spare && this.state.eyes) || o.eyes, grow: { model: this.state.quant, prior: this.state.ctx, to, eyes: !!this.state.vision } }
+        o = { ...o, pack, vision: o.vision || (this.state.vision && !spare), eyes: (!spare && this.state.eyes) || o.eyes, grow: { model: this.state.quant, prior: this.state.ctx, to, eyes: !!this.state.vision && this.state.eyes === 'card' } }
         this.stop('Making room for a longer chat')
       }
     }
     if (this.proc && this.state.loaded) {
+      const faster = o.vision && this.faster(o)
       if (o.vision && this.state.along) this.state.along = false // From now on a picture is in the chat.
-      if (!o.vision || this.state.vision) return
+      if (!o.vision || (this.state.vision && !(faster && ram() >= 2600))) return
       if (ram() < 2600)
         throw Error(NO_ROOM)
       const before = this.ver, pack = await this.keep.pack()
@@ -684,8 +699,8 @@ class Engine {
     if (o.grow) {
       // The earlier size was running a moment ago, so it is always a safe minimum. The larger one was worked out from
       // the memory that is really free. Forgetting it here would start the same size again and again.
-      // That was without the part for pictures, where it only comes along now.
-      const measured = first.backend !== 'cpu' && (!first.along || o.grow.eyes)
+      // That was without the part for pictures on the card, where it only comes there now.
+      const measured = first.backend !== 'cpu' && (!first.along || first.eyes !== 'card' || o.grow.eyes)
       first.ctx = Math.max(first.ctx, o.grow.prior, (measured && o.grow.to) || 0)
       first.reason = 'More room for a longer chat'
     }

@@ -251,6 +251,21 @@ async function once() {
   await Promise.all([g.load({ vision: true, early: true }), g.load({ vision: true })])
   check(String(moved) === 'save', '365: the question behind it does not write the chat a second time', moved)
   g.keep.sweep(); clearInterval(g.timer)
+  // 289: the part for pictures waits in normal memory, because the card has little room. A picture in the middle of a job needs no new start then.
+  const seen = async (state, o) => {
+    let starts = 0
+    const x = new Engine(() => {}, () => false)
+    Object.assign(x, { proc: {}, state: { ...e.state, loaded: true, quant: 'x', vision: true, eyes: 'cpu', along: true, near: 0, ...state }, retire() {}, start: async () => void starts++, json: e.json })
+    await x.load({ vision: true, needs: 20000, pictures: 1, ...o })
+    clearInterval(x.timer); x.keep.sweep()
+    return [starts, x.state.along]
+  }
+  check(String(await seen({})) === '0,false', '289: a page that a job looks at needs no new start', await seen({}))
+  check((await seen({}, { early: true }))[0] === 0 && (await seen({}, { pictures: 5 }))[0] === 0, '289: nor does anything else where the card has no room for that part at all')
+  check((await seen({ near: 44544 }))[0] === 0 && (await seen({ near: 44544 }, { early: true }))[0] === 1 && (await seen({ near: 44544 }, { pictures: 3 }))[0] === 1, '289: where it has, a photo in the message box and three pictures at once are worth it')
+  check((await seen({ near: 44544 }, { early: true, needs: 40000 }))[0] === 0 && (await seen({ near: 44544, eyes: 'card' }, { early: true }))[0] === 0, '289: not in a long chat, and not when the card reads them already')
+  const shot = { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } }, { exists } = app('vision.cjs')
+  if (exists()) check(app('vision.cjs').inspect([{ role: 'user', content: [shot] }, { role: 'assistant', content: 'ok' }, { role: 'user', content: [shot, shot] }]).fresh === 2, '289: only the pictures behind the last answer count as new')
 }
 
 // 360, 365, 289: what a start takes of the card and of the memory.
@@ -279,22 +294,26 @@ function sizes() {
   check((drive(pc(9300), { read: 300 }) > 0) === room && (drive(pc(3500, { gpu: card(3500, 4096) })) > 0) === room && (drive(bare) > 0) === room, '365: a slow one, a small one and the processor still do')
   const at = (free, more) => plan(pc(free), { ...o, ...more }, [nine])
   check([8300, 8600].every((f) => at(f).ctx === 65536), '365: a model that fills the card starts with the size it had', [8300, 8600].map((f) => at(f).ctx))
-  check(at(8600, eyes).along === false && at(8600, eyes).eyes === undefined, '289: and there the part for pictures waits until it is needed')
+  const few = { freeRam: 7000 }, small = (free, more) => plan(pc(free, few), { ...o, ...eyes, ...more }, [nine])
+  check(small(8600).along === false && small(8600).eyes === undefined, '289: and there the part for pictures waits until it is needed, where the PC has little normal memory')
+  check([8000, 8300, 8600, 9000].every((f) => at(f, eyes).along && at(f, eyes).eyes === 'cpu' && at(f, eyes).ctx === at(f).ctx), '289: with more of it the part waits there from the start, and the chat keeps its size', [8000, 9000].map((f) => [at(f, eyes).eyes, at(f, eyes).ctx, at(f).ctx]))
+  check(!plan(pc(8600, { logical: 4 }), { ...o, ...eyes }, [nine]).along, '289: not on a small processor, which would read a picture for minutes')
+  check(at(8300, { ...eyes, resize: { model: 'Q4_K_M', target: 40000, prior: 65536 } }).eyes === 'cpu', '289: a chat that is made shorter keeps the part that way')
   check(at(9400, eyes).along && at(9400, eyes).ctx >= 65536 && at(9400, eyes).ctx < 76000, '289: with nothing else on the card it comes along, and 1.2 GB stay free', [at(9400, eyes).along, at(9400, eyes).ctx])
   const big = plan(pc(11500, { gpu: card(11500, 12288) }), { ...o, ...eyes }, [nine])
   check(big.along && big.eyes === 'card' && big.ctx >= 65536 && big.ctx <= 98304, '289: where a long chat has room beside it, it comes along from the start', [big.along, big.ctx])
   const wide = plan(pc(11500, { gpu: card(11500, 12288) }), o, [nine])
   check(wide.ctx === 98304 && !wide.along, '365: a card with much left gives a long job its room from the start', wide.ctx)
-  check(!plan(pc(11500, { freeRam: 4000 }), { ...o, ...eyes }, [nine]).along && !plan(pc(11500, { battery: true }), { ...o, ...eyes }, [nine]).along && !plan(pc(11500), { ...o, ...eyes, eyes: 'cpu' }, [nine]).along, '289: not with little memory, on battery or where the processor shall read them')
-  check(!plan(pc(11500), { ...o, ...eyes, needs: 90000 }, [nine]).along && !plan(pc(11500), { ...o, ...eyes, needs: 60000, grow: { eyes: false } }, [nine]).along, '289: nor where the chat needs the room itself')
+  check(!plan(pc(11500, { freeRam: 4000 }), { ...o, ...eyes }, [nine]).along && !plan(pc(11500, { battery: true }), { ...o, ...eyes }, [nine]).along && plan(pc(11500), { ...o, ...eyes, eyes: 'cpu' }, [nine]).eyes === 'cpu', '289: not with little memory or on battery, and where the processor shall read them the card stays free')
+  check(plan(pc(11500), { ...o, ...eyes, needs: 90000 }, [nine]).eyes === 'cpu' && plan(pc(11500), { ...o, ...eyes, needs: 60000, grow: { eyes: false } }, [nine]).eyes === 'cpu', '289: nor on the card where the chat needs the room itself')
   // A model of 4B beside a browser and a few other programs, on a card of 10 GB: 8.1 and 8.5 GB were free there. A job of 48,000 words has room in it with pictures.
   const four = { id: 'four', name: 'four.gguf', size: 3954 * 1048576, header: { arch: 'qwen35', ctxTrain: 262144, isQwen35: true } }, job = (free, more) => plan(pc(free), { ...o, ...eyes, ...more }, [four])
   check([8065, 8534].every((f) => job(f).along && filled(job(f).ctx) > 48100) && job(8065).ctx < 84000 && job(9900).ctx === 98304, '365: a model of 4B has room for a long job from the start, with the part for pictures', [8065, 8534, 9900].map((f) => job(f).ctx))
-  check(!job(7200).along && job(7200).ctx >= 65536, '365: with less room it waits, and the chat has what it had', [job(7200).along, job(7200).ctx])
-  check(job(8534, { talks: true }).along && job(8534).ctx - job(8534, { talks: true }).ctx > 10000 && !at(9400, { ...eyes, talks: true }).along, '289: the natural voice finds its room beside that', [job(8534).ctx, job(8534, { talks: true }).ctx])
+  check(job(7200).eyes !== 'card' && job(7200).ctx >= 65536, '365: with less room it waits, and the chat has what it had', [job(7200).along, job(7200).ctx])
+  check(job(8534, { talks: true }).along && job(8534).ctx - job(8534, { talks: true }).ctx > 10000 && at(9400, { ...eyes, talks: true }).eyes === 'cpu', '289: the natural voice finds its room beside that', [job(8534).ctx, job(8534, { talks: true }).ctx])
   const grown = job(8900, { needs: 48100, grow: { prior: 69120, eyes: false } })
   check(grown.along && grown.ctx >= 69120 * 1.25, '289: a chat that makes a new start for its length takes that part along', [grown.along, grown.ctx])
-  check(!job(8100, { needs: 48100, grow: { prior: 69120, eyes: false } }).along, '289: but not where the chat would hardly get longer then')
+  check(job(8100, { needs: 48100, grow: { prior: 69120, eyes: false } }).eyes !== 'card', '289: but not where the chat would hardly get longer then')
   check(!plan(pc(11500), { ...o, ...eyes, autoContext: false }, [nine]).along, '289: a size that the person chose stays')
   known.reset()
 }
