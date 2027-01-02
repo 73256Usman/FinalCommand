@@ -13,10 +13,13 @@ const ALARM = ' Somebody may be in danger right now, and whoever helps has no ha
 const LEAVE = ALARM.replace('one to call emergency services,', 'one to get everybody out at once and to call emergency services from outside,')
 // The page of an emergency. "Never do abdominal thrusts unless you are trained" stood above the very steps that tell to do them, in 1 of 13 answers. On the page that is a
 // remark in brackets behind its step, and there it stays when it does not begin with a "don't".
-const inStep = (page) => page.replace(/\((?:do not|don['’]t|never) ([^()]{0,80}?) ?unless ([^()]{0,40}\btrain[^()]{0,40})\)/gi, '(Only $1 if $2)')
-// 10 of the same 13 did not say that a baby needs other steps, although the page has a list of its own for that.
+const inStep = (page) => page.replace(/\((?:do not|don['’]t|never) ([^()]{0,80}?) unless ([^()]{0,40}\btrain[^()]{0,40})\)/gi, '(Only $1 if $2)')
+// 10 of the same 13 did not say that a baby needs other steps, although the page has a list of its own for that, beside the one for everybody else.
 const INFANT = /\b(?:infants?|bab(?:y|ies)|newborns?)\b/i, ITEM = /^(?:[-•*–]|\d{1,2}[.)])\s/, BABY = 'This page has other steps for a baby. Behind the list say in one sentence what to do with a baby instead.'
-const baby = (page, ask) => (!INFANT.test(ask) && page.split('\n').some((s, i, all) => INFANT.test(s) && !ITEM.test(s) && [1, 2, 3].every((n) => ITEM.test(all[i + n] || ''))) ? BABY : '')
+const baby = (page, ask) => {
+  const heads = page.split('\n').filter((s, i, all) => !ITEM.test(s) && [1, 2, 3].every((n) => ITEM.test(all[i + n] || ''))).map((s) => INFANT.test(s))
+  return !INFANT.test(ask) && heads.includes(true) && heads.includes(false) ? BABY : ''
+}
 const RISKY = 'One wrong step in this can badly hurt somebody. Take the answer from the page in this chat that shows it, and name the page. If none does, look it up with research_web, action web_search, before you answer. Add no step of your own.'
 const AGAIN = 'The person says that your answer before was not right, and nothing in this chat has shown that it was. Do not repeat it and do not change it from your own mind. Look it up now with research_web, action web_search, and answer the question again from what the results show. The question was: '
 const POINT = ' What the person wants checked now: '
