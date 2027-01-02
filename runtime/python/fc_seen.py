@@ -822,7 +822,8 @@ def _each(path):
 
 
 # "Write the results as values" is about the results, "turn the formulas into values" and "values only" about all there is.
-_VALUES = r"(?i)\bas (?:plain |fixed |static )?values\b(?! (?:of|for|between)\b)"
+# So is "i just need the results in there": the draft had formulas, and the warning sent the model back from the right values to them (issue 408).
+_VALUES = r"(?i)\bas (?:plain |fixed |static )?values\b(?! (?:of|for|between)\b)|\b(?:just|only) (?:really )?(?:need|want) (?:the )?(?:results?|values|numbers)\b(?! (?:of|from|for)\b)|\b(?:need|want) (?:just|only) (?:the )?(?:results?|values|numbers)\b(?! (?:of|from|for)\b)|\b(?:results|numbers) only\b"
 _ALL_VALUES = r"(?i)\bvalues only\b|\bformulas?(?: (?:in|on|of|from) [^.,;\n]{1,40}?)? (?:to|into|with) (?:their |plain |fixed |static )?values\b(?! (?:of|for|from|between)\b)|\b(?:everything|workbook|sheet|file) as (?:plain |fixed |static )?values\b"
 # "Write formulas, not as values."
 _NOT_SO = r"(?i)(?:\b(?:not|never|rather than|instead of)|n[\u2019']t)\s(?:(?!formula)[^.,;\n]){0,30}$"

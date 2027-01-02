@@ -10,13 +10,22 @@ function range(ask) {
   const one = all[0]
   return one && new Set(all.map((x) => Object.values(x).join())).size === 1 && one.left <= one.right && one.top <= one.bottom && (one.right - one.left + 1) * (one.bottom - one.top + 1) < 2000 ? one : null
 }
+// "I need the category values in my report below, D17 to D22", "do D4 to D15 please": no word says that the result goes there. The workbook does, when the cells are empty.
+const NAMED = new RegExp(String.raw`(?<![\w$:!])${CELL}\s*(?::|-|–|to|through)\s*${CELL}`, 'g'), STAYS = /\b(?:empty|blank|leave|keep|skip|ignore|delete|remove|hide|without|except|not|never|from|of|between)\b[^.!?;\n]{0,25}$|n['’]t\b[^.!?;\n]{0,25}$|[a-z]\($/i
+function gap(ask) {
+  const s = String(ask || ''), all = [...s.matchAll(NAMED)].filter((m) => !(m[1] === m[3] && /^[QH]$/.test(m[1]) && +m[2] < 5 && +m[4] < 5) && !/^[FC]Y$/.test(m[1]) && !STAYS.test(s.slice(0, m.index))).map(([, a, r, b, t]) => ({ left: number(a), top: +r, right: number(b), bottom: +t, gap: true }))
+  const one = all[0]
+  return one && new Set(all.map((x) => Object.values(x).join())).size === 1 && one.left <= one.right && one.top <= one.bottom && (one.right - one.left + 1) * (one.bottom - one.top + 1) < 2000 ? one : null
+}
+// "Requests R1 to R4" and "FY2018 to FY2020" are no cells: these lie beside or below what the sheet holds.
+const near = ({ rows }, at) => rows.size > 0 && at.top <= Math.max(...rows.keys()) + 12 && at.left <= Math.max(...[...rows.values()].flatMap((r) => [...r.keys()])) + 4
 const cells = (sheet) => new Map([...(sheet?.rows || [])].flatMap(([r, row]) => [...row].map(([c, o]) => [`${letter(c)}${r}`, o.f ? '=' + (o.x || o.v) : o.v])))
 // The note behind the result of a script. Empty where the named cells hold something new, or where that cannot be told.
 function missed(ask, messages, said, folder) {
-  const at = range(ask)
+  const at = range(ask) || gap(ask)
   if (!at || (at.left === at.right && at.top === at.bottom) || !folder || !/"fileChanges":\s*\[/.test(said)) return ''
   let saved = []
-  try { saved = (JSON.parse(said).fileChanges || []).map((s) => /^(?:created|changed) (.+?\.xls[xm])(?= \(|$)/i.exec(s)?.[1]).filter(Boolean) } catch {}
+  try { saved = (JSON.parse(said).fileChanges || []).map((s) => /^(?:created|changed|saved) (.+?\.xls[xm])(?= \(|, but NOTHING|$)/i.exec(s)?.[1]).filter(Boolean) } catch {}
   const given = [...new Set(messages.filter((m) => m.role === 'user').flatMap((m) => [...(typeof m.content === 'string' ? m.content : (m.content || []).map((p) => p.text || '').join('\n')).matchAll(/\\?"readOnlyCopy\\?":\s*\\?"([^"]+?\.xls[xm])\\?"/gi)].map((x) => x[1].replace(/\\\\/g, '\\'))))]
   if (saved.length !== 1 || given.length !== 1) return ''
   const file = path.resolve(folder, saved[0]), { grids } = require('./defects.cjs')
@@ -25,7 +34,7 @@ function missed(ask, messages, said, folder) {
   for (let r = at.top; r <= at.bottom; r++) for (let c = at.left; c <= at.right; c++) inside.push(name(c, r))
   // A workbook of its own has nothing to compare with.
   const pairs = now.map((s) => [cells(before.find((x) => x.name === s.name)), cells(s), s.name, before.some((x) => x.name === s.name)])
-  if (!pairs.some((p) => p[3])) return ''
+  if (!pairs.some((p) => p[3]) || (at.gap && (!before.some((s) => near(s, at)) || pairs.some(([a]) => inside.some((x) => a.get(x)))))) return ''
   const differs = pairs.map(([a, b]) => inside.filter((x) => (a.get(x) || '') !== (b.get(x) || ''))), line = at.top === at.bottom || at.left === at.right
   // The first cell of the range and then on in the wrong direction.
   const off = pairs.map(([a, b]) => [...b.keys()].filter((x) => !inside.includes(x) && (a.get(x) || '') !== b.get(x))), flat = at.top === at.bottom

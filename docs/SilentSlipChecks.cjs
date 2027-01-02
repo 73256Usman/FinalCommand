@@ -217,6 +217,14 @@ async function sloped() {
   assert.match(await where('for i, v in enumerate(vals): ws.cell(row=2, column=4 + i).value = v', 'Put the three values into D2 to D4.'), /only D2 of these cells is new[^]*wrote into E2, F2\. D2:D4 is one COLUMN, from top to bottom: for i, v in enumerate\(values\): ws\.cell\(row=2 \+ i, column=4\)\.value = v/)
   assert.deepEqual([await where('for i, v in enumerate(vals): ws.cell(row=2, column=17 + i).value = v'), await where('ws["E2"] = 1', 'Add up column H and put the sum in E2.'), await where('ws["E2"] = 1', 'Compare the sales in Q1 to Q4.')], ['', '', ''])
   assert.deepEqual([range('Fill B2 to B9 with the totals, then put the sums in C2 to C5'), range('what is the total of B2:B9'), range('Fill in F2:F20 please')], [null, null, { left: 6, top: 2, right: 6, bottom: 20 }])
+  // 424: no word says that the result goes there, and the zeros stood in D1 and D2. The cells are empty, so they are the place. A later script changed nothing more.
+  const report = 'i need the category values from the data table in my report below, I7 to I12. can u look them up and fill them in as numbers'
+  const aside = /wants the result in I7:I12\. In out\.xlsx nothing in I7:I12 is different from the original, and 6 of its 6 cells are empty\. The script wrote into I1, I2\. I7:I12 is one COLUMN/
+  assert.match(await where('ws["I1"] = ws["I2"] = 0', report), aside)
+  assert.match(missed(report, [{ role: 'user', content: JSON.stringify({ readOnlyCopy: given }) }], JSON.stringify({ fileChanges: ['saved out.xlsx, but NOTHING in it is different from before this script.'] }), work), aside)
+  for (const [code, said] of [['for i, v in enumerate(vals): ws.cell(row=7 + i, column=9).value = v', report], ['ws["E2"] = 1', 'The column H has numbers, H2 to H4. Put their sum in E2.'], ['ws["E2"] = 1', 'Leave I7 to I12 empty and put the sum in E2.'], ['ws["E2"] = 1', 'Put the sum of I7 to I12 in E2.'], ['ws["E2"] = 1', 'The requests R1 to R4 and FY2018 to FY2020 count. Put the sum in E2.']]) assert.equal(await where(code, said), '', said)
+  const drawn = 'from PIL import Image\nImage.new("RGB", (40, 30), "red").save("same.png")'
+  await taken(drawn); const twice = String((await taken(drawn)).fileChanges); assert.match(twice, /drawn again just as it was/); assert.doesNotMatch(twice, /no condition held/)
   pass('values that stand beside the cells of the request are named')
   // openpyxl takes value=None for "no value given", so the cell that a script wanted to empty stayed full.
   await plain('ws["R3"], ws["S4"], ws["T5"] = 22, 33, 44\nws.cell(row=3, column=18, value=None)\nws.cell(4, 19, None)\nnothing = None\nws.cell(row=5, column=20, value=nothing)', /^\[\('T5', 44\)\]/)

@@ -598,7 +598,7 @@ def _keep_files():
                     import fc_seen
 
                     if fc_seen.unchanged(copies[path][0], path):
-                        rows.append([path, f"saved {short(path)}, but NOTHING in it is different from before this script. If something was to change, it did not happen: " + ("it went into another workbook, as the output of the script says" if "fc_books" in sys.modules and sys.modules["fc_books"].lost() else "no condition held or no text was found. Look at the real content and change it there") + (f", single lines with the tool edit on {short(path)}" if paper else "") + fc_seen.looks(path) + (fc_seen.inside(path) if looked < 8 and os.path.getsize(path) else "")])
+                        rows.append([path, f"saved {short(path)}, but NOTHING in it is different from before this script. If something was to change, it did not happen: " + ("it went into another workbook, as the output of the script says" if "fc_books" in sys.modules and sys.modules["fc_books"].lost() else "the picture was drawn again just as it was" if path.lower().endswith((".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp")) else "no condition held or no text was found. Look at the real content and change it there") + (f", single lines with the tool edit on {short(path)}" if paper else "") + fc_seen.looks(path) + (fc_seen.inside(path) if looked < 8 and os.path.getsize(path) else "")])
                         looked += 1
                         continue
                 except Exception:
