@@ -205,11 +205,16 @@ function circling(state, messages, call, key, said, bad, fresh) {
   state.idle = known.has(brought) || known.has(same) || (!fresh && back.IDLE.test(value)) ? (state.idle || 0) + 1 : 0
   known.add(brought)
   if (same) known.add(same)
-  return state.idle >= AGAIN
+  // A workbook was saved by seven versions of one script, 35 seconds each, and it stayed as it was every time (issue 225).
+  if (fresh && back.IDLE.test(value)) state.voids = (state.voids || 0) + 1
+  else if (ran.fileChanges?.length && !back.IDLE.test(value)) state.voids = 0
+  state.void = fresh && back.IDLE.test(value) && state.voids % VOID === 0
+  return state.idle >= AGAIN || state.void
 }
 // A command that only shows something.
 const glanced = (call) => /^(?:pwsh|bash)$/.test(call.function?.name) && require('./harmless.cjs').glances(require('./file-feedback.cjs').code(call.function.arguments))
 const AGAIN = 2, // scripts in a row that brought nothing new
+  VOID = 3, // new scripts that saved a file as it was before, with no change to it in between
   TELLS = 40 // characters that two scripts do not print alike by chance
 // One new version of a script after the other, and each one fails. No two are the same letters, so the counts of equal steps never see it.
 // The script that goes well at last ends the row, and so does a changed file or another step. A look at the data does not: the next version fails as before.
@@ -310,6 +315,9 @@ function aside(state, messages, calls, results, size = 0) {
   // One part that does not work must not end a long job whose other parts were never begun.
   const open = size > 1200 ? (state.wanted?.files || []).filter((f) => !state.savedFiles?.has(f)) : []
   if (state.asides > (open.length ? 8 : 3) || state.asideDry > 6 || state.asideTotal > (size > 1200 ? 40 : 6)) return ''
+  const voids = state.void && !state.stalled && !(state.idle >= AGAIN) ? state.voids : 0
+  state.void = false
+  if (voids > (size > SHORT ? 2 * VOID : VOID)) return ''
   const last = calls.at(-1)
   state.asideAt = state.ids.size
   state.asideKnown = state.counts.size
@@ -324,6 +332,7 @@ function aside(state, messages, calls, results, size = 0) {
   const said = results.get(last?.id)?.content
   const text = (typeof said === 'string' ? said : (said || []).map((p) => p.text || '').join('')).trim()
   const begin = `You are going round in circles. ${turned ? 'The last scripts only brought results that were there before. The last one was ' : ''}${last?.function?.name} with ${args} ${turned ? 'and gave' : 'has already given the same result several times and will give it again'}: "${text.slice(0, 200).replace(/\s+/g, ' ')}${text.length > 200 ? '…' : ''}". Do not run ${turned ? 'any of them' : 'it'} again. `
+  if (voids) return `${voids} scripts of this job saved a file, and nothing in the file was different after any of them: what they wrote went somewhere else, or no line of it ran. Do not send the whole script again. First run a script of a few lines that makes only the first new piece (one sheet with one row, or one cell) in the workbook that it opened with load_workbook, saves it and prints wb.sheetnames and that cell. When that piece is in the file, add the rest to this script.`
   // The step went well each time. Nothing has to be found any more, and "could not be found" would be untrue.
   const well = text && !/"exitCode":\s*-?[1-9]|\[exit code:\s*-?[1-9]|^\s*(?:<[a-z_]+>)?\s*Error\b|"error"\s*:/i.test(text) && !pure.has(last?.function?.name) && /"created"|"fileChanges":\s*\["|has been (?:updated|created)/.test(text)
   if (well && !open.length)
@@ -332,7 +341,7 @@ function aside(state, messages, calls, results, size = 0) {
     return begin + `This part has to wait. Leave it now and do not touch it again before everything else is ready. These result files were not written yet: ${open.slice(0, 8).join(', ')}${open.length > 8 ? ` and ${open.length - 8} more` : ''}. Read again what the request says about ${open[0]} and begin with it. At the end say which part stayed open.`
   // Sixteen scripts that only looked, and none of them wrote into the workbook that the person wants back (issue 225).
   const due = [...new Set([...(state.truth?.books || []).map((b) => b.name), ...(state.wanted?.files || []).filter((f) => !state.savedFiles?.has(f))])]
-  if (due.length && !/"fileChanges":\s*\["|"created":\s*"|has been (?:updated|created)/.test([...results.values()].map((m) => (typeof m?.content === 'string' ? m.content : '')).join('\n')))
+  if (due.length && !/"fileChanges":\s*\["(?!saved )|"created":\s*"|has been (?:updated|created)/.test([...results.values()].map((m) => (typeof m?.content === 'string' ? m.content : '')).join('\n')))
     return begin + `Nothing is saved yet: no step of this job has written a file, and the person wants ${due.slice(0, 4).join(', ')}${state.truth?.books ? ' back with the changes' : ''}. You have looked enough. Write one script now that does the whole work with what the results above show and saves the file at its end. Check the file once after that, and correct it there.`
   return begin +
     'Do one of these now. Use what you already have. Or get the missing part in a different way: another tool, a short script, another search word, another part of the file. ' +

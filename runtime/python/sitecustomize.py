@@ -132,11 +132,13 @@ def _show_values():
             import fc_joins
 
             said = fc_marks.report() + seen.missed() + seen.swallowed() + seen.same_place() + seen.uneven() + seen.skipped() + _COUNTED[:1] + fc_joins.report() + fc_branches.report(*told) + fc_sums.report(*told, fc_branches._seen)
-            said += fc_charts.report() + fc_counts.report() + fc_books.report()
+            said += fc_charts.report() + fc_counts.report() + fc_books.report() + (fc_books.beside(*told) if "openpyxl.worksheet.worksheet" in sys.modules and "#" in told[0] else [])
             if told[0]:
                 import fc_loops
 
                 said += fc_loops.report(*told, fc_branches._seen)
+                if any("is the same place in every round" in x for x in said):
+                    said = [x for x in said if "into the same row again and again" not in x]
             if told[0].count("\n") > 2:
                 import fc_typed
 
@@ -592,7 +594,7 @@ def _keep_files():
                     import fc_seen
 
                     if fc_seen.unchanged(copies[path][0], path):
-                        rows.append([path, f"saved {short(path)}, but NOTHING in it is different from before this script. If something was to change, it did not happen: no condition held or no text was found. Look at the real content and change it there" + (f", single lines with the tool edit on {short(path)}" if paper else "") + fc_seen.looks(path) + (fc_seen.inside(path) if looked < 8 and os.path.getsize(path) else "")])
+                        rows.append([path, f"saved {short(path)}, but NOTHING in it is different from before this script. If something was to change, it did not happen: " + ("it went into another workbook, as the output of the script says" if "fc_books" in sys.modules and sys.modules["fc_books"].lost() else "no condition held or no text was found. Look at the real content and change it there") + (f", single lines with the tool edit on {short(path)}" if paper else "") + fc_seen.looks(path) + (fc_seen.inside(path) if looked < 8 and os.path.getsize(path) else "")])
                         looked += 1
                         continue
                 except Exception:

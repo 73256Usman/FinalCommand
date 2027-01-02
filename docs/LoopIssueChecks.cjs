@@ -380,6 +380,12 @@ function failing() {
   const books = () => Object.assign(safety.turn(), { truth: { books: [{ name: '56427.xlsx' }] } })
   check(/Nothing is saved yet: no step of this job has written a file, and the person wants 56427\.xlsx back with the changes\.[^]*Write one script now/.test(look(books())), '225: looking without an end is told to write the file', look(books()).slice(0, 600))
   check(/Do one of these now/.test(look(safety.turn())) && !/Nothing is saved yet/.test(look(safety.turn()) + look(books(), step('run_python', { code: 'save()' }, good('ok', ['changed 56427.xlsx (4 rows)'])))), '225: not where nothing is to be saved, or where it is')
+  // Seven versions of one script saved the workbook, and it was the same after each of them.
+  const same = (i) => works(i, ['saved sales.xlsx, but NOTHING in it is different from before this script.'])
+  const void_ = (size, make, n = 20) => { const list = [user('Add a sheet to the workbook. '.padEnd(size, 'Include the totals. '))], turn = books(), told = []; for (let i = 0; i < n; i++) { list.push(...make(i)); const body = { messages: structuredClone(list), tools: structuredClone(tools) }; if (route(body, 'work', '', turn) === 'limited') return { ran: i + 1, told }; const m = /(\d+) scripts of this job saved a file, and nothing in the file was different/.exec(JSON.stringify(body.messages.at(-1))); if (m) told.push(`${i + 1}:${m[1]}`) } return { ran: 0, told } }
+  const often = [void_(100, same), void_(1600, same)], once = [void_(100, (i) => (i % 3 === 2 ? saves(i) : same(i))), void_(100, (i) => (i < 2 ? same(i) : works(i)), 5)]
+  check(JSON.stringify(often) === JSON.stringify([{ ran: 6, told: ['3:3'] }, { ran: 9, told: ['3:3', '6:6'] }]), '225: scripts that save a file as it was', often)
+  check(once.every((r) => !r.ran && !r.told.length), '225: not when one of them changed the file, or looks at it', once)
   for (const size of [100, 1600]) {
     const r = job(size, 60, (i) => fails(i))
     check(r.ran === 10, `225: two errors in turn end the job, request of ${size} characters`, r.ran)
@@ -564,6 +570,30 @@ wb.save('stock.xlsx')`)
   const row = "row = {\"Today's Date\": 1}\n", plainly = await run(row + "if row['Today's Date']:\n    print(1)"), inside = await run(row + `print(f"Date={row['Today's Date']}, x")`)
   check(/apostrophe in Today's Date ends the text[^]*"Today's Date"\./.test(plainly) && !/take the value out/.test(plainly) && /take the value out first, such as value = row\["Today's Date"\]/.test(inside), '225: a name with an apostrophe', [plainly.slice(-400), inside.slice(-400)])
   check(!/apostrophe/.test(await run("x = 'abc\nprint(x)") + await run("print('a' 'b' c)")), '225: another slip is told as it was')
+  // The script made its sheets in a second workbook, read each column one too far and wrote the first row over the headings. None of it is an error (I225B, 2027-01-02).
+  const report = "import openpyxl\nfrom openpyxl import Workbook, load_workbook\nwb = Workbook(); ws = wb.active; ws.title = 'Report'\nws.append(['Store', 'Brand', 'Sales Quantity', 'Sales $', 'Stock on Hand'])\nfor i in range(1, 4): ws.append([i, 'X', i, i * 2.5, i * 3])\nwb.save('week.xlsx')\nwb = load_workbook('week.xlsx'); ws = wb['Report']\n"
+  const astray = await run(report + "new = Workbook().create_sheet('By Brand'); new.append(['Brand', 'Sum'])\nwb.save('week.xlsx')"), inPlace = await run(report + "new = wb.create_sheet('By Brand'); new.append(['Brand', 'Sum'])\nwb.save('week.xlsx')\nb = Workbook(); b.active['A1'] = 1; b.save('other.xlsx'); Workbook()")
+  check(/Not saved: what the script wrote into the sheet "By Brand" \(line 8\) stands in another workbook[^]*wb\.create_sheet\("Name"\)/.test(astray) && !/Not saved/.test(inPlace), '225: a sheet in a workbook that nobody saved', [astray, inPlace])
+  const columns = (a, b) => `for r in range(2, 5):\n    q = ws.cell(row=r, column=${a}).value  # Sales Quantity\n    s = ws.cell(r, ${b}).value  # Sales $ (column ${b})\n    ws.cell(row=r, column=7).value = 1  # Stock on Hand\nwb.save('week.xlsx')`
+  const far = await run(report + columns(4, 5)), fits = await run(report + columns(3, 4))
+  check(/Look again at the columns of "Report": line 9 reads column 4, but "Sales Quantity" is column 3 \(C\), line 10 reads column 5, but "Sales \$" is column 4 \(D\)\./.test(far) && !/Look again/.test(fits), '225: a column that the script names and does not read', [far, fits])
+  const sheet = (from) => `new = wb.create_sheet('Sums'); new.append(['Brand', 'Quantity', 'Sales'])\nfor i in range(3):\n    for c, v in enumerate(['B' + str(i), i, i * 2.5], 1): new.cell(row=i + ${from}, column=c).value = v\nwb.save('week.xlsx')`
+  const over1 = await run(report + sheet(1)), below = await run(report + sheet(2))
+  check(/A1 was "Brand" and is "B0"[^]*These were the headings in row 1[^]*Let the data begin in row 2/.test(over1) && !/Written over/.test(below), '225: data over its own headings', [over1, below])
+  // Seven of eight brands of each store were written over by the next one, and the total took the row of the last brand (I225B, run 2 and 3).
+  const stores = (own) => `new = wb.create_sheet('By Store'); new.append(['Store', 'Brand', 'Sum']); r = 2\ndef put(c, v): new.cell(row=r, column=c).value = v\nfor s in range(1, 5):\n    for b in ['Lancome', 'Dior', 'Shiseido']:\n        put(1, f'Store {s}'); put(2, b); put(3, s * len(b))\n${own}r += 1\nwb.save('week.xlsx')`
+  const lost = await run(report + stores('    ')), kept = await run(report + stores('        '))
+  check(/Row 2 of the sheet "By Store" held "Lancome" and now holds "Shiseido", and so it is in 4 rows/.test(lost) && !/Written over/.test(kept), '225: rows that the next one takes', [lost, kept])
+  const totals = (row) => `new = wb.create_sheet('Sums')\nfor i, b in enumerate(['Lancome', 'Dior'], 1):\n    for c, v in enumerate([b, i * 3, i * 5.5], 1): new.cell(row=i, column=c).value = v\nfor c, v in enumerate(['Grand Total', 9, 16.5], 1): new.cell(row=${row}, column=c).value = v\nwb.save('week.xlsx')`
+  const on = await run(report + totals(2)), under = await run(report + totals(3))
+  check(/the row "Grand Total" stands in row 2 of the sheet "Sums", where "Dior" and its numbers had been/.test(on) && !/Written over/.test(under), '225: a total in the row of the last item', [on, under])
+  const running = await run(report + "new = wb.create_sheet('Sums'); t = {}\nfor s in range(1, 5):\n    for i, b in enumerate(['Lancome', 'Dior', 'Shiseido'], 1):\n        t[b] = t.get(b, 0) + s\n        for c, v in enumerate([b, t[b], t[b] / 2], 1): new.cell(row=i, column=c).value = v\nwb.save('week.xlsx')")
+  check(!/Written over/.test(running), '225: a sum that grows in its cell is none of this', running)
+  // The path of the upload was taken over into save(), and a script of 40 seconds failed at its last line.
+  const sent = path.join(temp, 'attachments', 'v1', 'files', 'ab'), up = path.join(sent, 'sent.xlsx')
+  fs.mkdirSync(sent, { recursive: true }); fs.copyFileSync(path.join(dir, 'week.xlsx'), up); const first = fs.readFileSync(up)
+  const apart = await run(`import openpyxl\np = ${JSON.stringify(up)}\nwb = openpyxl.load_workbook(p); wb.active['H1'] = 'new'; wb.save(p)`)
+  check(/Saved as sent\.xlsx in the project folder/.test(apart) && !/Error/.test(apart) && first.equals(fs.readFileSync(up)) && /new/.test(await run("import openpyxl\nprint(openpyxl.load_workbook('sent.xlsx').active['H1'].value)")), '225: an uploaded workbook is saved in the project', apart)
   // The share was added at the end, and a list of new names then put its name over the quantities of the month. No error, and every number below it was wrong.
   const wide = "import pandas as pd\nt = pd.DataFrame({'Brand': ['A'], 'WTD': [1], 'MTD': [7]})\nt['WTD ST%'] = t['WTD'] / 4\n"
   const over = await run(wide + "t.columns = ['Brand', 'WTD', 'WTD ST%', 'MTD']\nprint(t)")
