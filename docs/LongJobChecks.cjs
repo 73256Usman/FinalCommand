@@ -54,24 +54,29 @@ for i in range(10):
   assert.match(text(mine[1]), /Gauge 9 shows 199 bar/)
   pass('many pictures become text once they were looked at, and too many new ones never stop a job')
 
+  // A result of an earlier request is cut down, so the engine reads the pictures behind it once more.
   {
-    const heads = new Map(), job = (k, file = 'whole') => { const ms = chat(k); ms.splice(1, 0, { role: 'user', content: 'Read the file.' }, { role: 'assistant', content: file }); return ms }
-    assert.equal(vision.moved(heads, 's', job(2)), false, 'the first request')
-    assert.equal(vision.moved(heads, 's', job(3)), false, 'one more picture behind the others')
-    assert.equal(vision.moved(heads, 't', job(3, 'short')), false, 'another chat')
-    assert.equal(vision.moved(heads, 's', job(3, 'short')), true, 'an older result was shortened')
-    const cut = job(3, 'short'), worded = new Set(); await vision.settle(cut, { done: worded, more: true })
-    assert.equal(pictures(cut), 1, 'the newest has not been looked at yet')
-    assert.equal(vision.moved(heads, 's', cut), false, 'text in place of a picture is no change before it')
-    const again = job(4, 'short'); await vision.settle(again, { done: worded })
-    assert.equal(pictures(again), 2)
-    assert.equal(vision.moved(heads, 's', again), false)
-    const same = job(3); await vision.settle(same, { done: new Set(), more: 'earlier' })
-    assert.equal(pictures(same), 3, 'those of this request stay')
-    const after = [...job(3), { role: 'assistant', content: 'Done.' }, { role: 'user', content: 'And now the total.' }]; await vision.settle(after, { done: new Set(), more: 'earlier' })
-    assert.equal(pictures(after), 0)
+    const read = new (require('../app/as-read.cjs').AsRead)(), long = 'x'.repeat(9000)
+    const job = (k, said = long, ...more) => { const ms = chat(k); ms.splice(1, 0, { role: 'user', content: 'Read it.' }, ...opened(9), { role: 'assistant', content: '', tool_calls: [{ id: 'f', function: { name: 'read', arguments: '{}' } }] }, { role: 'tool', tool_call_id: 'f', content: said }); vision.label(ms); return [...ms, ...more] }
+    const short = 'x\n\n[... 8998 chars omitted (1 total lines). Call read for all of it. ...]\n\nx'
+    assert.equal(read.shorter('s', job(2)), -1, 'nothing was read yet')
+    read.keep('s', job(2))
+    assert.equal(read.shorter('s', job(3)), -1, 'nothing was cut down')
+    const from = read.shorter('s', job(3, short))
+    assert.equal(job(3, short)[from].tool_call_id, 'f')
+    assert.equal(read.shorter('t', job(3, short)), -1, 'another chat')
+    const worded = new Set(), now = job(3, short)
+    await vision.settle(now, { done: worded, more: true, from })
+    assert.deepEqual(now.map((m) => pictures([m])).filter(Boolean), [1, 1], 'the picture before the cut, and the newest, which was not looked at yet')
+    assert.equal(pictures([now[4]]), 1)
+    read.keep('s', now)
+    assert.equal(read.shorter('s', job(4, short)), -1, 'only once')
+    const card = job(3, short); await vision.settle(card, { done: new Set(), more: true, from, before: true })
+    assert.equal(pictures(card), 4, 'on the card those of this request stay')
+    const next = job(3, short, { role: 'assistant', content: 'Done.' }, { role: 'user', content: 'And the total?' }); await vision.settle(next, { done: new Set(), more: true, from, before: true })
+    assert.equal(pictures(next), 1, 'and those of an earlier one do not')
   }
-  pass('pictures that were looked at are not read once more when something before them was shortened')
+  pass('pictures that were looked at are not read once more when something before them was cut down')
 
   // Cuts stay where they are while the job goes on.
   const line = (s, i) => Array.from({ length: 150 }, (_, k) => `${s} row ${k} value ${k * i + 7}`).join('\n')

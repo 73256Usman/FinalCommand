@@ -69,6 +69,11 @@ class AsRead {
   whole(session, tokens, most) {
     return tokens > most ? null : new Set((this.chats.get(session) || []).filter((m) => m.role === 'tool' && !CUT.test(text(m))).map((m) => m.tool_call_id))
   }
+  // The first result that the model has read whole and that is cut down now. The engine reads everything behind it once more. -1 if there is none.
+  shorter(session, messages) {
+    const whole = this.whole(session, 0, 0)
+    return messages.findIndex((m) => m.role === 'tool' && whole.has(m.tool_call_id) && CUT.test(text(m)))
+  }
   // The same chat with everything before the newest request as it was sent before. room: how many characters that may add at most.
   again(session, messages, room) {
     const old = this.chats.get(session), same = { messages, more: 0 }

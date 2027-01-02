@@ -854,8 +854,8 @@ class Bridge {
       if (blind) await vision.inWords(body.messages, blind, signal)
       let images = vision.inspect(body.messages)
       // Pictures that were looked at before are given as text once there are many of them.
-      const settlePictures = async (more) => {
-        await vision.settle(body.messages, { done: (this.worded ||= new Set()), more, signal })
+      const settlePictures = async (more, only) => {
+        await vision.settle(body.messages, { done: (this.worded ||= new Set()), more, ...only, signal })
         images = vision.inspect(body.messages)
       }
       if (images.count) {
@@ -886,9 +886,9 @@ class Bridge {
         if ((this.startOf.has(session) && this.startOf.get(session) !== eng.readyAt) || eng.keep?.lost(session)) await settlePictures(true)
       }
       if (session) (this.startOf ||= new Map()).set(session, eng.readyAt)
-      // The same when something before the pictures was shortened. On the card that is quicker, so there those of this request stay.
-      if (images.count && session && !compress && !planned && !structured && !lookup && mode !== 'internal' && vision.moved((this.heads ||= new Map()), session, body.messages))
-        await settlePictures(eng.state.eyes !== 'card' || 'earlier')
+      // The same when older results are cut down now, as everything behind them is read again. On the card that is quicker, so the pictures of this request stay there.
+      const from = images.count && session && savedChars && !compress ? this.read.shorter(session, body.messages) : -1
+      if (from >= 0) await settlePictures(true, { from, before: eng.state.eyes === 'card' })
       if (eng.state.model) {
         const caps = eng.state.capabilities || require('./model-library.cjs').capabilities(eng.state.model)
         if (!caps?.hasThink && !require('./model-library.cjs').profile(eng.state.model)) o.level = 0
