@@ -148,6 +148,9 @@ b = openpyxl.load_workbook("right.xlsx"); b.active["D3"].font = openpyxl.styles.
   const told = (await runPython({ code: 'from fc_tabs import tabs\ntabs("own.xlsx", {"By Day": {"Day": "by Out of Stock", "Pallets": "sum Pallets"}}, rename={"Sheet": "Data"})', cwd: dir, root: dir, chat: 'tabs' })).fileChanges?.join('\n') || ''
   if (keep === undefined) delete process.env.FC_KEEP; else process.env.FC_KEEP = keep
   check(/the sheet Sheet is now called Data/.test(told) && !/LOST/.test(told), 'A sheet with a new name beside new tabs is not lost', told)
+  // The heading was missed, so each key was empty. A later loop used the same name, and the note showed that value, with which the condition is true.
+  const loop = (await run('rows = [["", 5], [None, 6], [None, 7]]\nsales, plan = {}, {}\nfor r in rows:\n    store_id = r[0]\n    if store_id is not None and str(store_id).strip() != "":\n        sales[store_id] = r[1]\nfor store_id in ["ID0001", "ID0002"]:\n    plan[store_id] = 1\nprint(len(sales), len(plan))')).stderr
+  check(/sales stayed empty: the condition in line 5 was never true in 3 rounds: .*Last values: store_id = None\. /.test(loop) && !/ID0002/.test(loop), 'A condition that was never true is told with the values of its own loop', loop)
   const wrong = (file, asked = rows) => D.defects(at(file), { asked, fresh: true }).join('\n')
   check(/has numbers without a heading in the column G \(G2 is 0\), because its values stand one column too far to the right: D, "Days", is empty, and E2, under "Out of Stock", holds 9\.5\./.test(wrong('shifted.xlsx')) && !/Write what they are/.test(wrong('shifted.xlsx')), 'Values beside their headings are told as such', wrong('shifted.xlsx'))
   const color = /has no highlighted row or cell, though the request says "clearly highlight those rows"/, red = 'Work out the days of stock and color the low values red.'
