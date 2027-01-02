@@ -356,7 +356,7 @@ function choices(answer) {
 // it, and "but", which is what to say. "Far": a hint for when it is too long to be listened to. The words of an error can hold a new line, so it goes on to the next empty one.
 // "> **Note:** Take it with food." is the model's own, and nothing is wrong with the answer.
 // "> **Added up by the app:** 117 is a sum from your table. 40 + 30 = 70, ..." is about the amounts on the screen. The sum that was told is right, so nothing more is said.
-const REMARK = /^> \*\*(Not confirmed|This did not happen|Left unchanged|Look again|Changed in two places|Recalculated|Added up by the app|Checked by the app(?:, still open)?):\*\*[ \t]*(\S[^]*?)(?=\n[ \t]*\n|(?![^]))/gm
+const REMARK = /^> \*\*(Not confirmed|This did not happen|Left unchanged|Changed as well|Look again|Changed in two places|Recalculated|Added up by the app|Checked by the app(?:, still open)?):\*\*[ \t]*(\S[^]*?)(?=\n[ \t]*\n|(?![^]))/gm
 const clear = (t) => { for (let was; was !== t; ) { was = t; t = t.replace(/(?<!\s)\s*\([^()]*\)/g, '') } return t }
 function remarks(answer, said = '', far = '') {
   // "12 × 12 = 144, not 154": of these numbers only the 144 was not heard before, and just that has to be told. And the brackets of a sum are a part of it.

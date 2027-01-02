@@ -84,6 +84,9 @@ async function names() {
   is('The rows after an empty one keep their numbers', [...D.grids(at('gap.xlsx'))[0].rows.keys()], [1, 4, 5])
 }
 async function scripts() {
+  // "Year to Date" is no day. Looking for days in every column for each of 3,800 sums took 17 seconds, and 31000 pieces were taken for the day in 1984.
+  const pieces = await run('import openpyxl\nwb = openpyxl.Workbook(); ws = wb.active\nfor r in (["Shop", "Year to Date Units", "Due"], ["A", 31000, 46100], ["B", 42000, 46200], ["C", 45500, 46300], ["Total", "=SUM(B2:B4)", "=SUM(C2:C4)"]): ws.append(r)\nwb.save("pieces.xlsx")'), wrong = D.defects(at('pieces.xlsx'), { asked: 'add a total', about: '', fresh: true, folder: dir, sources: [] }).join('\n')
+  check(pieces.exitCode === 0 && !/Year to Date Units/.test(wrong) && /"Due", which holds days/.test(wrong), 'Units up to a date are no days, and a column of days still is', wrong)
   const r = await run(`import openpyxl
 from openpyxl.chart import BarChart, Reference
 wb = openpyxl.Workbook(); a = wb.active; a.title = "Q1"; a["A1"] = 5; a["A2"] = 6

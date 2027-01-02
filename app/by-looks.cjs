@@ -44,30 +44,42 @@ const TURNS = /\b(?:not|never|no|none|except|unless|ignore|skip|avoid|without|in
 const TAKES = /\b(?:take|takes|taken|use|used|pick|choose|go(?:es)? with|counts?|means?|stands? for|is the|are the|is whatever|want(?:ed)?|belongs?|comes? from|read|decides?)\b/i
 const OTHER = /\b(?:the others?|except(?:ion)?|unless|instead|rather than|otherwise|opposite|other way|reverse[ds]?|swap(?:ped)?)\b/i
 // What a note says, as far as it is plain: { looks, heading, row, col, says } for each part that names a look. Null where a part of it could mean something else.
+const HEADING = /\b(?:head(?:ing|er)s?|titles?)\b/i, LAST = /^(.*?)[.,;:]?\s*\b(?:otherwise|in (?:all|any|every) other cases?|if (?:it is )?not|else)\b,?\s*([^.;]*)[.;]?$/i
 function read({ all, says }) {
+  // "Take the top cell if the heading is bold, otherwise the bottom one": for headings that is a rule without a gap.
+  let rest = null
+  const lone = all.length === 1 || (all.length === 2 && /^(?:otherwise|in (?:all|any|every) other cases?|if not|else)\b/i.test(all[1])) ? LAST.exec(all.join(' ')) : null
+  if (lone && LOOK.test(lone[1]) && HEADING.test(lone[1]) && !LOOK.test(lone[2]) && UPPER.test(lone[1]) !== LOWER.test(lone[1]) && (UPPER.test(lone[1]) ? LOWER.test(lone[2]) && !UPPER.test(lone[2]) : UPPER.test(lone[2]) && !LOWER.test(lone[2]))) {
+    rest = { looks: LOOKS.map(([l]) => l).filter((l) => !looksOf(lone[1]).includes(l)), heading: true, row: UPPER.test(lone[1]) ? 'lower row' : 'upper row', col: 0, one: false, rest: true, says: all.join(' ') }
+    all = says = [lone[1]]
+  }
   const more = (s) => (LOOK.test(s) ? TURNS.test(s) : OTHER.test(s) ? /\b(?:rows?|columns?|cells?|items?|ones?|heading|table)\b/i.test(s) : UPPER.test(s) !== LOWER.test(s) && /\b(?:take|use|pick|choose|columns?|cells?)\b/i.test(s))
   if (!says.length || all.some(more)) return null
   const out = []
   let heads = false
   for (const s of says) {
     // "Whatever is struck out was wrong, so take the other one": the app said to take just those.
-    if (!TAKES.test(s) || (/\bstruck\b/i.test(s) && !/\b(?:take|use|pick|choose|go with)\b[^.]{0,30}\bstruck\b/i.test(s))) return null
+    // "Bold heading: lower cell." says it without a verb.
+    if (!(TAKES.test(s) || (/^\W*(?:an? |the )?[\w ]*\b(?:bold|italic|underlined|highlighted)(?: (?:or|and) (?:bold|italic|underlined|highlighted))? (?:head(?:ing|er)|title)s?\s*[:=\u2013-]/i.test(s) && UPPER.test(s) !== LOWER.test(s))) || (/\bstruck\b/i.test(s) && !/\b(?:take|use|pick|choose|go with)\b[^.]{0,30}\bstruck\b/i.test(s))) return null
     const parts = [], at = (t) => t.replace(/\bfrom (?:the )?left\b.*?\bright(?:[ -]hand)?(?: column| side)?\b/gi, ' ')
     for (const t of at(s).split(/[,;:]\s+(?:and\s+)?|\s+(?:and|while|whereas)\s+(?=(?:the|an?|in|under|for|take|if|when|where)\b)/i)) {
-      if (looksOf(t).length) parts.push({ own: t, t: parts.length || !parts.lead ? t : parts.lead + ', ' + t })
+      if (looksOf(t).length) parts.push({ own: t, t, lead: parts.lead })
+      // "In the upper row the italic item; in the lower row the underlined and the bold one": the second row begins a rule of its own.
+      else if (/^(?:and )?(?:in|from|on|of|for) the (?:\w+ )?(?:row|line)s?$/i.test(t.trim()) && UPPER.test(t) !== LOWER.test(t) && parts.length && parts.some((p) => UPPER.test(p.lead || p.t) || LOWER.test(p.lead || p.t))) parts.lead = t
       else if (/\bcolumns?\b/i.test(t) && !/\b(?:each|every|that|this|its|same|all|the) columns?\b/i.test(t)) return null
       else if (parts.length) parts.at(-1).t += ', ' + t
       else parts.lead = [parts.lead, t].filter(Boolean).join(', ')
     }
-    for (const { own, t } of parts) {
+    for (const part of parts) {
+      const { own } = part, t = part.lead && (!/^(?:and )?(?:in|from|on|of|for) the/i.test(part.lead) || !(UPPER.test(part.t) || LOWER.test(part.t))) ? part.lead + ', ' + part.t : part.t
       const looks = looksOf(own), up = UPPER.test(t) || /\bthe (?:first|upper|top)(?=[,.;]|$)/i.test(t), low = LOWER.test(t) || /\bthe (?:second|lower|bottom)(?=[,.;]|$)/i.test(t), col = new RegExp(`\\b(${NTH.join('|')}|left|[1-6](?:st|nd|rd|th)?)(?:[ -]hand)? column\\b|\\bcolumn ([1-6])\\b`, 'i').exec(own)
       // "Bold and underlined" can be one look or two, "the upper or the lower" decides nothing, and "the right column" is the last one of an unknown number.
       if ((looks.length > 1 && !/\bor\b|\//i.test(own)) || (up && low) || /\b(?:right|middle|last)(?:[ -]hand)? column\b/i.test(own)) return null
       const n = (col?.[1] || col?.[2] || '').toLowerCase()
-      out.push({ looks, heading: (heads = /\b(?:head(?:ing|er)s?|titles?)\b/i.test(t) || (heads && /\b(?:ones?|it)\b/i.test(own))), row: up ? 'upper row' : low ? 'lower row' : '', col: !n ? 0 : n === 'left' ? 1 : NTH.indexOf(n) + 1 || parseInt(n), one: /\bis the\b/i.test(own) && !/\b(?:each|every|any|all)\b/i.test(own), says: s })
+      out.push({ looks, heading: (heads = HEADING.test(t) || (heads && /\b(?:ones?|it)\b/i.test(own))), row: up ? 'upper row' : low ? 'lower row' : '', col: !n ? 0 : n === 'left' ? 1 : NTH.indexOf(n) + 1 || parseInt(n), one: /\bis the\b/i.test(own) && !/\b(?:each|every|any|all)\b/i.test(own), says: s })
     }
   }
-  return out
+  return rest ? [...out, rest] : out
 }
 const takes = (y, parts) => parts.find((p) => p.looks.some((l) => y.looks.includes(l)) && (!p.row || p.row === y.row) && (!p.col || p.col === y.col))
 // The one item of each column that a plain rule takes. "The month is the one in bold" takes a single one: where the year has a bold item too, that tells which is meant.
@@ -75,7 +87,7 @@ function whole(all, parts) {
   if (!parts || all.some((y) => !/^(?:upper|lower) row$/.test(y.row)) || parts.some((p) => all.some((x) => p.heading !== !!x.by))) return []
   const cols = [...new Set(all.map((x) => x.col))].sort((a, b) => a - b), good = cols.map((c) => all.filter((x) => x.col === c && takes(x, parts)))
   if (cols.length < 2 || cols.length > 6) return []
-  const ways = good.reduce((ways, g) => ways.flatMap((way) => g.map((x) => [...way, x])), [[]]).filter((way) => parts.every((p) => { const n = way.filter((x) => takes(x, parts) === p).length; return p.one ? n === 1 : n > 0 }))
+  const ways = good.reduce((ways, g) => ways.flatMap((way) => g.map((x) => [...way, x])), [[]]).filter((way) => parts.every((p) => { const n = way.filter((x) => takes(x, parts) === p).length; return p.one ? n === 1 : p.rest || n > 0 }))
   return ways.length === 1 ? ways[0] : []
 }
 // For one item: true where it is what the rule takes, { text, says } where the rule takes one other item of the column, and undefined where that cannot be told.
