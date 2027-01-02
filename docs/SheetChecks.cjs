@@ -183,6 +183,20 @@ w.save("a.xlsx")`)
   const weekly = [['Store', 'Week to Date Sales Quantity', 'Week to Date Sales $'], ['Store 1', 84, 3914.63], ['Store 1', 84, 1682.43], ['Store 2', 62, 2459.33], ['Store 2', 24, 4740.71]]
   assert.equal(group(grid(weekly), 'We want to analyze sales performance by week, month, and year.'), '')
   assert.match(group(grid([['Week', 'Sales'], ['W1', 5], ['W1', 7], ['W2', 9]]), 'sales by week'), /W1 is 12/)
+  // All sums per brand were there, and the unit cost per brand was demanded too. The small model wrote it over a right column. "By store for each brand" is one row for each of both.
+  const ware = [['Store', 'Brand', 'Last Year Sales $', 'Sales $', 'Unit Cost'], ['S1', 'Lan', 10, 100, 3], ['S1', 'Lan', 20, 150, 4], ['S1', 'Dio', 30, 70, 5], ['S2', 'Lan', 40, 80, 3], ['S2', 'Dio', 50, 60, 5]]
+  const brands = [['Brand', 'Sales $'], ['Lan', 330], ['Dio', 130], ['Grand Total', 460]], stores = [['Store', 'Brand', 'Sales $'], ['S1', 'Lan', 250], ['', 'Dio', 70], ['S2', 'Lan', 80], ['S2', 'Dio', 60], ['Grand Total', '', 460]], tabs = (...s) => s.flatMap(grid)
+  const both = 'Only show the sales totals by brand. The second tab should total the sales by store for each brand.'
+  assert.equal(group(tabs(ware, brands, stores), both), '')
+  assert.match(group(tabs(ware, stores), both), /per brand .*, Sales \$ gives: Lan is 330, Dio is 130\./)
+  assert.match(group(tabs(ware, brands), both), /per store .* S1 is 320, S2 is 140\./)
+  assert.match(group(tabs(ware, brands, stores), 'sales by brand and sales by store'), /per store/)
+  assert.match(group(tabs(ware, brands, stores), 'total sales per brand and per store'), /^$/)
+  // The same with the headings of the real job: "Week to Date Sales $" is no week, and a cost per unit is never added up.
+  const shop = [['Store Number', 'Brand Name', 'Week to Date Sales $', 'Year to Date Sales $', 'Unit Cost', 'Retail Price'], ['Store 1', 'Alder', 103.5, 7029.75, 11.5, 31], ['Store 1', 'Alder', 204, 14030.5, 23.25, 47], ['Store 1', 'Birch', 304.5, 21031.25, 8.75, 19.5], ['Store 2', 'Alder', 505.5, 35032.75, 11.5, 31], ['Store 2', 'Birch', 706.5, 49034.25, 8.75, 19.5], ['Store 2', 'Birch', 807, 56035, 40, 88]]
+  const byBrand = [['Brand', 'WTD Sales $', 'YTD Sales $'], ['Alder', 813, 56093], ['Birch', 1818, 126100.5], ['Grand Total', 2631, 182193.5]], byStore = [['Store', 'Brand Name', 'WTD Total Sales $', 'YTD Total Sales $'], ['Store 1', 'Alder', 307.5, 21060.25], ['Store 1', 'Birch', 304.5, 21031.25], ['Store 2', 'Alder', 505.5, 35032.75], ['Store 2', 'Birch', 1513.5, 105069.25], ['Grand Total', '', 2631, 182193.5]]
+  assert.equal(group(tabs(byBrand, shop, byStore), both), '')
+  assert.match(group(tabs(shop), both), /^does not show the total per brand .* Year to Date Sales \$ gives: Alder is 56093, Birch is 126100\.5\./)
   const money = path.join(home, 'money.xlsx'), script = path.join(home, 'money.py')
   fs.writeFileSync(script, `import sys\nsys.path.insert(0, r"${path.join(__dirname, '../runtime/python')}")\nimport fc_files\nfc_files.ready()\nimport openpyxl\nb = openpyxl.Workbook()\nfor r in [["Ana", 200], ["TOTAL", "$1,475.00"], ["Note", "$5 off"]]: b.active.append(r)\nb.save(r"${money}")\nprint([c.value for c in openpyxl.load_workbook(r"${money}").active["B"]])\n`)
   assert.equal(require('node:child_process').execFileSync(path.join(__dirname, '../runtime/python/python.exe'), ['-I', '-B', script], { encoding: 'utf8' }).trim(), "[200, 1475, '$5 off']")
