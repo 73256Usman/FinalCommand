@@ -19,6 +19,13 @@ def _ends(rows):
     return rows if len(rows) <= 8 else rows[:4] + ["…"] + rows[-3:]
 
 
+def _spread(rows, first=1):
+    """Rows of a sheet with empty columns between the filled ones, as "H2: 22 | Q2: 11". Values that stood in Q to V were cut off behind seven empty columns."""
+    from openpyxl.utils import get_column_letter
+
+    return [" | ".join(f"{get_column_letter(c)}{n}: {_cut(v)}" for c, v in [(c, v) for c, v in enumerate(r, 1) if v is not None][:10]) + (" | …" if sum(v is not None for v in r) > 10 else "") for n, r in enumerate(rows, first)]
+
+
 def _sheet(path):
     # Loading a large workbook takes longer than writing it, and the time of the script is still running.
     if os.path.getsize(path) > 1 << 20:
@@ -28,9 +35,14 @@ def _sheet(path):
     book = openpyxl.load_workbook(path)
     out = []
     for sheet in book.worksheets[:5]:
-        rows = [_row(list(r)) for r in sheet.iter_rows(max_row=min(sheet.max_row, 4 if sheet.max_row > 8 else 8), values_only=True)]
-        if sheet.max_row > 8:
-            rows += ["…"] + [_row(list(r)) for r in sheet.iter_rows(min_row=sheet.max_row - 2, values_only=True)]
+        top = [list(r) for r in sheet.iter_rows(max_row=min(sheet.max_row, 4 if sheet.max_row > 8 else 8), values_only=True)]
+        end = [list(r) for r in sheet.iter_rows(min_row=sheet.max_row - 2, values_only=True)] if sheet.max_row > 8 else []
+        used = [any(r[c] is not None for r in top + end) for c in range(sheet.max_column)]
+        # An empty column on the left or between the filled ones, and more columns than are shown.
+        wide = len(used) > 8 and any(used) and not all(used[: len(used) - used[::-1].index(True)])
+        rows = _spread(top) if wide else [_row(r) for r in top]
+        if end:
+            rows += ["…"] + (_spread(end, sheet.max_row - 2) if wide else [_row(r) for r in end])
         extra = f", {len(sheet._charts)} chart" if getattr(sheet, "_charts", None) else ""
         out.append(f'sheet "{sheet.title}", {sheet.max_row} rows{extra}: ' + " / ".join(rows))
     return "; ".join(out)

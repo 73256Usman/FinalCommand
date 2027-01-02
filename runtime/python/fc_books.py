@@ -314,7 +314,19 @@ def _free(ws, own):
     return last
 
 
-def ready(moving=True):
+def _emptied(source):
+    """The lines that write value=None into a cell. openpyxl takes None there for "no value given" and leaves the cell as it is, without a word."""
+    import ast
+
+    try:
+        calls = [x for x in ast.walk(ast.parse(source)) if isinstance(x, ast.Call) and isinstance(x.func, ast.Attribute) and x.func.attr == "cell"]
+    except (SyntaxError, ValueError, RecursionError):
+        return set()
+    none = lambda v: isinstance(v, ast.Constant) and v.value is None
+    return {n for x in calls if (len(x.args) > 2 and none(x.args[2])) or any(k.arg == "value" and none(k.value) for k in x.keywords) for n in range(x.lineno, (x.end_lineno or x.lineno) + 1)}
+
+
+def ready(moving=True, emptied=()):
     from openpyxl.cell.cell import Cell
     from openpyxl.chart._chart import ChartBase
     from openpyxl.chart.bar_chart import BarChart
@@ -435,6 +447,16 @@ def ready(moving=True):
                 pass
         return bind
 
+    if emptied:
+        def clearing(real):
+            def cell(self, row, column, *value, **more):
+                out = real(self, row, column, *value, **more)
+                if (value or more) and (value[0] if value else more.get("value")) is None and isinstance(out, Cell) and out.value is not None and _line() in emptied:
+                    out.value = None
+                return out
+            return cell
+
+        wrap(Worksheet, "cell", clearing)
     wrap(Cell, "_bind_value", binding)
     wrap(Worksheet, "append", adding_rows)
     wrap(StyleDescriptor, "__set__", lambda real: lambda self, instance, value: real(self, instance, styled(self.collection, value)))
@@ -504,7 +526,7 @@ def watch(source=""):
                 def exec_module(module):
                     run(module)
                     try:
-                        ready(not re.search(r"\bTranslator\b|translate_formula|\binsert_rows\b[\s\S]*\bre\.sub\(|\binsert_cols\b[\s\S]*\bre\.sub\(", source))
+                        ready(not re.search(r"\bTranslator\b|translate_formula|\binsert_rows\b[\s\S]*\bre\.sub\(|\binsert_cols\b[\s\S]*\bre\.sub\(", source), _emptied(source) if ".cell(" in source and "None" in source else ())
                     except Exception:
                         pass
 

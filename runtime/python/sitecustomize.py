@@ -175,7 +175,7 @@ def _show_values():
                 import fc_loops
 
                 never = fc_loops.endless(told[0]) if "append" in told[0] or "insert" in told[0] else ""
-                never = never or (fc_loops.diagonal(told[0]) if "enumerate" in told[0] and ".cell(" in told[0] else "")
+                never = never or (fc_loops.diagonal(told[0]) if any(k in told[0] for k in (".cell(", '[f"', "[f'")) else "")
                 never = never or (fc_loops.twice(told[0]) if ".append(" in told[0] and any(k in told[0] for k in (".iter_rows", ".rows", ".values")) else "")
                 if never:
                     print(never, file=sys.stderr, flush=True)
@@ -735,13 +735,32 @@ def _keep_files():
         os.environ["FC_CHILD"] = "1"
         atexit.register(report)
     sys.addaudithook(hook)
+    sent = os.path.normcase(os.sep + os.path.join("attachments", "v1") + os.sep)
+
+    def writable(source, target):
+        """The app keeps an uploaded file write-protected. Its copy in the project is there to be changed, and saving it failed with "Permission denied"."""
+        try:
+            if sent in os.path.normcase(os.path.abspath(os.fsdecode(source))) and os.path.isfile(target):
+                os.chmod(target, os.stat(target).st_mode | stat.S_IWRITE)
+        except Exception:
+            pass
+
+    for name in ("copymode", "copystat"):
+        def looks_kept(source, target, *rest, _real=getattr(shutil, name), **more):
+            out = _real(source, target, *rest, **more)
+            writable(source, target)
+            return out
+
+        setattr(shutil, name, looks_kept)
     if sys.platform == "win32":
         # Python copies with a Windows call that reports nothing by itself.
         copy = shutil._winapi.CopyFile2
 
         def told(source, target, *rest, **more):
             hook("_winapi.CopyFile2", (source, target))
-            return copy(source, target, *rest, **more)
+            out = copy(source, target, *rest, **more)
+            writable(source, target)
+            return out
 
         shutil._winapi = type("Copies", (), {**vars(shutil._winapi), "CopyFile2": staticmethod(told)})
 

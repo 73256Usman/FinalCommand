@@ -248,28 +248,90 @@ def endless(source):
 
 
 def diagonal(source):
-    """for i, h in enumerate(headers, 1): ws.cell(row=i, column=i, value=h). The headings run down a slope, and the rows of data land on top of them."""
+    """for i, h in enumerate(headers, 1): ws.cell(row=i, column=i, value=h). The headings run down a slope, and the rows of data land on top of them.
+    The same with values: row=2 + i, column=17 + i put 11, 22, 33 into Q2, R3 and S4 instead of Q2 to S2, in 3 of 5 runs and again after each look at it."""
     if re.search(r"diagonal|matrix", source, re.I):
         return ""
     try:
         tree = ast.parse(source)
     except (SyntaxError, ValueError, RecursionError):
         return ""
+    names = lambda e: {x.id for x in ast.walk(e) if isinstance(x, ast.Name)}
+    # columns = [17, 18, 19] or ["Q", "R", "S"], one after the other.
+    rising = set()
+    for x in ast.walk(tree):
+        if isinstance(x, ast.Assign) and len(x.targets) == 1 and isinstance(x.value, (ast.List, ast.Tuple)) and len(x.value.elts) > 1 and all(isinstance(v, ast.Constant) for v in x.value.elts):
+            row = [v.value for v in x.value.elts]
+            row = [ord(v.upper()) if isinstance(v, str) and len(v) == 1 else v for v in row]
+            if all(type(v) is int for v in row) and all(b - a == 1 for a, b in zip(row, row[1:])):
+                rising.add(_name(x.targets[0]))
     for loop in ast.walk(tree):
         over = loop.iter if isinstance(loop, ast.For) else None
-        if not (isinstance(over, ast.Call) and _name(over.func) == "enumerate" and isinstance(loop.target, ast.Tuple) and len(loop.target.elts) == 2 and all(_name(t) for t in loop.target.elts)):
+        kind = _name(over.func) if isinstance(over, ast.Call) else ""
+        pair = isinstance(loop, ast.For) and isinstance(loop.target, ast.Tuple) and len(loop.target.elts) == 2 and all(_name(t) for t in loop.target.elts)
+        if kind == "enumerate" and pair:
+            n, item = (t.id for t in loop.target.elts)
+        elif kind == "range" and _name(loop.target):
+            n, item = loop.target.id, ""
+        else:
             continue
-        n, item = (t.id for t in loop.target.elts)
-        for call in ast.walk(loop):
+        # r = 2 + i in the loop, and then row=r.
+        local = {}
+        for x in ast.walk(loop):
+            if isinstance(x, (ast.Assign, ast.AugAssign, ast.For)) and x is not loop:
+                for t in ast.walk(x.target) if not isinstance(x, ast.Assign) else (y for t in x.targets for y in ast.walk(t)):
+                    if isinstance(t, ast.Name) and isinstance(t.ctx, ast.Store):
+                        local[t.id] = None if t.id in local or not isinstance(x, ast.Assign) or len(x.targets) != 1 or x.targets[0] is not t else x.value
+
+        def steps(e):
+            """Whether a place goes on by one with each round: i, 2 + i, start + i, or the next of [17, 18, 19]."""
+            e = local.get(_name(e)) or e if _name(e) != n else e
+            if isinstance(e, ast.Subscript) and _name(e.slice) == n:
+                return _name(e.value) in rising and e
+            parts = _added(e)
+            return sum(_name(x) == n for x in parts) == 1 and all(_name(x) == n or isinstance(x, ast.Constant) or _name(x) and _name(x) not in local for x in parts) and e
+
+        # The value has to come from the list of the loop. A dash on the slope of a table that compares each with each is meant so.
+        own = lambda v: v is not None and (item in names(v) if item else any(isinstance(x, ast.Subscript) and steps(x.slice) for x in ast.walk(v)))
+        for x in ast.walk(loop):
+            call, value, to = x, None, None
+            if isinstance(x, ast.Assign) and isinstance(x.targets[0], ast.Attribute) and x.targets[0].attr == "value":
+                call, value = local.get(_name(x.targets[0].value)) or x.targets[0].value, x.value
+                to = x.targets[0].value
+            elif isinstance(x, ast.Assign):
+                to = x.targets[0]
+            if isinstance(to, ast.Subscript) and isinstance(to.slice, ast.JoinedStr):
+                # ws[f"{get_column_letter(17 + i)}{2 + i}"] = v
+                at = [p.value for p in to.slice.values if isinstance(p, ast.FormattedValue)]
+                if len(at) == 2 == len(to.slice.values):
+                    inner = at[0].args[0] if isinstance(at[0], ast.Call) and len(at[0].args) == 1 and (_name(at[0].func) or getattr(at[0].func, "attr", "")) in ("chr", "get_column_letter") else at[0]
+                    if steps(inner) is not False and steps(at[1]) is not False and own(x.value):
+                        return (f"The script was not started: line {x.lineno} writes into {ast.unparse(to)}, where the column and the row both go on with {n}, so each value would stand one row lower and one column further than the one before, on a slope. "
+                                f"Nothing was changed. For values side by side in one row keep the row the same, and only let the column go on. For values below each other keep the column the same. Then run the whole script again.")
             if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute) and call.func.attr == "cell"):
                 continue
             said = {k.arg: k.value for k in call.keywords} | dict(zip(("row", "column", "value"), call.args))
-            if _name(said.get("row")) == n == _name(said.get("column")) and _name(said.get("value")) == item:
-                return (
-                    f"The script was not started: line {call.lineno} gives .cell() row={n} and column={n}, so each {item} would stand one row lower than the one before, on a slope, and not side by side. "
-                    f"Nothing was changed. Headings stand in one row: write row=1, column={n} there (and in every line that formats these cells) and run the whole script again."
-                )
+            row, column = said.get("row"), said.get("column") or said.get("col")
+            if row is None or column is None or not own(value or said.get("value")):
+                continue
+            down, right = steps(row), steps(column)
+            if down is False or right is False:
+                continue
+            write, fixed = ast.unparse, lambda e: f"{ast.unparse(e.value)}[0]" if isinstance(e, ast.Subscript) else " + ".join(ast.unparse(y) for y in _added(e) if _name(y) != n)
+            one = f"each {item}" if item else "each value"
+            first = fixed(down) or "1"
+            return (
+                f"The script was not started: line {call.lineno} gives .cell() row={write(row)} and column={write(column)}, so {one} would stand one row lower and one column further than the one before, on a slope, and not side by side. "
+                + (f"Nothing was changed. Headings stand in one row: write row=1, column={write(column)} there (and in every line that formats these cells) and run the whole script again."
+                   if write(row) == write(column) == n else
+                   f"Nothing was changed. For values side by side in one row write row={first}, column={write(column)}. For values below each other write row={write(row)}, column={fixed(right) or '1'}. Then run the whole script again.")
+            )
     return ""
+
+
+def _added(e):
+    """The parts of 2 + start + i."""
+    return [*_added(e.left), *_added(e.right)] if isinstance(e, ast.BinOp) and isinstance(e.op, ast.Add) else [e]
 
 
 def twice(source):

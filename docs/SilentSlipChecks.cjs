@@ -176,6 +176,32 @@ async function sloped() {
   assert.match((await make('ws.cell(row=i, column=1, value=h)')).stdout, /\['North', 4, 9\]/)
   assert.match((await make('ws.cell(row=i, column=i, value=h)', '\n# names on the diagonal of the table')).stdout, /North/)
   pass('headings that would run down a slope stop the script before it writes them')
+  // 379, seen on 0.9.29: "Put the sorted values into Q2:V2" wrote them into Q2, R3, S4 and so on in 3 of 5 runs. Each look showed it, and the next script cleared the slope and wrote it again.
+  const numbers = 'import openpyxl\nfrom openpyxl.utils import get_column_letter\nwb = openpyxl.Workbook(); ws = wb.active\nws["H1"] = "Number"\nvals = [11, 22, 33, 44]\ncols = [17, 18, 19, 20]\nstart = 17\n'
+  const write = (loop, end = 'print([(c.coordinate, c.value) for r in ws.iter_rows(min_row=2) for c in r if c.value is not None])') => runPython({ code: numbers + loop + '\nwb.save("line.xlsx")\n' + end, cwd: work })
+  for (const [loop, right, below] of [
+    ['for i, v in enumerate(vals):\n    ws.cell(row=2+i, column=17+i, value=v)', 'row=2, column=17 + i', 'row=2 + i, column=17'],
+    ['for i, v in enumerate(vals):\n    c = cols[i]\n    ws.cell(row=i + 2, column=c, value=v)', 'row=2, column=c', 'row=i + 2, column=cols[0]'],
+    ['for i in range(len(vals)):\n    cell = ws.cell(2 + i, start + i)\n    cell.value = vals[i]', 'row=2, column=start + i', 'row=2 + i, column=start'],
+    ['for i, v in enumerate(vals):\n    ws[f"{get_column_letter(17 + i)}{2 + i}"] = v', 'keep the row the same', 'keep the column the same'],
+  ]) { const r = await write(loop); assert.notEqual(r.exitCode, 0, loop); assert.match(r.stderr, /The script was not started: line \d+[^]*on a slope[^]*Nothing was changed\./); assert.ok(r.stderr.includes(right) && r.stderr.includes(below), r.stderr) }
+  assert.ok(!fs.existsSync(path.join(work, 'line.xlsx')))
+  const plain = async (loop, want) => { const r = await write(loop); assert.equal(r.exitCode, 0, r.stderr); assert.match(r.stdout, want); return r }
+  await plain('for i, v in enumerate(vals):\n    ws.cell(row=2, column=17 + i, value=v)', /\('Q2', 11\), \('R2', 22\), \('S2', 33\), \('T2', 44\)/)
+  await plain('for i, v in enumerate(vals):\n    ws.cell(row=2 + i, column=17, value=v)', /\('Q2', 11\), \('Q3', 22\)/)
+  await plain('for i, v in enumerate(vals):\n    ws.cell(row=2 + i // 2, column=1 + i % 2, value=v)', /\('A2', 11\), \('B2', 22\), \('A3', 33\)/)
+  await plain('for i, v in enumerate(vals):\n    ws.cell(row=2, column=2 + i, value=v)\n    ws.cell(row=2 + i, column=2 + i, value="-")', /\('C3', '-'\)/)
+  await plain('for i in range(4):\n    for k in range(4):\n        ws.cell(row=2 + i, column=2 + k, value=vals[i] * vals[k])', /\('B2', 121\)/)
+  const shown = await plain('for i, v in enumerate(vals):\n    ws.cell(row=2, column=17 + i, value=v)', /Q2/)
+  assert.match(String(shown.fileChanges), /H1: Number \/ Q2: 11 \| R2: 22 \| S2: 33 \| T2: 44\)/, 'the cells where the work happens are shown, and not the empty ones in front of them')
+  pass('values that would run down a slope stop the script too, and the filled cells of a sheet are shown with their places')
+  // openpyxl takes value=None for "no value given", so the cell that a script wanted to empty stayed full.
+  await plain('ws["R3"], ws["S4"], ws["T5"] = 22, 33, 44\nws.cell(row=3, column=18, value=None)\nws.cell(4, 19, None)\nnothing = None\nws.cell(row=5, column=20, value=nothing)', /^\[\('T5', 44\)\]/)
+  // An uploaded file is write-protected. Its copy took that along and could not be saved.
+  const sent = path.join(process.env.DSH_HOME, 'attachments', 'v1', 'files', 'ab', 'cd', 'sent.xlsx'); fs.mkdirSync(path.dirname(sent), { recursive: true }); fs.copyFileSync(path.join(work, 'line.xlsx'), sent); fs.chmodSync(sent, 0o444)
+  for (const how of ['copy', 'copy2', 'copyfile']) { const r = await runPython({ code: `import shutil, openpyxl\nshutil.${how}(${JSON.stringify(sent)}, "own-${how}.xlsx")\nwb = openpyxl.load_workbook("own-${how}.xlsx"); wb.active["A9"] = 1; wb.save("own-${how}.xlsx")`, cwd: work }); assert.equal(r.exitCode, 0, how + r.stderr); assert.ok(fs.statSync(path.join(work, `own-${how}.xlsx`)).mode & 0o200, how) }
+  assert.ok(!(fs.statSync(sent).mode & 0o200)); fs.chmodSync(sent, 0o644)
+  pass('value=None empties a cell, and the copy of an uploaded file can be changed')
   // Every row read and added once more to the same sheet.
   const again = (loop) => runPython({ code: `import openpyxl\nwb = openpyxl.Workbook(); ws = wb.active; other = wb.create_sheet("Copy")\nws.append(["Lab", "Rooms"]); ws.append(["North", 4]); ws.append(["South", 6])\n${loop}\nprint([list(r) for r in ws.iter_rows(values_only=True)])`, cwd: work })
   for (const loop of ['for row in ws.iter_rows(min_row=2, values_only=True):\n    r = list(row)\n    r[1] = f"{r[1]} rooms"\n    ws.append(r)', 'for row in ws.values:\n    ws.append(row)', 'for i, row in enumerate(list(ws.iter_rows(values_only=True))):\n    ws.append(list(row))']) {

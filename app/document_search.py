@@ -594,14 +594,18 @@ def marked(path, most=4000):
 
     def table(rows):
         """{"italic": ["Wychmere (row 2, column 1)", "Society (row 1, column 2)"]}"""
-        found = {}
+        found, two = {}, len(rows) == 2
+        # "An italic heading means the lower cell": what stands below a heading. A small model took the upper one.
+        heads = len(rows) in (3, 4) and not any(look and tidy(t) for r in rows[1:] for c in r for look, t in c)
         for n, r in enumerate(rows, 1):
             for i, c in enumerate(r, 1):
                 whole = tidy("".join(t for _, t in c))
+                under = [short(tidy("".join(t for _, t in x[i - 1])), 60) for x in rows[1:] if len(x) >= i] if heads else []
+                below = f", below it {under[0]} (upper) and {under[1]} (lower)" if len(under) == 2 else f", below it from the top down {', '.join(under)}" if under else ""
                 for look, t in c:
                     t = tidy(t)
                     for one in look.split(", ") if look and t else []:
-                        found.setdefault(one, []).append((i, n, f"{short(t, 100)} ({'' if t == whole else f'in {chr(34)}{short(whole, 60)}{chr(34)}, '}row {n}, column {i})"))
+                        found.setdefault(one, []).append((i, n, f"{short(t, 100)} ({'' if t == whole else f'in {chr(34)}{short(whole, 60)}{chr(34)}, '}{('upper row', 'lower row')[n - 1] if two else f'row {n}'}, column {i}{below})"))
         for look in names.values():
             items = [x for _, _, x in sorted(found.get(look, []))]
             shown = items[: max(3, next((k for k in range(len(items)) if sum(map(len, items[: k + 1])) > 1200), len(items)))]
