@@ -64,6 +64,27 @@ def look(fig, name, key):
         _said[key] = (f"The chart {name} is hard to read: " + "; ".join(dict.fromkeys(found)) + ". Then save it again and use savefig(..., bbox_inches='tight').")
 
 
+def _stretched(save, fig, fname, rest, more):
+    """A label that stands far outside of its axes, often 0 or less on a log scale, makes a picture of 3538 x 72264 points with bbox_inches='tight': Word shows an
+    empty frame for it. Then the chart is saved once more in its own size. Returns what was wrong."""
+    import struct
+
+    if more.get("bbox_inches") != "tight" or not str(fname).lower().endswith(".png"):
+        return ""
+    with open(fname, "rb") as f:
+        head = f.read(24)
+    if not head.startswith(b"\x89PNG"):
+        return ""
+    size, dpi = struct.unpack(">II", head[16:24]), more.get("dpi") or fig.dpi
+    dpi = fig.dpi if dpi == "figure" else dpi
+    # A long table under a small chart is large too, but never this narrow.
+    if all(a <= 4 * b * dpi for a, b in zip(size, fig.get_size_inches())) or max(size) < 8 * min(size) and size[0] * size[1] < 1.5e8:
+        return ""
+    save(fig, fname, *rest, **{k: v for k, v in more.items() if k not in ("bbox_inches", "pad_inches")})
+    return (f"a text stands so far outside of the axes that the picture had {size[0]} x {size[1]} points and was nearly empty, so the app saved it in its usual size, without that text. "
+            "Give every text a place inside the axes (on a log scale none at 0 or below, and not y + 1000 or the like: use ax.bar_label(bars) for the values above the bars)")
+
+
 def watch():
     """matplotlib is only touched when the script itself loads it."""
     import importlib.abc
@@ -91,7 +112,11 @@ def watch():
                             named = isinstance(fname, (str, os.PathLike))
                             # A chart in memory counts by its place there, and every page of a PDF is a chart of its own.
                             key = os.path.abspath(str(fname)) if named else (fname, getattr(fname, "get_pagecount", int)())
-                            look(self, os.path.basename(str(fname)) if named else "of this step", key)
+                            name = os.path.basename(str(fname)) if named else "of this step"
+                            far = _stretched(save, self, fname, rest, more) if named else ""
+                            look(self, name, key)
+                            if far:
+                                _said[key] = f"The chart {name} is not right yet: {far}. Then save it again."
                         except Exception:
                             pass
                         return out

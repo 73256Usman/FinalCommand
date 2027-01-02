@@ -13,16 +13,45 @@ const READS = new RegExp([
   String.raw`${AT}(?:(?:reply|respond|answer) (?:to )?(?:this|that|these|it|him|her|them|the (?:e-?mails?|mails?|messages?|letter))|(?:fix|check|improve|clean up) (?:the |my |this |any )?(?:grammar|spelling|typos?|wording|text|email|writing)|compare (?:this|these|both|the two) (?:articles?|texts?|briefs?|documents?|stor(?:y|ies)|essays?|versions?|letters?|contracts?))\b`,
   String.raw`\b(?:a|an|the|quick|short|brief) (?:(?!executive)\w+ )?(?:summary|overview|gist|recap|translation|reply|response|answer|explanation|tl;?dr) (?:of|to|for|about|in)\b|\b(?:key|main) (?:points?|takeaways?|ideas?)\b|\b(?:your|any) (?:thoughts|opinions?|feedback|take)\b|\bthoughts\s*\?`,
   String.raw`\b(?:into|in|to|as) (?:\w+ ){0,2}?(?:bullet(?: point)?s|bullet points|plain (?:english|words|language)|simple(?:r)? (?:words|terms|english)|english|spanish|german|french|italian|portuguese|dutch|polish|turkish|arabic|urdu|hindi|chinese|japanese|korean|russian|(?:one|two|three|four|five|\d+) (?:sentences?|paragraphs?|lines?|words))\b`,
+  String.raw`^\W*(?:just so you know|fyi)\b`,
 ].join('|'), 'im')
 // "You are an accountant. Review this ledger." is a job from its first word on.
 const ROLE = /^\W*(?:you are|you['’]re|act as|imagine you)\b/i
 // "Write me a cover letter for this job", "turn this into flashcards", "make it sound nicer": the person has said what comes out of it.
-const OTHER = /\b(?:make|create|write|draft|generate|prepare|build|give|get|need|want|do)\s+(?:me |us )?(?:an? |some |the |my |\d+ )?(?:[\p{L}-]+ ){0,2}?(?:cover letters?|letters?|e-?mails?|messages?|posts?|tweets?|captions?|flash ?cards?|quiz(?:zes)?|questions?|check ?lists?|to-?do lists?|lists?|tables?|timelines?|time ?tables?|schedules?|calendars?|outlines?|notes|cheat ?sheets?|(?:study|meal|lesson|action|work(?:out)?|day|week(?:ly)?) (?:plans?|guides?|sheets?)|poems?|songs?|jokes?|speech(?:es)?|titles?|headlines?|mind ?maps?|feedback)\b|\b(?:turn|convert|change|make)\b[^.!?\n]{0,60}?\binto\b|\bmake (?:it|this|that|them)\b(?!\s*(?:$|[.,;:!?\n]|(?:for|by|in|as|with|and|happen|please|pls|plz|now|today|tonight|asap|from|like|exactly|all)\b))\s+\w|\b(?:quiz|test|teach) me\b/iu
-const QUESTION = /^\W*(?:(?:hi|hey|hello|ok|so|and|but|quick question)\W+)*(?:(?:what|whats|how|why|who|when|where|which|is|are|does|do|did|should|would|was|were|has|have)\b[^?]*\?\s*$|(?:what|what['’]?s|how|why|who|which|is|are|does|did|should|can i|could i)\b[^.!?\n]{0,200}$)/i
+const OTHER = /\b(?:make|create|write|draft|generate|prepare|build|give|get|need|want|do)\s+(?:me |us )?(?:an? |some |the |my |\d+ )?(?:[\p{L}-]+ ){0,2}?(?:cover letters?|letters?|e-?mails?|messages?|posts?|tweets?|captions?|flash ?cards?|quiz(?:zes)?|questions?|check ?lists?|to-?do lists?|lists?|tables?|timelines?|time ?tables?|schedules?|calendars?|outlines?|notes|cheat ?sheets?|(?:study|meal|lesson|action|work(?:out)?|day|week(?:ly)?) (?:plans?|guides?|sheets?)|poems?|songs?|jokes?|speech(?:es)?|titles?|headlines?|mind ?maps?|feedback)\b|\b(?:turn|convert|change|make)\b[^.!?\n]{0,60}?\binto\b|\bmake (?:it|this|that|them)\b(?!\s*(?:$|[.,;:!?\n]|(?:for|by|in|as|with|and|happen|please|pls|plz|now|today|tonight|asap|from|like|exactly|all|good|great|perfect|excellent)\b))\s+\w|\b(?:quiz|test|teach) me\b/iu
+const QUESTION = /^\W*(?:(?:hi|hey|hello|ok|so|and|but|quick question)\W+)*(?:(?:what|whats|how|why|who|when|where|which|is|are|does|do|did|should|would|was|were|has|have)\b[^?]*\?\s*$|(?:what|what['’]?s|how|why|who|which|is|are|does|did|should|can i|could i)\b(?<!what(?= (?:i|we) (?:need|want)\b(?! to (?:know|find|see|understand))))[^.!?\n]{0,200}$)/i
+// What the person only wants to know, or tells about others, stands in a part of a sentence: "Here is the transcript of the meeting, who said they would do
+// the deck?", "I need to know who builds it", "Sam promised to do the slides". The work in that part is none for the reader. "This is from my boss, who
+// wants it by Friday" goes on about a person, so without a question mark the part has to stand behind a word for a text or a talk.
+const TURN = String.raw`[,;]?\s+(?:and|then|but|so)\s+(?:(?:then|also|please|pls|now|just)\s+)*(?:do|build|make|create|write|prepare|draft|finish|complete|put|turn|give|send|can|could|i (?:need|want))\b`
+const PART = String.raw`(?:(?!${TURN})[^.!?\n;])*`
+const ASKS = String.raw`(?:who|whom|whose|what|whats|what['’]s|which|when|where|why|how|whether)`
+const IS = String.raw`(?:is|are|was|were|do|does|did|has|have|had|will|would|should|can|could|said|says|told|agreed|promised|offered|volunteered|took|takes|gets|got|owns|wanted|much|many|long|often|far|come|else)`
+const CALLED = String.raw`\b(?:transcripts?|meetings?|calls?|chats?|threads?|conversations?|discussions?|minutes|recordings?|logs?|notes|messages?|e-?mails?|texts?|articles?|documents?|contracts?|polic(?:y|ies)|chapters?|briefs?|assignments?|instructions)\b(?:(?!\b(?:(?:from|by)(?! (?:the|this|last|today|yesterday|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b)|my|our)\b)[^.,;:!?\n–—]){0,60}`
+const KNOWS = new RegExp([
+  String.raw`(?:[,;:–—]|\s-)\s*(?:(?:and|so|but|ok|now)\s+)?(?!(?:which|who|where|when|whose)\b[^?\n]*\b(?:can|could|will|would) (?:you|u)\b)${ASKS}\b(?! (?:i|we) (?:need|want))[^.!?\n;]*\?`,
+  String.raw`(?:[,;:–—]|\s-)\s*(?:(?:and|so|but|ok|now)\s+)?(?:is|are|was|were|did|does|do|has|have)\s+(?!(?:this|it|that|my|our|the (?:whole|entire))\s*(?:$|[,.;:!?]))[^.!?\n;]*\?`,
+  String.raw`(?:[,;:–—]|\s-)\s*(?:(?:and|so|but|ok|now)\s+)?(?:which|what|whose|how many)\s+(?!(?:i|we|you|he|she|it|they|this|that|my|our|his|her|their|the|a|an)\b)[\p{L}'’-]+\s+(?:is|are|was|were|do|does|did|should|has|have|belongs?|goes?)\b${PART}`,
+  String.raw`(?:[,;:–—]|\s-)\s*(?:(?:and|so|but|ok|now)\s+)?how\s+(?!(?:i|we|you|ever)\b)\p{L}+\s+(?:\p{L}+\s+)?(?:is|are|was|were|do|does|did|will|would|should|has|have|can|could|of)\b${PART}`,
+  String.raw`(?:[,;:–—]|\s-)\s*(?:is|was) (?:this|that|it) (?:right|true|correct|real|normal|legal|fair|allowed)\b[^.!?\n;]*`,
+  String.raw`(?<=${CALLED})(?:[,;:–—]|\s-)\s*(?:(?:and|so|but|ok|now)\s+)?${ASKS}\s+${IS}\b${PART}`,
+  String.raw`(?<!\b(?:done|finished|ready|complete|afterwards?|end|also|then|people|team|boss|manager|client|customers?|somebody|someone|he|she|they|who),?\s+(?:has to |have to |must )?)\b(?:tell me|(?:need|want|like|love|trying|try) to (?:know|find out|figure out|understand|see|check)|let me know|wonder(?:ing)?|remind me|find out|figure out|look up|not sure|no idea|don['’]?t (?:know|remember|get|understand)|forgot|curious|confused(?: about)?)\s+(?:(?:about|is)\s+)?(?:if|${ASKS})\b${PART}`,
+].join('|'), 'giu')
+const NOT_ME = String.raw`(?!${PART}\b(?:i|me|we|us|you)\b)`
+const OTHERS = new RegExp([
+  String.raw`(?<![\p{L}'’])(?:who|they|he|she|someone|somebody|anyone|anybody|nobody|everyone|(?!(?:You|It|This|That|These|Those|Everything|All|Students?|Teams?|Groups?|Each|Every|There|Work|Please)\b)\p{Lu}\p{Ll}+)\s+(?:(?:has|had|have|already|then|also|just)\s+){0,2}(?:agreed|promised|offered|volunteered|would|will|should|(?:is|are|was|were) (?:going|supposed|meant) to|(?:is|are|was|were) (?:doing|making|building|writing|preparing))\b${NOT_ME}${PART}`,
+  String.raw`(?<=(?<![\p{L}'’])(?!(?:i|we|you)\b)\p{L}+\s+)(?:said|says|promised|told \p{L}+)\s+(?:that\s+)?(?!(?:i|we|you|it|this|that|these|all|everything|to)\b)(?:\p{L}+\s+){1,2}(?:would|will|should|has to|is going to|did|is (?:doing|making|building|writing|preparing))\b${NOT_ME}${PART}`,
+].join('|'), 'gu')
+// A talk of several people. What one of them gives another to do is a job for the reader only when the person says so.
+const TALK = /\b(?:transcripts?|minutes (?:of|from) (?:the|our|this|that|last|today|yesterday|\w+day)|meeting (?:notes|minutes)|recordings?|chat ?logs?|(?:chat|phone|slack|teams|zoom|whatsapp) (?:history|call|conversation|messages|log)|conversation (?:between|with|from))\b/i
+const WORK = /\b(?:please|pls|plz|(?:can|could|will|would) (?:you|u)|help|need|want|my (?:\w+ )?(?:tasks?|part|job|work)|do|make|build|create|write|prepare|finish|complete|take care|handle|deal with)\b/i
+const mine = (line) => line.replace(KNOWS, ' ').replace(OTHERS, ' ')
+// "Do you think you can do this?" is a request, although it begins like a question.
+const BEGS = /^\W*(?:do you think (?:you|u) (?:can|could)|(?:is|would) it (?:be )?possible for (?:you|u) to)\b/i
 // "Review the brief and build the deliverable": the work itself is wanted after all.
-const DOES = /(?<!\b(?:don['’]?t|not|never|without) )(?:\b(?:build|create|make|prepare|produce|write|finish|complete|draft|deliver|assemble|put together|work on|solve)\s+(?:[\w'’-]+\s+){0,5}?(?:deliverables?|reports?|projects?|assignments?|homework|essays?|papers?|documents?|files?|workbooks?|spreadsheets?|presentations?|decks?|it all|everything)\b|\b(?:build|make|create|write|draft|prepare|finish|complete) (?:it|this|that|them)\b(?=\s*(?:$|[.,;:!?\n]|(?:for|by|in|as|with|and|happen|please|pls|plz|now|today|tonight|asap|from|like|exactly|all)\b))|\bdo (?:this|it|my|the|all|everything|what (?:it|he|she|they))\b|\b(?:turn|get|make)\b[^.!?\n]*\binto (?:an? |the )?(?:\w+ ){0,3}(?:deliverables?|reports?|documents?|files?)\b)/i
+const DOES = /(?<!\b(?:don['’]?t|not|never|without) )(?:\b(?:build|create|make|prepare|produce|write|finish|complete|draft|deliver|assemble|put together|work on|solve)\s+(?:[\w'’-]+\s+){0,5}?(?:deliverables?|reports?|projects?|assignments?|homework|essays?|papers?|documents?|files?|workbooks?|spreadsheets?|presentations?|decks?|it all|everything)\b|\b(?:build|make|create|write|draft|prepare|finish|complete) (?:it|this|that|them)\b(?=\s*(?:$|[.,;:!?\n]|(?:for|by|in|as|with|and|happen|please|pls|plz|now|today|tonight|asap|from|like|exactly|all)\b))|\b(?:i|we) (?:need|want) (?:the|a|an|my|our) (?:[\w'’-]+ ){0,2}(?:deliverables?|reports?|projects?|assignments?|homework|essays?|papers?|documents?|workbooks?|spreadsheets?|presentations?|decks?)\b(?=\s*(?:$|[.,;!\n]|(?:and|by|for|done|finished|ready|today|tonight|tomorrow|before|asap)\b))|\bdo (?:this|it|my|the|all|everything|what (?:it|he|she|they))\b|\b(?:turn|get|make)\b[^.!?\n]*\binto (?:an? |the )?(?:\w+ ){0,3}(?:deliverables?|reports?|documents?|files?)\b)/i
 // Words of somebody who has a job to get done.
-const JOB = /\b(?:(?:my|our|for) (?:\w+ )?(?:class|course|grade|school|manager)|take care of (?:it|this)|handle (?:it|this)|assignments?|homework|projects?|deliverables?|reports?|labs?|essays?|papers?|rubric|briefs?|proposals?|tenders?|rfp|tasks?|due|deadline|(?:turn|hand)(?:ing)? in|submit|tonight|tomorrow|before \d|by (?:mon|tues|wednes|thurs|fri|satur|sun)day|board|committee|client|boss|teacher|professor|you are an?|your (?:role|job)|(?:do|finish|complete|build|make|create|prepare|write|draft) (?:this|it|all|my|our|the|an?)\b|(?:put|pull) (?:\w+ ){1,4}together|(?:do|build|make|create) what|follow (?:the|these|all)|grants?|applications?)\b/i
+const JOB = /\b(?:(?:my|our|for) (?:\w+ )?(?:class|course|grade|school|manager)|(?:take care of|handle|deal with) (?:it|this|what|all)|assignments?|homework|projects?|deliverables?|reports?|labs?|essays?|papers?|rubric|briefs?|proposals?|tenders?|rfp|tasks?|due|deadline|(?:turn|hand)(?:ing)? in|submit|tonight|tomorrow|before \d|by (?:mon|tues|wednes|thurs|fri|satur|sun)day|board|committee|client|boss|teacher|professor|you are an?|your (?:role|job)|(?:do|finish|complete|build|make|create|prepare|write|draft) (?:this|it|all|my|our|the|an?)\b|(?:put|pull) (?:\w+ ){1,4}together|(?:do|build|make|create) what|follow (?:the|these|all)|grants?|applications?)\b/i
 // A heading below which the work is described, and one below which the material begins. An appendix goes on to the end, whatever its own headings say,
 // unless the list of what has to be handed in stands below it.
 const START = /^[#*\s\d.)]*(?:[\p{L}\d&/,'’()-]+ ){0,6}?(?:instructions?|deliverables?|requirements?|formatting|format|submission|submitting|directions|tasks?|assignment|guidelines?|what (?:you|to|we)|your (?:task|job|role)|outputs?|expectations)\b[^.!?]{0,50}$/iu
@@ -62,8 +91,8 @@ function own(s) {
 }
 // Whether the long text is only there to be read.
 function reading(text) {
-  const said = own(text).flatMap((l) => l.split(/(?<=[.!?])\s+/)).filter(Boolean), asks = said.filter((l) => QUESTION.test(l)), rest = said.filter((l) => !QUESTION.test(l)).join('\n')
-  return !ROLE.test(said[0] || '') && !DOES.test(rest) && (asks.length > 0 || READS.test(rest) || OTHER.test(rest))
+  const said = own(text).flatMap((l) => l.split(/(?<=[.!?])\s+/)).filter(Boolean), about = (l) => QUESTION.test(l) && !BEGS.test(l), asks = said.filter((l) => about(l) || l.search(KNOWS) >= 0), rest = said.filter((l) => !about(l)).join('\n')
+  return !ROLE.test(said[0] || '') && !DOES.test(mine(rest)) && (asks.length > 0 || READS.test(rest) || OTHER.test(rest))
 }
 // The sentence without its bullet, its time and the name of the speaker, when it is an order.
 function order(sentence, chat) {
@@ -75,13 +104,13 @@ function order(sentence, chat) {
 function orders(ask, all = false) {
   const text = String(ask || '').slice(0, MOST)
   if (text.length <= LONG || reading(text)) return []
-  const chat = THREAD.test(text), job = own(text).some((l) => JOB.test(l)), out = []
+  const chat = THREAD.test(text), said = own(text).join('\n'), talk = TALK.test(said), job = (talk ? WORK : JOB).test(mine(said)), out = []
   let at = 0, off = 0, told = false
   for (const row of text.split('\n')) {
     const from = at, loud = from && SHOUTED.exec(row), line = (loud ? row.slice(0, loud.index) : row).trim()
     at += row.length + 1
     const head = from > 0 && line.length <= 140 && /^[#*\s\d.(]*\p{Lu}/u.test(line) && !/[.!?]$/.test(line)
-    if (head && START.test(line) && !ANNEX.test(line) && (off < 2 || SURE.test(line))) { off = 0; told = true }
+    if (head && START.test(line) && !ANNEX.test(line) && (off < 2 || SURE.test(line))) { off = 0; told = !talk }
     else if (head && ANNEX.test(line) && !order(line, chat)) off = 2
     else if (head && off < 2 && MATERIAL.test(line) && line.split(/\s+/).length <= 9 && !SAYS.test(line) && !order(line, chat)) off = 1
     if (line && !off && (told || job) && (all || (at > HEAD && from < text.length - TAIL))) for (const s of line.split(/(?<=[.!?;])\s+/)) { const o = order(s, chat); if (o) out.push(o) }

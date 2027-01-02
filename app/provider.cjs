@@ -1431,6 +1431,9 @@ class Bridge {
           verified: mode === 'work' && !body.tools?.length ? body[Symbol.for('FinalCommand.verifiedLine')] : '',
           required: !lookup && mode === 'work' && body.tool_choice === 'required' && !!body.tools?.length,
           instead: mode === 'work' && !lookup && liveTurn?.truth?.only ? require('./calc-plan.cjs').instead(body.messages) : undefined,
+          // Only while there is still a try left to ask for the text in another form.
+          tagged: mode === 'work' && !lookup && (liveTurn?.correctedCount || 0) < 3 && (liveTurn?.correctedInAll || 0) < 40 ? (fn) => require('./text-kept.cjs').tagged(fn, activeFolder, liveTurn, stepQuestion) : undefined,
+          cut: mode === 'work' && !lookup ? (call) => require('./text-kept.cjs').cut(call, activeFolder, liveTurn) : undefined,
           insist: () => require('./required-call.cjs').insist(eng, sent, signal, { prefer: liveTurn?.calculate ? 'run_python' : liveTurn?.truth?.tool, max: Math.min(cap, 1200), ask: short, folder: activeFolder, home: liveTurn?.truth?.home }),
           rescue: mode === 'work' && require('./answer-boundary.cjs').rescue(
             eng, body, liveTurn, signal, current, Math.min(cap,capacity - used - 256)),
@@ -1535,7 +1538,7 @@ class Bridge {
             !lookup
               ? (proseText) => {
                   const open = mode === 'work' ? require('./final-check.cjs').notice(body.messages, activeFolder, proseText, liveTurn) : ''
-                  return (mode === 'work' ? harnessIntel.verifyTurnClaims(liveTurn, body.messages, proseText, activeFolder, open) : '') + open + require('./worked-out.cjs').correct(proseText, stepQuestion, body.messages) + (selected ? attachments.blank(frame, proseText) : '')
+                  return (mode === 'work' ? harnessIntel.verifyTurnClaims(liveTurn, body.messages, proseText, activeFolder, open) : '') + open + require('./worked-out.cjs').correct(proseText, stepQuestion, body.messages) + (selected ? attachments.blank(frame, proseText) : '') + (mode === 'work' ? require('./text-kept.cjs').closing(liveTurn, proseText, body.messages) : '')
                 }
               : null,
           current,
@@ -1568,6 +1571,7 @@ class Bridge {
             if (args !== given) call.function.arguments = JSON.stringify(args)
             require('./typed-names.cjs').correct(call, stepQuestion, JSON.stringify(body.messages.filter((m) => m.role !== 'assistant')), activeFolder)
             feedback.locate(call, activeFolder)
+            if (mode === 'work') require('./text-kept.cjs').before(call, activeFolder, liveTurn, stepQuestion, session ? require('./wish.cjs').since(session, this.home) : 0, (address) => body.messages.some((m) => JSON.stringify(m.content ?? '').includes(address)))
             if (mode === 'work') require('./page-script.cjs').before(call, activeFolder, liveTurn)
             if (mode === 'work') require('./file-job.cjs').wholeLines(call, activeFolder, stepQuestion)
           },

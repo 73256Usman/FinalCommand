@@ -75,6 +75,10 @@ function answered(questions, wish) {
 // Questions that no person has to answer: their own question handed back, one single choice, or a menu of what could come next.
 const plain = (s) => String(s || '').toLowerCase().normalize('NFKC').match(/[\p{L}\p{N}_.]+/gu) || []
 const NEXT = /\bwhat(?:['’]?s| is| do| would| should| can| shall)?\b.{0,30}\b(?:next|else)\b|\banything else\b|\b(?:how|what) (?:would|do) you (?:want|like) (?:me )?to (?:proceed|continue|do now)\b/i
+// "Do you have any existing files or photos for it, or shall I create it from scratch?" The request orders a file and names none of the person's own. Nobody has to answer
+// that before the work begins: what only the person has gets a marked place.
+const HAVE = /\b(?:do|did) you (?:already |happen to )?have (?:any |some )?(?:[\w-]+ ){0,3}?(?:files?|photos?|pictures?|images?|data|measurements?|notes|materials?|drafts?|templates?)\b|\b(?:are|is) there (?:any |an )?existing\b/i, SCRATCH = /\bfrom scratch\b|\b(?:create|start|build|make|begin) (?:with )?(?:an? )?(?:[\w-]+ )?new\b/i
+const OWN = /\b(?:attach\w*|enclosed|upload\w*|(?:my|our) (?:own )?(?:[\w-]+ )?(?:files?|photos?|pictures?|images?|data|measurements?|notes|drafts?|results|templates?)|(?:in|from) (?:the|this|my) folder)\b/i
 function needless(questions, wish) {
   let list = questions
   if (typeof list === 'string') try { list = JSON.parse(list) } catch {}
@@ -84,6 +88,7 @@ function needless(questions, wish) {
     const said = String(q?.question ?? q ?? ''), options = (Array.isArray(q?.options) ? q.options : []).map((o) => String(o?.label ?? o ?? '').trim()).filter(Boolean)
     if (options.length === 1 && !/^(?:other|type|enter|custom|something else)\b/i.test(options[0])) return `There is only one choice, "${options[0].slice(0, 120)}", so it is taken.`
     if (NEXT.test(said) && !/\b(?:ask me|let me (?:choose|pick|decide)|give me (?:options|choices)|suggest)\b/i.test(wish.ask)) return 'The request says what to do. Do what is still missing of it, or give the answer in words now if you have it.'
+    if (wish.kinds?.length && !wish.files && options.length > 1 && HAVE.test(said) && options.some((o) => SCRATCH.test(o)) && !OWN.test(wish.ask)) return 'The request names no file of the person, so begin from scratch. Make the file now with what the request says. What only the person can have, such as a photo, gets a marked place, and a value that was not measured is called an assumption. Name both in the answer.'
     // "Which region missed its target?" stands in the request word for word. The person wants to know it.
     const words = plain(said), at = words.findIndex((w) => /^(?:which|what|who|whose|where|when|how|why)$/.test(w))
     if (at >= 0 && words.length - at >= 4 && ask.includes(' ' + words.slice(at, at + Math.max(4, Math.ceil((words.length - at) * 0.6))).join(' ') + ' ')) return 'This is the question of the person. They want the answer from you. Find it with the tools, in the files that the request names.'

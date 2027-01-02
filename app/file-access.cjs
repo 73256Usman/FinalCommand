@@ -107,7 +107,7 @@ function unreal(file, content, asked = '', folder = '') {
   if (from) return `write only saves plain text. Nothing was created. A copy made from the text of ${from} would lose its tables and its look. ${real(from, file, folder)}.`
   if (ext && !content.startsWith('%PDF'))
     return `write only saves plain text, and a .${ext} file made that way cannot be opened. Nothing was created. ` +
-      (/^(?:docx?|xlsx?|pptx?|pdf)$/.test(ext) ? 'Make it with doc_analytics or run_python. ' : 'Make it with run_python. ') + 'To rename, move or copy a file, use pwsh. If the file it should come from does not exist, say so.'
+      (/^(?:docx?|pdf)$/.test(ext) ? `Write the text to a .md file and turn it into .${ext === 'pdf' ? ext : 'docx'} with doc_analytics convert_doc, or make it with run_python. ` : /^xlsx?$/.test(ext) ? 'Make it with doc_analytics build_spreadsheet or run_python. ' : /^pptx?$/.test(ext) ? 'Make it with doc_analytics build_slides or run_python. ' : 'Make it with run_python. ') + 'To rename, move or copy a file, use pwsh. If the file it should come from does not exist, say so.'
   if (/^\s*[[<({](?:the |your |insert |add |full |original |actual )*(?:contents?|text|data|body)\b[^\n\])}>]{0,120}[\])}>]\s*$/i.test(content))
     return 'This is a placeholder, not real content. Nothing was created. Read the real source first. If it does not exist, say so and do not make a file in its place.'
   return ''

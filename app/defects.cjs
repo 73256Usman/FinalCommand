@@ -726,6 +726,14 @@ function defects(file, { about = '', twin = '', asked = about, part = about, fre
     if (ext === 'xlsx' && info.size < 3e6) { const own = require('./as-asked.cjs'), all = grids(file), s = own.astray(all) || own.scattered(all) || own.misstated(all) || require('./row-shift.cjs').found(all); if (s) out.unshift(s) }
     out.unshift(...require('./as-asked.cjs').faults(file))
     if (fresh && folder) { const from = require('./source-text.cjs'), s = from.foreign(file, part || asked, folder) || from.dropped(file, part || asked, folder); if (s) return [s] }
+    // doc.add_picture("chart.png", width=6): without Inches(6) that is six parts of an inch that has 914,400 of them. Every check counted the picture.
+    if (fresh && ext === 'docx' && info.size < 2e7) {
+      const dot = [...(unzip(file)?.read('word/document.xml') || '').matchAll(/<wp:extent\b[^>]*>/g)].map((m) => ['cx', 'cy'].map((k) => Number(new RegExp(`\\b${k}="(\\d+)"`).exec(m[0])?.[1] ?? NaN))).filter(([x, y]) => x < 50000 && y < 50000).length
+      if (dot) out.push(`holds ${dot > 1 ? dot + ' pictures that are' : 'a picture that is'} far too small to be seen, because the width was given without a unit. In python-docx it is width=Inches(6), with from docx.shared import Inches. Take the picture out and put it in again with that width`)
+    }
+    // The limit of a reply cut its text off, and nobody has written the rest, see text-kept.cjs.
+    if (/^(?:docx|md|txt)$/.test(ext) && info.size < 3e6 && require('./text-kept.cjs').stops(ext === 'docx' ? (unzip(file)?.read('word/document.xml') || '').replace(/<[^>]*>/g, '') : fs.readFileSync(file, 'utf8')))
+      out.push(`breaks off at the line "(The text stops here. The rest is still missing.)". Write what is still missing in the place of that line with one edit${ext === 'docx' ? ' of the .md file that it was made from, and convert that file again with doc_analytics convert_doc' : ''}`)
     if (fresh && ext === 'docx' && !BLANK.test(asked) && !FORM.test(asked)) { const s = unfilled(file) || plainLines(file, asked); if (s) out.push(s) }
     if (fresh && /^(?:pptx|docx)$/.test(ext) && !out.length) { const s = require('./given.cjs').unsaid(lettering(file), asked, path.basename(file)); if (s) out.push(s) }
     if (ext === 'pptx') { const s = [offSlide(file), crammed(file)].filter(Boolean); out.push(...s) }

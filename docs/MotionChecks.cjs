@@ -98,7 +98,7 @@ pass('the settings are one list, and every tool is in a group')
 // The page after a growing answer. A line more every 400 ms, one frame every 16: it goes in small steps, arrives, and never goes back.
 const engine = path.join(app, '../runtime/harness/node_modules/@deepseek-ai'), client = (name) => fs.readFileSync(path.join(engine, name, 'lib/client.js'), 'utf8')
 const chat = client('dsh-client-ui-chat'), from = chat.indexOf('function scrollMetrics(element)'), to = chat.indexOf('function useScrollFollow', from)
-const follows = (reduced) => {
+const follows = (reduced, grows = 28, every = 16) => {
   let now = 0, frame, tall = 2000
   const row = { getBoundingClientRect: () => ({ top: 300 - el.scrollTop }) }, steps = []
   const el = { clientHeight: 600, top: 1400, get scrollHeight() { return tall }, get scrollTop() { return this.top }, set scrollTop(y) { this.top = Math.min(Math.max(0, y), tall - 600) }, scrollTo({ top }) { this.scrollTop = top }, isConnected: true, querySelectorAll: () => [row], querySelector: () => row }
@@ -106,9 +106,9 @@ const follows = (reduced) => {
   const { ScrollFollow, scrollMetrics } = Function(...Object.keys(world), chat.slice(from, to) + ';return{ScrollFollow,scrollMetrics}')(...Object.values(world))
   const page = new ScrollFollow(true, 24)
   page.sample(scrollMetrics(el))
-  for (; now < 4000; now += 16) {
+  for (let i = 0; now < 4000; now = ++i * every) {
     const was = el.scrollTop, due = frame
-    if (now % 400 === 0 && now < 3000) { tall += 28; page.toBottom(el, scrollMetrics(el), 'instant') }
+    if (i % Math.round(400 / every) === 0 && now < 3000) { tall += i ? grows : 28; page.toBottom(el, scrollMetrics(el), 'instant') }
     if (due) { frame = null; due(now) }
     steps.push(el.scrollTop - was)
   }
@@ -119,6 +119,8 @@ const follows = (reduced) => {
 const most = follows(false)
 assert.ok(most > 0 && most < 8, `the page jumps by ${most} px`)
 assert.equal(follows(true), 28, 'without movement the line is in sight at once')
+// 420: a pasted brief made the page 1,900 px longer at once. The glide swung to the top of the chat and held it there until somebody turned the wheel.
+for (const every of [1000 / 208, 1000 / 144, 16, 33, 50]) for (const grows of [300, 900, 1900, 9000, 60000]) follows(false, grows, every)
 pass('the page glides after a growing answer, and stands still where Windows says so')
 // Such a rule is worked out again for every part of the page with every new word. It made long chats falter.
 for (const name of fs.readdirSync(engine).filter((x) => x.startsWith('dsh-client-ui-') && fs.existsSync(path.join(engine, x, 'lib/client.js')))) assert.ok(!/:nth-child\(n\+\d of [^{};]*:has\(/.test(client(name)), name + ' counts parts of the page in a style rule')

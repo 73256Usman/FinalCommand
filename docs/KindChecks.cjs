@@ -130,6 +130,29 @@ const ASTRONOMY = brief('I have to do a project. About this Project', 'After the
   }
   pass('420: an order in the middle of a long brief is found, and what is only material is none')
 }
+// 420: the person pastes what others said and only wants to know something about it. What one of them gives another to do is no file for the person,
+// unless the person says so. 0.9.30 asked for a deck when somebody only wanted to know who would do it.
+{
+  const { wanted } = require('../app/wanted-kind.cjs'), long = require('../app/long-brief.cjs'), kinds = (s) => wanted(s).map((k) => k.ext[0]).join(' ')
+  const talk = (n) => Array.from({ length: n }, (_, i) => ['Maria: The store at the harbor sold less coffee than we hoped for.', 'Tom: I saw that too, mostly on Mondays.', 'Priya: The new machine was broken for four days.'][i % 3]).join('\n')
+  const call = (own, said) => `${own}\n\n${talk(40)}\n${said}\n${talk(70)}`, DECK = 'Priya: Create a PowerPoint deck by Monday.', TASKS = '\nTasks\nCreate a PowerPoint deck by Monday.\n', BOOK = 'Maria: Create an Excel workbook with the sales.'
+  for (const own of ['Here is the transcript of the meeting, who said they would do the deck?', 'Here is the transcript of the meeting, who said they would do the deck', 'this is our meeting from today, what did tom agree to do?', 'Meeting transcript below. I need to know who is making the deck', 'Transcript of the weekly call', 'here are the minutes from monday - who is doing the report',
+    'so maria said tom would do the presentation, is that right?', 'Notes from the zoom call, i missed it. did anyone ask me to do something?', 'I was not in this meeting, what was decided about the project', 'Here is the recording as text. Tom promised to do the slides.', 'i zoned out, which tasks are mine', 'Meeting notes attached below. Maria is going to make the deck, I only have to bring coffee.'])
+    for (const said of [DECK, TASKS, BOOK]) assert.equal(kinds(call(own, said)), '', `${own} | ${said}`)
+  for (const [own, said, want] of [['Transcript of our planning call. Please make the deck that Priya wants.', DECK, '.pptx'], ['The transcript below has my tasks. Finish everything I was asked to do.', DECK, '.pptx'], ['ok here is the chat from this morning, can you take care of what maria wants?', BOOK, '.xlsx'], ['tell me what you think and then build the deck', DECK, '.pptx']]) assert.equal(kinds(call(own, said)), want, own)
+  for (const own of ['Report from our consultant, does it say anything about the budget?', 'Here is the project description, when is it due?', 'so this is the assignment my sister got, how hard is it', 'My coworker forwarded me this project plan and I am confused about what they want from us', 'this is the policy of my school and i wonder if they can really make us do the project'])
+    assert.equal(kinds(brief(own, 'Submit your project as a PDF file.')), '', own)
+  // A part about a person, a remark at the end and a polite question leave the job a job.
+  for (const own of ['This is from my boss, who wants the project done by friday', 'my professor said he will grade this project on friday', 'Mr. Lopez said we have to do this project alone', 'I need to do this project and i dont know how to start, just do it for me', 'this is the whole assignment, could you please finish it, which would save my week?', 'This is my project, when you are done tell me how long it is',
+    'Project for school. Do you think you can do this?', 'what i need is everything in this project done by tonight', 'We got this brief from a client and I want the project done by tonight', 'my boss needs to know if the harvest was good. do this report for me', 'We have to present this on Friday, which is why I need the whole project finished today'])
+    assert.equal(kinds(brief(own, 'Submit your project as a PDF file.')), '.pdf', own)
+  for (const s of ['who ', ', who said ', 'Tom said ', 'meeting ', 'need to know ', 'my boss said tom ', ', how a b ', 'and then ']) {
+    const text = call(s.repeat(Math.ceil(500 / s.length)), DECK), from = performance.now()
+    long.orders(text, true); long.reading(text)
+    assert.ok(performance.now() - from < 300, JSON.stringify(s))
+  }
+  pass('420: who only wants to know what others said gets no file, and a job stays a job')
+}
 // What the steps of such a job get: the note for the model, the chart for the workbook, and a document without its chart is sent back.
 async function longBriefs() {
   const { prepare } = require('../app/truth.cjs'), wish = require('../app/wish.cjs'), { defects } = require('../app/defects.cjs'), folder = path.join(home, 'brief')
