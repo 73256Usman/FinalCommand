@@ -573,7 +573,9 @@ async function* gate(
     (tools.some((t) => t.function?.name === call?.function?.name) || (tools.length && !['invalid parameters', 'expected an object', 'invalid JSON', 'invalid arguments'].includes(reason)))
   ) {
     const free = FRESH.has(reason) || OPEN.has(reason)
-    for (let go = 0; go < (OPEN.has(reason) ? 2 : 1); go++) {
+    // Asked once and no more: each time the engine gets the whole chat again, and with two of them one step cost three times its chat (issue 410).
+    // The model has just written this very call, and at the same temperature it does so again. In each recorded case only the higher one helped.
+    const warm = OPEN.has(reason) || reason === 'endless tool request'
     let result
     try {
       const detail = reason === 'duplicate file change'
@@ -599,7 +601,7 @@ async function* gate(
         ? 'Ask for one tool at a time, with complete arguments.'
         : args.explain(call, tools)
       const known = tools.some((t) => t.function?.name === call?.function?.name)
-      result = await retry(known && !free ? call.function.name : '', reason, detail, go || (reason === 'endless tool request' ? 1 : 0))
+      result = await retry(known && !free ? call.function.name : '', reason, detail, warm ? 1 : 0)
     } catch {}
     const retryMsg = result?.choices?.[0]?.message
     const retryCall = retryMsg?.tool_calls
@@ -659,7 +661,6 @@ async function* gate(
       return
     }
     usage = output.totals(usage, result?.usage)
-    }
   }
   // The model insists on a change that is already saved, or changes a file that this job has not read. Show it the file, so that the job goes on from there.
   const blind = reason === 'unverified scope' && current() && unread?.(call)
@@ -673,7 +674,7 @@ async function* gate(
     }
   }
   record?.('stopped')
-  // Twice asked for another way and none came. A long job does not end over this: the step runs once more, and only once.
+  // Asked for another way and none came. A long job does not end over this: the step runs once more, and only once.
   if (reason === 'unchanged failed command' && call && current() && stalled(call) === 'again' && !check(call, tools) && once(call)) {
     yield* emit({ tool_calls: [{ ...call, index: 0 }] }, 'tool_calls', usage)
     return
